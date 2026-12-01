@@ -158,6 +158,24 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Hand work to another agent session (same or another brand), checked
+    /// step by step: the source releases a brief, the target accepts it.
+    /// Without a subcommand: drive the whole handover (`--to BRAND`).
+    Handover {
+        #[command(subcommand)]
+        action: Option<HandoverCmd>,
+        #[command(flatten)]
+        drive: HandoverDrive,
+    },
+    /// Take over a handover another agent (or person) released. Without a
+    /// name: the only one waiting here, or a list to choose from.
+    Takeover {
+        /// The handover's short name (e.g. amber-otter) or id.
+        name: Option<String>,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Continue a broken or interrupted chain from the link that broke,
     /// reusing the links that already succeeded. Without an id: the newest
     /// unfinished chain started in this folder.
@@ -281,6 +299,107 @@ pub enum ConfigAction {
         #[arg(short, long)]
         yes: bool,
     },
+}
+
+/// `auto handover <action>`.
+#[derive(Debug, Subcommand)]
+pub enum HandoverCmd {
+    /// Start a handover: writes the brief template (git facts pre-filled).
+    New {
+        /// The agent that will take over (claude, codex, gemini, copilot).
+        #[arg(long)]
+        to: Option<String>,
+        /// Compare the work against this commit (where you started).
+        #[arg(long, value_name = "SHA")]
+        since: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate the current stage; passing releases (source) or accepts (target).
+    Check {
+        #[arg(long)]
+        id: Option<String>,
+        /// released or accepted (default: the next one).
+        #[arg(long)]
+        stage: Option<String>,
+        /// Also run the brief's "How to verify" commands that are allow-listed.
+        #[arg(long)]
+        run: bool,
+        /// Commands auto may run with --run (glob, repeatable).
+        #[arg(long = "allow", value_name = "PATTERN")]
+        allow: Vec<String>,
+        /// Require a clean tree (everything committed).
+        #[arg(long)]
+        require_commit: bool,
+        /// Settle open questions without answers (a person's decision).
+        #[arg(long)]
+        waive: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show every step of a handover (or all handovers here).
+    Status {
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print what to do next — for the agent or person running it.
+    Next {
+        #[arg(long)]
+        id: Option<String>,
+        /// source or target (default: decided by the stage).
+        #[arg(long = "as", value_name = "SIDE")]
+        side: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cancel a handover.
+    Cancel { id: String },
+    /// Start a long job detached from your session, so it survives the
+    /// handover. Prints the block for the brief.
+    Detach {
+        #[arg(long)]
+        name: String,
+        /// Log file (default .auto/logs/NAME.log).
+        #[arg(long)]
+        log: Option<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+}
+
+/// `auto handover --to BRAND …`: run the protocol's steps for you.
+#[derive(Debug, Clone, Args, Default)]
+pub struct HandoverDrive {
+    /// The agent that takes over.
+    #[arg(long, value_name = "BRAND")]
+    pub to: Option<String>,
+    /// The conversation that hands over: `claude:<session-id>` or `claude:last`
+    /// (a fork of it writes the brief; the original is not touched).
+    #[arg(long, value_name = "BRAND:ID")]
+    pub source: Option<String>,
+    /// Compare the work against this commit.
+    #[arg(long, value_name = "SHA")]
+    pub since: Option<String>,
+    /// Who writes the brief when the source can't (default: the target).
+    #[arg(long, value_name = "BRAND")]
+    pub writer: Option<String>,
+    /// Run the target headless with this task (default: open it interactively).
+    #[arg(long, value_name = "TEXT")]
+    pub task: Option<String>,
+    /// Continue this handover (default: the only open one here).
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Allow resuming a source that can't fork (its conversation gets one more turn).
+    #[arg(long)]
+    pub append_ok: bool,
+    #[arg(long, value_name = "USD", value_parser = parse_usd)]
+    pub max_cost: Option<f64>,
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Options accepted by every flow run.

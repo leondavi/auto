@@ -81,6 +81,8 @@ fn each_agent_is_credited_with_its_own_attempts() {
             usage,
             output: None,
             error: None,
+            session: None,
+            resume: None,
         }],
         check: None,
     };

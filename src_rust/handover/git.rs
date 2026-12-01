@@ -1,0 +1,152 @@
+//! The few git facts a handover check needs, read with the `git` command
+//! (no library). Everything here is read-only.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+/// The repository's top folder, or `dir` itself outside a repository.
+pub fn root(dir: &Path) -> PathBuf {
+    git(dir, &["rev-parse", "--show-toplevel"])
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.to_path_buf())
+}
+
+pub fn is_repo(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
+}
+
+pub fn branch(dir: &Path) -> Option<String> {
+    git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| !b.is_empty())
+}
+
+pub fn head(dir: &Path) -> Option<String> {
+    git(dir, &["rev-parse", "--short=12", "HEAD"])
+}
+
+/// Is `ancestor` an ancestor of (or equal to) HEAD?
+pub fn is_ancestor(dir: &Path, ancestor: &str) -> bool {
+    Command::new("git")
+        .args(["merge-base", "--is-ancestor", ancestor, "HEAD"])
+        .current_dir(dir)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Commits since `sha` (short form, one per line).
+pub fn log_since(dir: &Path, sha: &str) -> Vec<String> {
+    git(dir, &["log", "--oneline", &format!("{sha}..HEAD")])
+        .map(|s| s.lines().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// Files changed in the working tree (tracked changes and untracked files),
+/// outside auto's own `.auto/` folder.
+pub fn changed_files(dir: &Path) -> Vec<String> {
+    status_entries(dir)
+        .into_iter()
+        .map(|(_, p)| p)
+        .filter(|p| !p.starts_with(".auto/"))
+        .collect()
+}
+
+/// `git status` as (XY code, path) pairs, with paths unquoted (`-z`, no
+/// `core.quotePath`) so names like `café.txt` come through as written.
+fn status_entries(dir: &Path) -> Vec<(String, String)> {
+    let Some(out) = git(
+        dir,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ],
+    ) else {
+        return vec![];
+    };
+    let mut out_entries = Vec::new();
+    let mut parts = out.split('\0').filter(|p| !p.is_empty());
+    while let Some(entry) = parts.next() {
+        let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+            continue;
+        };
+        if code.contains('R') || code.contains('C') {
+            parts.next(); // the original path of a rename or copy
+        }
+        out_entries.push((code.to_string(), path.to_string()));
+    }
+    out_entries
+}
+
+/// A commit given by the person (`--since`): resolved to its full sha, so
+/// it can never be read as an option by the git commands that use it.
+pub fn commit(dir: &Path, rev: &str) -> Option<String> {
+    if rev.starts_with('-') {
+        return None;
+    }
+    git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+}
+
+/// Files that differ between `sha` and HEAD.
+pub fn diff_names(dir: &Path, sha: &str) -> Vec<String> {
+    git(dir, &["diff", "--name-only", &format!("{sha}..HEAD")])
+        .map(|s| {
+            s.lines()
+                .filter(|p| !p.starts_with(".auto/"))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `git diff --stat sha..HEAD` for the writer's prompt.
+pub fn diff_stat(dir: &Path, sha: &str) -> String {
+    git(dir, &["diff", "--stat", &format!("{sha}..HEAD")]).unwrap_or_default()
+}
+
+/// A fingerprint of the tree: HEAD plus the status listing. It changes
+/// whenever anything outside `.auto/` changes.
+pub fn fingerprint(dir: &Path) -> String {
+    let filtered: String = status_entries(dir)
+        .into_iter()
+        .filter(|(_, p)| !p.starts_with(".auto/"))
+        .map(|(c, p)| format!("{c} {p}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let diff = git(dir, &["diff", "HEAD"]).unwrap_or_default();
+    format!(
+        "{}:{}",
+        head(dir).unwrap_or_default(),
+        fnv(&format!("{filtered}\n{diff}"))
+    )
+}
+
+/// FNV-1a 64 (stable across Rust versions, unlike `DefaultHasher`).
+pub fn fnv(text: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}

@@ -24,6 +24,7 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 | **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens, median duration), cards for every run happening **right now** with live progress and the units in flight, a 14-day chart of runs or of spend, your chains (complete, broken, and the broken ones still waiting for `auto resume`, with the command), your tags, runs that need attention, and the most recent runs. |
 | **Runs** | Every run, newest first. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent, tag and time range, or search by flow, file, folder, tag or error text. Click a run for the details. |
 | **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. A saved chain shows its links, how many of its runs completed or broke, its last run and any broken run still waiting for a resume. |
+| **Handovers** | Every [agent handover](agent-handover.md): work moved from one agent conversation to another. Each shows its stage (draft → released → accepted, or cancelled), who hands to whom, how the source's and the target's checks went, its processes and what needs attention. |
 | **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
 A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
@@ -37,6 +38,41 @@ In **Runs**, click the arrow on a chain row (or press `→` on it) to see its li
 ## Tags
 
 Runs started with `--tag` (or with `AUTO_TAGS` set) show their tags as chips on the run lists, the run page and the chain page. Click a tag anywhere to list only the runs with that tag. Click it again to clear it, or pick one from the **All tags** menu. A link such as `http://127.0.0.1:7410/#/runs?tag=weekly` opens that list directly. The Overview's **Tags** card shows each tag's last 7 days: runs, success rate and spend, counted the same way as the headline numbers.
+
+## Handovers
+
+An agent handover moves work from one agent conversation to another (same agent or a different one) in checked steps. The **Handovers** tab (`5`) lists every handover, newest first. Each row shows:
+
+- its name (such as *amber-otter*) and title, the repository and branch;
+- the agents, from → to;
+- the stage rail: draft ●─ released ●─ accepted ●, or a cancelled one stopped at ✕;
+- how many release checks (the source's R1–R5) and accept checks (the target's A1–A5) passed (✓) or failed (✗);
+- its processes: how many were alive at the last check, and an **orphan risk** badge when one would stop with the source agent's session;
+- when it was last checked.
+
+Filter by stage, or show only the handovers that **need attention**.
+
+Click one for its page:
+
+- **Next.** Who acts now (the source or the target) and exactly what to type, ready to copy. Once released, the target's easy way in is `auto takeover <name>`, or you can tell the other agent: "take over <name> with auto". `auto handover check --id <name>` runs the checks again, and `auto handover status --id <name>` shows where it stands. Run them in the handover's repository.
+- **Conversations.** The command that reopens each side's agent conversation where it left off: the source, the conversation that wrote the brief (when it wasn't the source itself), and the target.
+- **Release and Accept.** Each check with ✓ or ✗ and the problems or warnings it found, including the target's freeze check (did the work change after the release?).
+- **Processes.** Each process the source left running: alive or not, who owns it now, whether it would stop with the source agent, and how old its log is. These are the facts **as of the last check**, and the page says how long ago that was. The dashboard never checks a process itself; run `auto handover check` to refresh them.
+- The repository, branch, commit and brief fingerprint, the handover's folder (`.auto/handovers/<id>`, ready to copy), the questions (open, answered, assumed, waived), the timeline, and the runs it made.
+
+**Needs attention** applies only to open handovers (draft or released). A handover needs attention when:
+
+- its latest check failed;
+- a process that should be running isn't, would stop with the source agent, or its log has gone quiet for longer than the brief allows;
+- questions have been open for more than 15 minutes;
+- it was released more than 30 minutes ago and nobody has accepted it;
+- its processes were last checked more than an hour ago.
+
+These handovers also appear in the Overview, in the **Agent handovers** card (with the next command to run) and under **Needs attention**. The tab shows how many there are.
+
+Runs made by `auto handover --to <agent>` carry a `handover` tag. Click it to open the handover. On a run's page, a step that ran in an agent conversation shows a **conversation** chip. Copy reopens that conversation.
+
+**Privacy.** The dashboard reads a small copy of each handover's state that the handover commands write to the history folder (`handovers/`). That copy holds no brief text, and auto masks secrets in commands and problems before writing it. The dashboard never opens your repositories or briefs. It keeps the newest 200 handovers.
 
 ## Cost caps
 
@@ -55,9 +91,9 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 
 | Key | Does |
 |---|---|
-| `1` `2` `3` `4` | Overview · Runs · Flows · Agents |
+| `1` `2` `3` `4` `5` | Overview · Runs · Flows · Agents · Handovers |
 | `/` | Search runs |
-| `j` / `k` | Move through runs; `Enter` opens one |
+| `j` / `k` | Move through runs or handovers; `Enter` opens one |
 | `→` / `←` | Show or hide a chain's links in **Runs** |
 | `Esc` | Back to the list |
 | `r` | Refresh now |

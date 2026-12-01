@@ -278,9 +278,26 @@ export function valueBars(days, { fmt, what, aria }) {
 
 // ---------- tags ----------
 
-/** Tag chips. Each one links to the Runs list filtered by it; `onPick`
- *  (in Runs) applies the tag in place, keeping the other filters; `static`
- *  draws plain chips (inside a card that is itself a link). */
+/** A `handover:<id>` tag (runs the handover driver made): its handover id. */
+export function handoverOfTag(t) {
+  const m = /^handover:([A-Za-z0-9][A-Za-z0-9-]{0,63})$/.exec(t);
+  return m ? m[1] : null;
+}
+
+/** A `handover:<id>` chip: opens the handover itself. */
+function handoverChip(t, id, isStatic) {
+  const text = [h("span", { class: "tag-mark", "aria-hidden": "true" }, "⇄"), "handover", h("span", { class: "tag-id" }, id.slice(-4))];
+  if (isStatic) return h("span", { class: "tag is-handover", title: t }, text);
+  return h("a", {
+    class: "tag is-handover", href: `#/handovers/${id}`, title: `Open handover ${id}`, "aria-label": `Tag ${t}: open this handover`,
+    onClick: (e) => e.stopPropagation(),
+  }, text);
+}
+
+/** Tag chips. Each one links to the Runs list filtered by it (a
+ *  `handover:<id>` tag to that handover); `onPick` (in Runs) applies the
+ *  tag in place, keeping the other filters; `static` draws plain chips
+ *  (inside a card that is itself a link). */
 export function tagChips(tags, opts = {}) {
   const list = (tags || []).filter(Boolean);
   if (!list.length) return null;
@@ -288,7 +305,8 @@ export function tagChips(tags, opts = {}) {
   const shown = list.slice(0, max);
   const rest = list.slice(max);
   return h("span", { class: `tags${opts.large ? " lg" : ""}` },
-    shown.map((t) => opts.static ? h("span", { class: "tag" }, h("span", { class: "tag-mark", "aria-hidden": "true" }, "#"), t) : h("a", {
+    shown.map((t) => handoverOfTag(t) && opts.active !== t ? handoverChip(t, handoverOfTag(t), opts.static)
+      : opts.static ? h("span", { class: "tag" }, h("span", { class: "tag-mark", "aria-hidden": "true" }, "#"), t) : h("a", {
       class: `tag${opts.active === t ? " is-active" : ""}`, href: `#/runs?tag=${encodeURIComponent(t)}`,
       title: opts.active === t ? `Filtering by tag ${t}` : `Show runs tagged ${t}`,
       "aria-label": `Tag ${t}: show runs with this tag`,

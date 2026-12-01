@@ -42,6 +42,12 @@ pub struct CommandDoc {
     /// Declared variables, in order (they follow the target file as
     /// arguments of the native command).
     pub vars: Vec<VarDecl>,
+    /// Shell commands the flow may run without asking (`allow_commands`);
+    /// brands that support it pre-approve them (Claude: `allowed-tools`).
+    pub allow_commands: Vec<String>,
+    /// The flow works on the repository, not on files given to it (the
+    /// built-in handover flows): arguments are its variables from `$1`.
+    pub no_files: bool,
 }
 
 /// How a brand spells command arguments, for [`CommandDoc::render_body`].
@@ -56,7 +62,17 @@ pub struct ArgSyntax<'a> {
     pub skills_dir: &'a str,
 }
 
+/// A variable only auto sets (description starts with `internal:`).
+fn is_internal(v: &VarDecl) -> bool {
+    v.description.starts_with("internal:")
+}
+
 impl CommandDoc {
+    /// The variables a person passes as arguments, in order.
+    fn args(&self) -> impl Iterator<Item = &VarDecl> {
+        self.vars.iter().filter(|v| !is_internal(v))
+    }
+
     /// Body with `{{path}}` / `{{files}}` mapped (test helper).
     #[cfg(test)]
     pub fn body_with(&self, path: &str, files: &str) -> String {
@@ -77,7 +93,13 @@ impl CommandDoc {
             ("path".into(), syntax.path.to_string()),
             ("files".into(), syntax.files.to_string()),
         ];
-        for (i, v) in self.vars.iter().enumerate() {
+        for v in &self.vars {
+            if is_internal(v) {
+                // Set only by auto itself (e.g. the handover driver).
+                map.push((v.name.clone(), String::new()));
+            }
+        }
+        for (i, v) in self.args().enumerate() {
             map.push((v.name.clone(), (syntax.var)(i, v)));
         }
         if !syntax.skills_dir.is_empty() {
@@ -89,14 +111,17 @@ impl CommandDoc {
             }
         }
         let mut text = replace_placeholders(&self.body, &map);
-        if !mentions_targets(&self.body) {
+        if !self.no_files && !mentions_targets(&self.body) {
             text.push_str(&format!("\n\nTarget files: {}", syntax.files));
         }
-        if !self.vars.is_empty() {
-            text.push_str("\n\nArguments, in order: the target file, then ");
+        if self.args().next().is_some() {
+            text.push_str(if self.no_files {
+                "\n\nArguments, in order: "
+            } else {
+                "\n\nArguments, in order: the target file, then "
+            });
             let names: Vec<String> = self
-                .vars
-                .iter()
+                .args()
                 .enumerate()
                 .map(|(i, v)| {
                     let desc = if v.description.is_empty() {
@@ -107,6 +132,7 @@ impl CommandDoc {
                     let default = v
                         .default
                         .as_ref()
+                        .filter(|d| !d.is_empty())
                         .map_or(String::new(), |d| format!(" (default: {d})"));
                     format!("{}{desc}{default} = {}", v.name, (syntax.var)(i, v))
                 })
@@ -127,21 +153,30 @@ impl CommandDoc {
 
     /// `<file> <out> …` for argument hints.
     pub fn argument_hint(&self) -> String {
-        let mut hint = String::from("<file>");
-        for v in &self.vars {
+        let mut hint = if self.no_files {
+            String::new()
+        } else {
+            String::from("<file>")
+        };
+        for v in self.args() {
             hint.push_str(&if v.required {
                 format!(" <{}>", v.name)
             } else {
                 format!(" [{}]", v.name)
             });
         }
-        hint
+        hint.trim_start().to_string()
     }
 }
 
 /// `$N` for declared variable `i`: `$1` is the file, variables follow.
 fn positional_var(i: usize, _: &VarDecl) -> String {
     format!("${}", i + 2)
+}
+
+/// `$N` for a flow without files: variables start at `$1`.
+fn positional_var_no_file(i: usize, _: &VarDecl) -> String {
+    format!("${}", i + 1)
 }
 
 /// Positional syntax shared by Claude Code and Codex prompts: `$1` = the
@@ -155,7 +190,11 @@ pub fn positional<'a>(cmd: &CommandDoc, skills_dir: &'a str) -> ArgSyntax<'a> {
         } else {
             "$1"
         },
-        var: &positional_var,
+        var: if cmd.no_files {
+            &positional_var_no_file
+        } else {
+            &positional_var
+        },
         skills_dir,
     }
 }
@@ -278,6 +317,8 @@ pub fn command_doc(cat: &Catalog, flow: &Flow) -> Result<CommandDoc> {
         skills: flow.skills.clone(),
         model: flow.model.clone(),
         vars: flow.vars.clone(),
+        allow_commands: flow.allow_commands.clone(),
+        no_files: flow.source.to_string_lossy().starts_with("builtin:"),
     })
 }
 
@@ -714,6 +755,8 @@ mod tests {
             skills: vec!["style".into()],
             model: None,
             vars: vec![],
+            allow_commands: vec![],
+            no_files: false,
         };
         let body = doc.body_with("$1", "$ARGUMENTS");
         assert!(body.contains("Target files: $ARGUMENTS"));
@@ -741,6 +784,8 @@ mod tests {
                     ..VarDecl::default()
                 },
             ],
+            allow_commands: vec![],
+            no_files: false,
         };
         let body = doc.render_body(&positional(&doc, ".claude/skills"));
         assert!(
@@ -749,6 +794,32 @@ mod tests {
         );
         assert!(body.contains("out = $2") && body.contains("(default: dark) = $3"));
         assert_eq!(doc.argument_hint(), "<file> <out> [theme]");
+    }
+
+    #[test]
+    fn built_in_handover_flows_take_no_file_and_preapprove_their_commands() {
+        let cat = Catalog::default();
+        let flow = catalog::builtin::flows()
+            .into_iter()
+            .find(|f| f.name == "takeover")
+            .unwrap();
+        let doc = command_doc(&cat, &flow).unwrap();
+        assert!(doc.no_files);
+        assert_eq!(doc.argument_hint(), "[name] [task]");
+        let body = doc.render_body(&positional(&doc, ".claude/skills"));
+        assert!(
+            body.contains("auto takeover $1") && !body.contains("Target files"),
+            "{body}"
+        );
+        let file =
+            crate::brands::Brand::render_command(&crate::brands::claude::Claude, &doc).unwrap();
+        assert!(
+            file.content.contains(
+                "allowed-tools: Bash(auto takeover:*), Bash(auto handover next:*), Bash(auto handover check:*), Bash(auto handover status:*), Bash(git status:*)"
+            ),
+            "{}",
+            file.content
+        );
     }
 
     #[cfg(unix)]

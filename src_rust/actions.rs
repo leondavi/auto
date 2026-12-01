@@ -52,6 +52,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         raise_cost: args.raise_cost,
     };
     let base = RunOptions {
+        session: None,
         paths: args.paths,
         literal: false,
         vars: args.vars,

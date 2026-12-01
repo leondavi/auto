@@ -141,7 +141,20 @@ auto <name> --path <sample> --dry-run     # the exact prompt the agent would rec
 
 Then give the user the one command that runs it: `auto <name> --path <file>`.
 
-## 5. Other useful commands
+## 5. Hand over work (or take it over)
+
+Running low on context or usage, or the user wants another agent to continue? Hand over with a checked brief instead of a summary in chat:
+
+1. `auto handover new --to <brand>` (or follow `auto handover next` if one is open).
+2. Fill **every** section of the brief it names (`.auto/handovers/<id>/brief.md`) from what you know: goal, current state, decisions and dead ends, changed files, open tasks `T1…`, how to verify (with the results you got), running processes, gotchas.
+3. Start long jobs with `auto handover detach --name N --log F -- <cmd>` so they survive your session.
+4. Run `auto handover check` until it passes (released). Then tell the user the handover's short name and what to say: *"Handover amber-otter is released. In the other agent, say: take over amber-otter with auto."* (or run `auto handover --to <brand> --task "<next step>" --json` yourself).
+
+Taking over (the user says *"take over [name] with auto"*): run `auto takeover [name]`. If it lists several handovers, ask the user which one. Then write `acceptance.md` as it says, and `auto handover check` until it passes (accepted). Trust the repository over the brief. Details: [docs/guides/agent-handover.md](docs/guides/agent-handover.md).
+
+Every run auto starts prints its conversation's resume line (`conversation: cd … && claude --resume <id>`); keep it when reporting back.
+
+## 6. Other useful commands
 
 | Command | Use |
 |---|---|

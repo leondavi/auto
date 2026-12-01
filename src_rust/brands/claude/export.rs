@@ -24,6 +24,22 @@ pub fn render(cmd: &CommandDoc) -> NativeFile {
     if let Some(model) = &cmd.model {
         front.push_str(&format!("model: {}\n", yaml_value(model)));
     }
+    if !cmd.allow_commands.is_empty() {
+        // `git *` → `Bash(git:*)` (Claude's prefix form); others verbatim.
+        let tools: Vec<String> = cmd
+            .allow_commands
+            .iter()
+            .map(
+                |p| match p.strip_suffix(" *").or_else(|| p.strip_suffix('*')) {
+                    Some(prefix) if !prefix.contains('*') => {
+                        format!("Bash({}:*)", prefix.trim_end())
+                    }
+                    _ => format!("Bash({p})"),
+                },
+            )
+            .collect();
+        front.push_str(&format!("allowed-tools: {}\n", tools.join(", ")));
+    }
     front.push_str("---\n\n");
     NativeFile {
         file_name: format!("{}.md", cmd.name),

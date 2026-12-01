@@ -26,6 +26,11 @@ pub struct StepReport {
     /// End of stderr when the step failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The agent conversation this step ran in, and how to get back in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
 }
 
 /// The `--check` command after a successful attempt.
@@ -67,6 +72,15 @@ pub struct UnitReport {
 }
 
 impl UnitReport {
+    /// The command that reopens this unit's last agent conversation.
+    pub fn resume(&self) -> Option<&str> {
+        self.attempts
+            .iter()
+            .rev()
+            .flat_map(|a| a.steps.iter().rev())
+            .find_map(|s| s.resume.as_deref())
+    }
+
     /// Final message of the successful attempt's last step, if captured.
     pub fn output(&self) -> Option<&str> {
         self.attempts
@@ -196,6 +210,18 @@ impl Report {
             term::silver(&self.flow),
             term::muted(&line)
         );
+        // The way back into each agent conversation (never lose it).
+        let lines: Vec<&str> = self.units.iter().filter_map(UnitReport::resume).collect();
+        match lines.as_slice() {
+            [] => {}
+            [one] => eprintln!("  {} {one}", term::muted("conversation:")),
+            many => {
+                eprintln!("  {}", term::muted("conversations:"));
+                for l in many.iter().take(5) {
+                    eprintln!("    {l}");
+                }
+            }
+        }
     }
 
     /// GitHub-flavoured Markdown for CI job summaries.

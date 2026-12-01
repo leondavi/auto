@@ -64,6 +64,7 @@ impl Brand for Claude {
             args.push("--allowedTools".into());
             args.push(format!("Bash({pattern})"));
         }
+        super::session::apply("claude", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,

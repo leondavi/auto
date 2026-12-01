@@ -88,6 +88,7 @@ impl Brand for Gemini {
                 super::command_head(pattern)
             ));
         }
+        super::session::apply("gemini", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,

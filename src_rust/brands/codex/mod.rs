@@ -38,7 +38,10 @@ impl Brand for Codex {
     }
 
     fn build(&self, req: &AgentRequest) -> Spec {
-        let mut args = vec!["exec".to_string(), "--skip-git-repo-check".to_string()];
+        // `exec`'s options come first; resuming is its subcommand:
+        // `codex exec <options> resume <id|--last> -`.
+        let mut args = vec!["exec".to_string()];
+        args.push("--skip-git-repo-check".to_string());
         push_opt(&mut args, "--model", req.model.as_deref());
         args.push("--sandbox".into());
         args.push(sandbox(req.autonomy).into());
@@ -50,6 +53,13 @@ impl Brand for Codex {
             args.push("--json".into()); // JSON-lines events incl. token usage
         }
         args.extend(req.extra_args.iter().cloned());
+        match &req.session {
+            super::session::Session::Resume { id, .. } => {
+                args.extend(["resume".into(), id.clone()])
+            }
+            super::session::Session::Last { .. } => args.extend(["resume".into(), "--last".into()]),
+            _ => {}
+        }
         // `-` = read the prompt from stdin; it must come last.
         args.push("-".into());
         Spec {

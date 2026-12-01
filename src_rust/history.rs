@@ -611,7 +611,7 @@ static SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// A time-sortable, unique id: `YYYYMMDD-HHMMSS-mmmSSSS-pppp` (UTC date and
 /// time, milliseconds + a per-process sequence number, process id in hex).
-fn new_id(now_ms: u64) -> String {
+pub fn new_id(now_ms: u64) -> String {
     let secs = now_ms / 1000;
     let (days, rem) = (secs / 86_400, secs % 86_400);
     let (y, m, d) = civil_from_days(days as i64);
@@ -993,5 +993,6 @@ impl Index {
     }
 }
 
+pub mod handover;
 #[cfg(test)]
 mod tests;

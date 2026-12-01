@@ -63,6 +63,16 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/views-run.js"),
     ),
     (
+        "/assets/views-handover.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-handover.js"),
+    ),
+    (
+        "/assets/handover.css",
+        "text/css; charset=utf-8",
+        include_str!("assets/handover.css"),
+    ),
+    (
         "/assets/logo.svg",
         "image/svg+xml",
         include_str!("../../assets/logo.svg"),
@@ -109,6 +119,16 @@ pub fn route(req: &Request, state: &State) -> Response {
                 None => Response::error(404, "not_found", "run not found"),
             }
         }
+        ["api", "handovers"] => Response::json(200, &api::handovers(state)),
+        ["api", "handovers", id] => match (history::valid_id(id), api::handover(state, id)) {
+            (false, _) => Response::error(400, "bad_id", "invalid handover id"),
+            (true, Some(v)) => Response::json(200, &v),
+            (true, None) => Response::error(
+                404,
+                "not_found",
+                "handover not found (the dashboard keeps the newest 200)",
+            ),
+        },
         ["api", "flows"] => Response::json(200, &api::flows(&state.home)),
         ["api", "agents"] => Response::json(200, &api::agents(&state.home)),
         ["api", ..] => Response::error(404, "not_found", "unknown API route"),
@@ -161,6 +181,17 @@ mod tests {
         let runs: serde_json::Value =
             serde_json::from_slice(&route(&get("/api/runs"), &s).body).unwrap();
         assert!(runs["runs"].is_array());
+        let hos: serde_json::Value =
+            serde_json::from_slice(&route(&get("/api/handovers"), &s).body).unwrap();
+        assert!(hos["handovers"].is_array());
+        assert_eq!(
+            route(&get("/assets/views-handover.js"), &s).content_type,
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            route(&get("/assets/handover.css"), &s).content_type,
+            "text/css; charset=utf-8"
+        );
     }
 
     #[test]
@@ -170,6 +201,12 @@ mod tests {
         assert_eq!(route(&get("/api/runs/a.json"), &s).status, 400);
         assert_eq!(
             route(&get("/api/runs/20250101-000000-0000000-0000"), &s).status,
+            404
+        );
+        assert_eq!(route(&get("/api/handovers/..%2fx"), &s).status, 400);
+        assert_eq!(route(&get("/api/handovers/a.json"), &s).status, 400);
+        assert_eq!(
+            route(&get("/api/handovers/20250101-000000-0000000-0000"), &s).status,
             404
         );
         assert_eq!(route(&get("/api/nope"), &s).status, 404);

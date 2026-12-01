@@ -11,6 +11,7 @@ pub mod codex;
 pub mod copilot;
 pub mod custom;
 pub mod gemini;
+pub mod session;
 
 use std::path::PathBuf;
 
@@ -45,6 +46,8 @@ pub struct AgentRequest {
     /// The run's target files (absolute), for CLIs that take them as
     /// arguments (custom brands: `{targets}`, `{path}`).
     pub targets: Vec<PathBuf>,
+    /// Which conversation to run in (new, a chosen id, resumed, forked).
+    pub session: session::Session,
 }
 
 /// The program a command pattern starts with (`python3 *x.py *` → `python3`).
@@ -148,6 +151,7 @@ pub trait Brand: Send + Sync {
             Parsed {
                 text: stdout.to_string(),
                 usage: usage::Usage::default(),
+                session_id: None,
             }
         }
     }
