@@ -143,6 +143,10 @@ pub struct VarDecl {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// The value is a file or folder path (resolved and made reachable).
+    /// Undeclared values that look like paths are treated the same way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub path: bool,
 }
 
 /// `vars` is a JSON object (name → declaration); keep its order.

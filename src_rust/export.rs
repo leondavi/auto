@@ -447,6 +447,22 @@ fn write_skill(
         }
         // Single-file skills have no folder to link; they're written as usual.
     }
+    // Exported earlier with --link: the folder *is* the source, so it is up
+    // to date by definition — even for `--check` without `--link`. Only an
+    // explicit --force (without --link) replaces the link with a copy.
+    if let Some(src) = &skill.dir {
+        if links_to(&dir, src) {
+            if !opts.force || opts.check || opts.dry_run {
+                return Ok(vec![Written {
+                    brand: brand.to_string(),
+                    path: dir,
+                    kind: "skill link",
+                    status: "unchanged",
+                }]);
+            }
+            fs::remove_file(&dir).with_context(|| format!("replacing link {}", dir.display()))?;
+        }
+    }
     let mut out = vec![write(
         brand,
         &dir.join("SKILL.md"),
@@ -533,6 +549,22 @@ fn link_skill(brand: &str, src: &Path, dest: &Path, opts: &ExportOptions) -> Res
         kind: "skill link",
         status,
     })
+}
+
+/// Is `dest` a symlink to `src` (compared after resolving both)?
+fn links_to(dest: &Path, src: &Path) -> bool {
+    let Ok(target) = fs::read_link(dest) else {
+        return false;
+    };
+    let target = if target.is_relative() {
+        dest.parent().map(|p| p.join(&target)).unwrap_or(target)
+    } else {
+        target
+    };
+    match (fs::canonicalize(&target), fs::canonicalize(src)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(unix)]
@@ -688,6 +720,38 @@ mod tests {
         );
         assert!(body.contains("out = $2") && body.contains("(default: dark) = $3"));
         assert_eq!(doc.argument_hint(), "<file> <out> [theme]");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_skills_are_up_to_date_for_check() {
+        let root = std::env::temp_dir().join(format!("auto-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("home/skills/style");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: style\n---\nRules").unwrap();
+        let skill = Skill {
+            name: "style".into(),
+            description: String::new(),
+            body: "Rules".into(),
+            path: src.join("SKILL.md"),
+            dir: Some(src.clone()),
+        };
+        let skills_dir = root.join("proj/.claude/skills");
+        let opts = |link, check| ExportOptions {
+            brands: vec![],
+            user: false,
+            out: root.join("proj"),
+            force: false,
+            dry_run: false,
+            link,
+            check,
+        };
+        let linked = write_skill("claude", &skills_dir, &skill, &opts(true, false)).unwrap();
+        assert_eq!(linked[0].status, "linked");
+        // --check without --link: the link is up to date, not "out of date".
+        let checked = write_skill("claude", &skills_dir, &skill, &opts(false, true)).unwrap();
+        assert_eq!(checked[0].status, "unchanged");
     }
 
     #[test]
