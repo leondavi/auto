@@ -10,7 +10,11 @@ auto looks for its **home** in this order:
 4. the same, next to the auto executable (a source checkout)
 5. `~/.auto` — created with starter flows the first time an installed copy runs
 
-**Homes are layered.** Inside a repository with its own home, auto searches the repository's folders first, then your personal `~/.auto` folders, so your own flows stay available. When two folders define the same name, the first one wins. Set `"include_user_home": false` in the repository's config to turn this off.
+**Homes are layered.** Inside a repository with its own home, auto searches the repository's folders first, then your personal `~/.auto` folders, so your own flows stay available. When two folders define the same name, the first one wins. To turn this off for a repository:
+
+- **Command:** `auto config set include_user_home off` (run inside the repository; `on` or `auto config unset include_user_home` turns it back on).
+- **UI:** `auto ui` → Settings → General → **Include ~/.auto**, then `s` to save. The Directories panel shows whether `~/.auto` is currently searched.
+- **File:** `"include_user_home": false` in the repository's `auto.config.json`.
 
 ## `auto.config.json`
 

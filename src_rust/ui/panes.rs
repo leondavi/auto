@@ -613,16 +613,25 @@ fn directories_panel(
     );
     record_rows(&mut app.hits.items, panel, state.offset(), &rows);
 
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("  enter", theme::gold()),
-            Span::styled(
-                " or click to manage folders — add · remove · reorder · several per kind",
-                theme::muted(),
-            ),
-        ])),
-        hint,
-    );
+    let mut spans = vec![
+        Span::styled("  enter", theme::gold()),
+        Span::styled(
+            " or click to manage folders — add · remove · reorder",
+            theme::muted(),
+        ),
+    ];
+    // In a repository's home, say whether ~/.auto is searched too.
+    if crate::config::user_home().is_some_and(|u| u != app.ws.home) {
+        let (state, style) = if app.ws.config.include_user_home {
+            ("+ ~/.auto is searched too", theme::ok())
+        } else {
+            ("~/.auto is not searched", theme::warn())
+        };
+        spans.push(Span::styled("   ·   ", theme::faint()));
+        spans.push(Span::styled(state, style));
+        spans.push(Span::styled(" (General › Include ~/.auto)", theme::faint()));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), hint);
 }
 
 /// Every other setting, grouped under headings.
