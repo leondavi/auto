@@ -236,16 +236,21 @@ pub fn run(
         ))
     };
     frame.render_widget(Paragraph::new(tip), hint);
-    buttons(
-        frame,
-        hits,
-        row,
-        &[
+    // Short labels when the full ones wouldn't fit.
+    let actions: Vec<Button> = if row.width >= 52 {
+        vec![
             ("▶ Run  ctrl+r", ctrl('r'), true),
             ("Dry run  ctrl+d", ctrl('d'), false),
             ("Cancel  esc", key(KeyCode::Esc), false),
-        ],
-    );
+        ]
+    } else {
+        vec![
+            ("▶ Run", ctrl('r'), true),
+            ("Dry", ctrl('d'), false),
+            ("Esc", key(KeyCode::Esc), false),
+        ]
+    };
+    buttons(frame, hits, row, &actions);
 }
 
 /// The Run dialog's options row: agent, one-run-per-file, parallelism —

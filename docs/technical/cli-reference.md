@@ -8,8 +8,9 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 |---|---|
 | `auto ui` | The interactive UI (also `auto --ui`). |
 | `auto <flow> [options]` | Run a flow. `auto run <flow>` does the same when a flow name clashes with a command. |
-| `auto list [flows\|prompts\|skills]` | List what you have (also `auto --list`). |
-| `auto show <flow>` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces. |
+| `auto list [flows\|prompts\|skills] [--json]` | List what you have (also `auto --list`); `--json` for agents and scripts. |
+| `auto guide` | Print the guide for AI agents ([agent_start_here.md](../../agent_start_here.md)). |
+| `auto show <flow> [--json]` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces; `--json` includes the prompt and skill texts. |
 | `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`. |
 | `auto new <name>` | Blank flow + prompt to fill in by hand. |
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |

@@ -16,7 +16,12 @@ use crate::brands::Invocation;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
     /// Attached to the terminal (live output, nothing recorded).
+    #[allow(dead_code)] // kept for callers that must not touch the output
     Stream,
+    /// Shown live *and* recorded: stdout is copied to the terminal as it
+    /// arrives (stderr stays attached), so a single run still streams while
+    /// auto can read the agent's final message.
+    Tee,
     /// Collected for parsing and reports.
     Capture,
 }
@@ -96,6 +101,9 @@ fn spawn_and_wait(
     timeout: Option<Duration>,
 ) -> Result<ProcessResult> {
     let capture = output == Output::Capture;
+    if output == Output::Tee {
+        cmd.stdout(Stdio::piped());
+    }
     if capture {
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         // Captured runs have no terminal to share, so give the agent its own
@@ -125,8 +133,9 @@ fn spawn_and_wait(
             })
         })
     });
-    let out_reader = child.stdout.take().map(Reader::start);
-    let err_reader = child.stderr.take().map(Reader::start);
+    let tee = output == Output::Tee;
+    let out_reader = child.stdout.take().map(|p| Reader::start(p, tee));
+    let err_reader = child.stderr.take().map(|p| Reader::start(p, false));
 
     let (status, timed_out) = wait(&mut child, timeout, capture)?;
     if let Some(w) = writer {
@@ -154,7 +163,8 @@ struct Reader {
 }
 
 impl Reader {
-    fn start<R: Read + Send + 'static>(mut pipe: R) -> Reader {
+    /// With `forward`, every chunk is also written to our stdout right away.
+    fn start<R: Read + Send + 'static>(mut pipe: R, forward: bool) -> Reader {
         let buf = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&buf);
         let handle = thread::spawn(move || {
@@ -162,6 +172,11 @@ impl Reader {
             while let Ok(n) = pipe.read(&mut chunk) {
                 if n == 0 {
                     break;
+                }
+                if forward {
+                    let mut out = std::io::stdout().lock();
+                    let _ = out.write_all(&chunk[..n]);
+                    let _ = out.flush();
                 }
                 sink.lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -348,6 +363,26 @@ mod tests {
         let r = run_shell("echo oops >&2; exit 3", Path::new("."), &[], None).unwrap();
         assert_eq!(r.exit_code, Some(3));
         assert!(r.stderr.contains("oops"));
+    }
+
+    #[test]
+    fn tee_shows_and_keeps_stdout() {
+        let inv = Invocation {
+            program: "cat".into(),
+            args: vec![],
+            stdin: Some("live and kept".into()),
+        };
+        let r = run(
+            Path::new("/bin/cat"),
+            &inv,
+            Path::new("."),
+            &[],
+            Output::Tee,
+            None,
+        )
+        .unwrap();
+        assert!(r.success);
+        assert_eq!(r.stdout, "live and kept");
     }
 
     #[test]

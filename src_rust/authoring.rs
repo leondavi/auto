@@ -369,7 +369,8 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          \"as an auto flow\" (auto runs saved agent flows with one short command).\n\n\
          ## Where flows live\n\n\
          - Flows: `{}`\n- Prompts: `{}`\n- Skills: `{}`\n\n\
-         Run `auto list` to see what exists and `auto config keys` for all configured folders.\n\n\
+         Run `auto list --json` to see what exists and `auto config keys` for all configured folders. \
+         For running flows, reading results and the safety rules, run `auto guide`.\n\n\
          {FORMAT}\n\n\
          ## How to work\n\n\
          1. Ask what the flow should do and what it runs on, if unclear.\n\

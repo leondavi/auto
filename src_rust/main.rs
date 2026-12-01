@@ -111,11 +111,13 @@ fn dispatch(cli: Cli) -> Result<()> {
             term::dim("Run a flow: `auto <flow> -p <file>` · create one: `auto create \"…\"` · everything in one place: `auto ui`");
             Ok(())
         }
-        Some(Command::List { what }) => {
+        Some(Command::List { what, json: true }) => commands::list_json(&ws, what),
+        Some(Command::List { what, .. }) => {
             commands::list(&ws, what);
             Ok(())
         }
-        Some(Command::Show { flow }) => commands::show(&ws, &flow),
+        Some(Command::Show { flow, json: true }) => commands::show_json(&ws, &flow),
+        Some(Command::Show { flow, .. }) => commands::show(&ws, &flow),
         Some(Command::Run { flow, args }) => {
             actions::run_flow(&ws, &flow, args, history::Origin::Cli)
         }
@@ -137,6 +139,10 @@ fn dispatch(cli: Cli) -> Result<()> {
             yes,
         ),
         Some(Command::New { name }) => actions::new_flow(&ws, &name),
+        Some(Command::Guide) => {
+            print!("{}", include_str!("../agent_start_here.md"));
+            Ok(())
+        }
         Some(Command::Export {
             flows,
             to,

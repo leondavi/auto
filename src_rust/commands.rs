@@ -50,6 +50,111 @@ pub fn list(ws: &Workspace, what: ListWhat) {
     println!();
 }
 
+/// `auto list --json`: everything an agent needs to pick a flow.
+pub fn list_json(ws: &Workspace, what: ListWhat) -> Result<()> {
+    let cat = Catalog::load(ws);
+    let show = |w: ListWhat| what == ListWhat::All || what == w;
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "home".into(),
+        serde_json::json!(ws.home.display().to_string()),
+    );
+    out.insert(
+        "default_brand".into(),
+        serde_json::json!(ws.config.default_brand),
+    );
+    if show(ListWhat::Flows) {
+        let flows: Vec<_> = cat
+            .flows
+            .iter()
+            .map(|f| flow_json(f, false, &cat))
+            .collect();
+        out.insert("flows".into(), serde_json::Value::Array(flows));
+    }
+    if show(ListWhat::Prompts) {
+        let prompts: Vec<_> = cat
+            .prompts
+            .iter()
+            .map(|p| serde_json::json!({ "name": p.name, "description": p.description, "path": p.path.display().to_string() }))
+            .collect();
+        out.insert("prompts".into(), serde_json::Value::Array(prompts));
+    }
+    if show(ListWhat::Skills) {
+        let skills: Vec<_> = cat
+            .skills
+            .iter()
+            .map(|s| serde_json::json!({ "name": s.name, "description": s.description, "path": s.path.display().to_string() }))
+            .collect();
+        out.insert("skills".into(), serde_json::Value::Array(skills));
+    }
+    let issues: Vec<_> = cat
+        .issues
+        .iter()
+        .map(|i| serde_json::json!({ "path": i.path.display().to_string(), "message": i.message }))
+        .collect();
+    out.insert("issues".into(), serde_json::Value::Array(issues));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::Value::Object(out))?
+    );
+    Ok(())
+}
+
+/// `auto show <flow> --json`: the flow with its prompt and skill texts.
+pub fn show_json(ws: &Workspace, name: &str) -> Result<()> {
+    let cat = Catalog::load(ws);
+    let flow = cat.require_flow(name)?;
+    let mut v = flow_json(flow, true, &cat);
+    v["default_brand"] = serde_json::json!(ws.config.default_brand);
+    println!("{}", serde_json::to_string_pretty(&v)?);
+    Ok(())
+}
+
+/// A flow as JSON; with `full`, prompt and skill bodies are included.
+fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
+    let vars: Vec<_> = f
+        .vars
+        .iter()
+        .map(|v| serde_json::json!({ "name": v.name, "required": v.required, "description": v.description, "default": v.default }))
+        .collect();
+    let mut v = serde_json::json!({
+        "name": f.name,
+        "description": f.description,
+        "command": format!("auto {} --path <file>", f.name),
+        "prompts": f.prompts.iter().map(|p| p.label()).collect::<Vec<_>>(),
+        "skills": f.skills,
+        "files": f.files,
+        "vars": vars,
+        "mode": format!("{:?}", f.mode).to_lowercase(),
+        "brand": f.brand,
+        "model": f.model,
+        "autonomy": f.autonomy.map(|a| a.label()),
+        "retries": f.retries,
+        "fallback": f.fallback,
+        "timeout": f.timeout,
+        "check": f.check,
+        "allow_commands": f.allow_commands,
+        "outputs": f.outputs,
+        "must_edit": f.must_edit,
+        "source": f.source.display().to_string(),
+    });
+    if full {
+        let prompts: Vec<_> = crate::catalog::resolve_prompts(cat, f)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, body)| serde_json::json!({ "name": name, "body": body }))
+            .collect();
+        let skills: Vec<_> = crate::catalog::resolve_skills(cat, f)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| serde_json::json!({ "name": s.name, "description": s.description, "body": s.body }))
+            .collect();
+        v["prompt_texts"] = serde_json::Value::Array(prompts);
+        v["skill_texts"] = serde_json::Value::Array(skills);
+    }
+    v
+}
+
 /// `auto show <flow>`
 pub fn show(ws: &Workspace, name: &str) -> Result<()> {
     let cat = Catalog::load(ws);
