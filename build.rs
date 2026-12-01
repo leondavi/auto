@@ -1,7 +1,7 @@
 //! Build script: decide the version string auto reports.
 //!
 //! A release build (the commit is tagged `v<version>`) reports the plain
-//! version, e.g. `0.1.6`. Any other build reports `0.1.6-dev (abc1234)`, so
+//! version, e.g. `0.1.7`. Any other build reports `0.1.7-dev (abc1234)`, so
 //! a build from `main` is never mistaken for the published release of the
 //! same number. Without git (a source tarball) the plain version is used.
 

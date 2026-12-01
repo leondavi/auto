@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.6"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.1.6" src="https://img.shields.io/badge/version-0.1.6-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.7"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.1.7" src="https://img.shields.io/badge/version-0.1.7-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-2b2b2b?logo=linux">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.6"><b>Download v0.1.6</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.7"><b>Download v0.1.7</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="agent_start_here.md">For AI agents</a>
@@ -60,15 +60,15 @@ You already ask your agent to do the same jobs again and again: tidy these notes
 
 ## Install
 
-Download the installer for your computer from [release v0.1.6](https://github.com/leondavi/auto/releases/tag/v0.1.6):
+Download the installer for your computer from [release v0.1.7](https://github.com/leondavi/auto/releases/tag/v0.1.7):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.1.6_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_aarch64.dmg) |
-| Mac, Intel | [auto_0.1.6_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_x64.dmg) |
-| Windows | [auto_0.1.6_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.1.6_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_amd64.deb) or [auto_0.1.6_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.6/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.6/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.1.7_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.7/auto_0.1.7_aarch64.dmg) |
+| Mac, Intel | [auto_0.1.7_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.7/auto_0.1.7_x64.dmg) |
+| Windows | [auto_0.1.7_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.7/auto_0.1.7_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.1.7_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.7/auto_0.1.7_amd64.deb) or [auto_0.1.7_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.7/auto_0.1.7_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.7/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.7/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 Or install with one line:
 
@@ -177,7 +177,7 @@ Two agents already open? Ask the first to *"use auto to hand this work over"* �
 | Let your agent write a flow | `auto create "…"`, or the **Create** tab | [Creating flows](docs/guides/creating-flows.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Many files, parallel runs, retries, fallback | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.1.6` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.1.7` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
 | Hand work to another agent (same or another brand), checked step by step | `auto handover --to codex`, or `/handover` → `/takeover` | [Agent handover](docs/guides/agent-handover.md) |
@@ -190,6 +190,11 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 ## For AI agents
 
 Agents can use auto too. They discover flows (`auto list --json`), preview and run them, read the JSON reports, and write new flows. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
+
+## What's new in 0.1.7
+
+- **Blocked commands are reported.** In `edits` mode an agent can't get approval for a shell command that isn't in `allow_commands`, because nobody is there to approve it in a headless run. Until now that went unnoticed: the run looked fine while the agent worked around it. auto now warns about every refused call, suggests the `allow_commands` entry that fixes it, and lists the calls under `denied` in the JSON report and the Markdown summary.
+- **Clearer chain error.** A one-link chain is still refused, and the error now says how to gate a single flow: give it a `check`.
 
 ## What's new in 0.1.6
 
@@ -216,7 +221,7 @@ Agents can use auto too. They discover flows (`auto list --json`), preview and r
 - **Accurate dashboard numbers.** Each agent is credited with only its own attempts, time and cost. Crashed runs no longer grow in duration, and the time-left estimate and the 14-day chart are fixed.
 - **Smaller fixes.** `--var` paths are reachable, custom agents get `{targets}`, and `auto show` lists checks, outputs and retries.
 
-All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.6/SHA256SUMS).
+All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.7/SHA256SUMS).
 
 ## Contributing
 
