@@ -7,6 +7,20 @@
 use super::{App, Input, Mode, ToastKind, Workspace};
 
 impl App {
+    /// On a real launch (not in tests): ask where the user's flows live if
+    /// that hasn't been settled. Never creates anything by itself.
+    pub fn welcome_if_needed(&mut self) {
+        if !crate::scaffold::needs_user_home(&self.ws) {
+            return;
+        }
+        self.mode = if cfg!(windows) {
+            let suggested = crate::config::default_user_home().unwrap_or_default();
+            Mode::ChooseHome(Input::new(&suggested.display().to_string()))
+        } else {
+            Mode::ConfirmCreateHome
+        };
+    }
+
     /// Windows: create the personal folder the user typed and remember it.
     /// Stays in the dialog when the path is empty or can't be created.
     pub(super) fn choose_home_folder(&mut self, typed: &str) -> Mode {

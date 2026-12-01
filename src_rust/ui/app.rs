@@ -133,8 +133,6 @@ pub struct Carry {
     browser_dir: Option<PathBuf>,
     tab: Tab,
     flow: Option<String>,
-    /// The user already answered the "create ~/.auto?" question.
-    home_asked: bool,
 }
 
 /// The whole UI state.
@@ -204,15 +202,6 @@ impl App {
             list.select(Some(0));
         }
         app.start_scan();
-        // Never create ~/.auto behind the user's back: ask on first launch.
-        if crate::scaffold::needs_user_home(&app.ws) {
-            app.mode = if cfg!(windows) {
-                let suggested = crate::config::default_user_home().unwrap_or_default();
-                Mode::ChooseHome(Input::new(&suggested.display().to_string()))
-            } else {
-                Mode::ConfirmCreateHome
-            };
-        }
         app
     }
 
@@ -857,7 +846,6 @@ impl App {
             run_choices: self.run_choices.clone(),
             browser_dir: self.browser_dir.clone(),
             tab: self.tab,
-            home_asked: true,
             flow,
         }
     }
@@ -865,9 +853,6 @@ impl App {
     /// Restore state carried over from before a run. Unsaved settings stay
     /// unsaved (the comparison is against what was really saved).
     pub fn restore(&mut self, c: Carry) {
-        if c.home_asked && matches!(self.mode, Mode::ConfirmCreateHome | Mode::ChooseHome(_)) {
-            self.mode = Mode::Normal; // asked once per session is enough
-        }
         self.saved = c.saved;
         self.create = c.create;
         self.create.editing = false;
