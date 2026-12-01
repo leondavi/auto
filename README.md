@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="../../releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.1.3" src="https://img.shields.io/badge/version-0.1.3-debe80">
+  <img alt="Version 0.1.4" src="https://img.shields.io/badge/version-0.1.4-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-2b2b2b?logo=linux">
@@ -40,14 +40,14 @@ You already ask your agent to do the same jobs again and again: tidy these notes
 
 ## Install
 
-Download the installer for your computer from the [latest release](../../releases/latest) (currently **v0.1.3**):
+Download the installer for your computer from the [latest release](../../releases/latest) (currently **v0.1.4**):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | `auto_0.1.3_aarch64.dmg` |
-| Mac, Intel | `auto_0.1.3_x64.dmg` |
-| Windows | `auto_0.1.3_x64-setup.exe` |
-| Debian / Ubuntu | `auto_0.1.3_amd64.deb` or `auto_0.1.3_arm64.deb` |
+| Mac, Apple Silicon | `auto_0.1.4_aarch64.dmg` |
+| Mac, Intel | `auto_0.1.4_x64.dmg` |
+| Windows | `auto_0.1.4_x64-setup.exe` |
+| Debian / Ubuntu | `auto_0.1.4_amd64.deb` or `auto_0.1.4_arm64.deb` |
 | Any Linux | `auto-x86_64-unknown-linux-gnu.tar.gz` or `auto-aarch64-unknown-linux-gnu.tar.gz` |
 
 Or install with one line:
@@ -145,7 +145,7 @@ When a check fails, its output shows in your terminal and goes into the next att
 | Let your agent write a flow | `auto create "…"`, or the **Create** tab | [Creating flows](docs/guides/creating-flows.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Many files, parallel runs, retries, fallback | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.1.3` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.1.4` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
 | Chain flows, with checked handovers and resume | `auto draft -p notes.md --then polish_docs`, then `auto resume` if it breaks | [Chains](docs/guides/chains.md) |
@@ -158,7 +158,7 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents can use auto too. They discover flows (`auto list --json`), preview and run them, read the JSON reports, and write new flows. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.1.3
+## What's new in 0.1.4 (since 0.1.1)
 
 - **First launch asks first.** `auto ui` asks before creating `~/.auto`. On Windows you choose the folder, or keep using the current one.
 - **Safer folder access.** An agent only gets the folders of the files it works on, never your whole home folder or `/`.
