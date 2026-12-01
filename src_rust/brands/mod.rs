@@ -42,6 +42,9 @@ pub struct AgentRequest {
     /// Extra shell commands the agent may run without asking (glob-style
     /// patterns such as `python3 *check.py *`); mapped per brand.
     pub allow_commands: Vec<String>,
+    /// The run's target files (absolute), for CLIs that take them as
+    /// arguments (custom brands: `{targets}`, `{path}`).
+    pub targets: Vec<PathBuf>,
 }
 
 /// The program a command pattern starts with (`python3 *x.py *` → `python3`).

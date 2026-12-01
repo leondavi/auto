@@ -10,7 +10,7 @@ Most agent CLIs need **no code at all**: describe the command line as a custom b
 }
 ```
 
-Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}` (an argument with `{model}` is dropped, together with the flag before it, when no model is set). With no prompt placeholder, the full prompt is sent on stdin.
+Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}` (an argument with `{model}` is dropped, together with the flag before it, when no model is set), `{targets}` (the target files: one argument each when `{targets}` is a whole argument, space-separated inside a longer one) and `{path}` (the first target). With no prompt placeholder, the full prompt is sent on stdin.
 
 ## A built-in adapter
 

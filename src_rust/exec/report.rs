@@ -88,7 +88,17 @@ impl UnitReport {
             return e.clone();
         }
         if let Some(c) = last.check.as_ref().filter(|c| !c.ok) {
-            return format!("check `{}` failed", c.command);
+            // The last line of output is usually the reason.
+            let why = c
+                .output
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty());
+            return match why {
+                Some(line) => format!("check `{}` failed: {line}", c.command),
+                None => format!("check `{}` failed", c.command),
+            };
         }
         last.steps
             .iter()

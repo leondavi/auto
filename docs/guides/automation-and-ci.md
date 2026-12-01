@@ -19,10 +19,10 @@ auto polish_docs -p 'docs/**/*.md' --each -j 4 --retries 2 --fallback codex,gemi
 
 | Option | What happens |
 |---|---|
-| `--retries 2` | A failed run is retried twice, waiting 1 s, then 2 s (doubling, at most 30 s). |
+| `--retries 2` | A failed run is retried twice, waiting 1 s, then 2 s (doubling, at most 30 s). Each retry, and the fallback agent, is told what went wrong (the failing check's output, a missing output, an untouched target or the agent's own reason), so it fixes the problem instead of redoing everything blind. |
 | `--fallback codex,gemini` | If your main agent still fails — or isn't installed — the next one takes over. |
 | `--timeout 600` | An agent step that runs longer than 600 s is stopped and counts as failed. |
-| `--check "npm test"` | After the agent finishes, this command must succeed, or the run counts as failed (and is retried / handed to the fallback). |
+| `--check "npm test"` | After the agent finishes, this command must succeed, or the run counts as failed (and is retried / handed to the fallback). When it fails, its output is shown in the terminal right away. |
 
 The check runs in the flow's work folder and gets `AUTO_FLOW`, `AUTO_TARGETS`, `AUTO_HOME` and every flow variable as `AUTO_VAR_<NAME>`. A flow whose output is a new file can therefore check it: `"check": "python3 {{skill_dir:deck-style}}/check.py \"$AUTO_VAR_OUT\""`.
 

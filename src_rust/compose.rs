@@ -103,7 +103,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         );
     }
 
-    let user_vars = flow_vars(flow, &opts.vars)?;
+    let (user_vars, var_paths) = resolve_path_vars(flow, flow_vars(flow, &opts.vars)?, &cwd);
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
     for skill in &skills {
         let dir = skill.dir.clone().unwrap_or_else(|| {
@@ -140,6 +140,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         system_file: None,
         structured: false,
         allow_commands: flow.allow_commands.clone(),
+        targets: targets.clone(),
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
         model: opts
@@ -180,7 +181,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // grant access to their folders and say so — for read-only runs too.
     let mut base = base;
     {
-        for path in targets.iter().chain(&outputs) {
+        for path in targets.iter().chain(&outputs).chain(&var_paths) {
             let dir = if path.is_dir() {
                 path.clone()
             } else {
@@ -425,6 +426,53 @@ pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String,
     Ok(out)
 }
 
+/// Does a variable value look like a file path? (`out/deck.html`,
+/// `~/x`, `./a`, `deck.html` — but not `dark`, `v1.2` or URLs.)
+pub fn looks_like_path(value: &str) -> bool {
+    let v = value.trim();
+    if v.is_empty() || v.contains("://") || v.contains(char::is_whitespace) {
+        return false;
+    }
+    if v.contains('/') || v.contains('\\') || v.starts_with('~') || v.starts_with('.') {
+        return true;
+    }
+    // A file name with an extension that has a letter: deck.html, notes.md.
+    match v.rsplit_once('.') {
+        Some((stem, ext)) => {
+            !stem.is_empty()
+                && (1..=6).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
+        }
+        None => false,
+    }
+}
+
+/// Make path-valued variables absolute (relative to where auto was run,
+/// like `--path`): the agent works in another folder and would otherwise
+/// write to the wrong place. Returns the variables and those paths.
+fn resolve_path_vars(
+    flow: &Flow,
+    vars: Vec<(String, String)>,
+    cwd: &Path,
+) -> (Vec<(String, String)>, Vec<PathBuf>) {
+    let mut paths = Vec::new();
+    let vars = vars
+        .into_iter()
+        .map(|(k, v)| {
+            let declared = flow.vars.iter().any(|d| d.name == k && d.path);
+            if declared || looks_like_path(&v) {
+                let p = absolutize(cwd, &crate::config::expand_tilde(v.trim()));
+                paths.push(p.clone());
+                (k, p.display().to_string())
+            } else {
+                (k, v)
+            }
+        })
+        .collect();
+    (vars, paths)
+}
+
 /// Placeholders in `template` that `vars` can't fill.
 pub fn unresolved(template: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
     let mut out = Vec::new();
@@ -561,6 +609,23 @@ mod tests {
         assert_eq!(out, [base.join("a.md"), base.join("b.md")]);
         assert!(warnings.is_empty(), "{warnings:?}");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn recognises_path_values() {
+        for p in [
+            "out/deck.html",
+            "deck.html",
+            "~/x",
+            "./a",
+            "../b.md",
+            "C:\\x\\y",
+        ] {
+            assert!(looks_like_path(p), "{p}");
+        }
+        for v in ["dark", "v1.2", "3.14", "https://x.io/a", "two words.md", ""] {
+            assert!(!looks_like_path(v), "{v}");
+        }
     }
 
     #[test]

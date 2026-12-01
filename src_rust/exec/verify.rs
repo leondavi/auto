@@ -54,6 +54,33 @@ pub(super) fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
     files
 }
 
+/// What went wrong in a failed attempt, written for the next attempt's
+/// prompt: the check and its output, a missing output, an untouched
+/// target, or the agent's own reason. Capped so retries stay affordable.
+pub(super) fn attempt_feedback(a: &super::report::Attempt) -> String {
+    let mut text = format!("Attempt {} by {} did not succeed. ", a.attempt, a.brand);
+    if let Some(c) = a.check.as_ref().filter(|c| !c.ok) {
+        let exit = c
+            .exit_code
+            .map_or(String::new(), |x| format!(" (exit {x})"));
+        text.push_str(&format!(
+            "The check `{}` failed{exit}. Its output:\n\n```\n{}\n```",
+            c.command,
+            process::tail(&c.output, 2000)
+        ));
+    } else if let Some(e) = &a.error {
+        text.push_str(&format!("Reason: {e}"));
+    } else if let Some(e) = a
+        .steps
+        .iter()
+        .find(|s| !s.ok)
+        .and_then(|s| s.error.as_deref())
+    {
+        text.push_str(&format!("Reason: {}", process::tail(e, 1200)));
+    }
+    text
+}
+
 /// Declared outputs that don't exist, or weren't modified since `since`.
 pub(super) fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<String> {
     plan.outputs

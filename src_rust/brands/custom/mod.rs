@@ -6,7 +6,9 @@
 //!   "args": ["--yes-always", "--model", "{model}", "--message", "{full_prompt}"] }
 //! ```
 //!
-//! Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}`.
+//! Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}`,
+//! `{targets}` (one argument per target file when it's a whole argument,
+//! space-separated inside a longer one) and `{path}` (the first target).
 //! When no model is set, an argument containing `{model}` is dropped
 //! together with the flag directly before it (if that flag starts with `-`).
 //! A template with no prompt placeholder gets the full prompt on stdin —
@@ -51,14 +53,28 @@ impl Brand for CustomAdapter {
     fn build(&self, req: &AgentRequest) -> Spec {
         let model = req.model.as_deref().unwrap_or("");
         let full = req.full_prompt();
+        let targets: Vec<String> = req
+            .targets
+            .iter()
+            .map(|t| t.display().to_string())
+            .collect();
+        let joined = targets.join(" ");
+        let first = targets.first().cloned().unwrap_or_default();
         let values = [
             ("{full_prompt}", full.as_str()),
             ("{prompt}", req.prompt.as_str()),
             ("{system}", req.system.as_deref().unwrap_or("")),
             ("{model}", model),
+            ("{targets}", joined.as_str()),
+            ("{path}", first.as_str()),
         ];
         let mut args: Vec<String> = Vec::new();
         for tpl in &self.spec.args {
+            // A bare "{targets}" becomes one argument per target file.
+            if tpl == "{targets}" {
+                args.extend(targets.iter().cloned());
+                continue;
+            }
             if tpl.contains("{model}") && model.is_empty() {
                 // Drop the dangling flag that introduced the missing value.
                 if args.last().is_some_and(|a| a.starts_with('-')) {
@@ -139,6 +155,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(a.build(&req).args, ["--message", "go"]);
+    }
+
+    #[test]
+    fn targets_become_arguments() {
+        let a = adapter(&["edit", "{targets}", "--first={path}"]);
+        let req = AgentRequest {
+            prompt: "go".into(),
+            targets: vec!["/x/a.md".into(), "/x/b.md".into()],
+            ..Default::default()
+        };
+        let spec = a.build(&req);
+        assert_eq!(spec.args, ["edit", "/x/a.md", "/x/b.md", "--first=/x/a.md"]);
+        assert_eq!(spec.stdin.as_deref(), Some("go"));
     }
 
     #[test]
