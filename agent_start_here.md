@@ -49,7 +49,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a pass/fail condition afterwards | `--check "npm test"` |
 | read-only behaviour | `--autonomy plan` |
 
-**Honest failure.** Flow prompts end with an instruction to the agent doing the work. If it couldn't complete the task, it ends its reply with `AUTO_FAILED: <reason>`, and auto marks the run failed with that reason. Flows can also declare `"outputs"`, files that must exist afterwards. A run that "succeeds" without producing them is reported as failed.
+**Honest failure.** Flow prompts end with an instruction to the agent doing the work. If it couldn't complete the task, it ends its reply with `AUTO_FAILED: <reason>`, and auto marks the run failed with that reason. Flows can also declare `"outputs"` (files that must exist afterwards) or `"must_edit": true` (a target must change). A run that "succeeds" without producing them is reported as failed.
 
 **Exit status:** `0` means every run succeeded; non-zero means at least one failed, or the run couldn't start (the message says why). The report is written either way.
 
@@ -106,6 +106,7 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 - `autonomy`: `plan` (read-only), `edits` (the default), `full` (any tool; avoid).
 - `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
+- `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
 - `retries`, `fallback`, `timeout` and `workdir` (relative to the auto home) are optional.
 
 **Prompt** — `prompts/<name>.md`:

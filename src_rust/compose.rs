@@ -61,6 +61,8 @@ pub struct Plan {
     pub home: PathBuf,
     /// Files the agent must produce (absolute), checked after each attempt.
     pub outputs: Vec<PathBuf>,
+    /// At least one target must change during an attempt (`must_edit`).
+    pub must_edit: bool,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -173,11 +175,11 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             &crate::config::expand_tilde(&rendered),
         ));
     }
-    // An agent may only write inside its work folder (plus folders it was
-    // given). Targets or outputs elsewhere would silently fail, so grant
-    // access to their folders and say so.
+    // An agent may only read and write inside its work folder (plus folders
+    // it was given). Targets or outputs elsewhere would be unreachable, so
+    // grant access to their folders and say so — for read-only runs too.
     let mut base = base;
-    if base.autonomy != crate::config::Autonomy::Plan {
+    {
         for path in targets.iter().chain(&outputs) {
             let dir = if path.is_dir() {
                 path.clone()
@@ -192,7 +194,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
             if !covered {
                 warnings.push(format!(
-                    "{} is outside the work folder {} — giving the agent write access to {}",
+                    "{} is outside the work folder {} — giving the agent access to {}",
                     path.display(),
                     workdir.display(),
                     dir.display()
@@ -270,6 +272,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         user_vars,
         home: ws.home.clone(),
         outputs,
+        must_edit: flow.must_edit,
     })
 }
 

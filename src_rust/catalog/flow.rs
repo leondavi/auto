@@ -108,6 +108,10 @@ pub struct Flow {
     /// been written during the run, or the attempt fails.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
+    /// The flow edits its targets in place: if an attempt leaves every
+    /// target file unchanged, it failed ("ok" with nothing done is not ok).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub must_edit: bool,
 
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]

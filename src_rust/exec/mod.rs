@@ -12,6 +12,7 @@
 
 pub mod process;
 pub mod report;
+mod verify;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,7 +31,9 @@ use crate::term;
 use crate::usage::Usage;
 use process::{Output, ProcessResult};
 pub use report::Report;
-use report::{ms, Attempt, CheckReport, StepReport, UnitReport};
+use report::{ms, Attempt, StepReport, UnitReport};
+pub use verify::FAILED_MARKER;
+use verify::{declared_failure, fingerprint, missing_outputs, run_check};
 
 /// How to execute; `None` fields fall back to the flow's own settings.
 #[derive(Debug, Clone, Default)]
@@ -383,6 +386,8 @@ fn run_attempt(
         Ok(s) => s,
         Err(e) => return failed_attempt(brand.id(), attempt, format!("{e:#}")),
     };
+    // For flows that edit in place: remember what the targets looked like.
+    let before = plan.must_edit.then(|| fingerprint(&plan.targets));
     let mut steps = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         if ctx.output == Output::Tee {
@@ -435,42 +440,28 @@ fn run_attempt(
     } else {
         Vec::new()
     };
-    let error = (!missing.is_empty())
+    let mut error = (!missing.is_empty())
         .then(|| format!("expected output was not produced: {}", missing.join(", ")));
-    let check = match (&ctx.check, steps_ok && missing.is_empty()) {
+    // "Ok" with every target untouched is not ok for a flow that edits in place.
+    if let (true, Some(before)) = (steps_ok && error.is_none(), &before) {
+        if !plan.targets.is_empty() && *before == fingerprint(&plan.targets) {
+            error =
+                Some("no target file was changed — this flow edits its targets in place".into());
+        }
+    }
+    let check = match (&ctx.check, steps_ok && error.is_none()) {
         (Some(cmd), true) => Some(run_check(cmd, plan, &env, ctx.timeout)),
         _ => None,
     };
     Attempt {
         brand: brand.id().to_string(),
         attempt,
-        ok: steps_ok && missing.is_empty() && check.as_ref().is_none_or(|c| c.ok),
+        ok: steps_ok && error.is_none() && check.as_ref().is_none_or(|c| c.ok),
         duration_ms: ms(started.elapsed()),
         error,
         steps,
         check,
     }
-}
-
-/// The line an agent ends its reply with to fail a step on purpose.
-pub const FAILED_MARKER: &str = "AUTO_FAILED:";
-
-/// `AUTO_FAILED: <reason>` anywhere in the final message (last one wins).
-fn declared_failure(text: &str) -> Option<String> {
-    text.lines()
-        .rev()
-        .map(|l| l.trim().trim_start_matches(['*', '`', '>', ' ']))
-        .find_map(|l| {
-            l.strip_prefix(FAILED_MARKER)
-                .map(|reason| reason.trim().trim_end_matches(['*', '`']).to_string())
-        })
-        .map(|r| {
-            if r.is_empty() {
-                "the agent reported that it could not complete the task".into()
-            } else {
-                r
-            }
-        })
 }
 
 fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
@@ -504,45 +495,6 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         usage: parsed.as_ref().map(|p| p.usage).unwrap_or_default(),
         output: parsed.map(|p| p.text),
         error,
-    }
-}
-
-/// Declared outputs that don't exist, or weren't modified since `since`.
-fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<String> {
-    plan.outputs
-        .iter()
-        .filter(|p| {
-            let fresh = std::fs::metadata(p)
-                .and_then(|m| m.modified())
-                // Allow for coarse file-system timestamps.
-                .is_ok_and(|t| t + Duration::from_secs(2) >= since);
-            !fresh
-        })
-        .map(|p| p.display().to_string())
-        .collect()
-}
-
-fn run_check(
-    cmd: &str,
-    plan: &Plan,
-    env: &[(String, String)],
-    timeout: Option<Duration>,
-) -> CheckReport {
-    // Checks can use the same {{placeholders}} as prompts.
-    let cmd = &crate::compose::render(cmd, &plan.vars);
-    match process::run_shell(cmd, &plan.workdir, env, timeout) {
-        Ok(r) => CheckReport {
-            command: cmd.to_string(),
-            ok: r.success,
-            exit_code: r.exit_code,
-            output: process::tail(&format!("{}{}", r.stdout, r.stderr), 600),
-        },
-        Err(e) => CheckReport {
-            command: cmd.to_string(),
-            ok: false,
-            exit_code: None,
-            output: format!("{e:#}"),
-        },
     }
 }
 
@@ -928,6 +880,55 @@ mod tests {
         assert!(missing.units[0]
             .failure()
             .contains("expected output was not produced"));
+    }
+
+    #[test]
+    fn must_edit_fails_when_no_target_changed() {
+        // The agent "succeeds" without touching anything: with must_edit, a failure.
+        let (ws, root) = fixture(
+            "mustedit",
+            "cat > /dev/null; echo 'I could not open the file, sorry.'",
+        );
+        fs::write(
+            root.join("flows/m.json"),
+            r#"{"prompts":["p"],"must_edit":true}"#,
+        )
+        .unwrap();
+        let cat = Catalog::load(&ws);
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let x = ExecOptions {
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+        let r = run(&ws, &cat, cat.flow("m").unwrap(), &base, &x).unwrap();
+        assert!(!r.ok);
+        assert!(
+            r.units[0].failure().contains("no target file was changed"),
+            "{}",
+            r.units[0].failure()
+        );
+
+        // An agent that edits the target passes.
+        let (ws, root) = fixture(
+            "mustedit-ok",
+            "cat > /dev/null; echo edited >> \"$AUTO_TARGETS\"",
+        );
+        fs::write(
+            root.join("flows/m.json"),
+            r#"{"prompts":["p"],"must_edit":true}"#,
+        )
+        .unwrap();
+        let cat = Catalog::load(&ws);
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let r = run(&ws, &cat, cat.flow("m").unwrap(), &base, &x).unwrap();
+        assert!(r.ok, "{}", r.units[0].failure());
     }
 
     #[test]

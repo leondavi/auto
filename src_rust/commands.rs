@@ -134,6 +134,8 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "timeout": f.timeout,
         "check": f.check,
         "allow_commands": f.allow_commands,
+        "outputs": f.outputs,
+        "must_edit": f.must_edit,
         "source": f.source.display().to_string(),
     });
     if full {

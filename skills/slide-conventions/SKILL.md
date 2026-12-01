@@ -11,3 +11,11 @@ description: House rules for clear, consistent slides
 - **Active voice, present tense.** Avoid "leverage", "synergy", "utilize".
 - **Sentence case** for titles and bullets; no trailing periods on bullets.
 - **Speaker notes** hold detail that does not fit; keep them under 80 words.
+
+## Decks
+
+- **The titles alone tell the story.** Reading only the slide titles, in order, should give the argument.
+- **One idea per slide, one arc per deck.** Order the slides so each sets up the next: context → finding → implication → ask.
+- **Consistent structure.** Use the same title style, bullet style and number formats on every slide.
+- **Respect the format.** Keep slide separators, layout markup, scripts and interactive behaviour exactly as they are; only the visible text changes.
+
