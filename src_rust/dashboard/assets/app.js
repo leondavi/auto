@@ -25,6 +25,7 @@ const ctx = {
     history.replaceState(null, "", next);
     parseRoute();
     ctx.state.limit = 50;
+    ctx.state.sel = -1; // the old index points into a different list now
     render();
   },
   rerender() { render(); },
@@ -130,7 +131,7 @@ async function refresh() {
     lastOk = Date.now();
     loaded = true;
     ok = true;
-    banner(null);
+    if (!renderError) banner(null);
     setLive("live");
   } catch (err) {
     failures += 1;
@@ -139,7 +140,7 @@ async function refresh() {
   } finally {
     inFlight = false;
   }
-  if (changed) render();
+  if (changed) softRender();
   if (again) { again = false; return refresh(); }
   schedule();
   return ok;
@@ -173,6 +174,8 @@ function setLive(mode) {
   const el = document.getElementById("live");
   el.classList.toggle("is-live", mode === "live");
   el.classList.toggle("is-offline", mode === "offline");
+  el.classList.toggle("is-paused", mode === "paused");
+  el.title = lastOk ? `Last update ${new Date(lastOk).toLocaleTimeString()}` : "";
   const text = el.querySelector(".live-text");
   if (mode === "paused") text.textContent = "Paused";
   else if (mode === "offline") text.textContent = "Offline · retrying";
@@ -206,14 +209,45 @@ function chrome() {
 
 // ---------- rendering ----------
 
+let renderError = false;
+
+/** Render, but never let a rendering bug stop the live updates: show it in
+ *  the banner and keep polling. */
 function render() {
+  dirty = false;
+  try {
+    paint();
+    if (renderError) { renderError = false; banner(null); }
+  } catch (err) {
+    renderError = true;
+    console.error(err);
+    banner(`Part of this page could not be drawn (${err && err.message ? err.message : err}). It keeps updating; try another tab or press r.`);
+  }
+}
+
+/** True while the user has text selected on the page (copying output). */
+function selecting() {
+  const sel = window.getSelection && window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+  return document.getElementById("view").contains(sel.getRangeAt(0).commonAncestorContainer);
+}
+
+let dirty = false;
+/** Poll-driven render: wait while a selection is open so it isn't wiped. */
+function softRender() {
+  if (selecting()) { dirty = true; chrome(); return; }
+  render();
+}
+
+function paint() {
   chrome();
   const view = document.getElementById("view");
-  // Keep focus and caret in the search box across re-renders.
+  // Keep focus, caret and any not-yet-applied search text across re-renders.
   const active = document.activeElement;
   const focusId = active && active.id;
   const focusRow = active && active.dataset && active.dataset.id;
   const caret = active && typeof active.selectionStart === "number" ? active.selectionStart : null;
+  const draft = active && active.tagName === "INPUT" ? active.value : null;
   const scroll = window.scrollY;
 
   let node;
@@ -228,6 +262,7 @@ function render() {
   if (focusId) {
     const el = document.getElementById(focusId);
     if (el) {
+      if (draft !== null && el.tagName === "INPUT" && el.value !== draft) el.value = draft;
       el.focus({ preventScroll: true });
       if (caret !== null && typeof el.setSelectionRange === "function") el.setSelectionRange(caret, caret);
     }
@@ -248,7 +283,9 @@ function applyTheme(theme) {
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
   const btn = document.getElementById("theme");
-  btn.textContent = theme === "dark" ? "◐ Dark" : theme === "light" ? "◑ Light" : "◒ Auto";
+  btn.replaceChildren(h("span", { class: `theme-glyph is-${theme}`, "aria-hidden": "true" }),
+    h("span", { class: "theme-text" }, theme === "dark" ? "Dark" : theme === "light" ? "Light" : "Auto"));
+  btn.setAttribute("aria-label", `Theme: ${theme === "system" ? "auto" : theme} (change)`);
   try { localStorage.setItem("auto-theme", theme); } catch { /* private mode */ }
 }
 function cycleTheme() {
@@ -279,6 +316,9 @@ document.addEventListener("keydown", (e) => {
     if (isTyping(e)) { e.target.blur(); return; }
     if (ctx.route.view === "run") { ctx.navigate(backTo); return; }
   }
+  // The help dialog is modal: no shortcuts behind it (and a second "?"
+  // would make showModal() throw).
+  if (dialog.open || e.defaultPrevented) return;
   if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
   const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents" };
   if (tabs[e.key]) { ctx.navigate(tabs[e.key]); e.preventDefault(); return; }
@@ -293,12 +333,16 @@ document.addEventListener("keydown", (e) => {
     case "k": case "ArrowUp": if (document.querySelector("table.data tbody tr[data-id]")) { moveSelection(-1); e.preventDefault(); } break;
     case "o": case "Enter": {
       const row = document.querySelectorAll("table.data tbody tr[data-id]")[ctx.state.sel];
-      if (row && e.target === document.body) { ctx.navigate(`#/runs/${row.dataset.id}`); e.preventDefault(); }
+      // From the page, or from the selected row itself (its own Enter handler
+      // already ran, so only "o" gets here for a focused row).
+      if (row && (e.target === document.body || e.target === document.getElementById("view") || (e.key === "o" && e.target === row))) {
+        ctx.navigate(`#/runs/${row.dataset.id}`); e.preventDefault();
+      }
       break;
     }
     case "r": refresh().then((ok) => { if (ok) toast("Refreshed", "info", 1200); }); break;
-    case "T": cycleTheme(); break;
-    case "?": dialog.showModal(); break;
+    case "T": if (e.shiftKey) cycleTheme(); break;
+    case "?": dialog.showModal(); e.preventDefault(); break;
     default:
   }
 });
@@ -317,11 +361,16 @@ document.querySelector(".tabs").addEventListener("keydown", (e) => {
 
 // ---------- start ----------
 
-document.getElementById("help").addEventListener("click", () => document.getElementById("shortcuts").showModal());
+// "#view" would be read as a route: focus the content instead.
+document.querySelector(".skip").addEventListener("click", (e) => {
+  e.preventDefault();
+  document.getElementById("view").focus();
+});
+document.getElementById("help").addEventListener("click", () => { const d = document.getElementById("shortcuts"); if (!d.open) d.showModal(); });
 document.getElementById("shortcuts-close").addEventListener("click", () => document.getElementById("shortcuts").close());
 document.getElementById("theme").addEventListener("click", cycleTheme);
 try { applyTheme(localStorage.getItem("auto-theme") || "system"); } catch { applyTheme("system"); }
-setInterval(() => { tickTimes(); if (lastOk && !document.hidden && Date.now() - lastOk > 4000 && !failures) setLive("live"); }, 1000);
+setInterval(() => { if (dirty && !selecting()) render(); tickTimes(); if (lastOk && !document.hidden && Date.now() - lastOk > 4000 && !failures) setLive("live"); }, 1000);
 parseRoute();
 render();
 refresh();
