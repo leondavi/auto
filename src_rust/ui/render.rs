@@ -198,7 +198,7 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
         ],
         Tab::Settings => vec![
             ("enter", "edit", Some(key(KeyCode::Enter))),
-            ("←→", "cycle", Some(key(KeyCode::Right))),
+            ("space", "cycle", Some(key(KeyCode::Char(' ')))),
             ("d", "default", k('d')),
             ("s", "save", k('s')),
             ("R", "reset all", k('R')),

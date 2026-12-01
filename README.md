@@ -186,12 +186,12 @@ These options work with every flow:
 - **Prompts** and **Skills** let you read each file and see which flows use it. Press `e` to open it in your editor.
 - **Brands** shows the live scan of installed agent CLIs. Press `enter` to make one the default, or `r` to scan again.
 - **Settings** opens with the **Directories** panel: the folders auto searches for flows, prompts and skills, each with a ✓ (or ✗ if missing) and an item count. Open one to **add folders through a folder picker**, remove them, or reorder them. Below that you can edit everything else in place:
-  - `←/→` cycles choices and `enter` edits text;
+  - `enter`, `space` or a click cycles choices, and `enter` edits text (`←/→` switch tabs, as everywhere);
   - `d` restores one setting, `R` resets all settings to the defaults, and `s` saves.
 
   The **Mouse** setting turns mouse control off if you'd rather select text the usual way.
 
-Press `?` at any time to see every key.
+Switch tabs with `←/→`, `tab` or `1`–`5`. Press `?` at any time to see every key.
 
 ## Settings
 

@@ -237,6 +237,21 @@ mod tests {
         }
     }
 
+    /// ←/→ leave the Settings tab like any other tab (regression: they used
+    /// to be captured for cycling values, trapping the user in Settings).
+    #[test]
+    fn arrows_leave_settings() {
+        let mut app = App::new(workspace());
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.tab, Tab::Settings);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.tab, Tab::Flows);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.tab, Tab::Settings);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.tab, Tab::Brands);
+    }
+
     /// Clicking a tab, a row, and a status-bar key behaves like the keys.
     #[test]
     fn mouse_clicks_follow_the_hit_map() {

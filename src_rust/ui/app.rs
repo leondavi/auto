@@ -393,8 +393,9 @@ impl App {
             (Tab::Brands, KeyCode::Char('r')) if !self.scanning() => self.start_scan(),
             (Tab::Brands, KeyCode::Enter) => self.make_selected_brand_default(),
             (Tab::Settings, KeyCode::Enter) => self.begin_setting_edit(),
-            (Tab::Settings, KeyCode::Left) => self.cycle_setting(-1),
-            (Tab::Settings, KeyCode::Right | KeyCode::Char(' ')) => self.cycle_setting(1),
+            // ←/→ always switch tabs (handled below), as on every other tab;
+            // choices cycle with space (and enter / click via begin_setting_edit).
+            (Tab::Settings, KeyCode::Char(' ')) => self.cycle_setting(1),
             (Tab::Settings, KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('d')) => {
                 self.unset_setting()
             }
