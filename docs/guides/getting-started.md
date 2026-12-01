@@ -33,13 +33,13 @@ The first time, auto creates `~/.auto` with a few starter flows. The UI has six 
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. |
+| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. In the run dialog, `ctrl+b` picks the agent, `ctrl+e` runs once per file and `ctrl+j` sets how many run at a time. Press `x` to export a flow into your agents. |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. |
 | **Settings** | Choose folders, defaults, and anything else. |
 
-Everything works with the mouse as well as the keyboard. Press `?` for all keys.
+Everything works with the mouse as well as the keyboard. Press `?` for all keys. When a run finishes, press enter to come back to the UI.
 
 ## 3. Run your first flow
 

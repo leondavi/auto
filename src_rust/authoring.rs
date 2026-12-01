@@ -227,6 +227,17 @@ pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
             ));
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    for d in &p.prompts {
+        if !seen.insert(("prompt", d.name.as_str())) {
+            out.push(format!("the proposal defines prompt '{}' twice", d.name));
+        }
+    }
+    for d in &p.skills {
+        if !seen.insert(("skill", d.name.as_str())) {
+            out.push(format!("the proposal defines skill '{}' twice", d.name));
+        }
+    }
     if cat.flow(&p.flow.name).is_some() {
         out.push(format!("a flow named '{}' already exists", p.flow.name));
     }

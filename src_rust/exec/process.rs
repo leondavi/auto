@@ -62,11 +62,17 @@ pub fn run_shell(
     env: &[(&str, String)],
     timeout: Option<Duration>,
 ) -> Result<ProcessResult> {
-    let mut cmd = if cfg!(windows) {
+    #[cfg(windows)]
+    let mut cmd = {
+        // cmd.exe has its own quoting rules: pass the command line verbatim
+        // so `npx eslint "src/**/*.js"` keeps its quotes.
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.args(["/C", command]);
+        c.arg("/C").raw_arg(command);
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
         let mut c = Command::new("sh");
         c.args(["-c", command]);
         c
@@ -104,6 +110,9 @@ fn spawn_and_wait(
     }
     let started = Instant::now();
     let mut child = cmd.spawn()?;
+    // Captured agents live in their own process group, out of reach of the
+    // terminal's Ctrl+C — so auto tracks them and stops them itself.
+    let _guard = capture.then(|| groups::Guard::register(child.id()));
 
     // Feed stdin from a thread: a large prompt must not block while the
     // child is busy writing output we have not read yet.
@@ -196,6 +205,85 @@ fn wait(
             return Ok((None, true));
         }
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Process groups of captured agents, stopped when auto is interrupted.
+#[cfg(unix)]
+mod groups {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::Once;
+
+    /// Room for this many concurrent agents (more than any sane `-j`).
+    const SLOTS: usize = 256;
+    static LIVE: [AtomicI32; SLOTS] = [const { AtomicI32::new(0) }; SLOTS];
+    static INSTALL: Once = Once::new();
+
+    /// Registers a process group for the lifetime of the guard.
+    pub struct Guard(Option<usize>);
+
+    impl Guard {
+        pub fn register(pid: u32) -> Guard {
+            INSTALL.call_once(install_handlers);
+            let Ok(pid) = i32::try_from(pid) else {
+                return Guard(None);
+            };
+            let slot = LIVE.iter().position(|s| {
+                s.compare_exchange(0, pid, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            });
+            Guard(slot)
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if let Some(i) = self.0 {
+                LIVE[i].store(0, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// SIGINT / SIGTERM: kill every live agent group, then die with the
+    /// same signal (default action) so the shell sees a normal interrupt.
+    /// Only async-signal-safe calls are used (atomics, kill, signal, raise).
+    extern "C" fn on_signal(sig: libc::c_int) {
+        for slot in &LIVE {
+            let pid = slot.load(Ordering::SeqCst);
+            if pid > 0 {
+                // SAFETY: kill(2) is async-signal-safe; -pid targets the group.
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+            }
+        }
+        // SAFETY: restoring the default action and re-raising is the
+        // documented way to terminate "by signal" from a handler.
+        unsafe {
+            libc::signal(sig, libc::SIG_DFL);
+            libc::raise(sig);
+        }
+    }
+
+    fn install_handlers() {
+        let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // SAFETY: installing a handler that only performs async-signal-safe work.
+        unsafe {
+            libc::signal(libc::SIGINT, handler);
+            libc::signal(libc::SIGTERM, handler);
+        }
+    }
+}
+
+/// On Windows, agents share auto's console, so Ctrl+C already reaches them.
+#[cfg(not(unix))]
+mod groups {
+    pub struct Guard;
+
+    impl Guard {
+        pub fn register(_pid: u32) -> Guard {
+            Guard
+        }
     }
 }
 

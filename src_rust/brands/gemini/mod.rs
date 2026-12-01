@@ -33,6 +33,30 @@ impl Brand for Gemini {
         true
     }
 
+    /// Gemini often routes through several models in one run (e.g. a flash
+    /// router plus pro); sum every model's tokens, not just the first.
+    fn parse_output(&self, stdout: &str) -> crate::usage::Parsed {
+        let mut parsed = crate::usage::parse(stdout);
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
+            if let Some(models) = v.pointer("/stats/models").and_then(|m| m.as_object()) {
+                let tokens = |key: &str| -> Option<u64> {
+                    let values: Vec<u64> = models
+                        .values()
+                        .filter_map(|m| m["tokens"][key].as_u64())
+                        .collect();
+                    (!values.is_empty()).then(|| values.iter().sum())
+                };
+                if let Some(i) = tokens("prompt") {
+                    parsed.usage.input_tokens = Some(i);
+                }
+                if let Some(o) = tokens("candidates") {
+                    parsed.usage.output_tokens = Some(o);
+                }
+            }
+        }
+        parsed
+    }
+
     fn native_layout(&self) -> Option<NativeLayout> {
         Some(export::LAYOUT)
     }
@@ -76,6 +100,17 @@ fn approval_mode(autonomy: Autonomy) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sums_tokens_across_models() {
+        let out = r#"{"response":"ok","stats":{"models":{
+            "gemini-flash":{"tokens":{"prompt":100,"candidates":5}},
+            "gemini-pro":{"tokens":{"prompt":900,"candidates":40}}}}}"#;
+        let p = Gemini.parse_output(out);
+        assert_eq!(p.text, "ok");
+        assert_eq!(p.usage.input_tokens, Some(1000));
+        assert_eq!(p.usage.output_tokens, Some(45));
+    }
 
     #[test]
     fn maps_autonomy_and_uses_stdin() {

@@ -73,7 +73,12 @@ const TEXT_KEYS: [&str; 4] = ["result", "response", "text", "message"];
 pub fn parse(stdout: &str) -> Parsed {
     let trimmed = stdout.trim();
     if let Ok(doc) = serde_json::from_str::<Value>(trimmed) {
-        return from_docs(&[doc]);
+        // No message field: the JSON document itself is the message.
+        let mut parsed = from_docs(&[doc]);
+        if parsed.text.is_empty() {
+            parsed.text = stdout.to_string();
+        }
+        return parsed;
     }
     let docs: Vec<Value> = trimmed
         .lines()
@@ -225,6 +230,12 @@ mod tests {
         let v = find_json_object("Sure! ```json\n{\"a\": {\"b\": 1}}\n``` done").unwrap();
         assert_eq!(v["a"]["b"], 1);
         assert!(find_json_object("no json {here").is_none());
+    }
+
+    #[test]
+    fn json_without_message_field_is_the_message() {
+        let p = parse(r#"{"flow": {"name": "x"}}"#);
+        assert!(p.text.contains("\"flow\""));
     }
 
     #[test]

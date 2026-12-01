@@ -24,10 +24,10 @@ You already ask your AI agent to do the same jobs again and again: tidy these no
 
 **auto lets you set the route once and then just say "go".** A *flow* remembers the instructions, the conventions and the files. After that, one short command drives the whole journey (many files, several passes, retries if the road gets bumpy) with whichever agent you use: **Claude Code, GitHub Copilot, Gemini or Codex**.
 
-- 🧭 **Short command, long drive.** `auto polish_docs --each` can work through a hundred files while you do something else.
-- 🤖 **Agents write the flows too.** Describe what you want in plain words. Your agent drafts the flow and you approve it, with no prompt engineering needed.
-- 🔀 **Any agent, no lock-in.** Switch agents per run, fall back to another automatically, or compare them side by side on *your* task.
-- 🏠 **Works where you already are:** the friendly UI, one-line commands, CI, or your flows exported as native commands inside your agent.
+- **Short command, long drive.** `auto polish_docs --each` can work through a hundred files while you do something else.
+- **Agents write the flows too.** Describe what you want in plain words. Your agent drafts the flow and you approve it, with no prompt engineering needed.
+- **Any agent, no lock-in.** Switch agents per run, fall back to another automatically, or compare them side by side on *your* task.
+- **Works where you already are:** the friendly UI, one-line commands, CI, or your flows exported as native commands inside your agent.
 
 ## See it in 30 seconds
 
@@ -60,7 +60,7 @@ Proofread *and then* tighten every page of your docs. This runs four pages at a 
 
 ```bash
 auto polish_docs --path 'docs/**/*.md' --each --jobs 4 \
-                 --retries 1 --fallback codex,gemini --check "npx markdownlint-cli2 docs" \
+                 --retries 1 --fallback codex,gemini --check 'npx markdownlint-cli2 "$AUTO_TARGETS"' \
                  --report report.json
 ```
 

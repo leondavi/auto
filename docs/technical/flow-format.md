@@ -19,7 +19,7 @@ The file name is the flow's name (`auto <name>`).
   "retries": 1,
   "fallback": ["codex", "gemini"],
   "timeout": 600,
-  "check": "npx markdownlint-cli2 docs"
+  "check": "npx markdownlint-cli2 \"$AUTO_TARGETS\""
 }
 ```
 

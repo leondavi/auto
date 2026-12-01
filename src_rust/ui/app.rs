@@ -124,6 +124,30 @@ impl Input {
     }
 }
 
+/// Options chosen in the Run dialog; remembered between runs.
+#[derive(Debug, Clone)]
+pub struct RunChoices {
+    /// Agent for this run (`None` = the flow's / default agent).
+    pub brand: Option<String>,
+    /// One run per marked file instead of one run for all.
+    pub each: bool,
+    /// Parallel runs when `each` is on.
+    pub jobs: usize,
+}
+
+impl Default for RunChoices {
+    fn default() -> Self {
+        RunChoices {
+            brand: None,
+            each: false,
+            jobs: 1,
+        }
+    }
+}
+
+/// Parallelism levels offered by ctrl+j in the Run dialog.
+const JOB_STEPS: [usize; 4] = [1, 2, 4, 8];
+
 /// Modal state: what the keyboard currently controls.
 #[derive(Debug, Clone)]
 pub enum Mode {
@@ -136,6 +160,8 @@ pub enum Mode {
     EditDirs(Box<DirEditor>),
     ConfirmReset,
     ConfirmQuit,
+    /// Export the named flow into the agents' native formats.
+    ConfirmExport(String),
     Help,
 }
 
@@ -175,6 +201,8 @@ pub struct App {
     pub create: CreateState,
     /// Folder the UI was started in; the file browser starts here.
     pub start_dir: PathBuf,
+    /// Run dialog options (agent, one-per-file, parallelism).
+    pub run_choices: RunChoices,
     /// Last folder the file browser showed, reused on the next run.
     browser_dir: Option<PathBuf>,
 }
@@ -203,6 +231,7 @@ impl App {
             quit: false,
             hits: Hits::default(),
             create: CreateState::new(ws_default_brand),
+            run_choices: RunChoices::default(),
             start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             browser_dir: None,
         };
@@ -341,6 +370,14 @@ impl App {
             Mode::EditSetting(input) => self.on_edit_key(input, key),
             Mode::LaunchFlow(browser) => self.on_launch_key(browser, key),
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
+            Mode::ConfirmExport(flow) => {
+                match key.code {
+                    KeyCode::Char('p') => self.export_flow(&flow, false),
+                    KeyCode::Char('u') => self.export_flow(&flow, true),
+                    _ => {}
+                }
+                Mode::Normal
+            }
             Mode::ConfirmReset => {
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
                     self.reset_defaults();
@@ -400,6 +437,11 @@ impl App {
                 self.mode =
                     Mode::LaunchFlow(Box::new(FileBrowser::new(dir, self.start_dir.clone())));
             }
+            (Tab::Flows, KeyCode::Char('x')) => {
+                if let Some(flow) = self.catalog.flows.get(self.selected()) {
+                    self.mode = Mode::ConfirmExport(flow.name.clone());
+                }
+            }
             (Tab::Flows, KeyCode::Char('p')) => {
                 self.show_composed = !self.show_composed;
                 self.preview_scroll = 0;
@@ -436,6 +478,32 @@ impl App {
     }
 
     fn on_launch_key(&mut self, mut browser: Box<FileBrowser>, key: KeyEvent) -> Mode {
+        // Run options first: ctrl+b agent, ctrl+e one-per-file, ctrl+j jobs.
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            let handled = match key.code {
+                KeyCode::Char('b') => {
+                    self.cycle_run_brand();
+                    true
+                }
+                KeyCode::Char('e') => {
+                    self.run_choices.each = !self.run_choices.each;
+                    true
+                }
+                KeyCode::Char('j') => {
+                    let i = JOB_STEPS
+                        .iter()
+                        .position(|j| *j == self.run_choices.jobs)
+                        .unwrap_or(0);
+                    self.run_choices.jobs = JOB_STEPS[(i + 1) % JOB_STEPS.len()];
+                    self.run_choices.each = true; // parallelism only applies per file
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                return Mode::LaunchFlow(browser);
+            }
+        }
         match browser.on_key(key) {
             Outcome::Stay => Mode::LaunchFlow(browser),
             Outcome::Cancel => {
@@ -503,7 +571,7 @@ impl App {
     // ----- actions ---------------------------------------------------------
 
     fn request_quit(&mut self) {
-        if self.dirty() {
+        if self.dirty() || self.create.has_unsaved_proposal() {
             self.mode = Mode::ConfirmQuit;
         } else {
             self.quit = true;
@@ -661,13 +729,79 @@ impl App {
         };
     }
 
+    /// Cycle the Run dialog's agent: flow default → each installed agent.
+    fn cycle_run_brand(&mut self) {
+        let installed: Vec<String> = match &self.scan {
+            Some(scan) => scan
+                .iter()
+                .filter(|d| d.found())
+                .map(|d| d.id.clone())
+                .collect(),
+            None => crate::brands::ids(&self.ws.config),
+        };
+        let next = match &self.run_choices.brand {
+            None => installed.first().cloned(),
+            Some(cur) => installed
+                .iter()
+                .position(|b| b == cur)
+                .and_then(|i| installed.get(i + 1))
+                .cloned(),
+        };
+        self.run_choices.brand = next;
+    }
+
+    /// Export one flow (from the confirmation dialog).
+    fn export_flow(&mut self, flow: &str, user: bool) {
+        let opts = crate::export::ExportOptions {
+            brands: vec![],
+            user,
+            out: self.start_dir.clone(),
+            force: false,
+            dry_run: false,
+        };
+        match crate::export::export(&self.ws, &[flow.to_string()], &opts) {
+            Ok(written) => {
+                let created = written
+                    .iter()
+                    .filter(|w| w.status == "created" || w.status == "overwritten")
+                    .count();
+                let skipped = written
+                    .iter()
+                    .filter(|w| w.status.starts_with("skipped"))
+                    .count();
+                let agents: std::collections::BTreeSet<&str> =
+                    written.iter().map(|w| w.brand.as_str()).collect();
+                let mut msg = format!(
+                    "exported {flow} for {} agents: {created} files written",
+                    agents.len()
+                );
+                if skipped > 0 {
+                    msg.push_str(&format!(", {skipped} already existed"));
+                }
+                self.toast(msg, ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("export failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// Select a flow by name (used when returning to the UI after a run).
+    pub fn select_flow(&mut self, name: &str) {
+        if let Some(i) = self.catalog.flows.iter().position(|f| f.name == name) {
+            self.lists[Tab::Flows.index()].select(Some(i));
+        }
+    }
+
     fn launch_selected(&mut self, paths: Vec<String>, dry_run: bool) {
         let Some(flow) = self.catalog.flows.get(self.selected()) else {
             return;
         };
+        let choices = self.run_choices.clone();
         let args = FlowArgs {
             paths,
             dry_run,
+            brand: choices.brand,
+            each: choices.each,
+            jobs: if choices.each { choices.jobs } else { 1 },
             ..FlowArgs::default()
         };
         self.launch = Some(Launch {

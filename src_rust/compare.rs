@@ -26,6 +26,9 @@ use crate::exec::{self, report, ExecOptions};
 use crate::term;
 use crate::usage::{find_json_object, Usage};
 
+/// Default folder (under the current folder) for comparison results.
+const OUTPUT_DIR: &str = "auto-compare";
+
 /// Options for one comparison.
 #[derive(Debug, Clone, Default)]
 pub struct CompareOptions {
@@ -100,7 +103,11 @@ pub fn compare(
         &opts.paths
     };
     let mut warnings = Vec::new();
-    let originals = compose::resolve_targets(&cwd, patterns, &mut warnings)?;
+    // Results of earlier comparisons are never targets themselves.
+    let originals: Vec<PathBuf> = compose::resolve_targets(&cwd, patterns, &mut warnings)?
+        .into_iter()
+        .filter(|p| !p.components().any(|c| c.as_os_str() == OUTPUT_DIR))
+        .collect();
     for w in &warnings {
         term::warn(w);
     }
@@ -109,15 +116,14 @@ pub fn compare(
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        cwd.join("auto-compare")
-            .join(format!("{}-{stamp}", flow.name))
+        cwd.join(OUTPUT_DIR).join(format!("{}-{stamp}", flow.name))
     });
 
     // Give every agent its own copy of the targets.
     let mut workspaces = Vec::new();
     for id in &brand_ids {
         let dir = root.join(id);
-        let copies = copy_targets(&cwd, &originals, &dir)?;
+        let copies = copy_targets(&cwd, &originals, &dir, &root)?;
         workspaces.push((id.clone(), dir, copies));
     }
     term::dim(&format!(
@@ -252,23 +258,33 @@ fn relative(cwd: &Path, target: &Path) -> PathBuf {
         .unwrap_or_else(|_| target.file_name().map(PathBuf::from).unwrap_or_default())
 }
 
-fn copy_targets(cwd: &Path, originals: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
+/// Copy every target into `dir`, never descending into `skip` (the
+/// comparison's own output folder, which may live inside a target).
+fn copy_targets(
+    cwd: &Path,
+    originals: &[PathBuf],
+    dir: &Path,
+    skip: &Path,
+) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut out = Vec::new();
     for src in originals {
         let dest = dir.join(relative(cwd, src));
-        copy_tree(src, &dest)?;
+        copy_tree(src, &dest, skip)?;
         out.push(dest);
     }
     Ok(out)
 }
 
-fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
+fn copy_tree(src: &Path, dest: &Path, skip: &Path) -> Result<()> {
+    if src.starts_with(skip) || src.file_name().is_some_and(|n| n == OUTPUT_DIR) {
+        return Ok(());
+    }
     if src.is_dir() {
         fs::create_dir_all(dest)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
-            copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+            copy_tree(&entry.path(), &dest.join(entry.file_name()), skip)?;
         }
     } else if src.is_file() {
         if let Some(parent) = dest.parent() {
@@ -279,8 +295,12 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Every file under `path` (or `path` itself), relative to `base`.
+/// Every file under `path` (or `path` itself), relative to `base`,
+/// skipping compare output folders.
 fn files_under(base: &Path, path: &Path, out: &mut Vec<PathBuf>) {
+    if path.file_name().is_some_and(|n| n == OUTPUT_DIR) {
+        return;
+    }
     if path.is_dir() {
         if let Ok(rd) = fs::read_dir(path) {
             for e in rd.flatten() {
@@ -420,7 +440,7 @@ fn judge_results(
         .as_array()
         .context("the judge's reply has no `scores` list")?;
     for s in scores {
-        let label = s["candidate"].as_str().unwrap_or("").trim().chars().next();
+        let label = candidate_label(s["candidate"].as_str().unwrap_or(""));
         let Some(i) = label.and_then(|l| labels.iter().position(|x| *x == l)) else {
             continue;
         };
@@ -428,6 +448,20 @@ fn judge_results(
         cmp.entries[i].reason = s["reason"].as_str().map(str::to_string);
     }
     Ok(())
+}
+
+/// "A", "Candidate B", "candidate c" → the candidate letter.
+fn candidate_label(raw: &str) -> Option<char> {
+    let t = raw.trim();
+    let t = match t.get(..9) {
+        Some(head) if head.eq_ignore_ascii_case("candidate") => t[9..].trim(),
+        _ => t,
+    };
+    let mut chars = t.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_uppercase()),
+        _ => None,
+    }
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -441,18 +475,22 @@ fn clip(text: &str, max: usize) -> String {
     format!("{}\n… (truncated)", &text[..cut])
 }
 
-/// Best entry: succeeded, passed its check, highest score, then cheapest,
-/// then fastest.
+/// Best entry: succeeded, passed its check, highest score, then cheapest
+/// (only when both costs are known: a CLI that reports no cost is not
+/// "free"), then fastest.
 fn best(entries: &[Entry]) -> Option<String> {
     entries
         .iter()
         .filter(|e| e.ok && e.check_ok != Some(false))
         .max_by(|a, b| {
             let score = |e: &Entry| e.score.unwrap_or(0.0);
-            let cost = |e: &Entry| -e.usage.cost_usd.unwrap_or(0.0);
+            let cost = match (a.usage.cost_usd, b.usage.cost_usd) {
+                (Some(x), Some(y)) => y.total_cmp(&x), // cheaper is better
+                _ => std::cmp::Ordering::Equal,
+            };
             score(a)
                 .total_cmp(&score(b))
-                .then(cost(a).total_cmp(&cost(b)))
+                .then(cost)
                 .then(b.duration_ms.cmp(&a.duration_ms))
         })
         .map(|e| e.brand.clone())
@@ -607,6 +645,9 @@ mod tests {
         assert_eq!(best(&e).as_deref(), Some("b"));
         let e = vec![entry("a", true, None, 0.5), entry("b", true, None, 0.2)];
         assert_eq!(best(&e).as_deref(), Some("b"));
+        assert_eq!(candidate_label("Candidate B"), Some('B'));
+        assert_eq!(candidate_label(" c "), Some('C'));
+        assert_eq!(candidate_label("Cand"), None);
     }
 
     #[test]
@@ -617,9 +658,23 @@ mod tests {
         fs::write(root.join("src/a.md"), "one\ntwo\n").unwrap();
         let originals = vec![root.join("src/a.md")];
         let dir = root.join("out/claude");
-        copy_targets(&root, &originals, &dir).unwrap();
+        copy_targets(&root, &originals, &dir, &root.join("out")).unwrap();
         fs::write(dir.join("src/a.md"), "one\nTWO\nthree\n").unwrap();
         fs::write(dir.join("new.md"), "x\n").unwrap();
         assert_eq!(diff_stats(&root, &originals, &dir), (2, 3, 1));
+    }
+
+    #[test]
+    fn copying_a_folder_skips_its_own_output_inside_it() {
+        let root = std::env::temp_dir().join(format!("auto-cmp-self-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.md"), "x").unwrap();
+        let out = root.join(OUTPUT_DIR).join("run");
+        let dir = out.join("claude");
+        let copies = copy_targets(&root, std::slice::from_ref(&root), &dir, &out).unwrap();
+        assert_eq!(copies.len(), 1);
+        assert!(dir.join("a.md").exists());
+        assert!(!dir.join(OUTPUT_DIR).exists());
     }
 }

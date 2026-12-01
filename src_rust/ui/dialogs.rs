@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::app::Input;
+use super::app::{Input, RunChoices};
 use super::browser::{pretty_path, FileBrowser};
 use super::dirs::DirEditor;
 use super::mouse::{ctrl, key, Hits};
@@ -106,7 +106,10 @@ pub fn input(frame: &mut Frame, hits: &mut Hits, title: &str, help: &str, input:
 
 /// A question with buttons.
 pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, list: &[Button]) {
-    let inner = frame_dialog(frame, hits, title, 62, 7);
+    let width = (question.chars().count() as u16 + 6)
+        .max(buttons_width(list) + 6)
+        .max(62);
+    let inner = frame_dialog(frame, hits, title, width, 7);
     let [_, q, _, row] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -137,7 +140,11 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("R", "reset all settings to defaults"),
         ("", ""),
         ("Flows: enter", "run — pick targets in the file browser"),
-        ("Flows: p", "toggle composed-prompt preview"),
+        ("Flows: p / x", "composed-prompt preview / export to agents"),
+        (
+            "Run dialog: ctrl+b/e/j",
+            "agent · one run per file · parallel runs",
+        ),
         (
             "Create: type, then enter",
             "your agent drafts a flow; approve it",
@@ -165,7 +172,14 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
 }
 
 /// The Run dialog: targets summary, file browser, actions.
-pub fn run(frame: &mut Frame, hits: &mut Hits, flow: &Flow, browser: &mut FileBrowser) {
+pub fn run(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    flow: &Flow,
+    browser: &mut FileBrowser,
+    choices: &RunChoices,
+    default_brand: &str,
+) {
     let area = frame.area();
     let inner = frame_dialog(
         frame,
@@ -174,13 +188,16 @@ pub fn run(frame: &mut Frame, hits: &mut Hits, flow: &Flow, browser: &mut FileBr
         area.width.saturating_sub(8).clamp(40, 110),
         area.height.saturating_sub(4).clamp(12, 34),
     );
-    let [targets, list_area, hint, row] = Layout::vertical([
+    let [targets, list_area, options, hint, row] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(4),
         Constraint::Length(1),
         Constraint::Length(1),
+        Constraint::Length(1),
     ])
     .areas(inner);
+
+    run_options(frame, hits, options, flow, choices, default_brand);
 
     // Targets line: what will be passed as --path.
     let mut spans = vec![Span::styled(" Targets  ", theme::muted())];
@@ -222,6 +239,55 @@ pub fn run(frame: &mut Frame, hits: &mut Hits, flow: &Flow, browser: &mut FileBr
             ("Cancel  esc", key(KeyCode::Esc), false),
         ],
     );
+}
+
+/// The Run dialog's options row: agent, one-run-per-file, parallelism —
+/// each a clickable chip that replays its shortcut.
+fn run_options(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    area: Rect,
+    flow: &Flow,
+    choices: &RunChoices,
+    default_brand: &str,
+) {
+    let agent = match (&choices.brand, &flow.brand) {
+        (Some(b), _) => b.clone(),
+        (None, Some(b)) => format!("{b} (flow)"),
+        (None, None) => format!("{default_brand} (default)"),
+    };
+    let each = if choices.each {
+        "one run per file"
+    } else {
+        "one run for all"
+    };
+    let jobs = if choices.each {
+        format!("{} at a time", choices.jobs)
+    } else {
+        "—".into()
+    };
+    let chips = [
+        (format!(" agent: {agent} "), ctrl('b'), "ctrl+b"),
+        (format!(" {each} "), ctrl('e'), "ctrl+e"),
+        (format!(" parallel: {jobs} "), ctrl('j'), "ctrl+j"),
+    ];
+    let mut x = area.x + 1;
+    for (label, k, shortcut) in chips {
+        let w = label.chars().count() as u16;
+        let hint = format!(" {shortcut}  ");
+        let hw = hint.chars().count() as u16;
+        if x + w + hw > area.right() {
+            break;
+        }
+        let rect = Rect::new(x, area.y, w, 1);
+        frame.render_widget(Paragraph::new(label).style(theme::button()), rect);
+        hits.buttons.push((rect, k));
+        frame.render_widget(
+            Paragraph::new(hint).style(theme::faint()),
+            Rect::new(x + w, area.y, hw, 1),
+        );
+        x += w + hw;
+    }
 }
 
 /// The browser listing inside a panel titled with the current folder.
