@@ -1,0 +1,312 @@
+// auto dashboard — app shell: routing (#/view?params), live polling with
+// back-off, rendering, theme, keyboard shortcuts and finish notifications.
+
+import { h, toast, tickTimes, plural } from "./ui.js";
+import { overview, runsView, flowsView, agentsView } from "./views-list.js";
+import { runView } from "./views-run.js";
+
+const FAST = 2000;   // while anything runs
+const SLOW = 8000;   // otherwise
+const MAX_BACKOFF = 30000;
+
+const ctx = {
+  data: { runs: [], counts: { running: 0, done: 0, error: 0, interrupted: 0, total: 0 }, now: Date.now(), home: "", version: "" },
+  flows: null,
+  agents: null,
+  run: null,          // the run shown in the detail view
+  route: { view: "overview", params: {}, id: null },
+  state: { limit: 50, sel: -1, visible: [], expanded: new Set(), collapsed: new Set(), searchTimer: 0 },
+  navigate(hash) { if (location.hash !== hash) location.hash = hash; else render(); },
+  setParams(params) {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
+    const base = ctx.route.id ? `#/runs/${ctx.route.id}` : `#/${ctx.route.view}`;
+    const next = qs.toString() ? `${base}?${qs}` : base;
+    history.replaceState(null, "", next);
+    parseRoute();
+    ctx.state.limit = 50;
+    render();
+  },
+  rerender() { render(); },
+};
+
+let loaded = false;
+let inFlight = false;     // one poll at a time
+let again = false;        // a refresh was asked for while one was running
+let backTo = "#/runs";    // where Esc returns from a run (keeps filters)
+let lastRunsText = "";
+let lastRunText = "";
+let failures = 0;
+let timer = 0;
+let lastOk = 0;
+let previousStatus = new Map();
+
+// ---------- routing ----------
+
+function parseRoute() {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const [path, query] = raw.split("?");
+  const parts = (path || "overview").split("/").filter(Boolean);
+  const params = Object.fromEntries(new URLSearchParams(query || ""));
+  if (parts[0] === "runs" && parts[1]) {
+    ctx.route = { view: "run", params, id: decodeURIComponent(parts[1]) };
+  } else {
+    const view = ["overview", "runs", "flows", "agents"].includes(parts[0]) ? parts[0] : "overview";
+    ctx.route = { view, params, id: null };
+  }
+}
+
+window.addEventListener("hashchange", (e) => {
+  const before = ctx.route.id;
+  const from = e.oldURL && e.oldURL.includes("#") ? e.oldURL.slice(e.oldURL.indexOf("#")) : "";
+  parseRoute();
+  if (ctx.route.view === "run" && from && !from.startsWith("#/runs/")) backTo = from;
+  ctx.state.sel = -1;
+  if (ctx.route.id && ctx.route.id !== before) { ctx.run = null; lastRunText = ""; refresh(); }
+  render();
+  document.getElementById("view").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
+
+// ---------- data ----------
+
+async function getJson(url) {
+  const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+  if (res.status === 404 && url.startsWith("/api/runs/")) return { missing: true };
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.text();
+}
+
+/** Ignore the clock field when deciding whether anything changed. */
+function stable(text) {
+  return typeof text === "string" ? text.replace(/"now":\d+,?/, "") : text;
+}
+
+async function refresh() {
+  if (inFlight) { again = true; return false; }
+  clearTimeout(timer);
+  if (document.hidden) { setLive("paused"); return false; }
+  inFlight = true;
+  let changed = false;
+  let ok = false;
+  try {
+    const text = await getJson("/api/runs");
+    if (stable(text) !== stable(lastRunsText)) {
+      lastRunsText = text;
+      const data = JSON.parse(text);
+      notifyFinished(data.runs);
+      ctx.data = data;
+      changed = true;
+    } else {
+      ctx.data.now = Date.now();
+    }
+    if (ctx.route.view === "run" && ctx.route.id) {
+      const wanted = ctx.route.id;
+      const res = await getJson(`/api/runs/${encodeURIComponent(wanted)}`);
+      // Drop the answer if the user has moved on to another run meanwhile.
+      if (ctx.route.id === wanted) {
+        if (typeof res === "object") { ctx.run = res; changed = true; } else if (stable(res) !== stable(lastRunText)) {
+          lastRunText = res;
+          ctx.run = JSON.parse(res);
+          changed = true;
+        }
+      }
+    }
+    if (!ctx.flows && ctx.route.view === "flows") { ctx.flows = JSON.parse(await getJson("/api/flows")); changed = true; }
+    if (!ctx.agents && ctx.route.view === "agents") { ctx.agents = JSON.parse(await getJson("/api/agents")); changed = true; }
+    failures = 0;
+    lastOk = Date.now();
+    loaded = true;
+    ok = true;
+    banner(null);
+    setLive("live");
+  } catch (err) {
+    failures += 1;
+    setLive("offline");
+    banner(`The dashboard server is not responding — retrying. If you closed auto, run \`auto dashboard\` again.`);
+  } finally {
+    inFlight = false;
+  }
+  if (changed) render();
+  if (again) { again = false; return refresh(); }
+  schedule();
+  return ok;
+}
+
+function schedule() {
+  const anyRunning = ctx.data.counts && ctx.data.counts.running > 0;
+  const delay = failures ? Math.min(MAX_BACKOFF, FAST * 2 ** (failures - 1)) : anyRunning || (ctx.run && ctx.run.status === "running") ? FAST : SLOW;
+  timer = setTimeout(refresh, delay);
+}
+
+/** Toast when a run we saw running has finished. */
+function notifyFinished(runs) {
+  const next = new Map(runs.map((r) => [r.id, r.status]));
+  if (previousStatus.size) {
+    for (const r of runs) {
+      if (previousStatus.get(r.id) === "running" && r.status !== "running") {
+        const msg = `${r.flow} ${r.status === "done" ? "finished" : r.status} — ${r.units_ok} of ${r.units_total || r.units_done} ok`;
+        toast(msg, r.status === "done" ? "ok" : "err", 6000);
+      }
+    }
+  }
+  previousStatus = next;
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); else setLive("paused"); });
+
+// ---------- chrome ----------
+
+function setLive(mode) {
+  const el = document.getElementById("live");
+  el.classList.toggle("is-live", mode === "live");
+  el.classList.toggle("is-offline", mode === "offline");
+  const text = el.querySelector(".live-text");
+  if (mode === "paused") text.textContent = "Paused";
+  else if (mode === "offline") text.textContent = "Offline · retrying";
+  else text.textContent = ctx.data.counts.running ? `Live · ${ctx.data.counts.running} running` : "Live";
+}
+
+function banner(message) {
+  const el = document.getElementById("banner");
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function chrome() {
+  for (const a of document.querySelectorAll(".tabs a")) {
+    const active = a.dataset.tab === (ctx.route.view === "run" ? "runs" : ctx.route.view);
+    a.setAttribute("aria-selected", String(active));
+    a.tabIndex = active ? 0 : -1;
+  }
+  const c = ctx.data.counts;
+  const count = document.getElementById("count-runs");
+  const recentErrors = ctx.data.runs.filter((r) => r.status === "error" && r.started_at > Date.now() - 86400000).length;
+  count.textContent = c.running ? String(c.running) : recentErrors ? String(recentErrors) : "";
+  count.className = `tab-count${!c.running && recentErrors ? " is-error" : ""}`;
+  count.title = c.running ? `${plural(c.running, "run")} running` : recentErrors ? `${plural(recentErrors, "error")} in the last 24h` : "";
+  document.title = c.running ? `(${c.running}) running · auto` : "auto · dashboard";
+  document.getElementById("home-path").textContent = ctx.data.home ? `home: ${ctx.data.home}` : "";
+  document.getElementById("version").textContent = ctx.data.version ? `v${ctx.data.version}` : "";
+}
+
+// ---------- rendering ----------
+
+function render() {
+  chrome();
+  const view = document.getElementById("view");
+  // Keep focus and caret in the search box across re-renders.
+  const active = document.activeElement;
+  const focusId = active && active.id;
+  const focusRow = active && active.dataset && active.dataset.id;
+  const caret = active && typeof active.selectionStart === "number" ? active.selectionStart : null;
+  const scroll = window.scrollY;
+
+  let node;
+  if (!loaded) node = h("div", {}, h("div", { class: "skeleton sk-kpi" }), h("div", { class: "section" }, h("div", { class: "skeleton sk-row" }), h("div", { class: "skeleton sk-row" })));
+  else if (ctx.route.view === "run") node = runView(ctx, ctx.run);
+  else if (ctx.route.view === "runs") node = runsView(ctx);
+  else if (ctx.route.view === "flows") { node = flowsView(ctx); if (!ctx.flows) refreshSoon(); }
+  else if (ctx.route.view === "agents") { node = agentsView(ctx); if (!ctx.agents) refreshSoon(); }
+  else node = overview(ctx);
+
+  view.replaceChildren(node);
+  if (focusId) {
+    const el = document.getElementById(focusId);
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (caret !== null && typeof el.setSelectionRange === "function") el.setSelectionRange(caret, caret);
+    }
+  } else if (focusRow) {
+    const row = view.querySelector(`[data-id="${CSS.escape(focusRow)}"]`);
+    if (row) row.focus({ preventScroll: true });
+  }
+  window.scrollTo(0, scroll);
+}
+
+let soon = 0;
+function refreshSoon() { clearTimeout(soon); soon = setTimeout(refresh, 50); }
+
+// ---------- theme ----------
+
+const THEMES = ["system", "dark", "light"];
+function applyTheme(theme) {
+  if (theme === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme);
+  const btn = document.getElementById("theme");
+  btn.textContent = theme === "dark" ? "◐ Dark" : theme === "light" ? "◑ Light" : "◒ Auto";
+  try { localStorage.setItem("auto-theme", theme); } catch { /* private mode */ }
+}
+function cycleTheme() {
+  let cur = "system";
+  try { cur = localStorage.getItem("auto-theme") || "system"; } catch { /* ignore */ }
+  applyTheme(THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length]);
+}
+
+// ---------- keyboard ----------
+
+function isTyping(e) {
+  const t = e.target;
+  return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+}
+
+function moveSelection(delta) {
+  const rows = [...document.querySelectorAll("table.data tbody tr[data-id]")];
+  if (!rows.length) return;
+  ctx.state.sel = Math.max(0, Math.min(rows.length - 1, ctx.state.sel + delta));
+  rows.forEach((r, i) => r.classList.toggle("selected", i === ctx.state.sel));
+  rows[ctx.state.sel].focus();
+}
+
+document.addEventListener("keydown", (e) => {
+  const dialog = document.getElementById("shortcuts");
+  if (e.key === "Escape") {
+    if (dialog.open) { dialog.close(); return; }
+    if (isTyping(e)) { e.target.blur(); return; }
+    if (ctx.route.view === "run") { ctx.navigate(backTo); return; }
+  }
+  if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+  const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents" };
+  if (tabs[e.key]) { ctx.navigate(tabs[e.key]); e.preventDefault(); return; }
+  switch (e.key) {
+    case "/": {
+      if (ctx.route.view !== "runs") ctx.navigate("#/runs");
+      setTimeout(() => { const s = document.getElementById("search"); if (s) s.focus(); }, 30);
+      e.preventDefault();
+      break;
+    }
+    case "j": case "ArrowDown": if (document.querySelector("table.data tbody tr[data-id]")) { moveSelection(1); e.preventDefault(); } break;
+    case "k": case "ArrowUp": if (document.querySelector("table.data tbody tr[data-id]")) { moveSelection(-1); e.preventDefault(); } break;
+    case "o": case "Enter": {
+      const row = document.querySelectorAll("table.data tbody tr[data-id]")[ctx.state.sel];
+      if (row && e.target === document.body) { ctx.navigate(`#/runs/${row.dataset.id}`); e.preventDefault(); }
+      break;
+    }
+    case "r": refresh().then((ok) => { if (ok) toast("Refreshed", "info", 1200); }); break;
+    case "T": cycleTheme(); break;
+    case "?": dialog.showModal(); break;
+    default:
+  }
+});
+
+// Arrow keys move between tabs when a tab has focus (roving tabindex).
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const tabs = [...document.querySelectorAll(".tabs a")];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+  next.focus();
+  next.click();
+  e.preventDefault();
+});
+
+// ---------- start ----------
+
+document.getElementById("help").addEventListener("click", () => document.getElementById("shortcuts").showModal());
+document.getElementById("shortcuts-close").addEventListener("click", () => document.getElementById("shortcuts").close());
+document.getElementById("theme").addEventListener("click", cycleTheme);
+try { applyTheme(localStorage.getItem("auto-theme") || "system"); } catch { applyTheme("system"); }
+setInterval(() => { tickTimes(); if (lastOk && !document.hidden && Date.now() - lastOk > 4000 && !failures) setLive("live"); }, 1000);
+parseRoute();
+render();
+refresh();

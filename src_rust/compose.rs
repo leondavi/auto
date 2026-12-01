@@ -51,14 +51,24 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Non-fatal notes for the user (e.g. targets that do not exist yet).
     pub warnings: Vec<String>,
+    /// Every template variable (built-ins, defaults, `--var`, skill dirs),
+    /// also used to render the `check` command.
+    pub vars: BTreeMap<String, String>,
+    /// The flow's own variables with their values, exported to checks as
+    /// `AUTO_VAR_<NAME>`.
+    pub user_vars: Vec<(String, String)>,
+    /// The auto home, exported to checks as `AUTO_HOME`.
+    pub home: PathBuf,
 }
 
 /// Compose a [`Plan`] for `flow`.
 pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Result<Plan> {
     let cwd = std::env::current_dir().context("reading current directory")?;
+    // A relative `workdir` is relative to the auto home that defines the
+    // flow (so a repository's flows can say "run in the repo root").
     let workdir = match (&opts.workdir, &flow.workdir) {
         (Some(dir), _) => dir.clone(),
-        (None, Some(dir)) => absolutize(&cwd, &crate::config::expand_tilde(dir)),
+        (None, Some(dir)) => absolutize(&ws.home, &crate::config::expand_tilde(dir)),
         (None, None) => cwd.clone(),
     };
     if !workdir.is_dir() {
@@ -89,7 +99,28 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         );
     }
 
-    let vars = variables(flow, &targets, &workdir, &opts.vars);
+    let user_vars = flow_vars(flow, &opts.vars)?;
+    let mut vars = variables(flow, &targets, &workdir, &user_vars);
+    for skill in &skills {
+        let dir = skill.dir.clone().unwrap_or_else(|| {
+            skill
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        });
+        vars.insert(
+            format!("skill_dir:{}", skill.name),
+            dir.display().to_string(),
+        );
+    }
+    for (name, body) in &prompts {
+        for missing in unresolved(body, &vars) {
+            warnings.push(format!(
+                "prompt '{name}' uses {{{{{missing}}}}} but no value was given — pass --var {missing}=… (or declare it in the flow's \"vars\")"
+            ));
+        }
+    }
     let requested = opts
         .brand
         .clone()
@@ -104,6 +135,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         system: skills_preamble(&skills),
         system_file: None,
         structured: false,
+        allow_commands: flow.allow_commands.clone(),
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
         model: opts
@@ -177,6 +209,9 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         workdir,
         steps,
         warnings,
+        vars,
+        user_vars,
+        home: ws.home.clone(),
     })
 }
 
@@ -278,6 +313,75 @@ fn variables(
         vars.insert(k.clone(), v.clone());
     }
     vars
+}
+
+/// The flow's declared variables merged with `--var` values: defaults fill
+/// gaps, and a missing required variable is an error that lists them all.
+/// Undeclared `--var`s are kept too (flows don't have to declare).
+pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut missing = Vec::new();
+    for decl in &flow.vars {
+        let value = given
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == decl.name)
+            .map(|(_, v)| v.clone());
+        match value.or_else(|| decl.default.clone()) {
+            Some(v) => out.push((decl.name.clone(), v)),
+            None if decl.required => missing.push(decl),
+            None => {}
+        }
+    }
+    if !missing.is_empty() {
+        let lines: Vec<String> = missing
+            .iter()
+            .map(|d| {
+                let desc = if d.description.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", d.description)
+                };
+                format!("  --var {}=…{desc}", d.name)
+            })
+            .collect();
+        bail!(
+            "flow '{}' needs {}:\n{}",
+            flow.name,
+            if missing.len() == 1 {
+                "a value"
+            } else {
+                "values"
+            },
+            lines.join("\n")
+        );
+    }
+    for (k, v) in given {
+        if !out.iter().any(|(n, _)| n == k) {
+            out.push((k.clone(), v.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// Placeholders in `template` that `vars` can't fill.
+pub fn unresolved(template: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else { break };
+        let key = after[..end].trim();
+        let plausible = !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-:.".contains(c));
+        if plausible && !vars.contains_key(key) && !out.iter().any(|k| k == key) {
+            out.push(key.to_string());
+        }
+        rest = &after[end + 2..];
+    }
+    out
 }
 
 /// Replace `{{ name }}` placeholders. Unknown placeholders are left intact.

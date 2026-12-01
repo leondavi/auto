@@ -1,0 +1,59 @@
+# The dashboard
+
+Watch every auto run, live, in your browser: what's running right now, what finished, what failed and why.
+
+```bash
+auto dashboard
+```
+
+auto starts a small web server on your own computer, prints its address (`http://127.0.0.1:7410/`) and opens it in your browser. Leave it open while you work: it updates by itself. Press Ctrl+C in the terminal to stop it.
+
+From the UI, just press **`w`**: the dashboard starts inside `auto ui` and opens in your browser. Runs you start from the UI show up there live. (It stops when you quit `auto ui`; use `auto dashboard` for one that stays up.)
+
+## What you'll see
+
+| Tab | What it shows |
+|---|---|
+| **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens, median duration), cards for every run happening **right now** with live progress and the units in flight, a 14-day activity chart, runs that need attention, and the most recent runs. |
+| **Runs** | Every run, newest first. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent and time range, or search by flow, file, folder or error text. Click a run for the details. |
+| **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. |
+| **Agents** | Each agent: installed or not, how much work it did, how reliably, how fast, and what it cost. |
+
+A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. A **Raw JSON** tab and a **Download JSON** button give you everything.
+
+## Statuses
+
+| Status | Meaning |
+|---|---|
+| **Running** | auto is working on it now. |
+| **Done** | Every unit succeeded. |
+| **Error** | At least one unit failed (after any retries and fallbacks), or the run couldn't start. |
+| **Interrupted** | The process stopped reporting before the run finished: Ctrl+C, a closed terminal or a crash. A run stopped with Ctrl+C shows as running for up to 30 seconds, then as interrupted. |
+
+## Keyboard
+
+| Key | Does |
+|---|---|
+| `1` `2` `3` `4` | Overview · Runs · Flows · Agents |
+| `/` | Search runs |
+| `j` / `k` | Move through runs; `Enter` opens one |
+| `Esc` | Back to the list |
+| `r` | Refresh now |
+| `Shift`+`T` | Theme: auto, dark or light |
+| `?` | All shortcuts |
+
+## Good to know
+
+- **Where the data lives.** Each run is a small file in `<auto home>/runs/` (`~/.auto/runs` for installed copies). auto keeps the newest 500. Set `AUTO_NO_HISTORY=1` to stop recording.
+- **Tokens and cost** appear for runs whose output auto captured (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live, so it shows "—".
+- **Options.**
+  - `auto dashboard --port 8080` picks a port.
+  - `--port 0` picks any free one.
+  - `--no-open` prints the address without opening a browser.
+  - A second `auto dashboard` for the same home reuses the one already running.
+- **Over SSH**, forward the port: `ssh -L 7410:127.0.0.1:7410 your-server`, then open `http://127.0.0.1:7410/` locally.
+- **Security.**
+  - The server listens on `127.0.0.1` only and is read-only.
+  - It rejects requests addressed to any other host name, which protects against DNS-rebinding attacks.
+  - It allows no inline scripts.
+  - Other people who can log in to the same computer can open it too. That's the same as most local development servers.

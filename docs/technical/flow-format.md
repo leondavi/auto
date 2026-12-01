@@ -19,7 +19,12 @@ The file name is the flow's name (`auto <name>`).
   "retries": 1,
   "fallback": ["codex", "gemini"],
   "timeout": 600,
-  "check": "npx markdownlint-cli2 \"$AUTO_TARGETS\""
+  "check": "npx markdownlint-cli2 \"$AUTO_TARGETS\"",
+  "vars": {
+    "out": { "required": true, "description": "deck path to write (.html)" },
+    "theme": { "default": "dark", "description": "color theme" }
+  },
+  "allow_commands": ["python3 *check_slides.py *"]
 }
 ```
 
@@ -33,12 +38,14 @@ The file name is the flow's name (`auto <name>`).
 | `brand` | config `default_brand` | Agent to use. |
 | `model` | brand setting | Model passed to the agent. |
 | `autonomy` | config `autonomy` | `plan` (read-only) · `edits` (may edit files) · `full` (may run any tool). |
-| `workdir` | current folder | Folder the agent runs in. |
+| `workdir` | current folder | Folder the agent (and `check`) runs in. A relative path is relative to the **auto home** that defines the flow, so `"."` means "the repository root" for a repository that carries its own flows. |
 | `extra_args` | `[]` | Extra arguments for the agent CLI. |
 | `retries` | `0` | Extra attempts per agent after a failure. |
 | `fallback` | `[]` | Agents to try next, in order. |
 | `timeout` | none | Seconds before an agent step is stopped. |
-| `check` | none | Shell command that must pass afterwards; runs in the work folder with `AUTO_FLOW` and `AUTO_TARGETS` (newline-separated) set. |
+| `check` | none | Shell command that must pass afterwards. It runs in the work folder, can use the same `{{placeholders}}` as prompts, and gets `AUTO_FLOW`, `AUTO_TARGETS` (newline-separated), `AUTO_HOME` and every variable as `AUTO_VAR_<NAME>` (e.g. `AUTO_VAR_OUT`). |
+| `vars` | `{}` | Variables the prompts use as `{{name}}`, in order. Each has `required`, `description` and `default` (or is just a description string). A missing required variable stops the run with a clear message; `auto show` and the UI's run dialog (`ctrl+v`) list them. |
+| `allow_commands` | `[]` | Extra shell commands the agent may run without asking, in glob style. auto maps them per agent: Claude Code `--allowedTools "Bash(…)"`, Copilot `--allow-tool "shell(<program>)"`, Gemini `--allowed-tools=run_shell_command(<program>)`. Codex's workspace sandbox already allows commands. Use this instead of jumping to `"autonomy": "full"`. |
 
 Command-line options always override the flow's values.
 
@@ -57,9 +64,10 @@ Proofread {{path}}. Fix spelling and grammar only; keep the meaning.
 | `{{files}}` | all targets, as a bullet list |
 | `{{cwd}}` | the work folder |
 | `{{flow}}` | the flow name |
-| `{{key}}` | value from `--var key=value` |
+| `{{key}}` | value from `--var key=value` (declare it in `vars` to make it required, give it a default, and get it listed everywhere) |
+| `{{skill_dir:<name>}}` | the folder of a skill the flow uses, e.g. `{{skill_dir:deck-style}}/check.py`; also works in `check` |
 
-If a prompt never mentions its targets, auto appends a "Target files" section. If it uses `{{path}}`/`{{files}}` and no target was given, auto stops with a clear message instead of sending an incomplete prompt.
+If a prompt never mentions its targets, auto appends a "Target files" section. A placeholder nobody fills (a typo, or a `--var` you forgot) is reported as a warning before the agent starts. If it uses `{{path}}`/`{{files}}` and no target was given, auto stops with a clear message instead of sending an incomplete prompt.
 
 ## Skill — `skills/<name>/SKILL.md` or `skills/<name>.md`
 

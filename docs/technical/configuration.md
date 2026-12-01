@@ -10,6 +10,8 @@ auto looks for its **home** in this order:
 4. the same, next to the auto executable (a source checkout)
 5. `~/.auto` — created with starter flows the first time an installed copy runs
 
+**Homes are layered.** Inside a repository with its own home, auto searches the repository's folders first, then your personal `~/.auto` folders, so your own flows stay available. When two folders define the same name, the first one wins. Set `"include_user_home": false` in the repository's config to turn this off.
+
 ## `auto.config.json`
 
 Every field is optional; missing fields use the defaults below. Edit it in the UI (**Settings**), with `auto config set`, or by hand.
@@ -38,6 +40,7 @@ Every field is optional; missing fields use the defaults below. Edit it in the U
 | `default_brand` | `claude` | Agent used when a flow or command doesn't name one. |
 | `autonomy` | `edits` | `plan`, `edits` or `full`. |
 | `mouse` | `true` | Mouse control in the UI (turn off to select text with the mouse). |
+| `include_user_home` | `true` | Also search `~/.auto`'s folders when this home isn't `~/.auto`. |
 | `brands.<id>.binary` | the brand's default | Executable name or path. |
 | `brands.<id>.model` | CLI default | Model passed to the CLI. |
 | `brands.<id>.extra_args` | `[]` | Appended to every invocation. |

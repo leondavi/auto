@@ -152,6 +152,10 @@ pub struct Config {
     pub custom_brands: Vec<CustomBrand>,
     /// Enable mouse control in the UI (turn off to select text natively).
     pub mouse: bool,
+    /// When this home isn't `~/.auto`, also search `~/.auto`'s folders
+    /// (after this home's own), so personal flows stay available inside
+    /// repositories that carry their own.
+    pub include_user_home: bool,
 }
 
 /// Accept either `"dir"` or `["dir", ...]`.
@@ -179,6 +183,7 @@ impl Default for Config {
             brands: BTreeMap::new(),
             custom_brands: Vec::new(),
             mouse: true,
+            include_user_home: true,
         }
     }
 }
@@ -276,13 +281,40 @@ impl Workspace {
         self.save()
     }
 
-    /// Every configured folder of `kind`, resolved, in search order.
+    /// Every folder of `kind`, resolved, in search order: this home's own
+    /// folders, then (if enabled) the per-user home's.
     pub fn dirs(&self, kind: DirKind) -> Vec<PathBuf> {
-        self.config
+        self.dirs_layered(kind, user_home().as_deref())
+    }
+
+    fn dirs_layered(&self, kind: DirKind, user: Option<&Path>) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self
+            .config
             .dirs(kind)
             .iter()
             .map(|d| self.resolve(d))
-            .collect()
+            .collect();
+        let Some(user) =
+            user.filter(|u| self.config.include_user_home && *u != self.home && u.is_dir())
+        else {
+            return out;
+        };
+        // The user home's own config decides its folders (no further layering).
+        let user_config = fs::read_to_string(user.join(CONFIG_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Config>(&t).ok())
+            .unwrap_or_default();
+        let user_ws = Workspace {
+            home: user.to_path_buf(),
+            config: user_config,
+        };
+        for d in user_ws.config.dirs(kind) {
+            let p = user_ws.resolve(d);
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
 
     /// The first folder of `kind` — where `auto init` writes starters.
@@ -402,6 +434,36 @@ mod tests {
         assert_eq!(cfg.flows_dirs, ["a"]);
         assert_eq!(cfg.prompts_dirs, ["b", "~/c"]);
         assert_eq!(cfg.skills_dirs, ["skills"]);
+    }
+
+    #[test]
+    fn layers_the_user_home_after_the_repository() {
+        let root = std::env::temp_dir().join(format!("auto-layer-{}", std::process::id()));
+        let (repo, user) = (root.join("repo"), root.join("user"));
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&user).unwrap();
+        let mut ws = Workspace {
+            home: repo.clone(),
+            config: Config::default(),
+        };
+        assert_eq!(
+            ws.dirs_layered(DirKind::Flows, Some(&user)),
+            [repo.join("flows"), user.join("flows")]
+        );
+        ws.config.include_user_home = false;
+        assert_eq!(
+            ws.dirs_layered(DirKind::Flows, Some(&user)),
+            [repo.join("flows")]
+        );
+        // The user home itself is not layered onto itself.
+        let me = Workspace {
+            home: user.clone(),
+            config: Config::default(),
+        };
+        assert_eq!(
+            me.dirs_layered(DirKind::Flows, Some(&user)),
+            [user.join("flows")]
+        );
     }
 
     #[test]

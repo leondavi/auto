@@ -13,8 +13,9 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`. |
 | `auto new <name>` | Blank flow + prompt to fill in by hand. |
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
-| `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--json`. |
+| `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--link` (symlink skills), `--check` (fail if exports are out of date), `--json`. |
 | `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
+| `auto dashboard [--port N] [--no-open]` | Web dashboard of every run, live (also `auto web`, or `w` in the UI). |
 | `auto scan [--apply]` | Find installed agent CLIs (also `auto --scan`); `--apply` saves paths and fixes the default. |
 | `auto config [show\|keys\|get\|set\|unset\|reset\|path]` | Read or change settings. |
 | `auto init` | Write the starter flows into your folders. |

@@ -14,6 +14,7 @@
 //! - `browser.rs` — the file / folder browser
 //! - `dirs.rs`    — the folder-list manager
 //! - `mouse.rs`   — click regions and mouse handling
+//! - `text.rs`    — text input and `key=value` parsing
 //! - `theme.rs`   — colours and reusable styles
 
 mod app;
@@ -24,6 +25,7 @@ mod dirs;
 mod mouse;
 mod panes;
 mod render;
+mod text;
 mod theme;
 
 use std::io::{self, IsTerminal, Write};
@@ -48,20 +50,26 @@ pub struct Launch {
     pub ws: Workspace,
     pub flow: String,
     pub args: FlowArgs,
+    /// UI state to restore when the user comes back after the run.
+    pub resume: Option<Resume>,
 }
+
+/// Opaque UI state carried across a run (settings baseline, Create tab,
+/// Run dialog choices, selection).
+pub struct Resume(app::Carry);
 
 /// How often the UI redraws while idle (drives the scan animation and toasts).
 const TICK: Duration = Duration::from_millis(120);
 
 /// Run the UI until the user quits. Returns a flow to launch, if any.
 /// `select` pre-selects a flow (used when coming back after a run).
-pub fn run(ws: Workspace, select: Option<&str>) -> Result<Option<Launch>> {
+pub fn run(ws: Workspace, resume: Option<Resume>) -> Result<Option<Launch>> {
     if !io::stdout().is_terminal() {
         bail!("`auto ui` needs an interactive terminal");
     }
     let mut app = app::App::new(ws);
-    if let Some(name) = select {
-        app.select_flow(name);
+    if let Some(Resume(carry)) = resume {
+        app.restore(carry);
     }
     let mut terminal = ratatui::init();
     // ratatui's hook restores the screen on panic; also release the mouse,
@@ -76,7 +84,11 @@ pub fn run(ws: Workspace, select: Option<&str>) -> Result<Option<Launch>> {
     set_mouse(false);
     ratatui::restore();
     result?;
-    Ok(app.launch.take())
+    let mut launch = app.launch.take();
+    if let Some(l) = launch.as_mut() {
+        l.resume = Some(Resume(app.carry()));
+    }
+    Ok(launch)
 }
 
 fn set_mouse(on: bool) {

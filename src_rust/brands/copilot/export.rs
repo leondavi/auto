@@ -2,7 +2,7 @@
 //! skills in `.github/skills/` (user-wide: `~/.copilot/skills`).
 //! Prompt files are project-scoped, so there is no user-wide command folder.
 
-use crate::export::{yaml_value, CommandDoc, NativeFile, NativeLayout};
+use crate::export::{yaml_value, ArgSyntax, CommandDoc, NativeFile, NativeLayout};
 
 pub const LAYOUT: NativeLayout = NativeLayout {
     commands: ".github/prompts",
@@ -23,6 +23,19 @@ pub fn render(cmd: &CommandDoc) -> NativeFile {
     front.push_str("---\n\n");
     NativeFile {
         file_name: format!("{}.prompt.md", cmd.name),
-        content: front + &cmd.body_with("${input:path}", "${input:files}"),
+        content: front
+            + &cmd.render_body(&ArgSyntax {
+                path: "${input:path}",
+                files: "${input:files}",
+                // Copilot prompt files prompt for named inputs: ${input:name:hint}
+                var: &|_, v| {
+                    if v.description.is_empty() {
+                        format!("${{input:{}}}", v.name)
+                    } else {
+                        format!("${{input:{}:{}}}", v.name, v.description.replace('}', ")"))
+                    }
+                },
+                skills_dir: LAYOUT.skills,
+            }),
     }
 }

@@ -54,7 +54,14 @@ pub struct CreateState {
     /// Agent that drafts (defaults to the default brand; ctrl+b cycles).
     pub brand: String,
     pub error: Option<String>,
+    /// The description box has the keyboard. Off by default: the user
+    /// starts typing deliberately (enter or a click), so arriving on the
+    /// tab never swallows navigation keys.
+    pub editing: bool,
 }
+
+/// Replayed by a click on the description box: start editing.
+pub const FOCUS_KEY: KeyCode = KeyCode::Insert;
 
 /// What the app should do after the Create tab handled a key.
 pub enum Outcome {
@@ -74,13 +81,14 @@ impl CreateState {
             phase: Phase::Describe,
             brand,
             error: None,
+            editing: false,
         }
     }
 
     /// True while a text field has the keyboard (so letters are typed, not
     /// treated as shortcuts).
     pub fn typing(&self) -> bool {
-        matches!(self.phase, Phase::Describe | Phase::Revise { .. })
+        self.editing && matches!(self.phase, Phase::Describe | Phase::Revise { .. })
     }
 
     /// Collect a finished draft (called every frame).
@@ -121,15 +129,17 @@ impl CreateState {
 
     /// A proposal is on screen that hasn't been saved.
     pub fn has_unsaved_proposal(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Review { .. }
-                | Phase::Revise { .. }
-                | Phase::Drafting {
-                    restore: Some(_),
-                    ..
-                }
-        )
+        let typed = matches!(self.phase, Phase::Describe) && !self.input.value.trim().is_empty();
+        typed
+            || matches!(
+                self.phase,
+                Phase::Review { .. }
+                    | Phase::Revise { .. }
+                    | Phase::Drafting {
+                        restore: Some(_),
+                        ..
+                    }
+            )
     }
 
     fn start_draft(&mut self, ws: &Workspace, previous: Option<(Box<Proposal>, String)>) {
@@ -170,21 +180,50 @@ impl CreateState {
             |c: char| k.code == KeyCode::Char(c) && k.modifiers.contains(KeyModifiers::CONTROL);
         let phase = std::mem::replace(&mut self.phase, Phase::Describe);
         let (next, outcome) = match phase {
+            Phase::Describe if !self.editing => {
+                // Not editing: only explicit actions; everything else
+                // (arrows, numbers, q, ?) belongs to the app. `a` changes
+                // the agent too (ctrl+b is tmux's prefix).
+                let outcome = if is_ctrl('b') || k.code == KeyCode::Char('a') {
+                    self.cycle_brand(ws);
+                    Outcome::Handled
+                } else if matches!(k.code, KeyCode::Enter | FOCUS_KEY) {
+                    self.editing = true;
+                    Outcome::Handled
+                } else if k.code == KeyCode::Char('d') && !self.input.value.trim().is_empty() {
+                    self.start_draft(ws, None);
+                    return Outcome::Handled;
+                } else {
+                    Outcome::Ignored
+                };
+                (Phase::Describe, outcome)
+            }
             Phase::Describe => {
                 let outcome = if is_ctrl('b') {
                     self.cycle_brand(ws);
                     Outcome::Handled
                 } else if k.code == KeyCode::Enter {
+                    self.editing = false;
                     self.start_draft(ws, None);
                     return Outcome::Handled; // start_draft sets the phase
-                } else if k.code == KeyCode::Esc && !self.input.value.is_empty() {
-                    self.input = Input::default();
+                } else if k.code == KeyCode::Esc
+                    || k.code == KeyCode::Tab
+                    || k.code == KeyCode::BackTab
+                {
+                    // Stop editing, keep the text. (Tab also moves on.)
+                    self.editing = false;
+                    if k.code == KeyCode::Esc {
+                        Outcome::Handled
+                    } else {
+                        Outcome::Ignored
+                    }
+                } else if k.code == FOCUS_KEY {
                     Outcome::Handled
                 } else if self.input.edit(k) {
                     self.error = None;
                     Outcome::Handled
                 } else {
-                    Outcome::Ignored
+                    Outcome::Handled // while editing, other keys are not shortcuts
                 };
                 (Phase::Describe, outcome)
             }
@@ -227,34 +266,68 @@ impl CreateState {
                         }
                     }
                 }
-                KeyCode::Char('r') => (
+                KeyCode::Char('r') => {
+                    self.editing = true;
+                    (
+                        Phase::Revise {
+                            proposal,
+                            problems,
+                            feedback: Input::default(),
+                        },
+                        Outcome::Handled,
+                    )
+                }
+                // Only `n` discards: esc must never throw away a draft the
+                // agent spent minutes on (it falls through to "quit?").
+                KeyCode::Char('n') => (Phase::Describe, Outcome::Handled),
+                _ => (Phase::Review { proposal, problems }, Outcome::Ignored),
+            },
+            // Revise box without focus (e.g. after tab away and back): enter
+            // refocuses, esc returns to the proposal, other keys navigate.
+            Phase::Revise {
+                proposal,
+                problems,
+                feedback,
+            } if !self.editing => match k.code {
+                KeyCode::Enter | FOCUS_KEY => {
+                    self.editing = true;
+                    (
+                        Phase::Revise {
+                            proposal,
+                            problems,
+                            feedback,
+                        },
+                        Outcome::Handled,
+                    )
+                }
+                KeyCode::Esc => (Phase::Review { proposal, problems }, Outcome::Handled),
+                _ => (
                     Phase::Revise {
                         proposal,
                         problems,
-                        feedback: Input::default(),
+                        feedback,
                     },
-                    Outcome::Handled,
+                    Outcome::Ignored,
                 ),
-                KeyCode::Char('n') | KeyCode::Esc => (Phase::Describe, Outcome::Handled),
-                _ => (Phase::Review { proposal, problems }, Outcome::Ignored),
             },
             Phase::Revise {
                 proposal,
                 problems,
                 mut feedback,
             } => match k.code {
-                KeyCode::Esc => (Phase::Review { proposal, problems }, Outcome::Handled),
+                KeyCode::Esc => {
+                    self.editing = false;
+                    (Phase::Review { proposal, problems }, Outcome::Handled)
+                }
                 KeyCode::Enter if !feedback.value.trim().is_empty() => {
+                    self.editing = false;
                     self.start_draft(ws, Some((proposal, feedback.value.clone())));
                     return Outcome::Handled;
                 }
                 _ => {
-                    let handled = feedback.edit(k);
-                    let outcome = if handled {
-                        Outcome::Handled
-                    } else {
-                        Outcome::Ignored
-                    };
+                    feedback.edit(k);
+                    // While typing feedback, no key is a shortcut.
+                    let outcome = Outcome::Handled;
                     (
                         Phase::Revise {
                             proposal,
@@ -275,6 +348,7 @@ impl CreateState {
                 ),
                 KeyCode::Enter => {
                     self.input = Input::default();
+                    self.editing = true; // a deliberate "new flow": start typing
                     (Phase::Describe, Outcome::Handled)
                 }
                 _ => (Phase::Saved { name, paths }, Outcome::Ignored),
@@ -374,7 +448,8 @@ fn actions(frame: &mut Frame, app: &mut App, area: Rect, list: &[(&str, KeyEvent
 }
 
 fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
-    let typing_description = matches!(app.create.phase, Phase::Describe);
+    let editing = app.create.editing;
+    let typing_description = editing && matches!(app.create.phase, Phase::Describe);
     let revising = matches!(app.create.phase, Phase::Revise { .. });
     let [desc, feedback, agent, buttons, status] = Layout::vertical([
         Constraint::Min(5),
@@ -385,14 +460,26 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
     ])
     .areas(area);
 
+    let (title, placeholder) = if typing_description {
+        (
+            "Describe your flow · enter to draft · esc to stop",
+            "What should the flow do? e.g. \"turn meeting notes into action items with owners\"",
+        )
+    } else {
+        ("Describe your flow", "Press enter (or click here) to start describing the flow you want your agent to build.")
+    };
     text_box(
         frame,
         desc,
-        "Describe your flow",
+        title,
         &app.create.input,
-        "What should the flow do? e.g. \"turn meeting notes into action items with owners\". Press enter and your agent drafts it.",
+        placeholder,
         typing_description,
     );
+    if matches!(app.create.phase, Phase::Describe) && !editing {
+        // A click on the box starts editing.
+        app.hits.status.push((desc, key(super::create::FOCUS_KEY)));
+    }
     if let Phase::Revise { feedback: fb, .. } = &app.create.phase {
         let fb = fb.clone();
         text_box(
@@ -419,9 +506,20 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
     );
 
     let draft_label = format!("✦ Draft with {brand}  ⏎");
+    let draft_without_enter = format!("✦ Draft with {brand}  d");
     let list: Vec<(&str, KeyEvent, bool)> = match &app.create.phase {
-        Phase::Describe => vec![
+        Phase::Describe if editing => vec![
             (draft_label.as_str(), key(KeyCode::Enter), true),
+            ("Stop typing  esc", key(KeyCode::Esc), false),
+            ("Agent  ctrl+b", ctrl('b'), false),
+        ],
+        Phase::Describe if app.create.input.value.trim().is_empty() => vec![
+            ("✎ Start describing  ⏎", key(KeyCode::Enter), true),
+            ("Agent  ctrl+b", ctrl('b'), false),
+        ],
+        Phase::Describe => vec![
+            (draft_without_enter.as_str(), key(KeyCode::Char('d')), true),
+            ("✎ Edit  ⏎", key(KeyCode::Enter), false),
             ("Agent  ctrl+b", ctrl('b'), false),
         ],
         Phase::Drafting { .. } => vec![("Cancel  esc", key(KeyCode::Esc), false)],
@@ -621,13 +719,34 @@ mod tests {
         };
         let mut state = CreateState::new("claude".into());
 
-        // Letters (even shortcut letters like q) go into the description.
+        // Arriving on the tab doesn't capture keys: navigation still works.
+        assert!(matches!(
+            press(&mut state, &ws, KeyCode::Char('q')),
+            Outcome::Ignored
+        ));
+        assert!(matches!(
+            press(&mut state, &ws, KeyCode::Right),
+            Outcome::Ignored
+        ));
+        assert!(state.input.value.is_empty());
+
+        // Enter starts editing; now letters (even q) are typed.
+        assert!(matches!(
+            press(&mut state, &ws, KeyCode::Enter),
+            Outcome::Handled
+        ));
+        assert!(state.typing());
         for c in "quick notes".chars() {
             assert!(matches!(
                 press(&mut state, &ws, KeyCode::Char(c)),
                 Outcome::Handled
             ));
         }
+        assert_eq!(state.input.value, "quick notes");
+
+        // Esc stops editing and keeps the text.
+        press(&mut state, &ws, KeyCode::Esc);
+        assert!(!state.typing());
         assert_eq!(state.input.value, "quick notes");
 
         // Pretend the agent answered, then approve.

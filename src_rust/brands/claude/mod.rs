@@ -59,6 +59,11 @@ impl Brand for Claude {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
+        // Claude's patterns use the same glob style: Bash(python3 *check.py *).
+        for pattern in &req.allow_commands {
+            args.push("--allowedTools".into());
+            args.push(format!("Bash({pattern})"));
+        }
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,
@@ -102,5 +107,18 @@ mod tests {
             .windows(2)
             .any(|w| w == ["--permission-mode", "acceptEdits"]));
         assert!(spec.args.iter().all(|a| !a.contains('\n')));
+    }
+
+    #[test]
+    fn allow_commands_become_allowed_tools() {
+        let req = AgentRequest {
+            allow_commands: vec!["python3 *check.py *".into()],
+            ..Default::default()
+        };
+        let spec = Claude.build(&req);
+        assert!(spec
+            .args
+            .windows(2)
+            .any(|w| w == ["--allowedTools", "Bash(python3 *check.py *)"]));
     }
 }

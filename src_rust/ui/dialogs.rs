@@ -106,13 +106,18 @@ pub fn input(frame: &mut Frame, hits: &mut Hits, title: &str, help: &str, input:
 
 /// A question with buttons.
 pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, list: &[Button]) {
+    // As wide as needed (within the screen); long questions wrap.
+    let screen = frame.area().width.saturating_sub(4).max(20);
     let width = (question.chars().count() as u16 + 6)
         .max(buttons_width(list) + 6)
-        .max(62);
-    let inner = frame_dialog(frame, hits, title, width, 7);
+        .max(62)
+        .min(screen);
+    let text_width = width.saturating_sub(4).max(1) as usize;
+    let lines = question.chars().count().div_ceil(text_width).max(1) as u16;
+    let inner = frame_dialog(frame, hits, title, width, 6 + lines);
     let [_, q, _, row] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(lines),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
@@ -120,7 +125,8 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
     frame.render_widget(
         Paragraph::new(question)
             .style(theme::champagne())
-            .alignment(Alignment::Center),
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
         q,
     );
     // Center the buttons: give them a slot exactly as wide as they are.
@@ -142,8 +148,8 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("Flows: enter", "run — pick targets in the file browser"),
         ("Flows: p / x", "composed-prompt preview / export to agents"),
         (
-            "Run dialog: ctrl+b/e/j",
-            "agent · one run per file · parallel runs",
+            "Run dialog: ctrl+b/e/j/v",
+            "agent · one per file · parallel · variables",
         ),
         (
             "Create: type, then enter",
@@ -156,6 +162,7 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ),
         ("Settings: d", "restore one setting to default"),
         ("", ""),
+        ("w", "open the web dashboard (every run, live)"),
         ("mouse", "click to select, click again to open"),
         ("q / esc", "quit"),
     ];
@@ -266,11 +273,42 @@ fn run_options(
     } else {
         "—".into()
     };
-    let chips = [
+    let mut chips = vec![
         (format!(" agent: {agent} "), ctrl('b'), "ctrl+b"),
         (format!(" {each} "), ctrl('e'), "ctrl+e"),
         (format!(" parallel: {jobs} "), ctrl('j'), "ctrl+j"),
     ];
+    // Variables: what's set, or which required ones are still missing.
+    let missing: Vec<&str> = flow
+        .vars
+        .iter()
+        .filter(|v| {
+            v.required && v.default.is_none() && !choices.vars.iter().any(|(k, _)| *k == v.name)
+        })
+        .map(|v| v.name.as_str())
+        .collect();
+    if !missing.is_empty() {
+        chips.insert(
+            0,
+            (
+                format!(" needs: {} ", missing.join(", ")),
+                ctrl('v'),
+                "ctrl+v",
+            ),
+        );
+    } else if !choices.vars.is_empty() {
+        let set: Vec<String> = choices
+            .vars
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        chips.insert(
+            0,
+            (format!(" vars: {} ", set.join(" ")), ctrl('v'), "ctrl+v"),
+        );
+    } else if !flow.vars.is_empty() {
+        chips.insert(0, (" vars ".to_string(), ctrl('v'), "ctrl+v"));
+    }
     let mut x = area.x + 1;
     for (label, k, shortcut) in chips {
         let w = label.chars().count() as u16;
@@ -280,7 +318,12 @@ fn run_options(
             break;
         }
         let rect = Rect::new(x, area.y, w, 1);
-        frame.render_widget(Paragraph::new(label).style(theme::button()), rect);
+        let style = if label.starts_with(" needs:") {
+            theme::warn_button()
+        } else {
+            theme::button()
+        };
+        frame.render_widget(Paragraph::new(label).style(style), rect);
         hits.buttons.push((rect, k));
         frame.render_widget(
             Paragraph::new(hint).style(theme::faint()),

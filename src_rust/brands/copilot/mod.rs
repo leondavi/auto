@@ -49,6 +49,11 @@ impl Brand for Copilot {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
+        // Copilot allows shell commands by program: shell(python3).
+        for pattern in &req.allow_commands {
+            args.push("--allow-tool".into());
+            args.push(format!("shell({})", super::command_head(pattern)));
+        }
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,

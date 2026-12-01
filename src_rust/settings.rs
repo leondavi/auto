@@ -79,6 +79,13 @@ pub fn all(config: &Config) -> Vec<Setting> {
             "General",
         ),
         setting(
+            "include_user_home",
+            "Include ~/.auto",
+            "Inside a repository with its own auto home, also list your personal ~/.auto flows, prompts and skills (after the repository's).",
+            Kind::Choice(vec!["on".into(), "off".into()]),
+            "General",
+        ),
+        setting(
             "mouse",
             "Mouse",
             "Click and scroll in the UI. Turn off to select text with the mouse as usual.",
@@ -133,6 +140,12 @@ pub fn get(config: &Config, key: &str) -> Result<String> {
         Key::Top("default_brand") => config.default_brand.clone(),
         Key::Top("autonomy") => config.autonomy.label().to_string(),
         Key::Top("mouse") => if config.mouse { "on" } else { "off" }.to_string(),
+        Key::Top("include_user_home") => if config.include_user_home {
+            "on"
+        } else {
+            "off"
+        }
+        .to_string(),
         Key::Top(k) if dir_kind(k).is_some() => {
             let kind = dir_kind(k).unwrap_or(DirKind::Flows);
             config.dirs(kind).join(&format!("{DIR_SEP} "))
@@ -167,12 +180,17 @@ pub fn set(config: &mut Config, key: &str, value: &str) -> Result<()> {
             config.autonomy = Autonomy::parse(value)
                 .ok_or_else(|| anyhow::anyhow!("autonomy must be plan, edits or full"))?;
         }
-        Key::Top("mouse") => {
-            config.mouse = match value.to_lowercase().as_str() {
+        Key::Top(flag @ ("mouse" | "include_user_home")) => {
+            let on = match value.to_lowercase().as_str() {
                 "on" | "true" | "yes" | "1" => true,
                 "off" | "false" | "no" | "0" => false,
-                _ => bail!("mouse must be on or off"),
+                _ => bail!("{flag} must be on or off"),
             };
+            if flag == "mouse" {
+                config.mouse = on;
+            } else {
+                config.include_user_home = on;
+            }
         }
         Key::Top(k) if dir_kind(k).is_some() => {
             let kind = dir_kind(k).unwrap_or(DirKind::Flows);

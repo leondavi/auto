@@ -14,6 +14,7 @@ use super::browser::{FileBrowser, Outcome};
 use super::create::{self, CreateState};
 use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
+pub use super::text::{parse_vars, Input};
 use super::Launch;
 use crate::catalog::Catalog;
 use crate::cli::FlowArgs;
@@ -61,69 +62,6 @@ impl Tab {
     }
 }
 
-/// A single-line text input with a cursor (measured in chars).
-#[derive(Debug, Clone, Default)]
-pub struct Input {
-    pub value: String,
-    pub cursor: usize,
-}
-
-impl Input {
-    pub fn new(value: &str) -> Self {
-        Input {
-            value: value.to_string(),
-            cursor: value.chars().count(),
-        }
-    }
-
-    fn byte_at(&self, char_idx: usize) -> usize {
-        self.value
-            .char_indices()
-            .nth(char_idx)
-            .map_or(self.value.len(), |(i, _)| i)
-    }
-
-    /// Apply an editing key. Returns false if the key is not an edit key.
-    pub(super) fn edit(&mut self, key: KeyEvent) -> bool {
-        let len = self.value.chars().count();
-        match key.code {
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.value.clear();
-                self.cursor = 0;
-            }
-            // Ctrl/Alt chords are shortcuts, never text.
-            KeyCode::Char(_)
-                if key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                return false
-            }
-            KeyCode::Char(c) => {
-                let at = self.byte_at(self.cursor);
-                self.value.insert(at, c);
-                self.cursor += 1;
-            }
-            KeyCode::Backspace if self.cursor > 0 => {
-                self.cursor -= 1;
-                let at = self.byte_at(self.cursor);
-                self.value.remove(at);
-            }
-            KeyCode::Delete if self.cursor < len => {
-                let at = self.byte_at(self.cursor);
-                self.value.remove(at);
-            }
-            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Right => self.cursor = (self.cursor + 1).min(len),
-            KeyCode::Home => self.cursor = 0,
-            KeyCode::End => self.cursor = len,
-            KeyCode::Backspace | KeyCode::Delete => {}
-            _ => return false,
-        }
-        true
-    }
-}
-
 /// Options chosen in the Run dialog; remembered between runs.
 #[derive(Debug, Clone)]
 pub struct RunChoices {
@@ -133,6 +71,10 @@ pub struct RunChoices {
     pub each: bool,
     /// Parallel runs when `each` is on.
     pub jobs: usize,
+    /// `--var` values, and the flow they were entered for (cleared when the
+    /// dialog opens for another flow).
+    pub vars: Vec<(String, String)>,
+    pub vars_flow: String,
 }
 
 impl Default for RunChoices {
@@ -141,6 +83,8 @@ impl Default for RunChoices {
             brand: None,
             each: false,
             jobs: 1,
+            vars: Vec::new(),
+            vars_flow: String::new(),
         }
     }
 }
@@ -156,6 +100,8 @@ pub enum Mode {
     EditSetting(Input),
     /// Picking target files in the browser before running the selected flow.
     LaunchFlow(Box<FileBrowser>),
+    /// Editing the Run dialog's variables (`key=value …`) on top of it.
+    RunVars(Box<FileBrowser>, Input),
     /// Managing the folder list of a Directories setting.
     EditDirs(Box<DirEditor>),
     ConfirmReset,
@@ -170,6 +116,16 @@ pub enum ToastKind {
     Info,
     Success,
     Error,
+}
+
+/// UI state that survives stepping out to run a flow and coming back.
+pub struct Carry {
+    saved: Config,
+    create: CreateState,
+    run_choices: RunChoices,
+    browser_dir: Option<PathBuf>,
+    tab: Tab,
+    flow: Option<String>,
 }
 
 /// The whole UI state.
@@ -369,6 +325,17 @@ impl App {
             }
             Mode::EditSetting(input) => self.on_edit_key(input, key),
             Mode::LaunchFlow(browser) => self.on_launch_key(browser, key),
+            Mode::RunVars(browser, mut input) => match key.code {
+                KeyCode::Esc => Mode::LaunchFlow(browser),
+                KeyCode::Enter => {
+                    self.run_choices.vars = parse_vars(&input.value);
+                    Mode::LaunchFlow(browser)
+                }
+                _ => {
+                    input.edit(key);
+                    Mode::RunVars(browser, input)
+                }
+            },
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
             Mode::ConfirmExport(flow) => {
                 match key.code {
@@ -389,9 +356,17 @@ impl App {
                     self.quit = true;
                     Mode::Normal
                 }
-                KeyCode::Char('s') => {
+                KeyCode::Char('s') if self.dirty() => {
                     self.save();
-                    self.quit = !self.dirty();
+                    // Settings saved; an unsaved Create flow still needs a say.
+                    self.quit = !self.dirty() && !self.create.has_unsaved_proposal();
+                    if self.create.has_unsaved_proposal() {
+                        self.tab = Tab::Create;
+                        self.toast(
+                            "settings saved — your flow on the Create tab is still unsaved",
+                            ToastKind::Info,
+                        );
+                    }
                     Mode::Normal
                 }
                 _ => Mode::Normal,
@@ -407,6 +382,7 @@ impl App {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.request_quit(),
             KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char('w') => self.open_dashboard(),
             KeyCode::Tab => self.switch_tab(1),
             KeyCode::BackTab => self.switch_tab(Tab::ALL.len() - 1),
             KeyCode::Char(c @ '1'..='6') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
@@ -425,6 +401,13 @@ impl App {
     fn on_tab_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
             (Tab::Flows, KeyCode::Enter) if !self.catalog.flows.is_empty() => {
+                // Variables belong to one flow; start fresh for another.
+                if let Some(flow) = self.catalog.flows.get(self.selected()) {
+                    if self.run_choices.vars_flow != flow.name {
+                        self.run_choices.vars.clear();
+                        self.run_choices.vars_flow = flow.name.clone();
+                    }
+                }
                 let dir = self
                     .browser_dir
                     .clone()
@@ -489,6 +472,16 @@ impl App {
                     self.run_choices.each = !self.run_choices.each;
                     true
                 }
+                KeyCode::Char('v') => {
+                    let text = self
+                        .run_choices
+                        .vars
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    return Mode::RunVars(browser, Input::new(&text));
+                }
                 KeyCode::Char('j') => {
                     let i = JOB_STEPS
                         .iter()
@@ -517,8 +510,11 @@ impl App {
                     .iter()
                     .map(|p| p.display().to_string())
                     .collect();
-                self.launch_selected(paths, dry_run);
-                Mode::Normal
+                if self.launch_selected(paths, dry_run) {
+                    Mode::Normal
+                } else {
+                    Mode::LaunchFlow(browser) // e.g. a required variable is missing
+                }
             }
         }
     }
@@ -545,6 +541,8 @@ impl App {
     fn on_create_key(&mut self, key: KeyEvent) -> bool {
         let typing = self.create.typing();
         if typing && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            // Tab leaves the text box (keeping the text) and the tab.
+            self.create.editing = false;
             return false;
         }
         let ws = self.ws.clone();
@@ -758,6 +756,8 @@ impl App {
             out: self.start_dir.clone(),
             force: false,
             dry_run: false,
+            link: false,
+            check: false,
         };
         match crate::export::export(&self.ws, &[flow.to_string()], &opts) {
             Ok(written) => {
@@ -784,6 +784,54 @@ impl App {
         }
     }
 
+    /// Start the web dashboard in this process (once) and open the browser.
+    fn open_dashboard(&mut self) {
+        match crate::dashboard::ensure_started(&self.ws) {
+            Ok(url) => match crate::dashboard::open_browser(&url) {
+                Ok(()) => self.toast(
+                    format!("dashboard at {url} — opened in your browser"),
+                    ToastKind::Success,
+                ),
+                Err(e) => self.toast(format!("dashboard at {url} — {e:#}"), ToastKind::Info),
+            },
+            Err(e) => self.toast(format!("dashboard: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// Take the state worth keeping across a run (see [`Carry`]).
+    pub fn carry(&mut self) -> Carry {
+        let flow = self
+            .catalog
+            .flows
+            .get(self.lists[Tab::Flows.index()].selected().unwrap_or(0))
+            .map(|f| f.name.clone());
+        Carry {
+            saved: self.saved.clone(),
+            create: std::mem::replace(
+                &mut self.create,
+                CreateState::new(self.ws.config.default_brand.clone()),
+            ),
+            run_choices: self.run_choices.clone(),
+            browser_dir: self.browser_dir.clone(),
+            tab: self.tab,
+            flow,
+        }
+    }
+
+    /// Restore state carried over from before a run. Unsaved settings stay
+    /// unsaved (the comparison is against what was really saved).
+    pub fn restore(&mut self, c: Carry) {
+        self.saved = c.saved;
+        self.create = c.create;
+        self.create.editing = false;
+        self.run_choices = c.run_choices;
+        self.browser_dir = c.browser_dir;
+        self.tab = c.tab;
+        if let Some(name) = c.flow {
+            self.select_flow(&name);
+        }
+    }
+
     /// Select a flow by name (used when returning to the UI after a run).
     pub fn select_flow(&mut self, name: &str) {
         if let Some(i) = self.catalog.flows.iter().position(|f| f.name == name) {
@@ -791,14 +839,31 @@ impl App {
         }
     }
 
-    fn launch_selected(&mut self, paths: Vec<String>, dry_run: bool) {
+    /// Launch the selected flow; false (with a toast) when it can't start.
+    fn launch_selected(&mut self, paths: Vec<String>, dry_run: bool) -> bool {
         let Some(flow) = self.catalog.flows.get(self.selected()) else {
-            return;
+            return false;
         };
         let choices = self.run_choices.clone();
+        let missing: Vec<&str> = flow
+            .vars
+            .iter()
+            .filter(|v| {
+                v.required && v.default.is_none() && !choices.vars.iter().any(|(k, _)| *k == v.name)
+            })
+            .map(|v| v.name.as_str())
+            .collect();
+        if !missing.is_empty() {
+            self.toast(
+                format!("set {} first — press ctrl+v", missing.join(", ")),
+                ToastKind::Error,
+            );
+            return false;
+        }
         let args = FlowArgs {
             paths,
             dry_run,
+            vars: choices.vars,
             brand: choices.brand,
             each: choices.each,
             jobs: if choices.each { choices.jobs } else { 1 },
@@ -808,29 +873,9 @@ impl App {
             ws: self.ws.clone(),
             flow: flow.name.clone(),
             args,
+            resume: None,
         });
         self.quit = true;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
-    }
-
-    #[test]
-    fn input_edits_unicode_safely() {
-        let mut input = Input::new("ab");
-        input.edit(key(KeyCode::Left));
-        input.edit(key(KeyCode::Char('é')));
-        assert_eq!(input.value, "aéb");
-        input.edit(key(KeyCode::Backspace));
-        assert_eq!(input.value, "ab");
-        input.edit(key(KeyCode::End));
-        input.edit(key(KeyCode::Delete));
-        assert_eq!(input.value, "ab");
+        true
     }
 }
