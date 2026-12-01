@@ -122,6 +122,9 @@ pub struct Totals {
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub flow: String,
+    /// The run's `--tag`s.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub ok: bool,
     pub duration_ms: u64,
     pub totals: Totals,
@@ -135,6 +138,7 @@ impl Report {
             .fold(Usage::default(), |acc, u| acc.add(u.usage));
         let ok = units.iter().filter(|u| u.ok).count();
         Report {
+            tags: vec![],
             flow: flow.to_string(),
             ok: ok == units.len(),
             duration_ms: ms(elapsed),

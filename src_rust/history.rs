@@ -142,6 +142,9 @@ pub struct RunRecord {
     pub status: Option<Status>,
     /// `cli`, `ui` or `ci`.
     pub source: String,
+    /// Labels given with `--tag` (or `AUTO_TAGS`), for finding runs later.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub started_at: u64,
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +259,27 @@ impl RunRecord {
             s => s,
         }
     }
+}
+
+/// A run's tags: those given with `--tag`, plus `AUTO_TAGS` (comma-
+/// separated, e.g. set by CI), each once, in order.
+pub fn run_tags(given: &[String]) -> Vec<String> {
+    let env = std::env::var("AUTO_TAGS").unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for t in given.iter().map(String::as_str).chain(env.split(',')) {
+        let t = t.trim();
+        if valid_tag(t) && !out.iter().any(|x| x == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+/// 1–40 characters: letters, digits and `- _ . / : @ +`.
+pub fn valid_tag(t: &str) -> bool {
+    (1..=40).contains(&t.chars().count())
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || "-_./:@+".contains(c))
 }
 
 pub fn now_ms() -> u64 {
@@ -810,6 +834,10 @@ pub struct Summary {
     /// Units rescued by a fallback agent.
     pub fallbacks: usize,
     pub by_brand: BTreeMap<String, BrandAgg>,
+    /// The "cost limit reached" message, when the run's cost cap stopped it
+    /// (listings carry no unit details to find it in).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_limit: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -829,6 +857,7 @@ struct AttemptLite {
     attempt: u32,
     ok: bool,
     duration_ms: u64,
+    error: Option<String>,
     steps: Vec<StepLite>,
 }
 
@@ -853,6 +882,7 @@ fn summarize(mut record: RunRecord) -> Summary {
         record.compare = serde_json::json!({ "best": record.compare["best"], "entries": light });
     }
     let (mut retries, mut fallbacks) = (0, 0);
+    let mut cost_limit: Option<String> = None;
     let mut by_brand: BTreeMap<String, BrandAgg> = BTreeMap::new();
     for v in std::mem::take(&mut record.units) {
         let Ok(u) = serde_json::from_value::<UnitLite>(v) else {
@@ -879,6 +909,13 @@ fn summarize(mut record: RunRecord) -> Summary {
             }
         }
         for a in u.attempts {
+            if let Some(e) = a
+                .error
+                .as_deref()
+                .filter(|e| e.contains("cost limit reached"))
+            {
+                cost_limit.get_or_insert_with(|| e.to_string());
+            }
             let agg = by_brand.entry(a.brand).or_default();
             agg.attempts += 1;
             agg.attempts_ok += usize::from(a.ok);
@@ -893,6 +930,7 @@ fn summarize(mut record: RunRecord) -> Summary {
         retries,
         fallbacks,
         by_brand,
+        cost_limit,
     }
 }
 

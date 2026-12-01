@@ -460,3 +460,30 @@ fn a_mistyped_path_never_grants_a_broad_folder() {
         .failure()
         .contains("expected output was not produced"));
 }
+
+#[test]
+fn check_placeholders_cannot_inject_shell_commands() {
+    let (ws, root) = fixture("inject", "cat > /dev/null");
+    let evil = root.join("work/a;touch PWNED;.md");
+    fs::write(&evil, "x").unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![evil.display().to_string()],
+        literal: true,
+        ..Default::default()
+    };
+    for check in ["test -s {{path}}", "test -s \"{{path}}\"", "ls {{files}}"] {
+        let x = ExecOptions {
+            check: Some(check.into()),
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+        let r = run(&ws, &cat, cat.flow("f").unwrap(), &base, &x).unwrap();
+        assert!(r.ok, "{check}: {}", r.units[0].failure());
+    }
+    assert!(
+        !root.join("work/PWNED").exists()
+            && !std::env::current_dir().unwrap().join("PWNED").exists()
+    );
+}

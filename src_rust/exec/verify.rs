@@ -96,20 +96,41 @@ pub(super) fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<
         .collect()
 }
 
-/// Paths as shell arguments: `'a b.md' 'c.md'` (`"…"` on Windows).
-fn shell_quote_all(paths: &[PathBuf]) -> String {
-    paths
+/// Fill a check command's `{{placeholders}}` safely: every value goes in as
+/// a quoted shell argument (a file named `a;rm -rf x.md` stays one
+/// argument), and `{{files}}` is all targets as separate arguments. Quotes
+/// written around a placeholder (`"{{path}}"`) are dropped — the value is
+/// quoted already.
+pub(super) fn render_shell(cmd: &str, plan: &Plan) -> String {
+    let mut vars: std::collections::BTreeMap<String, String> = plan
+        .vars
         .iter()
-        .map(|p| {
-            let s = p.display().to_string();
-            if cfg!(windows) {
-                format!("\"{}\"", s.replace('"', "\"\""))
-            } else {
-                format!("'{}'", s.replace('\'', "'\\''"))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|(k, v)| (k.clone(), shell_quote(v)))
+        .collect();
+    vars.insert(
+        "files".into(),
+        plan.targets
+            .iter()
+            .map(|p| shell_quote(&p.display().to_string()))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let mut cmd = cmd.to_string();
+    for k in vars.keys() {
+        for q in ['"', '\''] {
+            cmd = cmd.replace(&format!("{q}{{{{{k}}}}}{q}"), &format!("{{{{{k}}}}}"));
+        }
+    }
+    crate::compose::render(&cmd, &vars)
+}
+
+/// One shell argument: `'it'\''s'` (`"…"` on Windows).
+fn shell_quote(s: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 pub(super) fn run_check(
@@ -118,11 +139,7 @@ pub(super) fn run_check(
     env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> CheckReport {
-    // Checks can use the same {{placeholders}} as prompts — except that in
-    // a shell command `{{files}}` is the targets as quoted arguments.
-    let mut vars = plan.vars.clone();
-    vars.insert("files".into(), shell_quote_all(&plan.targets));
-    let cmd = &crate::compose::render(cmd, &vars);
+    let cmd = &render_shell(cmd, plan);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => CheckReport {
             command: cmd.to_string(),

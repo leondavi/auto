@@ -88,6 +88,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         )?,
         ..ExecOptions::default()
     };
+    let tags = history::run_tags(&args.tags);
     // Record the run for the dashboard (never fails the run itself).
     let recorder = Recorder::start(
         &ws.home,
@@ -95,6 +96,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
             flow: flow.name.clone(),
             description: flow.description.clone(),
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
+            tags: tags.clone(),
             cwd: std::env::current_dir()
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
@@ -115,7 +117,8 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         None => &exec::NoObserver,
     };
     let report = match exec::run_observed(ws, &cat, flow, &base, &x, observer) {
-        Ok(report) => {
+        Ok(mut report) => {
+            report.tags = tags.clone();
             if let Some(rec) = &recorder {
                 rec.finish(&report);
             }
@@ -156,6 +159,7 @@ pub fn compare(
     ws: &Workspace,
     flow: &str,
     opts: CompareOptions,
+    tags: &[String],
     json: bool,
     report: Option<&Path>,
     markdown: Option<&Path>,
@@ -176,6 +180,7 @@ pub fn compare(
             kind: "compare".into(),
             flow: flow.name.clone(),
             description: format!("Compare: {}", opts.brands.join(" vs ")),
+            tags: history::run_tags(tags),
             source: history::source_label(Origin::Cli, |k| std::env::var(k).ok()).into(),
             cwd: std::env::current_dir()
                 .map(|d| d.display().to_string())
@@ -222,6 +227,11 @@ pub fn compare(
     }
     if let Some(path) = markdown {
         append_file(path, &cmp.markdown())?;
+    }
+    // Like a flow run: a failed agent makes the command fail (for CI).
+    let failed = cmp.entries.iter().filter(|e| !e.ok).count();
+    if failed > 0 {
+        bail!("{failed} of {} agents failed", cmp.entries.len());
     }
     Ok(())
 }

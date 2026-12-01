@@ -117,7 +117,7 @@ pub struct Verdict {
 pub fn verify(
     flow: &Flow,
     outcome: &LinkOutcome,
-    check: Option<&str>,
+    checks: &[&str],
     next: Option<&Flow>,
     timeout: Option<u64>,
 ) -> Verdict {
@@ -170,9 +170,12 @@ pub fn verify(
         }
     }
     let mut check_ok = None;
-    if let (Some(cmd), true) = (check, problems.is_empty()) {
+    for cmd in checks {
+        if !problems.is_empty() {
+            break;
+        }
         let c = exec::handover_check(cmd, plan, &files, timeout.map(Duration::from_secs));
-        check_ok = Some(c.ok);
+        check_ok = Some(check_ok.unwrap_or(true) && c.ok);
         if !c.ok {
             let why = c
                 .output

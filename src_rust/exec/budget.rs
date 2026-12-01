@@ -29,6 +29,9 @@ pub fn from_options(
     quiet: bool,
 ) -> anyhow::Result<Option<Arc<Budget>>> {
     match (max_cost.or(flow_max_cost), raise_cost) {
+        (Some(cap), _) if !(cap > 0.0 && cap.is_finite()) => {
+            anyhow::bail!("a cost cap must be more than $0 (got {cap})")
+        }
         (Some(cap), raise) => Ok(Some(Budget::new(cap, raise, quiet))),
         (None, Some(_)) => {
             anyhow::bail!("--raise-cost only applies with a cost cap — add --max-cost")
@@ -76,6 +79,11 @@ impl Budget {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Has the run been stopped for its cost?
+    pub fn stopped(&self) -> bool {
+        self.lock().stopped
     }
 
     /// Count a finished step's cost.

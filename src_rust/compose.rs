@@ -124,7 +124,12 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         );
     }
 
-    let (user_vars, var_paths) = resolve_path_vars(flow, flow_vars(flow, &opts.vars)?, &cwd);
+    let (user_vars, var_paths) = resolve_path_vars(
+        flow,
+        flow_vars(flow, &opts.vars)?,
+        &cwd,
+        opts.workdir.as_deref(),
+    );
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
     for skill in &skills {
         let dir = skill.dir.clone().unwrap_or_else(|| {
@@ -545,10 +550,15 @@ pub fn looks_like_path(value: &str) -> bool {
 /// Make path-valued variables absolute (relative to where auto was run,
 /// like `--path`): the agent works in another folder and would otherwise
 /// write to the wrong place. Returns the variables and those paths.
+///
+/// With an isolated copy (`isolated`, as `auto compare` gives each agent),
+/// a path inside the original folder points to the same place in the copy,
+/// so agents never write into the real tree or over each other.
 fn resolve_path_vars(
     flow: &Flow,
     vars: Vec<(String, String)>,
     cwd: &Path,
+    isolated: Option<&Path>,
 ) -> (Vec<(String, String)>, Vec<PathBuf>) {
     let mut paths = Vec::new();
     let vars = vars
@@ -556,7 +566,10 @@ fn resolve_path_vars(
         .map(|(k, v)| {
             let declared = flow.vars.iter().any(|d| d.name == k && d.path);
             if declared || looks_like_path(&v) {
-                let p = absolutize(cwd, &crate::config::expand_tilde(v.trim()));
+                let mut p = absolutize(cwd, &crate::config::expand_tilde(v.trim()));
+                if let (Some(copy), Ok(rel)) = (isolated, p.strip_prefix(cwd)) {
+                    p = copy.join(rel);
+                }
                 paths.push(p.clone());
                 (k, p.display().to_string())
             } else {
@@ -654,11 +667,31 @@ fn finish_prompt(
 }
 
 fn absolutize(base: &Path, p: &Path) -> PathBuf {
-    if p.is_absolute() {
+    let joined = if p.is_absolute() {
         p.to_path_buf()
     } else {
         base.join(p)
+    };
+    normalize(&joined)
+}
+
+/// Remove `.` and `..` without touching the disk, so `/w2/../w1` is seen as
+/// `/w1` (folder-access checks compare paths lexically).
+fn normalize(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            other => out.push(other),
+        }
     }
+    out
 }
 
 /// Parse `key=value` for `--var`.

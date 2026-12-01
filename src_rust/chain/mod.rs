@@ -44,6 +44,9 @@ pub struct Chain {
     pub name: String,
     pub description: String,
     pub links: Vec<LinkSpec>,
+    /// The saved chain flow this run comes from (its `files`, `vars` and
+    /// `max_cost` are defaults), even when `--then` added links.
+    pub saved: Option<String>,
 }
 
 impl Chain {
@@ -69,6 +72,7 @@ impl Chain {
             name,
             description,
             links,
+            saved: flow.is_chain().then(|| flow.name.clone()),
         })
     }
 }
@@ -152,7 +156,12 @@ pub fn run(
     origin: Origin,
 ) -> Result<()> {
     // A saved chain's own `files`, `vars` and `max_cost` are its defaults.
-    if let Some(saved) = cat.flow(&chain.name).filter(|f| f.is_chain()) {
+    if let Some(saved) = chain
+        .saved
+        .as_deref()
+        .and_then(|n| cat.flow(n))
+        .filter(|f| f.is_chain())
+    {
         args.max_cost = args.max_cost.or(saved.max_cost);
         if args.paths.is_empty() {
             args.paths = saved.files.clone();
@@ -170,6 +179,31 @@ pub fn run(
     }
     let outcome = execute(ws, cat, &chain, &args, origin, Start::default())?;
     outcome.result()
+}
+
+/// Can `chain` run from link `index` with `input`? Checked before a resume
+/// touches any file (no agent runs, nothing is written).
+pub fn preflight(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: &Chain,
+    args: &FlowArgs,
+    index: usize,
+    input: &[PathBuf],
+) -> Result<()> {
+    let flows = check::flows(cat, chain)?;
+    let input: Vec<String> = input.iter().map(|p| p.display().to_string()).collect();
+    check::plan_ahead(
+        ws,
+        cat,
+        chain,
+        &flows,
+        args,
+        index,
+        &input,
+        !input.is_empty(),
+    )?;
+    Ok(())
 }
 
 /// The end of a chain run.
@@ -231,7 +265,12 @@ pub fn execute(
     }
     exec::check_depth()?;
     // One cost cap for the whole chain (what *this* run spends).
-    let budget = exec::budget::from_options(args.max_cost, None, args.raise_cost, args.json)?;
+    // Without a chain cap, the strictest cap of its links applies.
+    let link_cap = flows
+        .iter()
+        .filter_map(|f| f.max_cost)
+        .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))));
+    let budget = exec::budget::from_options(args.max_cost, link_cap, args.raise_cost, args.json)?;
 
     let started = Instant::now();
     let mut links: Vec<ChainLink> = chain
@@ -266,6 +305,7 @@ pub fn execute(
             flow: chain.name.clone(),
             description: chain.description.clone(),
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
+            tags: history::run_tags(&args.tags),
             cwd: cwd(),
             meta: run_meta(args, &args.paths, &args.vars),
             units_total: links.len(),
@@ -276,6 +316,11 @@ pub fn execute(
         },
     );
     let chain_id = recorder.as_ref().map(Recorder::id);
+    // Mark the earlier run as resumed right away: if this one is killed, the
+    // earlier run must not look unfinished (and be resumed twice).
+    if let (Some(from), Some(id)) = (&start.resumed_from, &chain_id) {
+        history::annotate(&ws.home, from, |r| r.resumed_by = Some(id.clone()));
+    }
     let out = output::Printer {
         quiet: args.json,
         links: links.len(),
@@ -329,7 +374,18 @@ pub fn execute(
             .unwrap_or_default();
 
         let next = flows.get(i + 1).copied();
-        let verdict = check::verify(flow, &outcome, spec.check.as_deref(), next, args.timeout);
+        // Re-checked by hand: the last link also owes the chain's `--check`
+        // (normally run by its agent's run).
+        let final_check = (recheck && i + 1 == links.len())
+            .then_some(args.check.as_deref())
+            .flatten();
+        let checks: Vec<&str> = spec
+            .check
+            .as_deref()
+            .into_iter()
+            .chain(final_check)
+            .collect();
+        let verdict = check::verify(flow, &outcome, &checks, next, args.timeout);
         links[i].handover = verdict
             .files
             .iter()
@@ -380,6 +436,7 @@ pub fn execute(
         });
         rec.complete(ok, error.clone(), None);
     }
+    let tags = history::run_tags(&args.tags);
     let report = output::report(
         chain,
         chain_id.clone(),
@@ -389,6 +446,7 @@ pub fn execute(
         reports,
         started,
         usage,
+        &tags,
     );
     out.finish(&report, args)?;
     Ok(Outcome {
@@ -494,6 +552,7 @@ impl LinkRun<'_> {
                 flow: flow.name.clone(),
                 description: flow.description.clone(),
                 source: history::source_label(self.origin, |k| std::env::var(k).ok()).into(),
+                tags: history::run_tags(&args.tags),
                 cwd: cwd(),
                 meta: run_meta(args, &base.paths, &base.vars),
                 parent: self.chain_id.map(String::from),

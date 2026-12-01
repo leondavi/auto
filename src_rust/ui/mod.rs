@@ -147,12 +147,28 @@ fn editor_command() -> Vec<String> {
         .or_else(|_| std::env::var("EDITOR"))
         .ok();
     match configured.filter(|e| !e.trim().is_empty()) {
-        // Editors may carry arguments, e.g. "code --wait".
-        Some(e) => e.split_whitespace().map(str::to_string).collect(),
+        Some(e) => split_editor(&e),
         None if cfg!(windows) => vec!["notepad".into()],
         None if cfg!(target_os = "macos") => vec!["open".into(), "-W".into(), "-t".into()],
         None => vec!["vi".into()],
     }
+}
+
+/// `code --wait` → ["code", "--wait"]; a path with spaces stays whole
+/// (`C:\Program Files\Editor\ed.exe`, or quoted: `"C:\…\ed.exe" -w`).
+fn split_editor(e: &str) -> Vec<String> {
+    let e = e.trim();
+    if Path::new(e).is_file() {
+        return vec![e.to_string()];
+    }
+    if let Some(rest) = e.strip_prefix('"') {
+        if let Some((program, args)) = rest.split_once('"') {
+            let mut out = vec![program.to_string()];
+            out.extend(args.split_whitespace().map(str::to_string));
+            return out;
+        }
+    }
+    e.split_whitespace().map(str::to_string).collect()
 }
 
 /// Suspend the UI, open `path` in the editor, resume — even if it fails.

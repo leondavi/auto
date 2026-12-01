@@ -72,8 +72,10 @@ pub fn run_shell(
         // cmd.exe has its own quoting rules: pass the command line verbatim
         // so `npx eslint "src/**/*.js"` keeps its quotes.
         use std::os::windows::process::CommandExt;
+        // With /S, cmd strips exactly the outer quotes we add, so a command
+        // that itself starts with a quote ("C:\Program Files\…") survives.
         let mut c = Command::new("cmd");
-        c.arg("/C").raw_arg(command);
+        c.args(["/S", "/C"]).raw_arg(format!("\"{command}\""));
         c
     };
     #[cfg(not(windows))]
