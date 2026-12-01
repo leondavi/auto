@@ -28,6 +28,9 @@ pub struct RunOptions {
     pub note: Option<String>,
     /// Arguments after `--`, forwarded to the agent CLI.
     pub passthrough: Vec<String>,
+    /// Run the agent in this folder instead of the flow's `workdir`
+    /// (`auto compare` gives each agent its own copy).
+    pub workdir: Option<PathBuf>,
 }
 
 /// One agent invocation in a flow run.
@@ -53,9 +56,10 @@ pub struct Plan {
 /// Compose a [`Plan`] for `flow`.
 pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Result<Plan> {
     let cwd = std::env::current_dir().context("reading current directory")?;
-    let workdir = match &flow.workdir {
-        Some(dir) => absolutize(&cwd, &crate::config::expand_tilde(dir)),
-        None => cwd.clone(),
+    let workdir = match (&opts.workdir, &flow.workdir) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(dir)) => absolutize(&cwd, &crate::config::expand_tilde(dir)),
+        (None, None) => cwd.clone(),
     };
     if !workdir.is_dir() {
         bail!(
@@ -99,6 +103,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     let base = AgentRequest {
         system: skills_preamble(&skills),
         system_file: None,
+        structured: false,
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
         model: opts

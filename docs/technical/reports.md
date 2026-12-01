@@ -1,0 +1,41 @@
+# Reports
+
+`--json`, `--report FILE` and the GitHub Action produce the same JSON:
+
+```json
+{
+  "flow": "polish_docs",
+  "ok": true,
+  "duration_ms": 41210,
+  "totals": { "units": 2, "ok": 2, "failed": 0,
+              "usage": { "input_tokens": 120400, "output_tokens": 4100, "cost_usd": 0.142 } },
+  "units": [
+    {
+      "targets": ["/repo/docs/guide.md"],
+      "ok": true,
+      "brand": "claude",
+      "duration_ms": 20480,
+      "usage": { "input_tokens": 60200, "output_tokens": 2050, "cost_usd": 0.071 },
+      "attempts": [
+        {
+          "brand": "claude", "attempt": 1, "ok": true, "duration_ms": 20480,
+          "steps": [
+            { "label": "proofread", "ok": true, "exit_code": 0, "duration_ms": 9800,
+              "usage": { "input_tokens": 30100, "output_tokens": 990, "cost_usd": 0.034 },
+              "output": "Fixed 6 typos …" }
+          ],
+          "check": { "command": "npx markdownlint-cli2 docs/guide.md", "ok": true, "exit_code": 0, "output": "" }
+        }
+      ]
+    }
+  ]
+}
+```
+
+- A **unit** is one run of the flow: over all targets, or one target with `--each`.
+- **attempts** lists every try in order — retries of the same agent, then fallback agents. A missing agent shows up as an attempt with `"error": "'codex' is not installed"`.
+- **steps** are the prompts of a `sequential` flow (one step for `combined`).
+- **usage** appears when the agent CLI reports it: Claude Code reports tokens and cost; Gemini CLI and Codex report tokens; Copilot CLI reports neither. Fields that are unknown are omitted, never guessed.
+- **output** is the agent's final message; **error** holds the end of stderr when a step fails.
+
+`auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.

@@ -81,6 +81,19 @@ pub struct Flow {
     /// Extra arguments passed to the agent CLI.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
+    /// Retry a failed run this many times (default 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
+    /// Brands to fall back to, in order, when the main one fails.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
+    /// Kill an agent step after this many seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+    /// Shell command that must succeed after the agent ran (tests, lint…);
+    /// a failing check counts as a failed run (→ retry / fallback).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
 
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]

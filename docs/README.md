@@ -1,0 +1,13 @@
+# auto documentation
+
+| If you want to… | Read |
+|---|---|
+| install auto and run your first flow | [Getting started](guides/getting-started.md) |
+| make a new flow (let your agent write it) | [Creating flows](guides/creating-flows.md) |
+| run flows over many files, in CI, with retries | [Automation and CI](guides/automation-and-ci.md) |
+| see which agent does a job best | [Comparing agents](guides/comparing-agents.md) |
+| use your flows inside Claude Code, Copilot, Gemini or Codex | [Flows inside your agents](guides/flows-inside-agents.md) |
+| understand how auto is built | [Architecture overview](architecture/overview.md) |
+| add support for another agent CLI | [Adding an agent](architecture/adding-an-agent.md) |
+| look up every field, flag and setting | [Flow format](technical/flow-format.md) · [CLI reference](technical/cli-reference.md) · [Configuration](technical/configuration.md) · [Reports](technical/reports.md) |
+| build installers or cut a release | [Packaging and releases](technical/packaging-and-releases.md) |

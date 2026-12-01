@@ -129,7 +129,7 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
 /// Key reference.
 pub fn help(frame: &mut Frame, hits: &mut Hits) {
     let rows: &[(&str, &str)] = &[
-        ("← → · tab · 1-5", "switch tabs (or click them)"),
+        ("← → · tab · 1-6", "switch tabs (or click them)"),
         ("↑ ↓  or  j k", "move selection (or scroll the wheel)"),
         ("pgup / pgdn", "scroll the preview"),
         ("e", "open the selected file in $EDITOR"),
@@ -138,6 +138,10 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("", ""),
         ("Flows: enter", "run — pick targets in the file browser"),
         ("Flows: p", "toggle composed-prompt preview"),
+        (
+            "Create: type, then enter",
+            "your agent drafts a flow; approve it",
+        ),
         ("Brands: enter / r", "make default / rescan"),
         (
             "Settings: enter, space",

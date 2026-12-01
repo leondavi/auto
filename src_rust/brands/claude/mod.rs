@@ -5,8 +5,11 @@
 //! so they sit beside its built-in instructions instead of inside the user
 //! message. Skill folders are made readable with `--add-dir`.
 
+mod export;
+
 use super::{push_opt, AgentRequest, Brand, Spec};
 use crate::config::Autonomy;
+use crate::export::{CommandDoc, NativeFile, NativeLayout};
 
 pub struct Claude;
 
@@ -23,6 +26,18 @@ impl Brand for Claude {
         "claude"
     }
 
+    fn supports_structured(&self) -> bool {
+        true
+    }
+
+    fn native_layout(&self) -> Option<NativeLayout> {
+        Some(export::LAYOUT)
+    }
+
+    fn render_command(&self, cmd: &CommandDoc) -> Option<NativeFile> {
+        Some(export::render(cmd))
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string()];
         let mut stdin = req.prompt.clone();
@@ -35,6 +50,9 @@ impl Brand for Claude {
             None => stdin = req.full_prompt(),
         }
         push_opt(&mut args, "--model", req.model.as_deref());
+        if req.structured {
+            args.extend(["--output-format".into(), "json".into()]);
+        }
         args.push("--permission-mode".into());
         args.push(permission_mode(req.autonomy).into());
         for dir in &req.add_dirs {

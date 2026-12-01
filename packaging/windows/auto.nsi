@@ -25,15 +25,15 @@ BrandingText "auto ${VERSION} · MIT License"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "auto"
-VIAddVersionKey "FileDescription" "auto — one command, any agent"
+VIAddVersionKey "FileDescription" "auto — Set the route once. auto drives the distance."
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "${SRCDIR}\auto.ico"
 !define MUI_UNICON "${SRCDIR}\auto.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "auto — one command, any agent"
-!define MUI_WELCOMEPAGE_TEXT "Run your saved AI-agent flows (prompts + skills + files) through Claude Code, Copilot CLI, Gemini CLI, Codex or any agent CLI — with one command.$\r$\n$\r$\nauto installs for your user only; no administrator rights are needed."
+!define MUI_WELCOMEPAGE_TITLE "auto — set the route once"
+!define MUI_WELCOMEPAGE_TEXT "Set the route once — auto drives the distance. Launch long AI-agent flows (prompts + skills + files) with one short command, through Claude Code, Copilot CLI, Gemini CLI, Codex or any agent CLI.$\r$\n$\r$\nauto installs for your user only; no administrator rights are needed."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\auto.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "ui"
 !define MUI_FINISHPAGE_RUN_TEXT "Open auto now"
@@ -56,7 +56,7 @@ Section "auto"
   File "${SRCDIR}\LICENSE.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  CreateShortCut "$SMPROGRAMS\auto.lnk" "$INSTDIR\auto.exe" "ui" "$INSTDIR\auto.ico" 0 SW_SHOWNORMAL "" "auto — one command, any agent"
+  CreateShortCut "$SMPROGRAMS\auto.lnk" "$INSTDIR\auto.exe" "ui" "$INSTDIR\auto.ico" 0 SW_SHOWNORMAL "" "auto — Set the route once. auto drives the distance."
 
   ; Add the install folder to the *user* PATH. PowerShell edits the string
   ; safely (no length limits, no duplicates) and .NET broadcasts the change.

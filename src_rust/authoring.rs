@@ -1,0 +1,442 @@
+//! Developing flows *with* agents. Writing prompts and skills is agent
+//! work; people should only describe what they want and approve the result.
+//!
+//! - [`draft`]: an agent proposes a flow (plus any new prompts and skills)
+//!   as JSON, read-only — nothing is written yet.
+//! - [`preview`] / [`problems`]: what the user reviews before approving.
+//! - [`save`]: writes an approved proposal into auto's folders.
+//! - [`new_template`]: a blank flow + prompt for people who like to type.
+//! - [`teach_skill`]: a skill that lets any agent CLI author flows directly.
+//!
+//! The CLI (`auto create`, `auto new`, `auto teach`) and the UI's Create tab
+//! both use this module.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::Catalog;
+use crate::config::{DirKind, Workspace};
+use crate::exec;
+use crate::usage::{find_json_object, Usage};
+
+/// How long an agent may take to draft a flow.
+const DRAFT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Name of the skill installed by `auto teach`.
+pub const SKILL_NAME: &str = "auto-flows";
+
+/// A prompt or skill the agent wants to add.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doc {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+}
+
+/// The flow part of a proposal (a subset of the flow format).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlowDraft {
+    pub name: String,
+    pub description: String,
+    pub prompts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autonomy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+}
+
+/// Everything the agent proposes to create.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Proposal {
+    pub flow: FlowDraft,
+    pub prompts: Vec<Doc>,
+    pub skills: Vec<Doc>,
+    /// The agent's short explanation for the user.
+    pub notes: String,
+    /// Tokens / cost of drafting (filled in by auto).
+    #[serde(skip)]
+    pub usage: Usage,
+}
+
+/// The format reference shared by the drafting prompt and the taught skill.
+pub const FORMAT: &str = r#"## auto's format
+
+An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and default target files:
+
+```json
+{
+  "description": "One line: what the flow does",
+  "prompts": ["prompt_name"],
+  "skills": ["skill-name"],
+  "files": ["docs/**/*.md"],
+  "mode": "combined",
+  "autonomy": "edits",
+  "check": "npm test"
+}
+```
+
+- `prompts` (required): names of files `prompts/<name>.md`, run in order. `mode: "sequential"` runs each prompt as its own pass (good for multi-pass work: draft → review → polish); `"combined"` (default) sends them together.
+- `skills`: names of `skills/<name>/SKILL.md` — reusable conventions/know-how loaded before the prompts.
+- `files`: default targets (paths or globs); users override with `--path`. Leave empty when the user should always choose.
+- `autonomy`: `plan` (read-only, e.g. reviews), `edits` (default; may edit files), `full` (may run any tool).
+- `check`: optional shell command that must pass afterwards (tests, lint). Omit unless clearly useful.
+
+A **prompt** is Markdown with front-matter and `{{placeholders}}`: `{{path}}` (first target), `{{files}}` (all targets as a list), `{{cwd}}`, and custom `{{key}}` filled by `--var key=value`.
+
+```markdown
+---
+description: One line shown in listings
+---
+Clear, specific instructions for the agent working on {{path}}. Say what to change, what to keep, and how to report back.
+```
+
+A **skill** is Markdown with front-matter (`name`, `description`) holding durable conventions a prompt relies on — style rules, checklists, house standards. Keep tasks in prompts and conventions in skills.
+
+Names: lowercase letters, digits, `_` or `-` (flows and prompts usually `snake_case`, skills `kebab-case`). Reuse existing prompts and skills when they fit instead of duplicating them."#;
+
+/// Build the drafting prompt.
+fn drafting_prompt(
+    cat: &Catalog,
+    description: &str,
+    name: Option<&str>,
+    previous: Option<(&Proposal, &str)>,
+) -> String {
+    let mut p = format!(
+        "You are helping a user build an automation for the `auto` CLI, which runs saved agent \
+         flows with one short command.\n\n{FORMAT}\n\n## What exists already\n"
+    );
+    let list = |items: Vec<(&str, &str)>| -> String {
+        if items.is_empty() {
+            return "(none)\n".into();
+        }
+        items
+            .iter()
+            .map(|(n, d)| format!("- `{n}` — {d}\n"))
+            .collect()
+    };
+    p.push_str("Flows (names you must not reuse):\n");
+    p.push_str(&list(
+        cat.flows
+            .iter()
+            .map(|f| (f.name.as_str(), f.description.as_str()))
+            .collect(),
+    ));
+    p.push_str("Prompts you may reuse:\n");
+    p.push_str(&list(
+        cat.prompts
+            .iter()
+            .map(|x| (x.name.as_str(), x.description.as_str()))
+            .collect(),
+    ));
+    p.push_str("Skills you may reuse:\n");
+    p.push_str(&list(
+        cat.skills
+            .iter()
+            .map(|x| (x.name.as_str(), x.description.as_str()))
+            .collect(),
+    ));
+
+    p.push_str(&format!(
+        "\n## The user's request\n\n{}\n",
+        description.trim()
+    ));
+    if let Some(n) = name {
+        p.push_str(&format!("\nThe flow must be named `{n}`.\n"));
+    }
+    if let Some((prev, feedback)) = previous {
+        p.push_str(&format!(
+            "\n## Revise your previous proposal\n\nPrevious proposal:\n```json\n{}\n```\n\nUser feedback: {}\n",
+            serde_json::to_string_pretty(prev).unwrap_or_default(),
+            feedback.trim()
+        ));
+    }
+    p.push_str(
+        "\n## Your answer\n\nDo not create or edit any files. Reply with ONLY one JSON object:\n\
+         {\"flow\": {\"name\": …, \"description\": …, \"prompts\": […], \"skills\": […], \"files\": […], \"mode\": …},\n \
+         \"prompts\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
+         \"skills\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
+         \"notes\": \"2–3 sentences for the user: what the flow does and how to run it\"}\n\
+         List under `prompts`/`skills` only NEW ones; reference existing ones by name in `flow`. \
+         Write prompts that are specific and high quality — they will be reused many times.",
+    );
+    p
+}
+
+/// Ask `brand` to draft (or revise) a flow. Read-only: nothing is written.
+pub fn draft(
+    ws: &Workspace,
+    brand: &str,
+    description: &str,
+    name: Option<&str>,
+    previous: Option<(&Proposal, &str)>,
+) -> Result<Proposal> {
+    let cat = Catalog::load(ws);
+    let prompt = drafting_prompt(&cat, description, name, previous);
+    let (text, usage) = exec::ask(ws, brand, &prompt, &ws.home, DRAFT_TIMEOUT)?;
+    let mut proposal = parse_proposal(&text)?;
+    if let Some(n) = name {
+        proposal.flow.name = n.to_string();
+    }
+    proposal.usage = usage;
+    Ok(proposal)
+}
+
+/// Pull a proposal out of the agent's reply.
+pub fn parse_proposal(text: &str) -> Result<Proposal> {
+    let value = find_json_object(text)
+        .context("the agent did not return a JSON proposal — try again or rephrase")?;
+    let proposal: Proposal =
+        serde_json::from_value(value).context("the agent's proposal has an unexpected shape")?;
+    if proposal.flow.name.trim().is_empty() || proposal.flow.prompts.is_empty() {
+        bail!("the agent's proposal is incomplete (no flow name or prompts)");
+    }
+    Ok(proposal)
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Everything wrong with a proposal; empty means it can be saved.
+pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
+    let cat = Catalog::load(ws);
+    let mut out = Vec::new();
+    let mut names = vec![("flow", &p.flow.name)];
+    names.extend(p.prompts.iter().map(|d| ("prompt", &d.name)));
+    names.extend(p.skills.iter().map(|d| ("skill", &d.name)));
+    for (kind, n) in names {
+        if !valid_name(n) {
+            out.push(format!(
+                "{kind} name '{n}' should use only a-z, 0-9, _ or -"
+            ));
+        }
+    }
+    if cat.flow(&p.flow.name).is_some() {
+        out.push(format!("a flow named '{}' already exists", p.flow.name));
+    }
+    for r in &p.flow.prompts {
+        if !p.prompts.iter().any(|d| &d.name == r) && cat.prompt(r).is_none() {
+            out.push(format!("prompt '{r}' is neither new nor existing"));
+        }
+    }
+    for r in &p.flow.skills {
+        if !p.skills.iter().any(|d| &d.name == r) && cat.skill(r).is_none() {
+            out.push(format!("skill '{r}' is neither new nor existing"));
+        }
+    }
+    for d in &p.prompts {
+        if cat.prompt(&d.name).is_some() {
+            out.push(format!("a prompt named '{}' already exists", d.name));
+        }
+    }
+    for d in &p.skills {
+        if cat.skill(&d.name).is_some() {
+            out.push(format!("a skill named '{}' already exists", d.name));
+        }
+    }
+    out
+}
+
+/// Human-readable preview: one entry per file that would be written.
+pub fn preview(ws: &Workspace, p: &Proposal) -> Vec<(PathBuf, String)> {
+    let mut files = vec![(
+        ws.primary_dir(DirKind::Flows)
+            .join(format!("{}.json", p.flow.name)),
+        flow_json(p),
+    )];
+    for d in &p.prompts {
+        files.push((
+            ws.primary_dir(DirKind::Prompts)
+                .join(format!("{}.md", d.name)),
+            prompt_md(d),
+        ));
+    }
+    for d in &p.skills {
+        files.push((
+            ws.primary_dir(DirKind::Skills)
+                .join(&d.name)
+                .join("SKILL.md"),
+            crate::export::skill_markdown(&d.name, &d.description, &d.body),
+        ));
+    }
+    files
+}
+
+fn flow_json(p: &Proposal) -> String {
+    let mut flow = p.flow.clone();
+    flow.name = String::new(); // the file name is the flow name
+    let mut v = serde_json::to_value(&flow).unwrap_or_default();
+    if let Some(map) = v.as_object_mut() {
+        map.remove("name");
+    }
+    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
+}
+
+fn prompt_md(d: &Doc) -> String {
+    format!(
+        "---\ndescription: {}\n---\n{}\n",
+        crate::export::yaml_value(&d.description),
+        d.body.trim()
+    )
+}
+
+/// Write an approved proposal. Refuses to overwrite anything.
+pub fn save(ws: &Workspace, p: &Proposal) -> Result<Vec<PathBuf>> {
+    let issues = problems(ws, p);
+    if !issues.is_empty() {
+        bail!("cannot save: {}", issues.join("; "));
+    }
+    write_all(preview(ws, p))
+}
+
+fn write_all(files: Vec<(PathBuf, String)>) -> Result<Vec<PathBuf>> {
+    if let Some((path, _)) = files.iter().find(|(p, _)| p.exists()) {
+        bail!("{} already exists", path.display());
+    }
+    let mut written = Vec::new();
+    for (path, content) in files {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+        }
+        fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// `auto new <name>`: a blank flow and prompt to fill in by hand.
+pub fn new_template(ws: &Workspace, name: &str) -> Result<Vec<PathBuf>> {
+    if !valid_name(name) {
+        bail!("use only a-z, 0-9, _ or - in flow names");
+    }
+    if Catalog::load(ws).flow(name).is_some() {
+        bail!("a flow named '{name}' already exists");
+    }
+    let flow = format!(
+        "{{\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": []\n}}\n"
+    );
+    let prompt = "---\ndescription: What this prompt asks for\n---\nDescribe the task for {{path}} here: what to change, what to keep,\nand how to report back.\n".to_string();
+    write_all(vec![
+        (
+            ws.primary_dir(DirKind::Flows).join(format!("{name}.json")),
+            flow,
+        ),
+        (
+            ws.primary_dir(DirKind::Prompts).join(format!("{name}.md")),
+            prompt,
+        ),
+    ])
+}
+
+/// The skill `auto teach` installs: lets an agent author flows in place.
+pub fn teach_skill(ws: &Workspace) -> (String, String) {
+    let dirs = |k: DirKind| {
+        ws.dirs(k)
+            .first()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default()
+    };
+    let body = format!(
+        "# Authoring auto flows\n\n\
+         Use this skill when the user asks to create, improve or automate a repeatable task \
+         \"as an auto flow\" (auto runs saved agent flows with one short command).\n\n\
+         ## Where flows live\n\n\
+         - Flows: `{}`\n- Prompts: `{}`\n- Skills: `{}`\n\n\
+         Run `auto list` to see what exists and `auto config keys` for all configured folders.\n\n\
+         {FORMAT}\n\n\
+         ## How to work\n\n\
+         1. Ask what the flow should do and what it runs on, if unclear.\n\
+         2. Reuse existing prompts and skills; write new ones only when needed.\n\
+         3. Show the user the files you plan to write and get approval before writing.\n\
+         4. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
+         5. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n",
+        dirs(DirKind::Flows),
+        dirs(DirKind::Prompts),
+        dirs(DirKind::Skills),
+    );
+    (
+        "Create and improve auto flows (saved agent automations run with one command)".into(),
+        body,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// A private folder per test: tests run in parallel.
+    fn ws(name: &str) -> (Workspace, PathBuf) {
+        let root = std::env::temp_dir().join(format!("auto-author-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("prompts")).unwrap();
+        fs::write(
+            root.join("prompts/existing.md"),
+            "---\ndescription: e\n---\nx",
+        )
+        .unwrap();
+        (
+            Workspace {
+                home: root.clone(),
+                config: Config::default(),
+            },
+            root,
+        )
+    }
+
+    const REPLY: &str = r#"Here you go:
+```json
+{"flow": {"name": "notes_to_tasks", "description": "Turn notes into tasks", "prompts": ["extract_tasks", "existing"]},
+ "prompts": [{"name": "extract_tasks", "description": "Extract tasks", "body": "List tasks in {{path}}."}],
+ "skills": [], "notes": "Run auto notes_to_tasks -p notes.md"}
+```"#;
+
+    #[test]
+    fn parse_check_and_save_a_proposal() {
+        let (ws, root) = ws("save");
+        let p = parse_proposal(REPLY).unwrap();
+        assert_eq!(p.flow.name, "notes_to_tasks");
+        assert!(problems(&ws, &p).is_empty(), "{:?}", problems(&ws, &p));
+        let written = save(&ws, &p).unwrap();
+        assert_eq!(written.len(), 2);
+        let flow = fs::read_to_string(root.join("flows/notes_to_tasks.json")).unwrap();
+        assert!(flow.contains("\"extract_tasks\"") && !flow.contains("\"name\""));
+        assert!(Catalog::load(&ws).flow("notes_to_tasks").is_some());
+        // Saving again is refused: the flow now exists.
+        assert!(save(&ws, &p).is_err());
+    }
+
+    #[test]
+    fn flags_bad_names_and_dangling_references() {
+        let (ws, _) = ws("problems");
+        let mut p = parse_proposal(REPLY).unwrap();
+        p.flow.name = "Bad Name".into();
+        p.flow.skills = vec!["ghost".into()];
+        let issues = problems(&ws, &p).join(" | ");
+        assert!(
+            issues.contains("Bad Name") && issues.contains("ghost"),
+            "{issues}"
+        );
+    }
+
+    #[test]
+    fn rejects_replies_without_json() {
+        assert!(parse_proposal("I could not do that.").is_err());
+    }
+}

@@ -13,23 +13,23 @@ use crate::config::{self, DirKind, Workspace};
 pub const FILES: &[(DirKind, &str, &str)] = &[
     (
         DirKind::Flows,
-        "shape_slide.json",
-        include_str!("../flows/shape_slide.json"),
+        "meeting_action_items.json",
+        include_str!("../flows/meeting_action_items.json"),
     ),
     (
         DirKind::Prompts,
-        "shape_slide.md",
-        include_str!("../prompts/shape_slide.md"),
+        "extract_action_items.md",
+        include_str!("../prompts/extract_action_items.md"),
     ),
     (
         DirKind::Skills,
-        "slide-conventions/SKILL.md",
-        include_str!("../skills/slide-conventions/SKILL.md"),
+        "action-item-checklist/SKILL.md",
+        include_str!("../skills/action-item-checklist/SKILL.md"),
     ),
     (
         DirKind::Flows,
-        "polish_readme.json",
-        include_str!("../flows/polish_readme.json"),
+        "polish_docs.json",
+        include_str!("../flows/polish_docs.json"),
     ),
     (
         DirKind::Prompts,
@@ -45,6 +45,21 @@ pub const FILES: &[(DirKind, &str, &str)] = &[
         DirKind::Skills,
         "friendly-docs.md",
         include_str!("../skills/friendly-docs.md"),
+    ),
+    (
+        DirKind::Flows,
+        "shape_slide.json",
+        include_str!("../flows/shape_slide.json"),
+    ),
+    (
+        DirKind::Prompts,
+        "shape_slide.md",
+        include_str!("../prompts/shape_slide.md"),
+    ),
+    (
+        DirKind::Skills,
+        "slide-conventions/SKILL.md",
+        include_str!("../skills/slide-conventions/SKILL.md"),
     ),
 ];
 

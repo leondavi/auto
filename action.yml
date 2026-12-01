@@ -1,0 +1,168 @@
+# auto as a GitHub Action: run an auto flow in CI with one step.
+#
+#   - uses: leondavi/auto@v0.1.0
+#     with:
+#       flow: polish_docs
+#       paths: docs/**/*.md
+#       each: true
+#       jobs: 4
+#       install-agents: claude
+#     env:
+#       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+#
+# The step installs auto (and, optionally, agent CLIs), runs the flow, writes
+# a JSON report, and adds a results table to the job summary. It fails when
+# any unit fails (set fail-on-error: false to only report).
+# Runs on Linux and macOS runners.
+
+name: auto — run an agent flow
+description: Set the route once, auto drives the distance. Run auto flows (prompts + skills + files) through Claude Code, Copilot CLI, Gemini CLI or Codex in CI.
+author: leondavi
+branding:
+  icon: play-circle
+  color: yellow
+
+inputs:
+  flow:
+    description: Name of the flow to run.
+    required: true
+  paths:
+    description: Target files, folders or globs (space- or newline-separated). Empty = the flow's default files.
+    default: ""
+  brand:
+    description: Agent to use (claude, copilot, gemini, codex or a custom brand). Empty = flow / config default.
+    default: ""
+  model:
+    description: Model override.
+    default: ""
+  fallback:
+    description: Comma-separated agents to fall back to, e.g. "codex,gemini".
+    default: ""
+  each:
+    description: Run the flow once per target file.
+    default: "false"
+  jobs:
+    description: Units to run in parallel (with each).
+    default: "1"
+  retries:
+    description: Retries per agent before falling back.
+    default: ""
+  timeout:
+    description: Seconds before an agent step is killed.
+    default: ""
+  check:
+    description: Shell command that must pass after the agent ran (tests, lint…).
+    default: ""
+  autonomy:
+    description: plan (read-only), edits or full.
+    default: ""
+  args:
+    description: Extra arguments for `auto run`.
+    default: ""
+  home:
+    description: auto home (folder with auto.config.json / flows). Empty = the repository root.
+    default: ""
+  install-agents:
+    description: Comma-separated agent CLIs to install with npm (claude, copilot, gemini, codex).
+    default: ""
+  auto-version:
+    description: auto release to install (e.g. v0.1.0), "latest", or "source" to build this action's checkout.
+    default: latest
+  fail-on-error:
+    description: Fail the step when any unit fails.
+    default: "true"
+
+outputs:
+  ok:
+    description: '"true" when every unit succeeded.'
+    value: ${{ steps.run.outputs.ok }}
+  report:
+    description: Path of the JSON report.
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install auto
+      shell: bash
+      env:
+        AUTO_VERSION: ${{ inputs.auto-version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ "$AUTO_VERSION" = "source" ]; then
+          cargo build --release --locked --manifest-path "$ACTION_PATH/Cargo.toml"
+          mkdir -p "$HOME/.local/bin"
+          cp "$ACTION_PATH/target/release/auto" "$HOME/.local/bin/auto"
+        else
+          AUTO_INSTALL_DIR="$HOME/.local/bin" AUTO_VERSION="$AUTO_VERSION" sh "$ACTION_PATH/scripts/install.sh"
+        fi
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Install agent CLIs
+      if: inputs.install-agents != ''
+      shell: bash
+      env:
+        AGENTS: ${{ inputs.install-agents }}
+      run: |
+        set -euo pipefail
+        pkgs=()
+        IFS=',' read -ra wanted <<< "$AGENTS"
+        for a in "${wanted[@]}"; do
+          case "$(echo "$a" | tr -d ' ')" in
+            claude)  pkgs+=("@anthropic-ai/claude-code") ;;
+            copilot) pkgs+=("@github/copilot") ;;
+            gemini)  pkgs+=("@google/gemini-cli") ;;
+            codex)   pkgs+=("@openai/codex") ;;
+            "") ;;
+            *) echo "::error::unknown agent '$a' (claude, copilot, gemini, codex)"; exit 1 ;;
+          esac
+        done
+        npm install -g "${pkgs[@]}"
+
+    - name: Run flow
+      id: run
+      shell: bash
+      env:
+        IN_FLOW: ${{ inputs.flow }}
+        IN_PATHS: ${{ inputs.paths }}
+        IN_BRAND: ${{ inputs.brand }}
+        IN_MODEL: ${{ inputs.model }}
+        IN_FALLBACK: ${{ inputs.fallback }}
+        IN_EACH: ${{ inputs.each }}
+        IN_JOBS: ${{ inputs.jobs }}
+        IN_RETRIES: ${{ inputs.retries }}
+        IN_TIMEOUT: ${{ inputs.timeout }}
+        IN_CHECK: ${{ inputs.check }}
+        IN_AUTONOMY: ${{ inputs.autonomy }}
+        IN_ARGS: ${{ inputs.args }}
+        IN_HOME: ${{ inputs.home }}
+        IN_FAIL: ${{ inputs.fail-on-error }}
+      run: |
+        set -uo pipefail
+        report="$RUNNER_TEMP/auto-report.json"
+        args=(run "$IN_FLOW" --report "$report" --markdown "$GITHUB_STEP_SUMMARY")
+        args+=(--home "${IN_HOME:-$GITHUB_WORKSPACE}")
+        # Paths: split on whitespace/newlines, but don't let the shell expand
+        # globs — auto expands them itself.
+        set -f
+        for p in $IN_PATHS; do args+=(--path "$p"); done
+        set +f
+        [ -n "$IN_BRAND" ]    && args+=(--brand "$IN_BRAND")
+        [ -n "$IN_MODEL" ]    && args+=(--model "$IN_MODEL")
+        [ -n "$IN_FALLBACK" ] && args+=(--fallback "$IN_FALLBACK")
+        [ "$IN_EACH" = "true" ] && args+=(--each)
+        [ -n "$IN_JOBS" ]     && args+=(--jobs "$IN_JOBS")
+        [ -n "$IN_RETRIES" ]  && args+=(--retries "$IN_RETRIES")
+        [ -n "$IN_TIMEOUT" ]  && args+=(--timeout "$IN_TIMEOUT")
+        [ -n "$IN_CHECK" ]    && args+=(--check "$IN_CHECK")
+        [ -n "$IN_AUTONOMY" ] && args+=(--autonomy "$IN_AUTONOMY")
+        # shellcheck disable=SC2206
+        [ -n "$IN_ARGS" ]     && args+=($IN_ARGS)
+
+        auto "${args[@]}"
+        status=$?
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        if [ "$status" -eq 0 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+        if [ "$status" -ne 0 ] && [ "$IN_FAIL" = "true" ]; then exit "$status"; fi
+        exit 0

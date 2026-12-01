@@ -1,0 +1,610 @@
+//! The **Create** tab: describe a flow in plain words, an agent drafts it
+//! (read-only), you review exactly what would be written, then approve,
+//! ask for a revision, or discard. Drafting runs on a background thread so
+//! the UI stays responsive.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Instant;
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::Frame;
+
+use super::app::{App, Input};
+use super::mouse::{ctrl, key};
+use super::theme;
+use crate::authoring::{self, Proposal};
+use crate::brands;
+use crate::config::Workspace;
+
+/// Where the Create tab is in its journey.
+pub enum Phase {
+    /// Typing the description.
+    Describe,
+    /// An agent is drafting; the result arrives on `rx`.
+    Drafting {
+        started: Instant,
+        rx: Receiver<Result<Proposal, String>>,
+    },
+    /// Reviewing a proposal.
+    Review {
+        proposal: Box<Proposal>,
+        problems: Vec<String>,
+    },
+    /// Typing feedback for a revision.
+    Revise {
+        proposal: Box<Proposal>,
+        problems: Vec<String>,
+        feedback: Input,
+    },
+    /// Saved; shows what was written.
+    Saved { name: String, paths: Vec<PathBuf> },
+}
+
+pub struct CreateState {
+    pub input: Input,
+    pub phase: Phase,
+    /// Agent that drafts (defaults to the default brand; ctrl+b cycles).
+    pub brand: String,
+    pub error: Option<String>,
+}
+
+/// What the app should do after the Create tab handled a key.
+pub enum Outcome {
+    /// The key was not for the Create tab (let the app handle it).
+    Ignored,
+    Handled,
+    /// A flow was saved: reload the catalog.
+    Saved(String),
+    /// Show this flow in the Flows tab.
+    OpenFlow(String),
+}
+
+impl CreateState {
+    pub fn new(brand: String) -> CreateState {
+        CreateState {
+            input: Input::default(),
+            phase: Phase::Describe,
+            brand,
+            error: None,
+        }
+    }
+
+    /// True while a text field has the keyboard (so letters are typed, not
+    /// treated as shortcuts).
+    pub fn typing(&self) -> bool {
+        matches!(self.phase, Phase::Describe | Phase::Revise { .. })
+    }
+
+    /// Collect a finished draft (called every frame).
+    pub fn poll(&mut self, ws: &Workspace) {
+        let Phase::Drafting { rx, .. } = &self.phase else {
+            return;
+        };
+        let Ok(result) = rx.try_recv() else { return };
+        self.phase = match result {
+            Ok(p) => {
+                let problems = authoring::problems(ws, &p);
+                Phase::Review {
+                    proposal: Box::new(p),
+                    problems,
+                }
+            }
+            Err(e) => {
+                self.error = Some(e);
+                Phase::Describe
+            }
+        };
+    }
+
+    fn start_draft(&mut self, ws: &Workspace, previous: Option<(Box<Proposal>, String)>) {
+        let description = self.input.value.trim().to_string();
+        if description.is_empty() {
+            self.error = Some("describe what the flow should do first".into());
+            return;
+        }
+        self.error = None;
+        let (tx, rx) = mpsc::channel();
+        let (ws, brand) = (ws.clone(), self.brand.clone());
+        thread::spawn(move || {
+            let prev = previous.as_ref().map(|(p, f)| (p.as_ref(), f.as_str()));
+            let result = authoring::draft(&ws, &brand, &description, None, prev)
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(result);
+        });
+        self.phase = Phase::Drafting {
+            started: Instant::now(),
+            rx,
+        };
+    }
+
+    fn cycle_brand(&mut self, ws: &Workspace) {
+        let ids = brands::ids(&ws.config);
+        let i = ids
+            .iter()
+            .position(|b| *b == self.brand)
+            .map_or(0, |i| (i + 1) % ids.len());
+        self.brand = ids[i].clone();
+    }
+
+    /// Handle a key on the Create tab.
+    pub fn on_key(&mut self, ws: &Workspace, k: KeyEvent) -> Outcome {
+        let is_ctrl =
+            |c: char| k.code == KeyCode::Char(c) && k.modifiers.contains(KeyModifiers::CONTROL);
+        let phase = std::mem::replace(&mut self.phase, Phase::Describe);
+        let (next, outcome) = match phase {
+            Phase::Describe => {
+                let outcome = if is_ctrl('b') {
+                    self.cycle_brand(ws);
+                    Outcome::Handled
+                } else if k.code == KeyCode::Enter {
+                    self.start_draft(ws, None);
+                    return Outcome::Handled; // start_draft sets the phase
+                } else if k.code == KeyCode::Esc && !self.input.value.is_empty() {
+                    self.input = Input::default();
+                    Outcome::Handled
+                } else if self.input.edit(k) {
+                    self.error = None;
+                    Outcome::Handled
+                } else {
+                    Outcome::Ignored
+                };
+                (Phase::Describe, outcome)
+            }
+            Phase::Drafting { started, rx } => {
+                if k.code == KeyCode::Esc {
+                    // The thread finishes on its own; its result is dropped.
+                    self.error = Some("drafting cancelled".into());
+                    (Phase::Describe, Outcome::Handled)
+                } else {
+                    (Phase::Drafting { started, rx }, Outcome::Ignored)
+                }
+            }
+            Phase::Review { proposal, problems } => match k.code {
+                KeyCode::Char('a') | KeyCode::Enter if problems.is_empty() => {
+                    match authoring::save(ws, &proposal) {
+                        Ok(paths) => {
+                            let name = proposal.flow.name.clone();
+                            (
+                                Phase::Saved {
+                                    name: name.clone(),
+                                    paths,
+                                },
+                                Outcome::Saved(name),
+                            )
+                        }
+                        Err(e) => {
+                            self.error = Some(format!("{e:#}"));
+                            (Phase::Review { proposal, problems }, Outcome::Handled)
+                        }
+                    }
+                }
+                KeyCode::Char('r') => (
+                    Phase::Revise {
+                        proposal,
+                        problems,
+                        feedback: Input::default(),
+                    },
+                    Outcome::Handled,
+                ),
+                KeyCode::Char('n') | KeyCode::Esc => (Phase::Describe, Outcome::Handled),
+                _ => (Phase::Review { proposal, problems }, Outcome::Ignored),
+            },
+            Phase::Revise {
+                proposal,
+                problems,
+                mut feedback,
+            } => match k.code {
+                KeyCode::Esc => (Phase::Review { proposal, problems }, Outcome::Handled),
+                KeyCode::Enter if !feedback.value.trim().is_empty() => {
+                    self.start_draft(ws, Some((proposal, feedback.value.clone())));
+                    return Outcome::Handled;
+                }
+                _ => {
+                    let handled = feedback.edit(k);
+                    let outcome = if handled {
+                        Outcome::Handled
+                    } else {
+                        Outcome::Ignored
+                    };
+                    (
+                        Phase::Revise {
+                            proposal,
+                            problems,
+                            feedback,
+                        },
+                        outcome,
+                    )
+                }
+            },
+            Phase::Saved { name, paths } => match k.code {
+                KeyCode::Char('o') => (
+                    Phase::Saved {
+                        name: name.clone(),
+                        paths,
+                    },
+                    Outcome::OpenFlow(name),
+                ),
+                KeyCode::Enter => {
+                    self.input = Input::default();
+                    (Phase::Describe, Outcome::Handled)
+                }
+                _ => (Phase::Saved { name, paths }, Outcome::Ignored),
+            },
+        };
+        self.phase = next;
+        outcome
+    }
+}
+
+// ----- rendering -------------------------------------------------------------
+
+const EXAMPLES: [&str; 4] = [
+    "turn meeting notes into a checklist of action items with owners",
+    "review a pull request's changed files and list risky changes",
+    "translate a Markdown doc to Spanish, keeping code blocks intact",
+    "write release notes from the commits since the last tag",
+];
+
+pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
+    let [left, right] = Layout::horizontal([Constraint::Percentage(42), Constraint::Min(30)])
+        .spacing(1)
+        .areas(area);
+    draw_left(frame, app, left);
+    draw_right(frame, app, right);
+}
+
+/// Wrap `text` into lines of `width` chars (character wrap, so the cursor
+/// position is easy to compute).
+fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return vec![String::new()];
+    }
+    chars
+        .chunks(width.max(1))
+        .map(|c| c.iter().collect())
+        .collect()
+}
+
+/// A bordered text box with a visible cursor.
+fn text_box(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    input: &Input,
+    placeholder: &str,
+    focused: bool,
+) {
+    let block = theme::panel(title, focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = inner.width.max(1) as usize;
+    if input.value.is_empty() {
+        frame.render_widget(
+            Paragraph::new(placeholder)
+                .style(theme::faint())
+                .wrap(Wrap { trim: true }),
+            inner,
+        );
+    } else {
+        let lines: Vec<Line> = wrap_chars(&input.value, width)
+            .into_iter()
+            .map(|l| Line::styled(l, theme::champagne()))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+    if focused {
+        let (row, col) = (input.cursor / width, input.cursor % width);
+        if (row as u16) < inner.height {
+            frame.set_cursor_position((inner.x + col as u16, inner.y + row as u16));
+        }
+    }
+}
+
+/// Clickable action chips, recorded as status-bar hits (replayed as keys).
+fn actions(frame: &mut Frame, app: &mut App, area: Rect, list: &[(&str, KeyEvent, bool)]) {
+    let mut x = area.x;
+    for (label, k, primary) in list {
+        let text = format!(" {label} ");
+        let w = text.chars().count() as u16;
+        if x + w > area.right() {
+            break;
+        }
+        let rect = Rect::new(x, area.y, w, 1);
+        frame.render_widget(
+            Paragraph::new(text).style(if *primary {
+                theme::key()
+            } else {
+                theme::button()
+            }),
+            rect,
+        );
+        app.hits.status.push((rect, *k));
+        x += w + 1;
+    }
+}
+
+fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
+    let typing_description = matches!(app.create.phase, Phase::Describe);
+    let revising = matches!(app.create.phase, Phase::Revise { .. });
+    let [desc, feedback, agent, buttons, status] = Layout::vertical([
+        Constraint::Min(5),
+        Constraint::Length(if revising { 5 } else { 0 }),
+        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(3),
+    ])
+    .areas(area);
+
+    text_box(
+        frame,
+        desc,
+        "Describe your flow",
+        &app.create.input,
+        "What should the flow do? e.g. \"turn meeting notes into action items with owners\". Press enter and your agent drafts it.",
+        typing_description,
+    );
+    if let Phase::Revise { feedback: fb, .. } = &app.create.phase {
+        let fb = fb.clone();
+        text_box(
+            frame,
+            feedback,
+            "What should change?",
+            &fb,
+            "e.g. \"also add due dates\" — enter to redraft",
+            true,
+        );
+    }
+
+    let brand = app.create.brand.clone();
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" drafted by ", theme::muted()),
+                Span::styled(brand.clone(), theme::gold()),
+                Span::styled("  (ctrl+b to change)", theme::faint()),
+            ]),
+        ]),
+        agent,
+    );
+
+    let draft_label = format!("✦ Draft with {brand}  ⏎");
+    let list: Vec<(&str, KeyEvent, bool)> = match &app.create.phase {
+        Phase::Describe => vec![
+            (draft_label.as_str(), key(KeyCode::Enter), true),
+            ("Agent  ctrl+b", ctrl('b'), false),
+        ],
+        Phase::Drafting { .. } => vec![("Cancel  esc", key(KeyCode::Esc), false)],
+        Phase::Review { problems, .. } if problems.is_empty() => vec![
+            ("✓ Approve  a", key(KeyCode::Char('a')), true),
+            ("↻ Revise  r", key(KeyCode::Char('r')), false),
+            ("✗ Discard  n", key(KeyCode::Char('n')), false),
+        ],
+        Phase::Review { .. } => {
+            vec![
+                ("↻ Revise  r", key(KeyCode::Char('r')), true),
+                ("✗ Discard  n", key(KeyCode::Char('n')), false),
+            ]
+        }
+        Phase::Revise { .. } => vec![
+            ("↻ Redraft  ⏎", key(KeyCode::Enter), true),
+            ("Back  esc", key(KeyCode::Esc), false),
+        ],
+        Phase::Saved { .. } => vec![
+            ("Open in Flows  o", key(KeyCode::Char('o')), true),
+            ("New flow  ⏎", key(KeyCode::Enter), false),
+        ],
+    };
+    actions(
+        frame,
+        app,
+        Rect::new(buttons.x + 1, buttons.y, buttons.width.saturating_sub(1), 1),
+        &list,
+    );
+
+    if let Some(err) = &app.create.error {
+        frame.render_widget(
+            Paragraph::new(format!(" {err}"))
+                .style(theme::bad())
+                .wrap(Wrap { trim: true }),
+            status,
+        );
+    }
+}
+
+fn draw_right(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.hits.detail = Some(area);
+    let (title, lines): (String, Vec<Line<'static>>) = match &app.create.phase {
+        Phase::Describe => ("How it works".into(), intro()),
+        Phase::Drafting { started, .. } => {
+            let dots = ".".repeat(1 + (started.elapsed().as_millis() / 400 % 3) as usize);
+            (
+                "Drafting".into(),
+                vec![
+                    Line::from(""),
+                    Line::styled(
+                        format!(" {} is drafting your flow{dots}", app.create.brand),
+                        theme::champagne(),
+                    ),
+                    Line::styled(format!(" {}s", started.elapsed().as_secs()), theme::muted()),
+                    Line::from(""),
+                    Line::styled(
+                        " Read-only: nothing is written until you approve.",
+                        theme::faint(),
+                    ),
+                ],
+            )
+        }
+        Phase::Review { proposal, problems }
+        | Phase::Revise {
+            proposal, problems, ..
+        } => (
+            format!("Proposal · {}", proposal.flow.name),
+            proposal_lines(&app.ws, proposal, problems),
+        ),
+        Phase::Saved { name, paths } => {
+            let mut l = vec![
+                Line::from(""),
+                Line::styled(format!(" ✓ Saved flow {name}"), theme::ok()),
+            ];
+            l.push(Line::from(""));
+            for p in paths {
+                l.push(Line::styled(format!("   {}", p.display()), theme::text()));
+            }
+            l.push(Line::from(""));
+            l.push(Line::from(vec![
+                Span::styled(" Run it: ", theme::muted()),
+                Span::styled(format!("auto {name} --path <file>"), theme::gold()),
+            ]));
+            l.push(Line::styled(
+                " or open it in the Flows tab and press enter.",
+                theme::muted(),
+            ));
+            ("Saved".into(), l)
+        }
+    };
+    let para = Paragraph::new(lines)
+        .block(theme::panel(&title, false))
+        .wrap(Wrap { trim: false })
+        .scroll((app.preview_scroll, 0));
+    frame.render_widget(para, area);
+}
+
+fn intro() -> Vec<Line<'static>> {
+    let step = |n: &str, t: &str| {
+        Line::from(vec![
+            Span::styled(format!(" {n} "), theme::key()),
+            Span::styled(format!("  {t}"), theme::text()),
+        ])
+    };
+    let mut l = vec![
+        Line::from(""),
+        step("1", "Describe the job in plain words."),
+        step(
+            "2",
+            "Your agent drafts the flow, prompts and skills (read-only).",
+        ),
+        step("3", "Review every file it would write — right here."),
+        step("4", "Approve, ask for changes, or discard."),
+        Line::from(""),
+        Line::styled(" Then run it with one short command:", theme::muted()),
+        Line::styled("   auto <flow> --path <file>", theme::gold()),
+        Line::from(""),
+        Line::styled(" Ideas", theme::gold().add_modifier(Modifier::BOLD)),
+    ];
+    l.extend(
+        EXAMPLES
+            .iter()
+            .map(|e| Line::styled(format!("   · {e}"), theme::muted())),
+    );
+    l
+}
+
+fn proposal_lines(ws: &Workspace, p: &Proposal, problems: &[String]) -> Vec<Line<'static>> {
+    let mut l = vec![
+        Line::from(""),
+        Line::styled(format!(" {}", p.flow.description), theme::champagne()),
+    ];
+    if !p.notes.trim().is_empty() {
+        l.push(Line::from(""));
+        l.push(Line::styled(format!(" {}", p.notes.trim()), theme::text()));
+    }
+    if !problems.is_empty() {
+        l.push(Line::from(""));
+        for issue in problems {
+            l.push(Line::styled(format!(" ✗ {issue}"), theme::bad()));
+        }
+        l.push(Line::styled(
+            " Press r to ask the agent to fix these.",
+            theme::muted(),
+        ));
+    }
+    for (path, content) in authoring::preview(ws, p) {
+        l.push(Line::from(""));
+        l.push(Line::styled(
+            format!(" ┌─ new file · {}", path.display()),
+            theme::info(),
+        ));
+        for line in content.lines() {
+            l.push(Line::from(vec![
+                Span::styled(" │ ", theme::info()),
+                Span::styled(line.to_string(), theme::text()),
+            ]));
+        }
+        l.push(Line::styled(" └─", theme::info()));
+    }
+    let reused: Vec<String> = p
+        .flow
+        .prompts
+        .iter()
+        .chain(&p.flow.skills)
+        .filter(|n| !p.prompts.iter().chain(&p.skills).any(|d| &&d.name == n))
+        .cloned()
+        .collect();
+    if !reused.is_empty() {
+        l.push(Line::from(""));
+        l.push(Line::styled(
+            format!(" Reuses existing: {}", reused.join(", ")),
+            theme::muted(),
+        ));
+    }
+    l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn press(state: &mut CreateState, ws: &Workspace, code: KeyCode) -> Outcome {
+        state.on_key(ws, KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn typing_then_reviewing_then_approving() {
+        let root = std::env::temp_dir().join(format!("auto-create-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let ws = Workspace {
+            home: root.clone(),
+            config: Config::default(),
+        };
+        let mut state = CreateState::new("claude".into());
+
+        // Letters (even shortcut letters like q) go into the description.
+        for c in "quick notes".chars() {
+            assert!(matches!(
+                press(&mut state, &ws, KeyCode::Char(c)),
+                Outcome::Handled
+            ));
+        }
+        assert_eq!(state.input.value, "quick notes");
+
+        // Pretend the agent answered, then approve.
+        let proposal = authoring::parse_proposal(
+            r#"{"flow":{"name":"notes_flow","description":"d","prompts":["p1"]},
+                "prompts":[{"name":"p1","description":"x","body":"Do {{path}}"}]}"#,
+        )
+        .unwrap();
+        state.phase = Phase::Review {
+            problems: authoring::problems(&ws, &proposal),
+            proposal: Box::new(proposal),
+        };
+        assert!(
+            matches!(press(&mut state, &ws, KeyCode::Char('a')), Outcome::Saved(n) if n == "notes_flow")
+        );
+        assert!(root.join("flows/notes_flow.json").exists());
+        assert!(matches!(state.phase, Phase::Saved { .. }));
+        assert!(matches!(
+            press(&mut state, &ws, KeyCode::Char('o')),
+            Outcome::OpenFlow(_)
+        ));
+    }
+}

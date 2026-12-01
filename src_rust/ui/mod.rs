@@ -10,6 +10,7 @@
 //! - `render.rs`  — frame layout, tab bar, status bar
 //! - `panes.rs`   — per-tab content
 //! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help)
+//! - `create.rs`  — the Create tab: describe → agent drafts → approve
 //! - `browser.rs` — the file / folder browser
 //! - `dirs.rs`    — the folder-list manager
 //! - `mouse.rs`   — click regions and mouse handling
@@ -17,6 +18,7 @@
 
 mod app;
 mod browser;
+mod create;
 mod dialogs;
 mod dirs;
 mod mouse;
@@ -215,7 +217,7 @@ mod tests {
             press(&mut app, KeyCode::Esc);
 
             // Folder manager and its picker.
-            press(&mut app, KeyCode::Char('5'));
+            press(&mut app, KeyCode::Char('6'));
             press(&mut app, KeyCode::Up);
             while app.selected() != 0 {
                 press(&mut app, KeyCode::Up);
@@ -242,7 +244,7 @@ mod tests {
     #[test]
     fn arrows_leave_settings() {
         let mut app = App::new(workspace());
-        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('6'));
         assert_eq!(app.tab, Tab::Settings);
         press(&mut app, KeyCode::Right);
         assert_eq!(app.tab, Tab::Flows);

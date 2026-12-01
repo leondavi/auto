@@ -11,6 +11,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use super::browser::{FileBrowser, Outcome};
+use super::create::{self, CreateState};
 use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
 use super::Launch;
@@ -27,6 +28,7 @@ const TOAST_TTL: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Flows,
+    Create,
     Prompts,
     Skills,
     Brands,
@@ -34,8 +36,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Flows,
+        Tab::Create,
         Tab::Prompts,
         Tab::Skills,
         Tab::Brands,
@@ -45,6 +48,7 @@ impl Tab {
     pub fn title(self) -> &'static str {
         match self {
             Tab::Flows => "Flows",
+            Tab::Create => "Create",
             Tab::Prompts => "Prompts",
             Tab::Skills => "Skills",
             Tab::Brands => "Brands",
@@ -80,7 +84,7 @@ impl Input {
     }
 
     /// Apply an editing key. Returns false if the key is not an edit key.
-    fn edit(&mut self, key: KeyEvent) -> bool {
+    pub(super) fn edit(&mut self, key: KeyEvent) -> bool {
         let len = self.value.chars().count();
         match key.code {
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -150,7 +154,7 @@ pub struct App {
     pub catalog: Catalog,
     pub tab: Tab,
     /// List selection per tab (indexed by `Tab::index`).
-    pub lists: [ListState; 5],
+    pub lists: [ListState; 6],
     pub settings: Vec<Setting>,
     /// Vertical scroll of the right-hand preview pane.
     pub preview_scroll: u16,
@@ -167,6 +171,8 @@ pub struct App {
     pub quit: bool,
     /// Clickable regions from the last frame.
     pub hits: Hits,
+    /// The Create tab (describe → agent drafts → approve).
+    pub create: CreateState,
     /// Folder the UI was started in; the file browser starts here.
     pub start_dir: PathBuf,
     /// Last folder the file browser showed, reused on the next run.
@@ -177,6 +183,7 @@ impl App {
     pub fn new(ws: Workspace) -> App {
         let catalog = Catalog::load(&ws);
         let settings = settings::all(&ws.config);
+        let ws_default_brand = ws.config.default_brand.clone();
         let mut app = App {
             saved: ws.config.clone(),
             ws,
@@ -195,6 +202,7 @@ impl App {
             launch: None,
             quit: false,
             hits: Hits::default(),
+            create: CreateState::new(ws_default_brand),
             start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             browser_dir: None,
         };
@@ -226,6 +234,7 @@ impl App {
     fn len(&self) -> usize {
         match self.tab {
             Tab::Flows => self.catalog.flows.len(),
+            Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
             Tab::Skills => self.catalog.skills.len(),
             Tab::Brands => self.scan.as_ref().map_or(0, Vec::len),
@@ -254,6 +263,7 @@ impl App {
 
     /// Called every frame: collect finished background work, expire toasts.
     pub fn tick(&mut self) {
+        self.create.poll(&self.ws);
         if let Some(rx) = &self.scan_rx {
             if let Ok(result) = rx.try_recv() {
                 let found = result.iter().filter(|d| d.found()).count();
@@ -303,6 +313,7 @@ impl App {
         for tab in Tab::ALL {
             let len = match tab {
                 Tab::Flows => self.catalog.flows.len(),
+                Tab::Create => 0,
                 Tab::Prompts => self.catalog.prompts.len(),
                 Tab::Skills => self.catalog.skills.len(),
                 Tab::Brands => self.scan.as_ref().map_or(0, Vec::len),
@@ -353,12 +364,15 @@ impl App {
     }
 
     fn on_normal_key(&mut self, key: KeyEvent) {
+        if self.tab == Tab::Create && self.on_create_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.request_quit(),
             KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Tab => self.switch_tab(1),
             KeyCode::BackTab => self.switch_tab(Tab::ALL.len() - 1),
-            KeyCode::Char(c @ '1'..='5') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
+            KeyCode::Char(c @ '1'..='6') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(10),
@@ -454,6 +468,34 @@ impl App {
                     ToastKind::Success,
                 );
                 Mode::Normal
+            }
+        }
+    }
+
+    /// Keys on the Create tab. Returns true when consumed. While a text
+    /// field has focus only tab / shift+tab escape to the other tabs.
+    fn on_create_key(&mut self, key: KeyEvent) -> bool {
+        let typing = self.create.typing();
+        if typing && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            return false;
+        }
+        let ws = self.ws.clone();
+        match self.create.on_key(&ws, key) {
+            create::Outcome::Handled => true,
+            create::Outcome::Ignored => {
+                typing && !(key.code == KeyCode::Esc && self.create.input.value.is_empty())
+            }
+            create::Outcome::Saved(name) => {
+                self.reload();
+                self.toast(format!("flow {name} saved"), ToastKind::Success);
+                true
+            }
+            create::Outcome::OpenFlow(name) => {
+                self.set_tab(Tab::Flows);
+                if let Some(i) = self.catalog.flows.iter().position(|f| f.name == name) {
+                    self.select(i);
+                }
+                true
             }
         }
     }
@@ -615,6 +657,7 @@ impl App {
             Tab::Prompts => self.catalog.prompts.get(idx).map(|p| p.path.clone()),
             Tab::Skills => self.catalog.skills.get(idx).map(|s| s.path.clone()),
             Tab::Brands | Tab::Settings => Some(self.ws.config_path()),
+            Tab::Create => None,
         };
     }
 

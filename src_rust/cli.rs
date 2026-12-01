@@ -16,19 +16,20 @@ use crate::config::Autonomy;
 #[command(
     name = "auto",
     version,
-    about = "◆ auto — one command, any agent",
-    long_about = "Run predefined AI-agent flows (prompts + skills + target files) through \
-                  Claude Code, Copilot CLI, Gemini CLI, Codex or any other agent CLI.",
+    about = "◆ auto — Set the route once. auto drives the distance.",
+    long_about = "Launch long AI-agent flows (prompts + skills + target files) with one short \
+                  command, through Claude Code, Copilot CLI, Gemini CLI, Codex or any agent CLI.",
     after_help = "Examples:\n  \
-        auto list                              list flows, prompts and skills\n  \
-        auto shape_slide --path deck/intro.md  run a flow on a file\n  \
-        auto shape_slide --dry-run             show the exact prompt and command\n  \
-        auto --scan                            find installed agent CLIs\n  \
-        auto ui                                open the interactive UI",
-    args_conflicts_with_subcommands = true
+        auto ui                                     the easiest start: browse, create, run\n  \
+        auto meeting_action_items -p notes.md       run a flow on a file\n  \
+        auto polish_docs -p 'docs/*.md' --each -j 4 one run per file, four at a time\n  \
+        auto create \"summarize a PR for the changelog\"   let your agent draft a flow\n  \
+        auto compare polish_docs -b claude,codex    same flow, several agents, side by side\n  \
+        auto export --to claude                     use your flows as Claude Code slash commands\n  \
+        auto --scan                                 find installed agent CLIs"
 )]
 pub struct Cli {
-    /// Auto home directory (default: $AUTO_HOME or the nearest folder with auto.config.json / flows/).
+    /// Auto home directory (default: $AUTO_HOME, the nearest folder with auto.config.json, else ~/.auto).
     #[arg(long, global = true, value_name = "DIR")]
     pub home: Option<PathBuf>,
 
@@ -77,8 +78,103 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<ConfigAction>,
     },
-    /// Create the flows/prompts/skills folders with a starter example.
+    /// Write the starter flows, prompts and skills into your folders.
     Init,
+    /// Describe a flow in plain words; your agent drafts it, you approve it.
+    Create {
+        /// What the flow should do, e.g. "turn meeting notes into action items".
+        #[arg(required = true, num_args = 1.., value_name = "DESCRIPTION")]
+        description: Vec<String>,
+        /// Flow name (the agent suggests one otherwise).
+        #[arg(long)]
+        name: Option<String>,
+        /// Agent that drafts the flow (default: your default brand).
+        #[arg(short, long)]
+        brand: Option<String>,
+        /// Save without asking for approval.
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Write an empty flow + prompt to fill in by hand.
+    New {
+        /// Flow name, e.g. `summarize_pr`.
+        name: String,
+    },
+    /// Write flows in each agent's own format (slash commands, prompt files,
+    /// TOML commands) with their skills, so they also work inside the agents.
+    Export {
+        /// Flows to export (default: all).
+        flows: Vec<String>,
+        /// Agents to export for: claude, copilot, gemini, codex or all.
+        #[arg(long = "to", value_delimiter = ',', default_value = "all")]
+        to: Vec<String>,
+        /// Install user-wide (in your home folder) instead of into a project.
+        #[arg(long)]
+        user: bool,
+        /// Project folder to export into (default: current folder).
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Overwrite files that already exist.
+        #[arg(long)]
+        force: bool,
+        /// Show what would be written.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Teach your agents to write auto flows: installs an "auto-flows" skill
+    /// into Claude Code, Copilot, Gemini and Codex.
+    Teach {
+        /// Agents to teach (default: all).
+        #[arg(long = "to", value_delimiter = ',', default_value = "all")]
+        to: Vec<String>,
+        /// Install user-wide (recommended) instead of into a project.
+        #[arg(long)]
+        user: bool,
+        /// Project folder (when not --user; default: current folder).
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Overwrite an existing skill.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run one flow on several agents side by side and compare quality,
+    /// cost and time. Each agent works on its own copy of the files.
+    Compare {
+        flow: String,
+        /// Agents to compare, e.g. `claude,gemini,codex`.
+        #[arg(short, long, value_delimiter = ',', required = true)]
+        brands: Vec<String>,
+        /// Target file, folder or glob (repeatable).
+        #[arg(short, long = "path", value_name = "PATH")]
+        paths: Vec<String>,
+        /// Template variable for prompts (repeatable).
+        #[arg(long = "var", value_name = "KEY=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+        /// Shell command each result must pass (tests, lint…).
+        #[arg(long)]
+        check: Option<String>,
+        /// Agent that scores every result 1–10 (e.g. `claude`).
+        #[arg(long)]
+        judge: Option<String>,
+        /// Kill an agent step after this many seconds.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+        /// Keep the per-agent results here (default: ./auto-compare/<flow>-<time>).
+        #[arg(long, value_name = "DIR")]
+        keep: Option<PathBuf>,
+        /// Print the comparison as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write the comparison JSON to a file.
+        #[arg(long, value_name = "FILE")]
+        report: Option<PathBuf>,
+        /// Append a Markdown table to a file (e.g. $GITHUB_STEP_SUMMARY).
+        #[arg(long, value_name = "FILE")]
+        markdown: Option<PathBuf>,
+    },
     /// Run a flow by name: `auto <flow> [--path FILE] ...`
     #[command(external_subcommand)]
     Flow(Vec<String>),
@@ -115,7 +211,7 @@ pub enum ConfigAction {
 }
 
 /// Options accepted by every flow run.
-#[derive(Debug, Clone, Default, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct FlowArgs {
     /// Target file, directory or glob (repeatable). Replaces the flow's default files.
     #[arg(short, long = "path", value_name = "PATH")]
@@ -145,9 +241,81 @@ pub struct FlowArgs {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// Run the flow once per target file instead of once for all.
+    #[arg(long, help_heading = "Automation")]
+    pub each: bool,
+
+    /// Run up to N units in parallel (with --each).
+    #[arg(
+        short = 'j',
+        long,
+        value_name = "N",
+        default_value_t = 1,
+        help_heading = "Automation"
+    )]
+    pub jobs: usize,
+
+    /// Retry a failed run N times (exponential back-off).
+    #[arg(long, value_name = "N", help_heading = "Automation")]
+    pub retries: Option<u32>,
+
+    /// Agents to fall back to, in order, when the main one fails.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "BRANDS",
+        help_heading = "Automation"
+    )]
+    pub fallback: Vec<String>,
+
+    /// Kill an agent step after this many seconds.
+    #[arg(long, value_name = "SECS", help_heading = "Automation")]
+    pub timeout: Option<u64>,
+
+    /// Shell command that must succeed afterwards (tests, lint…); a failure
+    /// counts as a failed run.
+    #[arg(long, value_name = "CMD", help_heading = "Automation")]
+    pub check: Option<String>,
+
+    /// Print a JSON report on stdout (agent output is captured, not streamed).
+    #[arg(long, help_heading = "Automation")]
+    pub json: bool,
+
+    /// Write the JSON report to a file.
+    #[arg(long, value_name = "FILE", help_heading = "Automation")]
+    pub report: Option<PathBuf>,
+
+    /// Append a Markdown summary to a file (e.g. $GITHUB_STEP_SUMMARY).
+    #[arg(long, value_name = "FILE", help_heading = "Automation")]
+    pub markdown: Option<PathBuf>,
+
     /// Arguments after `--` are passed straight to the agent CLI.
     #[arg(last = true)]
     pub passthrough: Vec<String>,
+}
+
+impl Default for FlowArgs {
+    fn default() -> Self {
+        FlowArgs {
+            paths: vec![],
+            vars: vec![],
+            brand: None,
+            model: None,
+            autonomy: None,
+            note: None,
+            dry_run: false,
+            each: false,
+            jobs: 1,
+            retries: None,
+            fallback: vec![],
+            timeout: None,
+            check: None,
+            json: false,
+            report: None,
+            markdown: None,
+            passthrough: vec![],
+        }
+    }
 }
 
 /// Parser used for `auto <flow> ...` (the external-subcommand form).
@@ -175,6 +343,19 @@ mod tests {
     fn cli_is_well_formed() {
         Cli::command().debug_assert();
         ExternalFlow::command().debug_assert();
+    }
+
+    #[test]
+    fn global_home_before_builtin_subcommand() {
+        let cli = Cli::try_parse_from([
+            "auto", "--home", "/x", "create", "make", "a", "flow", "--yes",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Create { yes: true, .. })
+        ));
+        assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("/x")));
     }
 
     #[test]
