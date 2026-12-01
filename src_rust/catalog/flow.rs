@@ -103,6 +103,11 @@ pub struct Flow {
     /// own allow-list flag.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow_commands: Vec<String>,
+    /// Files the flow must produce (paths with `{{placeholders}}`, relative
+    /// to the work folder). After the agent runs, each must exist and have
+    /// been written during the run, or the attempt fails.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
 
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]

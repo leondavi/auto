@@ -173,7 +173,7 @@ function attempt(a, run) {
         h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null),
       s.output != null ? [code(s.output, { wrap: true }), s.output_truncated ? h("p", { class: "muted" }, "Output truncated — download the JSON for all of it.") : null]
         : h("p", { class: "faint" }, run.source === "ui" || run.units_total === 1
-          ? "Output streamed to the terminal (not captured)." : "No output captured."),
+          ? "Output streamed to the terminal (this run predates output capture)." : "No output captured."),
       s.error ? code(s.error, { error: true, wrap: true }) : null)),
     a.check ? h("div", { class: "step" },
       h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, a.check.command),

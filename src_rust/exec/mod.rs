@@ -82,7 +82,7 @@ pub fn ask(
         &executable,
         &inv,
         workdir,
-        &[],
+        &[child_depth()],
         Output::Capture,
         Some(timeout),
     )?;
@@ -106,6 +106,37 @@ pub trait Observer: Sync {
     fn unit_started(&self, _index: usize, _label: &str) {}
     fn attempt_started(&self, _index: usize, _brand: &str, _attempt: u32) {}
     fn unit_finished(&self, _index: usize, _label: &str, _unit: &UnitReport) {}
+}
+
+/// How many auto runs are nested around this process: an agent started by
+/// auto gets `AUTO_DEPTH=1`, and so on.
+pub fn depth() -> u32 {
+    std::env::var("AUTO_DEPTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Agents can call auto, which starts agents, which call auto… Stop that at
+/// `AUTO_MAX_DEPTH` (default 3) before it runs away with time and money.
+pub fn check_depth() -> Result<()> {
+    let max: u32 = std::env::var("AUTO_MAX_DEPTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let d = depth();
+    if d >= max {
+        bail!(
+            "auto is already {d} levels deep (auto started an agent that started auto…); refusing to go deeper. \
+             Set AUTO_MAX_DEPTH to allow more."
+        );
+    }
+    Ok(())
+}
+
+/// The `AUTO_DEPTH` value for agents this process starts.
+fn child_depth() -> (String, String) {
+    ("AUTO_DEPTH".to_string(), (depth() + 1).to_string())
 }
 
 /// An observer that ignores everything.
@@ -177,11 +208,7 @@ pub fn run_observed(
         retries: x.retries.or(flow.retries).unwrap_or(0),
         timeout: x.timeout.or(flow.timeout.map(Duration::from_secs)),
         check: x.check.clone().or_else(|| flow.check.clone()),
-        output: if stream {
-            Output::Stream
-        } else {
-            Output::Capture
-        },
+        output: if stream { Output::Tee } else { Output::Capture },
         quiet: x.quiet,
         retry_delay: x.retry_delay.unwrap_or(Duration::from_secs(1)),
         print_lock: Mutex::new(()),
@@ -313,7 +340,7 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
             ctx.observer.attempt_started(index - 1, brand_id, attempt);
             if total > 1 || attempt > 1 || brand_id != &ctx.chain[0] {
                 progress(ctx, index, total, &label, brand_id, attempt);
-            } else if ctx.output == Output::Stream {
+            } else if ctx.output == Output::Tee {
                 term::plan_header(&plan);
             }
             let result = run_attempt(ctx, brand.as_ref(), &executable, &plan, attempt);
@@ -348,6 +375,7 @@ fn run_attempt(
     attempt: u32,
 ) -> Attempt {
     let started = Instant::now();
+    let started_wall = std::time::SystemTime::now();
     let structured = ctx.output == Output::Capture && brand.supports_structured();
     let settings = ctx.ws.config.brand(brand.id());
     let env = env_for(plan);
@@ -357,7 +385,7 @@ fn run_attempt(
     };
     let mut steps = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
-        if ctx.output == Output::Stream {
+        if ctx.output == Output::Tee {
             term::step_banner(i + 1, plan.steps.len(), &step.label);
         }
         let system_file = match &step.request.system {
@@ -400,24 +428,58 @@ fn run_attempt(
         }
     }
     let steps_ok = steps.iter().all(|s| s.ok);
-    let check = match (&ctx.check, steps_ok) {
+    // Declared outputs must exist and have been written during this attempt:
+    // "ok, but nothing produced" is a failure.
+    let missing: Vec<String> = if steps_ok {
+        missing_outputs(plan, started_wall)
+    } else {
+        Vec::new()
+    };
+    let error = (!missing.is_empty())
+        .then(|| format!("expected output was not produced: {}", missing.join(", ")));
+    let check = match (&ctx.check, steps_ok && missing.is_empty()) {
         (Some(cmd), true) => Some(run_check(cmd, plan, &env, ctx.timeout)),
         _ => None,
     };
     Attempt {
         brand: brand.id().to_string(),
         attempt,
-        ok: steps_ok && check.as_ref().is_none_or(|c| c.ok),
+        ok: steps_ok && missing.is_empty() && check.as_ref().is_none_or(|c| c.ok),
         duration_ms: ms(started.elapsed()),
-        error: None,
+        error,
         steps,
         check,
     }
 }
 
+/// The line an agent ends its reply with to fail a step on purpose.
+pub const FAILED_MARKER: &str = "AUTO_FAILED:";
+
+/// `AUTO_FAILED: <reason>` anywhere in the final message (last one wins).
+fn declared_failure(text: &str) -> Option<String> {
+    text.lines()
+        .rev()
+        .map(|l| l.trim().trim_start_matches(['*', '`', '>', ' ']))
+        .find_map(|l| {
+            l.strip_prefix(FAILED_MARKER)
+                .map(|reason| reason.trim().trim_end_matches(['*', '`']).to_string())
+        })
+        .map(|r| {
+            if r.is_empty() {
+                "the agent reported that it could not complete the task".into()
+            } else {
+                r
+            }
+        })
+}
+
 fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
-    let parsed = (output == Output::Capture).then(|| brand.parse_output(&r.stdout));
-    let error = if r.success {
+    let parsed = (output != Output::Stream).then(|| brand.parse_output(&r.stdout));
+    // The agent can fail a step itself: "AUTO_FAILED: <reason>".
+    let declared = parsed.as_ref().and_then(|p| declared_failure(&p.text));
+    let error = if let (true, Some(reason)) = (r.success, &declared) {
+        Some(format!("agent reported failure: {reason}"))
+    } else if r.success {
         None
     } else if r.timed_out {
         Some("timed out".into())
@@ -435,7 +497,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
     };
     StepReport {
         label: label.to_string(),
-        ok: r.success,
+        ok: r.success && declared.is_none(),
         exit_code: r.exit_code,
         timed_out: r.timed_out,
         duration_ms: ms(r.duration),
@@ -443,6 +505,21 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         output: parsed.map(|p| p.text),
         error,
     }
+}
+
+/// Declared outputs that don't exist, or weren't modified since `since`.
+fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<String> {
+    plan.outputs
+        .iter()
+        .filter(|p| {
+            let fresh = std::fs::metadata(p)
+                .and_then(|m| m.modified())
+                // Allow for coarse file-system timestamps.
+                .is_ok_and(|t| t + Duration::from_secs(2) >= since);
+            !fresh
+        })
+        .map(|p| p.display().to_string())
+        .collect()
 }
 
 fn run_check(
@@ -483,6 +560,7 @@ fn env_for(plan: &Plan) -> Vec<(String, String)> {
         ("AUTO_FLOW".to_string(), plan.flow.clone()),
         ("AUTO_TARGETS".to_string(), targets.join("\n")),
         ("AUTO_HOME".to_string(), plan.home.display().to_string()),
+        child_depth(),
     ];
     for (name, value) in &plan.user_vars {
         let key: String = name
@@ -794,6 +872,89 @@ mod tests {
                 "finished 0 true"
             ]
         );
+    }
+
+    #[test]
+    fn agent_can_fail_a_step_itself() {
+        let (ws, root) = fixture("declared", "cat > /dev/null; echo 'Looked everywhere.'; echo 'AUTO_FAILED: the notes file is empty'");
+        let x = ExecOptions {
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+        let r = run_flow(&ws, &root, x);
+        assert!(!r.ok);
+        let err = r.units[0].failure();
+        assert!(err.contains("the notes file is empty"), "{err}");
+        assert_eq!(declared_failure("all good\nno marker"), None);
+        assert_eq!(declared_failure("**AUTO_FAILED: x**").as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn declared_outputs_must_be_produced() {
+        // The agent writes its output only when told "write" via the prompt.
+        let (ws, root) = fixture(
+            "outputs",
+            "if grep -q write; then echo made > \"$AUTO_TARGETS.out\"; fi",
+        );
+        fs::write(
+            root.join("flows/g.json"),
+            r#"{"prompts":["w"],"outputs":["{{path}}.out"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("flows/h.json"),
+            r#"{"prompts":["p"],"outputs":["{{path}}.out"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("prompts/w.md"), "Please write {{path}}").unwrap();
+        let cat = Catalog::load(&ws);
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let x = ExecOptions {
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+
+        let ok = run(&ws, &cat, cat.flow("g").unwrap(), &base, &x).unwrap();
+        assert!(ok.ok, "{:?}", ok.units[0].failure());
+
+        let _ = fs::remove_file(root.join("work/a.md.out"));
+        let missing = run(&ws, &cat, cat.flow("h").unwrap(), &base, &x).unwrap();
+        assert!(!missing.ok);
+        assert!(missing.units[0]
+            .failure()
+            .contains("expected output was not produced"));
+    }
+
+    #[test]
+    fn outputs_outside_the_workdir_get_write_access() {
+        let (ws, root) = fixture("access", "cat > /dev/null");
+        let elsewhere = std::env::temp_dir().join(format!("auto-elsewhere-{}", std::process::id()));
+        fs::create_dir_all(&elsewhere).unwrap();
+        let flow_json = format!(
+            r#"{{"prompts":["p"],"workdir":"work","outputs":["{}/deck.html"]}}"#,
+            elsewhere.display()
+        );
+        fs::write(root.join("flows/o.json"), flow_json).unwrap();
+        let cat = Catalog::load(&ws);
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let plan = compose::plan(&ws, &cat, cat.flow("o").unwrap(), &base).unwrap();
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("outside the work folder")),
+            "{:?}",
+            plan.warnings
+        );
+        assert!(plan.steps[0].request.add_dirs.contains(&elsewhere));
+        assert!(plan.steps[0].request.prompt.contains("# Expected output"));
     }
 
     #[test]

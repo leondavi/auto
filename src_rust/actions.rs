@@ -57,6 +57,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         return exec::dry_run(ws, &plan);
     }
 
+    exec::check_depth()?;
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     let x = ExecOptions {
         each: args.each,
@@ -144,6 +145,7 @@ pub fn compare(
 ) -> Result<()> {
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(flow)?;
+    exec::check_depth()?;
     // Validate before recording, so mistakes don't show up as failed runs.
     if opts.brands.len() < 2 {
         bail!("compare needs at least two agents, e.g. --brands claude,gemini");
@@ -276,6 +278,7 @@ pub fn create(
     brand: Option<&str>,
     yes: bool,
 ) -> Result<()> {
+    exec::check_depth()?;
     let brand = brand.map_or_else(|| ws.config.default_brand.clone(), str::to_string);
     crate::commands::check_brand(ws, Some(&brand))?;
     let interactive = io::stdin().is_terminal();

@@ -59,6 +59,8 @@ pub struct Plan {
     pub user_vars: Vec<(String, String)>,
     /// The auto home, exported to checks as `AUTO_HOME`.
     pub home: PathBuf,
+    /// Files the agent must produce (absolute), checked after each attempt.
+    pub outputs: Vec<PathBuf>,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -156,8 +158,58 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             .collect(),
     };
 
-    let render_one =
-        |body: &str| finish_prompt(&render(body, &vars), &targets, opts.note.as_deref());
+    // Declared outputs, rendered like prompts (e.g. "{{out}}").
+    let mut outputs = Vec::new();
+    for raw in &flow.outputs {
+        let rendered = render(raw, &vars);
+        if let Some(missing) = unresolved(&rendered, &vars).first() {
+            bail!(
+                "flow '{}' output '{raw}' needs a value — pass --var {missing}=…",
+                flow.name
+            );
+        }
+        outputs.push(absolutize(
+            &workdir,
+            &crate::config::expand_tilde(&rendered),
+        ));
+    }
+    // An agent may only write inside its work folder (plus folders it was
+    // given). Targets or outputs elsewhere would silently fail, so grant
+    // access to their folders and say so.
+    let mut base = base;
+    if base.autonomy != crate::config::Autonomy::Plan {
+        for path in targets.iter().chain(&outputs) {
+            let dir = if path.is_dir() {
+                path.clone()
+            } else {
+                path.parent().map(Path::to_path_buf).unwrap_or_default()
+            };
+            // The nearest folder that exists (an output's folder may be new).
+            let Some(dir) = dir.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf) else {
+                continue;
+            };
+            let covered =
+                dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
+            if !covered {
+                warnings.push(format!(
+                    "{} is outside the work folder {} — giving the agent write access to {}",
+                    path.display(),
+                    workdir.display(),
+                    dir.display()
+                ));
+                base.add_dirs.push(dir);
+            }
+        }
+    }
+
+    let render_one = |body: &str| {
+        finish_prompt(
+            &render(body, &vars),
+            &targets,
+            opts.note.as_deref(),
+            &outputs,
+        )
+    };
     let steps = match flow.mode {
         Mode::Combined => {
             let text = if prompts.len() == 1 {
@@ -175,7 +227,12 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                         )
                     })
                     .collect();
-                finish_prompt(&parts.join("\n\n"), &targets, opts.note.as_deref())
+                finish_prompt(
+                    &parts.join("\n\n"),
+                    &targets,
+                    opts.note.as_deref(),
+                    &outputs,
+                )
             };
             let label = prompts
                 .iter()
@@ -212,6 +269,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         vars,
         user_vars,
         home: ws.home.clone(),
+        outputs,
     })
 }
 
@@ -412,7 +470,12 @@ pub fn render(template: &str, vars: &BTreeMap<String, String>) -> String {
 
 /// Append the target list (unless the template already placed it) and the
 /// optional user note.
-fn finish_prompt(rendered: &str, targets: &[PathBuf], note: Option<&str>) -> String {
+fn finish_prompt(
+    rendered: &str,
+    targets: &[PathBuf],
+    note: Option<&str>,
+    outputs: &[PathBuf],
+) -> String {
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
         .iter()
@@ -423,12 +486,25 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], note: Option<&str>) -> Str
             text.push_str(&format!("- {}\n", t.display()));
         }
     }
+    if !outputs.is_empty() {
+        text.push_str("\n\n# Expected output\n\nThis task must produce (auto checks each one exists afterwards):\n");
+        for o in outputs {
+            text.push_str(&format!("- {}\n", o.display()));
+        }
+    }
     if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
         text.push_str(&format!(
             "\n\n# Additional instructions\n\n{}\n",
             note.trim()
         ));
     }
+    // Give the agent a way to fail the step honestly instead of reporting
+    // success with nothing done.
+    text.push_str(&format!(
+        "\n\nIf you could not complete the task (missing input, impossible request, a required step failed), \
+         end your reply with a final line `{} <short reason>` so the run is reported as failed.\n",
+        crate::exec::FAILED_MARKER
+    ));
     text
 }
 
@@ -466,8 +542,8 @@ mod tests {
     #[test]
     fn target_section_only_when_not_mentioned() {
         let t = vec![PathBuf::from("/x/a.md")];
-        assert!(finish_prompt("Fix it", &t, None).contains("# Target files"));
-        assert!(!finish_prompt("Fix /x/a.md", &t, None).contains("# Target files"));
+        assert!(finish_prompt("Fix it", &t, None, &[]).contains("# Target files"));
+        assert!(!finish_prompt("Fix /x/a.md", &t, None, &[]).contains("# Target files"));
     }
 
     #[test]

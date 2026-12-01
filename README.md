@@ -29,6 +29,10 @@ You already ask your AI agent to do the same jobs again and again: tidy these no
 - **Any agent, no lock-in.** Switch agents per run, fall back to another automatically, or compare them side by side on *your* task.
 - **Works where you already are:** the friendly UI, one-line commands, CI, or your flows exported as native commands inside your agent.
 
+## For AI agents
+
+Agents can use auto too: they discover flows (`auto list --json`), run them, read the JSON reports, and write new flows. Point your agent at [agent_start_here.md](agent_start_here.md). Installed copies can also run `auto guide` to print the same text.
+
 ## See it in 30 seconds
 
 ```bash

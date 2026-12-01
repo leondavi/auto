@@ -45,7 +45,7 @@ A run's page shows its status, timing, agent, folder and options, plus the exact
 ## Good to know
 
 - **Where the data lives.** Each run is a small file in `<auto home>/runs/` (`~/.auto/runs` for installed copies). auto keeps the newest 500. Set `AUTO_NO_HISTORY=1` to stop recording.
-- **Tokens and cost** appear for runs whose output auto captured (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live, so it shows "—".
+- **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
 - **Options.**
   - `auto dashboard --port 8080` picks a port.
   - `--port 0` picks any free one.

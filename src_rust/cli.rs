@@ -57,9 +57,17 @@ pub enum Command {
     List {
         #[arg(value_enum, default_value_t = ListWhat::All)]
         what: ListWhat,
+        /// Machine-readable output (for agents and scripts).
+        #[arg(long)]
+        json: bool,
     },
     /// Show a flow's details: prompts, skills, targets and brand.
-    Show { flow: String },
+    Show {
+        flow: String,
+        /// Machine-readable output, including the full prompt and skill texts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run a flow (use when a flow name collides with a built-in command).
     Run {
         flow: String,
@@ -96,6 +104,9 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Print the guide for AI agents (agent_start_here.md): how an agent
+    /// discovers, runs, checks and writes auto flows.
+    Guide,
     /// Write an empty flow + prompt to fill in by hand.
     New {
         /// Flow name, e.g. `summarize_pr`.
