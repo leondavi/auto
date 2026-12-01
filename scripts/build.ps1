@@ -57,7 +57,9 @@ try {
   Remove-Item $zip -ErrorAction SilentlyContinue
   Compress-Archive -Path (Join-Path $stage 'auto.exe'), (Join-Path $stage 'README.md'), (Join-Path $stage 'LICENSE.txt') -DestinationPath $zip
 
-  $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+  # Strict mode forbids reading .Source off a $null result, so check first.
+  $found = Get-Command makensis -ErrorAction SilentlyContinue
+  $makensis = if ($found) { $found.Source } else { $null }
   if (-not $makensis) {
     $candidate = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
     if (Test-Path $candidate) { $makensis = $candidate }
