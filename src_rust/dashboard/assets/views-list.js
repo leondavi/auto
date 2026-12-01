@@ -1,45 +1,19 @@
-// List views: Overview, Runs, Flows and Agents. Each takes the app context
-// and returns a DOM node; all data comes from /api/runs (plus /api/flows and
-// /api/agents), filtered and aggregated here in the browser.
+// List views: Runs, Flows and Agents, plus the run table the Overview
+// shares. Each takes the app context and returns a DOM node; all data comes
+// from /api/runs (plus /api/flows and /api/agents), filtered and aggregated
+// here in the browser (counting rules: metrics.js).
 
 import {
-  h, pill, badge, progress, kpi, meter, empty, since, stackedBars, fmtDuration, fmtTokens, fmtCost,
-  fmtAbs, compact, plural, basename, copyButton,
+  h, pill, badge, progress, empty, since, fmtDuration, fmtTokens, fmtCost, fmtAbs, plural, basename,
+  copyButton, tagChips,
 } from "./ui.js";
-import { isChain, isTop, chainRail, chainState } from "./views-chain.js";
+import {
+  DAY, isChain, isTop, runDuration, median, sumUsage, runBrands, linkRunsByChain, tagsOf, allTags,
+  costLimitMessage,
+} from "./metrics.js";
+import { chainRail, chainState, linkState, brokenAt, resumeCommand } from "./views-chain.js";
 
-const DAY = 86400000;
-
-// ---------- shared helpers ----------
-
-function runDuration(run, now) {
-  if (run.finished_at) return run.finished_at - run.started_at;
-  // Only a live run is still going; anything else ended at its last update.
-  return (run.status === "running" ? now : run.updated_at || now) - run.started_at;
-}
-
-function median(values) {
-  if (!values.length) return null;
-  const v = [...values].sort((a, b) => a - b);
-  const m = Math.floor(v.length / 2);
-  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
-}
-
-function sumUsage(items) {
-  const out = { input_tokens: null, output_tokens: null, cost_usd: null };
-  for (const u of items) {
-    if (!u) continue;
-    for (const k of Object.keys(out)) if (u[k] != null) out[k] = (out[k] || 0) + u[k];
-  }
-  return out;
-}
-
-/** Agents a run used: its per-agent totals, or a comparison's entrants. */
-function runBrands(run) {
-  const names = Object.keys(run.by_brand || {});
-  if (names.length || run.kind !== "compare") return names;
-  return ((run.compare && run.compare.entries) || []).map((e) => e.brand).filter(Boolean);
-}
+// ---------- the run table ----------
 
 function targetsCell(run) {
   const meta = run.meta || {};
@@ -49,37 +23,71 @@ function targetsCell(run) {
   return h("span", { class: "mono", title: meta.paths.join("\n") }, basename(first) + more);
 }
 
-function agentCell(run) {
+function agentCell(run, links) {
+  // A chain's agents are its links' agents.
+  const brands = isChain(run) ? [...new Set((links || []).map((r) => r.brand).filter(Boolean))] : null;
   const name = run.kind === "compare"
     ? runBrands(run).join(" vs ") || "—"
-    : run.brand || (run.meta && run.meta.brand) || ((run.current || []).find((c) => c.brand) || {}).brand || "—";
-  return h("span", { class: "nowrap" }, name,
+    : brands ? brands.join(", ") || "—"
+      : run.brand || (run.meta && run.meta.brand) || ((run.current || []).find((c) => c.brand) || {}).brand || "—";
+  // Long lists ("claude vs codex vs gemini") may wrap; the table must fit.
+  return h("span", { class: "agent-cell" }, name,
     run.fallbacks > 0 ? [" ", badge("↪ fallback", "warn", `${plural(run.fallbacks, "unit")} rescued by a fallback agent`)] : null);
 }
 
-function flowCell(run) {
+function flowCell(ctx, run, opts) {
+  const tags = tagChips(tagsOf(run), { max: opts.compact ? 2 : 4, active: ctx.route.params.tag, onPick: opts.onTag });
+  const capped = costLimitMessage(run);
+  const capBadge = capped ? [" ", badge("cost cap", "warn", capped)] : null;
   if (isChain(run)) {
-    return h("div", { class: "cell-flow" },
-      h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"),
-      h("span", { class: "desc chain-desc" }, chainRail(run), h("span", {}, chainState(run))));
+    const open = ctx.state.open.has(run.id);
+    return h("div", { class: "cell-flow is-chain" },
+      opts.expandable ? h("button", {
+        class: "disclose", type: "button", "aria-expanded": String(open),
+        "aria-label": `${open ? "Hide" : "Show"} the ${plural((run.chain || []).length, "link")} of ${run.flow}`,
+        title: `${open ? "Hide" : "Show"} links (→ / ←)`,
+        onClick: (e) => { e.stopPropagation(); toggleChain(ctx, run.id); },
+      }) : null,
+      h("div", { class: "cell-main" },
+        h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"), capBadge),
+        h("span", { class: "desc chain-desc" }, chainRail(run), h("span", {}, chainState(run)),
+          run.resumed_by ? h("span", { class: "faint" }, "· resumed") : null),
+        tags));
   }
   return h("div", { class: "cell-flow" },
-    h("strong", {}, run.flow || "—"), run.kind === "compare" ? [" ", badge("compare", "info")] : null,
-    run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null,
-    run.description ? h("span", { class: "desc" }, run.description) : null);
+    h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), run.kind === "compare" ? [" ", badge("compare", "info")] : null,
+      run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null, capBadge),
+    run.description ? h("span", { class: "desc" }, run.description) : null,
+    tags);
 }
 
-function runRow(ctx, run, i, selected, compactRow = false) {
+function toggleChain(ctx, id) {
+  if (ctx.state.open.has(id)) ctx.state.open.delete(id); else ctx.state.open.add(id);
+  ctx.rerender();
+}
+
+function runRow(ctx, run, i, opts, links) {
   const open = () => ctx.navigate(`#/runs/${run.id}`);
+  const compactRow = opts.compact;
+  const chain = opts.expandable && isChain(run);
   return h("tr", {
-    class: selected ? "selected" : "", tabindex: "0", dataset: { index: String(i), id: run.id },
-    onClick: open, onKeydown: (e) => { if (e.key === "Enter") open(); },
-    "aria-label": `${run.flow}, ${run.status}`,
+    class: `${opts.selectedId === run.id ? "selected" : ""}${chain && ctx.state.open.has(run.id) ? " is-open" : ""}`,
+    tabindex: "0", dataset: { index: String(i), id: run.id },
+    onClick: open,
+    onKeydown: (e) => {
+      if (e.target !== e.currentTarget) return; // a tag or button inside the row
+      if (e.key === "Enter") open();
+      else if (chain && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        if ((e.key === "ArrowRight") !== ctx.state.open.has(run.id)) toggleChain(ctx, run.id);
+        e.preventDefault();
+      }
+    },
+    "aria-label": `${run.flow}, ${isChain(run) ? `chain, ${chainState(run)}` : run.status}${tagsOf(run).length ? `, tags ${tagsOf(run).join(", ")}` : ""}`,
   },
     h("td", { class: "c-status" }, pill(run.status)),
-    h("td", { class: "c-flow" }, flowCell(run)),
+    h("td", { class: "c-flow" }, flowCell(ctx, run, opts)),
     compactRow ? null : h("td", { class: "c-targets hide-md" }, targetsCell(run)),
-    h("td", { class: "c-agent" }, agentCell(run)),
+    h("td", { class: "c-agent" }, agentCell(run, links)),
     compactRow ? null : h("td", { class: "c-source hide-md" }, badge(run.source || "cli")),
     compactRow ? null : h("td", { class: "c-progress" }, h("div", { class: "progress-cell" }, progress(run),
       h("span", { class: "num faint" }, `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`))),
@@ -89,8 +97,53 @@ function runRow(ctx, run, i, selected, compactRow = false) {
     compactRow ? null : h("td", { class: "c-cost num hide-sm" }, fmtCost(run.usage)));
 }
 
-function runsTable(ctx, runs, opts = {}) {
+/** One row per link under an expanded chain row. */
+function linkRows(ctx, chain, links, cols) {
+  const byId = new Map(links.map((r) => [r.id, r]));
+  const LABEL = { ok: "ok", failed: "flow failed", broken: "handover refused", skipped: "not run", pending: "waiting", running: "running", reused: "reused" };
+  return (chain.chain || []).map((l, i) => {
+    const s = linkState(chain, l);
+    const lr = l.run_id ? byId.get(l.run_id) : null;
+    const go = l.run_id ? () => ctx.navigate(`#/runs/${l.run_id}`) : null;
+    const problem = (l.problems || [])[0];
+    return h("tr", {
+      class: `link-row is-${s}${ctx.state.selId && ctx.state.selId === l.run_id ? " selected" : ""}`,
+      tabindex: go ? "0" : null, dataset: go ? { id: l.run_id } : null,
+      onClick: go, "aria-label": `link ${i + 1} of ${chain.chain.length}: ${l.flow}, ${LABEL[s] || s}`,
+      onKeydown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" && go) go();
+        if (e.key === "ArrowLeft") {
+          const parent = document.querySelector(`table.data tbody tr[data-id="${CSS.escape(chain.id)}"]`);
+          if (parent) {
+            ctx.state.selId = chain.id;
+            for (const r of document.querySelectorAll("table.data tbody tr.selected")) r.classList.remove("selected");
+            parent.classList.add("selected");
+            parent.focus();
+            e.preventDefault();
+          }
+        }
+      },
+    }, h("td", { class: "link-pad", "aria-hidden": "true" }), h("td", { colspan: String(cols - 1) },
+      h("div", { class: "link-line" },
+        h("span", { class: "link-dot", "aria-hidden": "true" }),
+        h("span", { class: "link-num num" }, String(i + 1)),
+        h("strong", {}, l.flow),
+        h("span", { class: `link-state is-${s}` }, LABEL[s] || s),
+        lr && lr.brand ? h("span", { class: "muted" }, lr.brand) : l.brand ? h("span", { class: "muted" }, l.brand) : null,
+        problem && (s === "failed" || s === "broken") ? h("span", { class: "link-problem", title: (l.problems || []).join("\n") }, problem) : h("span", { class: "link-gap" }),
+        h("span", { class: "num muted link-figs" },
+          s === "reused" ? "from the earlier run"
+            : s === "running" && lr ? since(lr.started_at, "elapsed")
+              : s === "skipped" || s === "pending" ? "—" : `${fmtDuration(l.duration_ms || 0)} · ${fmtCost(l.usage)}`),
+        go ? h("span", { class: "link-open", "aria-hidden": "true" }, "→") : null)));
+  });
+}
+
+export function runsTable(ctx, runs, opts = {}) {
   const sortKey = opts.sort || "";
+  const children = linkRunsByChain(ctx.data.runs);
+  const cols = opts.compact ? 5 : 10;
   const header = (label, key, cls = "") => {
     if (!opts.sortable || !key) return h("th", { class: cls, scope: "col" }, label);
     const active = sortKey.replace("-", "") === key;
@@ -98,6 +151,12 @@ function runsTable(ctx, runs, opts = {}) {
     return h("th", { class: cls, scope: "col", "aria-sort": active ? (desc ? "descending" : "ascending") : "none" },
       h("button", { type: "button", onClick: () => opts.onSort(active && desc ? key : `-${key}`) }, label, active ? (desc ? " ↓" : " ↑") : ""));
   };
+  const rows = [];
+  runs.forEach((r, i) => {
+    const links = children.get(r.id) || [];
+    rows.push(runRow(ctx, r, i, opts, links));
+    if (opts.expandable && isChain(r) && ctx.state.open.has(r.id)) rows.push(...linkRows(ctx, r, links, cols));
+  });
   return h("div", { class: "panel table-wrap" },
     h("table", { class: `data cards${opts.compact ? " compact" : ""}` },
       h("thead", {}, h("tr", {},
@@ -105,120 +164,17 @@ function runsTable(ctx, runs, opts = {}) {
         opts.compact ? null : header("Source", "", "hide-md c-source"), opts.compact ? null : header("Progress", ""), header("Started", "started"),
         header("Duration", "duration", "num"), opts.compact ? null : header("Tokens", "", "num hide-sm"),
         opts.compact ? null : header("Cost", "cost", "num hide-sm"))),
-      h("tbody", {}, runs.map((r, i) => runRow(ctx, r, i, opts.selected === i, opts.compact)))));
+      h("tbody", {}, rows)));
 }
 
-// ---------- Overview ----------
-
-export function overview(ctx) {
-  const all = ctx.data.runs, now = ctx.data.now;
-  if (!all.length) return firstRun();
-  // A chain and its links are one run; spend is counted where it happened
-  // (the flow runs), never again on the chain that sums them.
-  const runs = all.filter(isTop);
-  const week = runs.filter((r) => r.started_at >= now - 7 * DAY);
-  const finished = week.filter((r) => r.status !== "running");
-  const ok = finished.filter((r) => r.status === "done").length;
-  const running = runs.filter((r) => r.status === "running");
-  const usage = sumUsage(all.filter((r) => !isChain(r) && r.started_at >= now - 7 * DAY).map((r) => r.usage));
-  const med = median(finished.map((r) => runDuration(r, now)));
-
-  const failedWeek = finished.filter((r) => r.status === "error").length;
-  const tokens = usage.input_tokens == null && usage.output_tokens == null ? "—"
-    : [compact(usage.input_tokens), h("span", { class: "suffix" }, " in")];
-  const kpis = h("div", { class: "grid grid-kpi" },
-    kpi("Running now", String(running.length), running.length ? plural(running.reduce((n, r) => n + (r.current || []).length, 0), "unit") + " in progress" : "all quiet", running.length > 0),
-    kpi("Runs · 7 days", String(week.length), `${plural(runs.length, "run")} in history`),
-    kpi("Success · 7 days", finished.length ? [String(Math.round((100 * ok) / finished.length)), h("span", { class: "suffix" }, "%")] : "—", `${ok} of ${finished.length} finished`, false,
-      finished.length ? meter([["ok", ok], ["err", failedWeek], ["warn", finished.length - ok - failedWeek]], `${ok} done, ${failedWeek} error, ${finished.length - ok - failedWeek} interrupted`) : null),
-    kpi("Spend · 7 days", fmtCost(usage), "captured runs only"),
-    kpi("Tokens · 7 days", tokens, usage.output_tokens == null ? "in / out" : `${compact(usage.output_tokens)} out`),
-    kpi("Median duration", med == null ? "—" : fmtDuration(med), "finished runs, 7 days"));
-
-  const live = h("section", { class: "section" },
-    h("div", { class: "section-head" }, h("h2", {}, "Running now"), running.length ? h("span", { class: "live-tag" }, h("span", { class: "live-dot", "aria-hidden": "true" }), `${running.length} live`) : null),
-    running.length
-      ? h("div", { class: "grid grid-cards" }, running.map((r) => runningCard(ctx, r)))
-      : h("div", { class: "card quiet" }, h("span", { class: "quiet-dot", "aria-hidden": "true" }),
-        h("span", {}, "Nothing on the road right now. Start a flow and it appears here within seconds.")));
-
-  const days = [];
-  for (let i = 13; i >= 0; i--) {
-    // Calendar days in local time: step dates, not 24-hour blocks, so days
-    // around a daylight-saving change (23 or 25 hours) stay exact.
-    const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - i);
-    const next = new Date(start); next.setDate(next.getDate() + 1);
-    const end = next.getTime();
-    const inDay = runs.filter((r) => r.started_at >= start.getTime() && r.started_at < end);
-    days.push({
-      label: start.toLocaleDateString(), short: start.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
-      done: inDay.filter((r) => r.status === "done").length,
-      error: inDay.filter((r) => r.status === "error").length,
-      interrupted: inDay.filter((r) => r.status === "interrupted").length,
-    });
-  }
-  const fortnight = days.reduce((n, d) => n + d.done + d.error + d.interrupted, 0);
-  const fortnightBad = days.reduce((n, d) => n + d.error + d.interrupted, 0);
-  const activity = h("section", { class: "section card chart-card" },
-    h("div", { class: "section-head" },
-      h("div", {}, h("h2", {}, "Activity"), h("p", { class: "section-sub" },
-        `Last 14 days · ${plural(fortnight, "run")}${fortnightBad ? ` · ${fortnightBad} not done` : ""}`)),
-      h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-done" }), "Done"),
-        h("span", {}, h("i", { class: "l-error" }), "Error"), h("span", {}, h("i", { class: "l-interrupted" }), "Interrupted"))),
-    stackedBars(days));
-
-  const attention = runs.filter((r) => r.status === "error" || r.status === "interrupted").slice(0, 5);
-  const split = h("section", { class: "section split" },
-    h("div", {},
-      h("div", { class: "section-head" }, h("h2", {}, "Recent runs"), h("a", { href: "#/runs" }, "View all runs →")),
-      runsTable(ctx, runs.slice(0, 8), { compact: true })),
-    h("div", {},
-      h("div", { class: "section-head" }, h("h2", {}, "Needs attention"), attention.length ? h("span", { class: "faint" }, "latest 5") : null),
-      h("div", { class: "card attention" }, attention.length
-        ? h("ul", { class: "list" }, attention.map((r) => h("li", { class: `is-${r.status}` },
-          h("div", { class: "main" },
-            h("div", { class: "line" }, h("a", { href: `#/runs/${r.id}` }, h("strong", {}, r.flow || "—")), h("span", { class: "faint" }, since(r.started_at))),
-            h("span", { class: "err-line", title: r.error || "" }, r.error || "interrupted before it finished")),
-          pill(r.status))))
-        : h("div", { class: "all-clear" }, h("span", { class: "ok-mark", "aria-hidden": "true" }, "✓"), h("p", {}, "No failures. Smooth roads.")))));
-
-  return h("div", {}, pageHead("Overview", "Every auto run on this computer — live.", null, "Dashboard"), kpis, live, activity, split);
-}
-
-function runningCard(ctx, run) {
-  const current = (run.current || []).slice(0, 6);
-  const done = run.units_done || 0, total = run.units_total || 0;
-  let eta = null;
-  if (done > 0 && total > done) {
-    // Wall-clock time per finished unit already reflects parallel jobs.
-    const per = (ctx.data.now - run.started_at) / done;
-    eta = per * (total - done);
-  }
-  return h("a", { class: "card hoverable run-card", href: `#/runs/${run.id}` },
-    h("div", { class: "row" },
-      h("div", { class: "rc-name" }, h("span", { class: "title" }, run.flow || "—"),
-        run.description ? h("span", { class: "rc-desc" }, run.description) : null),
-      h("span", { class: "chips" }, badge(run.source || "cli"), pill("running"))),
-    h("div", { class: "rc-gauge" },
-      h("div", { class: "rc-units" }, h("span", { class: "big num" }, String(done)), h("span", { class: "of num" }, `/ ${total || "?"}`),
-        h("span", { class: "rc-cap" }, `units · ${run.units_ok || 0} ok`)),
-      h("div", { class: "rc-time" }, h("span", { class: "big num" }, since(run.started_at, "elapsed")),
-        h("span", { class: "rc-cap" }, eta ? `~${fmtDuration(eta)} left (estimate)` : "elapsed"))),
-    progress(run, true),
-    current.length ? h("div", { class: "chips" }, current.map((u) => h("span", { class: "unit-chip" },
-      h("span", { class: "spin", "aria-hidden": "true" }), basename(u.label),
-      u.brand ? h("span", { class: "faint" }, ` · ${u.brand}${u.attempt > 1 ? ` (attempt ${u.attempt})` : ""}`) : null,
-      " · ", since(u.started_at, "elapsed")))) : null);
-}
-
-function firstRun() {
+export function firstRun() {
   return empty("No runs yet", "Set the route once. auto drives the distance. Runs you start from the terminal, the UI or CI show up here live.",
     h("div", { class: "starter" },
       ...["auto ui", "auto <flow> --path <file>", "auto --list"].map((c) =>
         h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, c), copyButton(c)))));
 }
 
-function pageHead(title, subtitle, extra, eyebrow) {
+export function pageHead(title, subtitle, extra, eyebrow) {
   return h("div", { class: "page-head" },
     h("div", {}, eyebrow ? h("span", { class: "eyebrow" }, eyebrow) : null, h("h1", {}, title), subtitle ? h("p", {}, subtitle) : null), extra || null);
 }
@@ -235,8 +191,9 @@ export function filterRuns(runs, p, now) {
     && (!p.source || r.source === p.source)
     && (!p.flow || r.flow === p.flow)
     && (!p.agent || r.brand === p.agent || runBrands(r).includes(p.agent))
+    && (!p.tag || tagsOf(r).includes(p.tag))
     && (range === Infinity || r.started_at >= now - range)
-    && (!q || [r.flow, r.id, r.cwd, r.error, r.description, ...((r.meta && r.meta.paths) || [])]
+    && (!q || [r.flow, r.id, r.cwd, r.error, r.description, ...tagsOf(r), ...((r.meta && r.meta.paths) || [])]
       .some((v) => v && String(v).toLowerCase().includes(q))));
   const sort = p.sort || "-started";
   const key = sort.replace("-", "");
@@ -265,42 +222,52 @@ export function runsView(ctx) {
   ctx.state.visible = filtered;
   const shown = filtered.slice(0, ctx.state.limit);
 
-  const seg = (key, options) => h("div", { class: "segmented", role: "group" }, options.map(([value, label, n]) =>
+  const seg = (key, label, options) => h("div", { class: "segmented", role: "group", "aria-label": label }, options.map(([value, text, n]) =>
     h("button", { type: "button", "aria-pressed": String((p[key] || "") === value), onClick: () => set(key, value) },
-      label, n != null ? h("span", { class: "n" }, String(n)) : null)));
-  const select = (key, label, values) => h("select", { class: "select", "aria-label": label, onChange: (e) => set(key, e.target.value) },
-    h("option", { value: "" }, label), values.map((v) => h("option", { value: v, selected: p[key] === v }, v)));
+      text, n != null ? h("span", { class: "n" }, String(n)) : null)));
+  const select = (key, label, values) => h("select", { class: `select${p[key] ? " is-set" : ""}`, "aria-label": label, onChange: (e) => set(key, e.target.value) },
+    h("option", { value: "" }, label), values.map((v) => h("option", { value: v, selected: p[key] === v }, key === "tag" ? `#${v}` : v)));
 
   const flows = [...new Set(ctx.data.runs.filter((r) => !isChain(r)).map((r) => r.flow))].sort();
   const agents = [...new Set(runs.flatMap(runBrands))].sort();
-  const anyFilter = ["status", "source", "flow", "agent", "range", "q", "kind"].some((k) => p[k]);
+  const tags = allTags(ctx.data.runs);
+  if (p.tag && !tags.includes(p.tag)) tags.unshift(p.tag); // a deep link to a tag no run has (any more)
+  const anyFilter = ["status", "source", "flow", "agent", "range", "q", "kind", "tag"].some((k) => p[k]);
 
   const search = h("input", {
-    class: "input", id: "search", type: "search", placeholder: "Search flow, file, folder, error…  ( / )",
+    class: "input", id: "search", type: "search", placeholder: "Search flow, file, tag, error…  ( / )",
     value: p.q || "", "aria-label": "Search runs",
     onInput: (e) => { clearTimeout(ctx.state.searchTimer); ctx.state.searchTimer = setTimeout(() => set("q", e.target.value), 160); },
   });
 
-  const filters = h("div", { class: "filters" },
-    seg("status", [["", "All", counts.total], ["running", "Running", counts.running], ["done", "Done", counts.done],
+  const filters = h("div", { class: "filters", role: "search", "aria-label": "Filter runs" },
+    seg("status", "Status", [["", "All", counts.total], ["running", "Running", counts.running], ["done", "Done", counts.done],
       ["error", "Error", counts.error], ["interrupted", "Interrupted", counts.interrupted]]),
     h("div", { class: "search-wrap" }, h("span", { class: "glyph", "aria-hidden": "true" }, "⌕"), search),
-    seg("source", [["", "Any source"], ["cli", "CLI"], ["ui", "UI"], ["ci", "CI"]]),
-    ctx.data.runs.some(isChain) ? seg("kind", [["", "Flows & chains"], ["chain", "Chains"]]) : null,
+    seg("source", "Source", [["", "Any source"], ["cli", "CLI"], ["ui", "UI"], ["ci", "CI"]]),
+    ctx.data.runs.some(isChain) ? seg("kind", "Kind", [["", "Flows & chains"], ["chain", "Chains"]]) : null,
     select("flow", "All flows", flows),
     select("agent", "All agents", agents),
-    seg("range", [["", "All time"], ["24h", "24h"], ["7d", "7d"], ["30d", "30d"]]),
+    tags.length ? select("tag", "All tags", tags) : null,
+    seg("range", "Time range", [["", "All time"], ["24h", "24h"], ["7d", "7d"], ["30d", "30d"]]),
     anyFilter ? h("button", { class: "btn ghost", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters") : null);
 
+  const opts = {
+    sortable: true, sort: p.sort || "-started", onSort: (v) => set("sort", v), selectedId: ctx.state.selId,
+    expandable: true, onTag: (t) => set("tag", p.tag === t ? "" : t),
+  };
   const body = !runs.length ? firstRun()
-    : !filtered.length ? empty("No runs match", "Try a different filter or search.", h("button", { class: "btn", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters"))
+    : !filtered.length ? empty("No runs match", p.tag ? `No run tagged “${p.tag}” matches these filters.` : "Try a different filter or search.",
+      h("button", { class: "btn", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters"))
       : h("div", {},
-        runsTable(ctx, shown, { sortable: true, sort: p.sort || "-started", onSort: (v) => set("sort", v), selected: ctx.state.sel }),
+        runsTable(ctx, shown, opts),
         filtered.length > shown.length ? h("div", { class: "section" },
           h("button", { class: "btn", type: "button", onClick: () => { ctx.state.limit += 50; ctx.rerender(); } },
             `Show ${Math.min(50, filtered.length - shown.length)} more of ${filtered.length - shown.length}`)) : null);
 
-  return h("div", {}, pageHead("Runs", `${plural(filtered.length, "run")}${anyFilter ? " match" : ""} · newest first by default`), filters, body);
+  const what = p.tag ? [`${plural(filtered.length, "run")} tagged `, tagChips([p.tag], { active: p.tag, onPick: () => set("tag", "") })]
+    : `${plural(filtered.length, "run")}${anyFilter ? " match" : ""}`;
+  return h("div", {}, pageHead("Runs", [what, " · newest first by default", ctx.data.runs.some(isChain) ? " · → expands a chain" : ""]), filters, body);
 }
 
 // ---------- Flows ----------
@@ -308,7 +275,7 @@ export function runsView(ctx) {
 export function flowsView(ctx) {
   const { runs, now } = ctx.data;
   const catalog = ctx.flows;
-  if (!catalog) return h("div", {}, pageHead("Flows"), h("div", { class: "skeleton sk-kpi" }));
+  if (!catalog) return h("div", {}, pageHead("Flows"), h("div", { class: "grid grid-cards section" }, [0, 1, 2].map(() => h("div", { class: "skeleton sk-card" }))));
   const byFlow = new Map();
   for (const r of runs) {
     // One-off chains (`a --then b`) aren't flows; saved chains are.
@@ -322,38 +289,77 @@ export function flowsView(ctx) {
   const cards = names.map((name) => {
     const f = catalog.flows.find((x) => x.name === name);
     const rs = byFlow.get(name) || [];
-    const finished = rs.filter((r) => r.status !== "running");
-    const ok = finished.filter((r) => r.status === "done").length;
-    const usage = sumUsage(rs.map((r) => r.usage));
-    const med = median(finished.map((r) => runDuration(r, now)));
-    const last = rs[0];
-    return h("article", { class: "card entity" },
-      h("div", { class: "entity-head" },
-        h("div", {}, h("h3", {}, name), h("p", { class: "muted" }, f ? f.description : "not in the catalog any more")),
-        last ? pill(last.status) : badge("never run")),
-      rs.length ? h("div", { class: "stats" },
-        stat("Runs", String(rs.length)),
-        stat("Success", finished.length ? `${Math.round((100 * ok) / finished.length)}%` : "—"),
-        stat("Median", med == null ? "—" : fmtDuration(med)),
-        stat("Cost", fmtCost(usage)),
-        stat("Tokens", fmtTokens(usage)),
-        stat("Last run", last ? since(last.started_at) : "—")) : null,
-      rs.length ? h("div", { class: "strip", role: "img", "aria-label": `Last ${Math.min(20, rs.length)} runs, newest last` },
-        rs.slice(0, 20).reverse().map((r) => h("span", { class: r.status, title: `${r.status} · ${fmtAbs(r.started_at)}` }))) : null,
-      f && f.kind === "chain" ? h("div", { class: "chips" }, badge("chain", "accent"), h("span", { class: "muted" }, (f.links || []).join(" → "))) : null,
-      f && f.kind !== "chain" ? h("div", { class: "chips" },
-        f.prompts.map((x) => badge(x)), f.skills.map((x) => badge(x, "accent")),
-        f.fallback && f.fallback.length ? badge(`fallback → ${f.fallback.join(" → ")}`, "warn") : null) : null,
-      h("div", { class: "row entity-foot" },
-        rs.length ? h("a", { class: "btn small", href: `#/runs?flow=${encodeURIComponent(name)}` }, "View runs →") : h("span", {}),
-        copyButton(`auto ${name} --path <file>`, "Copy command")));
+    return (f ? f.kind === "chain" : rs.some(isChain)) ? chainCard(ctx, name, f, rs.filter(isChain), now) : flowCard(name, f, rs, now);
   });
+  const nChains = catalog.flows.filter((f) => f.kind === "chain").length;
 
   return h("div", {},
-    pageHead("Flows", `${plural(catalog.flows.length, "flow")} in your folders`),
+    pageHead("Flows", `${plural(catalog.flows.length - nChains, "flow")}${nChains ? ` and ${plural(nChains, "saved chain")}` : ""} in your folders`),
     catalog.issues && catalog.issues.length ? h("div", { class: "alert warn" },
       `${plural(catalog.issues.length, "file")} could not be loaded: `, catalog.issues.map((i) => `${basename(i.path)} (${i.message})`).join("; ")) : null,
     cards.length ? h("div", { class: "grid grid-cards section" }, cards) : empty("No flows yet", "Create one with `auto create \"…\"` or in auto ui → Create."));
+}
+
+function flowCard(name, f, rs, now) {
+  const finished = rs.filter((r) => r.status !== "running");
+  const ok = finished.filter((r) => r.status === "done").length;
+  const usage = sumUsage(rs.map((r) => r.usage));
+  const med = median(finished.map((r) => runDuration(r, now)));
+  const last = rs[0];
+  return h("article", { class: "card entity" },
+    h("div", { class: "entity-head" },
+      h("div", {}, h("h3", {}, name), h("p", { class: "muted" }, f ? f.description : "not in the catalog any more")),
+      last ? pill(last.status) : badge("never run")),
+    rs.length ? h("div", { class: "stats" },
+      stat("Runs", String(rs.length)),
+      stat("Success", finished.length ? `${Math.round((100 * ok) / finished.length)}%` : "—"),
+      stat("Median", med == null ? "—" : fmtDuration(med)),
+      stat("Cost", fmtCost(usage)),
+      stat("Tokens", fmtTokens(usage)),
+      stat("Last run", last ? since(last.started_at) : "—")) : null,
+    strip(rs),
+    f ? h("div", { class: "chips" },
+      f.prompts.map((x) => badge(x)), f.skills.map((x) => badge(x, "accent")),
+      f.fallback && f.fallback.length ? badge(`fallback → ${f.fallback.join(" → ")}`, "warn") : null) : null,
+    h("div", { class: "row entity-foot" },
+      rs.length ? h("a", { class: "btn small", href: `#/runs?flow=${encodeURIComponent(name)}` }, "View runs →") : h("span", {}),
+      copyButton(`auto ${name} --path <file>`, "Copy command")));
+}
+
+/** A saved chain: its links, how its runs went, and what waits for a resume. */
+function chainCard(ctx, name, f, rs, now) {
+  const finished = rs.filter((r) => r.status !== "running");
+  const complete = finished.filter((r) => r.status === "done").length;
+  const broken = finished.filter((r) => brokenAt(r)).length;
+  const waiting = rs.filter((r) => resumeCommand(r));
+  const med = median(finished.map((r) => runDuration(r, now)));
+  const last = rs[0];
+  const links = f ? f.links || [] : (last && (last.chain || []).map((l) => l.flow)) || [];
+  return h("article", { class: "card entity chain-entity" },
+    h("div", { class: "entity-head" },
+      h("div", {}, h("h3", {}, name, " ", badge("chain", "accent")), h("p", { class: "muted" }, f ? f.description : "not in the catalog any more")),
+      last ? pill(last.status) : badge("never run")),
+    h("ol", { class: "pipeline", "aria-label": `Links: ${links.join(", then ")}` }, links.map((l, i) => h("li", {}, h("span", { class: "num" }, String(i + 1)), l))),
+    rs.length ? h("div", { class: "stats" },
+      stat("Runs", String(rs.length)),
+      stat("Complete", finished.length ? `${Math.round((100 * complete) / finished.length)}%` : "—"),
+      stat("Broken", String(broken)),
+      stat("Median", med == null ? "—" : fmtDuration(med)),
+      stat("Cost", fmtCost(sumUsage(rs.map((r) => r.usage)))),
+      stat("Last run", last ? since(last.started_at) : "—")) : null,
+    last ? h("div", { class: "last-chain" }, h("span", { class: "label" }, "Last run"), h("a", { href: `#/runs/${last.id}` }, chainRail(last), " ", chainState(last))) : null,
+    strip(rs),
+    waiting.length ? h("div", { class: "alert warn compact-alert" },
+      h("span", {}, `${plural(waiting.length, "broken run")} waiting for a resume: `,
+        h("a", { href: `#/runs/${waiting[0].id}` }, waiting.length > 1 ? "the latest →" : "open it →"))) : null,
+    h("div", { class: "row entity-foot" },
+      rs.length ? h("a", { class: "btn small", href: `#/runs?kind=chain&flow=${encodeURIComponent(name)}` }, "View runs →") : h("span", {}),
+      copyButton(`auto ${name} --path <file>`, "Copy command")));
+}
+
+function strip(rs) {
+  return rs.length ? h("div", { class: "strip", role: "img", "aria-label": `Last ${Math.min(20, rs.length)} runs, newest last` },
+    rs.slice(0, 20).reverse().map((r) => h("span", { class: r.status, title: `${r.status} · ${fmtAbs(r.started_at)}` }))) : null;
 }
 
 function stat(label, value) {
@@ -403,4 +409,3 @@ export function agentsView(ctx) {
     cards.length ? h("div", { class: "grid grid-cards" }, cards) : empty("No agents configured", "Install an agent CLI (Claude Code, Codex, Gemini CLI…) and it appears here."));
 }
 
-export { compact };

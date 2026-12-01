@@ -257,3 +257,43 @@ export function stackedBars(days) {
     days.map((d, i) => h("span", { class: i === days.length - 1 ? "is-today" : "" }, (days.length - 1 - i) % 2 === 0 ? d.short : "")));
   return h("div", { class: "chart" }, h("div", { class: "plot" }, h("div", { class: "plot-grid", "aria-hidden": "true" }, h("span", {}), h("span", {}), h("span", {})), plot), labels);
 }
+
+/** One bar per day for a single amount (e.g. spend): days = [{ label,
+ *  short, value }] where value is null when nothing was reported that day. */
+export function valueBars(days, { fmt, what, aria }) {
+  const max = Math.max(0, ...days.map((d) => d.value || 0));
+  const plot = h("div", { class: "bars", role: "list", "aria-label": aria });
+  days.forEach((d, i) => {
+    const has = d.value != null;
+    const desc = `${d.label}: ${has ? `${fmt(d.value)} ${what}` : `no ${what} reported`}`;
+    const pct = has && max > 0 ? Math.max(3, (100 * d.value) / max) : 0;
+    plot.append(h("div", { class: `col${pct ? "" : " is-empty"}${i === days.length - 1 ? " is-today" : ""}`, role: "listitem", tabindex: "0", title: desc, "aria-label": desc },
+      h("span", { class: "col-n", "aria-hidden": "true" }, has && d.value > 0 ? fmt(d.value) : ""),
+      h("div", { class: "stack", css: { height: pct ? `${pct}%` : "0" } }, pct ? h("span", { class: "seg seg-spend", css: { flex: "1" } }) : null)));
+  });
+  const labels = h("div", { class: "chart-days", "aria-hidden": "true" },
+    days.map((d, i) => h("span", { class: i === days.length - 1 ? "is-today" : "" }, (days.length - 1 - i) % 2 === 0 ? d.short : "")));
+  return h("div", { class: "chart" }, h("div", { class: "plot" }, h("div", { class: "plot-grid", "aria-hidden": "true" }, h("span", {}), h("span", {}), h("span", {})), plot), labels);
+}
+
+// ---------- tags ----------
+
+/** Tag chips. Each one links to the Runs list filtered by it; `onPick`
+ *  (in Runs) applies the tag in place, keeping the other filters; `static`
+ *  draws plain chips (inside a card that is itself a link). */
+export function tagChips(tags, opts = {}) {
+  const list = (tags || []).filter(Boolean);
+  if (!list.length) return null;
+  const max = opts.max || list.length;
+  const shown = list.slice(0, max);
+  const rest = list.slice(max);
+  return h("span", { class: `tags${opts.large ? " lg" : ""}` },
+    shown.map((t) => opts.static ? h("span", { class: "tag" }, h("span", { class: "tag-mark", "aria-hidden": "true" }, "#"), t) : h("a", {
+      class: `tag${opts.active === t ? " is-active" : ""}`, href: `#/runs?tag=${encodeURIComponent(t)}`,
+      title: opts.active === t ? `Filtering by tag ${t}` : `Show runs tagged ${t}`,
+      "aria-label": `Tag ${t}: show runs with this tag`,
+      // A chip sits inside a clickable row: don't open the run as well.
+      onClick: (e) => { e.stopPropagation(); if (opts.onPick) { e.preventDefault(); opts.onPick(t); } },
+    }, h("span", { class: "tag-mark", "aria-hidden": "true" }, "#"), t)),
+    rest.length ? h("span", { class: "tag more", title: rest.join(", ") }, `+${rest.length}`) : null);
+}

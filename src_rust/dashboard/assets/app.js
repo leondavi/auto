@@ -2,7 +2,8 @@
 // back-off, rendering, theme, keyboard shortcuts and finish notifications.
 
 import { h, toast, tickTimes, plural } from "./ui.js";
-import { overview, runsView, flowsView, agentsView } from "./views-list.js";
+import { runsView, flowsView, agentsView } from "./views-list.js";
+import { overview } from "./views-overview.js";
 import { runView } from "./views-run.js";
 
 const FAST = 2000;   // while anything runs
@@ -16,7 +17,9 @@ const ctx = {
   agents: null,
   run: null,          // the run shown in the detail view
   route: { view: "overview", params: {}, id: null },
-  state: { limit: 50, sel: -1, visible: [], expanded: new Set(), collapsed: new Set(), searchTimer: 0 },
+  // selId: the run selected with j/k (by id, so it survives re-renders and
+  // expanded chains); open: chains expanded in Runs; chart: runs or spend.
+  state: { limit: 50, selId: null, visible: [], expanded: new Set(), collapsed: new Set(), open: new Set(), chart: "runs", searchTimer: 0 },
   navigate(hash) { if (location.hash !== hash) location.hash = hash; else render(); },
   setParams(params) {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
@@ -25,7 +28,7 @@ const ctx = {
     history.replaceState(null, "", next);
     parseRoute();
     ctx.state.limit = 50;
-    ctx.state.sel = -1; // the old index points into a different list now
+    ctx.state.selId = null; // the list is a different one now
     render();
   },
   rerender() { render(); },
@@ -63,7 +66,7 @@ window.addEventListener("hashchange", (e) => {
   const from = e.oldURL && e.oldURL.includes("#") ? e.oldURL.slice(e.oldURL.indexOf("#")) : "";
   parseRoute();
   if (ctx.route.view === "run" && from && !from.startsWith("#/runs/")) backTo = from;
-  ctx.state.sel = -1;
+  ctx.state.selId = null;
   if (ctx.route.id && ctx.route.id !== before) { ctx.run = null; lastRunText = ""; refresh(); }
   render();
   document.getElementById("view").focus({ preventScroll: true });
@@ -305,12 +308,20 @@ function isTyping(e) {
   return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }
 
+function selectableRows() {
+  return [...document.querySelectorAll("table.data tbody tr[data-id]")];
+}
+
 function moveSelection(delta) {
-  const rows = [...document.querySelectorAll("table.data tbody tr[data-id]")];
+  const rows = selectableRows();
   if (!rows.length) return;
-  ctx.state.sel = Math.max(0, Math.min(rows.length - 1, ctx.state.sel + delta));
-  rows.forEach((r, i) => r.classList.toggle("selected", i === ctx.state.sel));
-  rows[ctx.state.sel].focus();
+  // From the selected row, else from the focused one, else from the top.
+  let at = rows.findIndex((r) => r.dataset.id === ctx.state.selId);
+  if (at < 0) at = rows.indexOf(document.activeElement);
+  const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta));
+  ctx.state.selId = rows[next].dataset.id;
+  rows.forEach((r, i) => r.classList.toggle("selected", i === next));
+  rows[next].focus();
 }
 
 document.addEventListener("keydown", (e) => {
@@ -336,7 +347,7 @@ document.addEventListener("keydown", (e) => {
     case "j": case "ArrowDown": if (document.querySelector("table.data tbody tr[data-id]")) { moveSelection(1); e.preventDefault(); } break;
     case "k": case "ArrowUp": if (document.querySelector("table.data tbody tr[data-id]")) { moveSelection(-1); e.preventDefault(); } break;
     case "o": case "Enter": {
-      const row = document.querySelectorAll("table.data tbody tr[data-id]")[ctx.state.sel];
+      const row = selectableRows().find((r) => r.dataset.id === ctx.state.selId);
       // From the page, or from the selected row itself (its own Enter handler
       // already ran, so only "o" gets here for a focused row).
       if (row && (e.target === document.body || e.target === document.getElementById("view") || (e.key === "o" && e.target === row))) {

@@ -4,9 +4,9 @@
 
 import {
   h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
-  plural, basename,
+  plural, basename, tagChips,
 } from "./ui.js";
-import { chainView } from "./views-chain.js";
+import { chainView, chainRail, chainState, resumeCommand, capGauge, capCallout } from "./views-chain.js";
 
 /** Shell-quote one argument for the re-run command. */
 function q(arg) {
@@ -67,7 +67,8 @@ export function runView(ctx, run) {
       h("div", {},
         h("span", { class: "eyebrow" }, run.kind === "compare" ? "Compare run" : "Run"),
         h("h1", {}, run.flow || "—", pill(status, true), run.kind === "compare" ? badge("compare", "info") : null),
-        run.description ? h("p", { class: "desc" }, run.description) : null),
+        run.description ? h("p", { class: "desc" }, run.description) : null,
+        tagChips(run.tags, { large: true })),
       h("div", { class: "chips" },
         h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-run-${run.id}.json` }, "Download JSON"),
         copyButton(run.id, "Copy id"))),
@@ -79,11 +80,14 @@ export function runView(ctx, run) {
         || ((run.compare && run.compare.entries) || []).map((e) => e.brand).join(" vs ") || "—"),
       fact("Source", badge(run.source || "cli")),
       fact("Units", `${run.units_ok || 0} ok / ${run.units_total || run.units_done || 0}`),
+      // A link's cap is its chain's (shared by every link): shown there.
+      !run.parent && capGauge(run) ? fact("Spend / cap", capGauge(run)) : null,
       fact("Folder", run.cwd ? h("span", { class: "chips" }, h("span", { class: "mono", title: run.cwd }, shortPath(run.cwd)), copyButton(run.cwd, "Copy")) : "—"),
       run.home ? fact("auto home", h("span", { class: "mono", title: run.home }, shortPath(run.home))) : null),
     chipsFromMeta(meta),
     h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerunCommand(run)), copyButton(rerunCommand(run), "Copy")),
-    run.error ? h("div", { class: "alert err", role: "alert" }, h("strong", {}, "Error"), h("span", {}, run.error)) : null,
+    run.error ? errorAlert(run, units) : null,
+    capCallout(run, rerunCommand(run), run.parent ? ctx.data.runs.find((r) => r.id === run.parent) : null),
     status === "interrupted" ? h("div", { class: "alert warn" },
       "The process stopped reporting before the run finished (closed terminal, crash or Ctrl+C).") : null);
 
@@ -114,7 +118,43 @@ export function runView(ctx, run) {
     h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"),
       run.parent ? [h("a", { href: `#/runs/${run.parent}` }, `chain · link ${(run.link || 0) + 1}`), h("span", { class: "sep", "aria-hidden": "true" }, "/")] : null,
       h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
-    hero, totals, subtabs, body);
+    chainContext(ctx, run), hero, totals, subtabs, body);
+}
+
+/** The run's error, plus which units failed and why (their last attempt). */
+function errorAlert(run, units) {
+  const why = (u) => {
+    const a = (u.attempts || [])[u.attempts.length - 1] || {};
+    const step = (a.steps || []).find((st) => st.error || st.ok === false);
+    const text = a.error || (step && step.error) || (a.check && !a.check.ok ? `check failed: ${a.check.command}` : "");
+    return String(text).split("\n")[0];
+  };
+  // Units the cost cap stopped are explained by the callout below.
+  const capped = /cost limit reached/i;
+  const failed = units.filter((u) => !u.ok && !capped.test(why(u)));
+  if (!failed.length && units.some((u) => !u.ok && capped.test(why(u)))) return null;
+  return h("div", { class: "alert err", role: "alert" },
+    h("div", { class: "alert-body" },
+      h("div", {}, h("strong", {}, "Error"), " ", h("span", {}, run.error)),
+      failed.length ? h("ul", { class: "failed-units" }, failed.slice(0, 4).map((u) => h("li", {},
+        h("span", { class: "mono" }, (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow),
+        why(u) ? h("span", {}, ` — ${why(u)}`) : null)),
+      failed.length > 4 ? h("li", { class: "faint" }, `and ${failed.length - 4} more below`) : null) : null));
+}
+
+/** A chain's link: where it sits in its chain, and how to resume that. */
+function chainContext(ctx, run) {
+  if (!run.parent) return null;
+  const chain = ctx.data.runs.find((r) => r.id === run.parent);
+  const n = chain && (chain.chain || []).length;
+  const resume = chain && resumeCommand(chain);
+  return h("div", { class: "card chain-context" },
+    h("div", { class: "row" },
+      h("div", { class: "chain-context-main" },
+        h("span", { class: "label" }, `Link ${(run.link || 0) + 1}${n ? ` of ${n}` : ""} of a chain`),
+        h("a", { href: `#/runs/${run.parent}` }, h("strong", {}, chain ? chain.flow : "Open the chain"), " →")),
+      chain ? h("span", { class: "chips" }, chainRail(chain), h("span", { class: "muted" }, chainState(chain))) : null),
+    resume ? h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, resume), copyButton(resume, "Copy")) : null);
 }
 
 /** Last three segments of a path ("…/docs/site/work"); the full path is in the title. */
