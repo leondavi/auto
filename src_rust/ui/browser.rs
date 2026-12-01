@@ -309,7 +309,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("auto-browser-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("decks")).unwrap();
-        fs::write(root.join("decks/intro.md"), "x").unwrap();
+        fs::write(root.join("decks").join("intro.md"), "x").unwrap();
         fs::write(root.join("notes.md"), "x").unwrap();
         fs::write(root.join(".hidden"), "x").unwrap();
         let b = FileBrowser::new(root.clone(), root.clone());
@@ -334,9 +334,9 @@ mod tests {
         assert_eq!(b.dir, root.join("decks"));
         b.on_key(key(KeyCode::Down));
         b.on_key(key(KeyCode::Enter));
-        assert!(b.is_marked(&root.join("decks/intro.md")));
+        assert!(b.is_marked(&root.join("decks").join("intro.md")));
         assert_eq!(
-            b.display(&root.join("decks/intro.md")),
+            b.display(&root.join("decks").join("intro.md")),
             Path::new("decks").join("intro.md").display().to_string()
         );
         b.on_key(key(KeyCode::Backspace));
@@ -363,7 +363,7 @@ mod tests {
             b.on_key(key(KeyCode::Char(c)));
         }
         b.on_key(key(KeyCode::Enter));
-        assert!(b.is_marked(&root.join("decks/intro.md")));
+        assert!(b.is_marked(&root.join("decks").join("intro.md")));
         assert!(b.filter.is_empty());
     }
 }

@@ -689,7 +689,7 @@ fn about_panel(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         lines.push(Line::from(""));
         let how = match s.kind {
-            Kind::Choice(_) => " ←/→, enter or click to cycle · d to restore",
+            Kind::Choice(_) => " enter, space or click to cycle · d to restore",
             Kind::Text | Kind::Args => " enter or click to edit · d to restore",
             Kind::Dirs(_) => " enter or click to manage · d to restore",
         };

@@ -186,12 +186,12 @@ These options work with every flow:
 - **Prompts** and **Skills** let you read each file and see which flows use it. Press `e` to open it in your editor.
 - **Brands** shows the live scan of installed agent CLIs. Press `enter` to make one the default, or `r` to scan again.
 - **Settings** opens with the **Directories** panel: the folders auto searches for flows, prompts and skills, each with a ✓ (or ✗ if missing) and an item count. Open one to **add folders through a folder picker**, remove them, or reorder them. Below that you can edit everything else in place:
-  - `←/→` cycles choices and `enter` edits text;
+  - `enter`, `space` or a click cycles choices, and `enter` edits text (`←/→` switch tabs, as everywhere);
   - `d` restores one setting, `R` resets all settings to the defaults, and `s` saves.
 
   The **Mouse** setting turns mouse control off if you'd rather select text the usual way.
 
-Press `?` at any time to see every key.
+Switch tabs with `←/→`, `tab` or `1`–`5`. Press `?` at any time to see every key.
 
 ## Settings
 
@@ -290,6 +290,7 @@ Nothing else needs to change.
 | `./scripts/build.sh` on macOS | `auto_<v>_<arch>.dmg` + `auto-<target>.tar.gz` (`--universal` for one Apple Silicon + Intel image) |
 | `./scripts/build.sh` on Linux | `auto_<v>_<arch>.deb` + `auto-<target>.tar.gz` |
 | `.\scripts\build.ps1` on Windows | `auto_<v>_x64-setup.exe` + `auto-x86_64-pc-windows-msvc.zip` (needs [NSIS](https://nsis.sourceforge.io)) |
+| `./scripts/make_logo.py` | regenerates the logo SVGs (the wheel artwork is generated, not hand-drawn) |
 | `./scripts/make_icons.sh` | regenerates `assets/icons/` from `assets/logo.svg` |
 
 To release, bump `version` in `Cargo.toml`, then run `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) builds every installer on macOS, Windows and Linux. It puts them in a draft release with `SHA256SUMS`, ready for you to review and publish.
