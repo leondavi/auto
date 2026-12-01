@@ -8,6 +8,7 @@ import { runView } from "./views-run.js";
 const FAST = 2000;   // while anything runs
 const SLOW = 8000;   // otherwise
 const MAX_BACKOFF = 30000;
+const META_EVERY = 30000; // flows and agents lists
 
 const ctx = {
   data: { runs: [], counts: { running: 0, done: 0, error: 0, interrupted: 0, total: 0 }, now: Date.now(), home: "", version: "" },
@@ -39,6 +40,7 @@ let failures = 0;
 let timer = 0;
 let lastOk = 0;
 let previousStatus = new Map();
+let flowsAt = 0, agentsAt = 0, lastFlowsText = "", lastAgentsText = "";
 
 // ---------- routing ----------
 
@@ -111,8 +113,19 @@ async function refresh() {
         }
       }
     }
-    if (!ctx.flows && ctx.route.view === "flows") { ctx.flows = JSON.parse(await getJson("/api/flows")); changed = true; }
-    if (!ctx.agents && ctx.route.view === "agents") { ctx.agents = JSON.parse(await getJson("/api/agents")); changed = true; }
+    // Flows and agents change rarely (a new flow, an agent installed):
+    // re-read them every half minute while their tab is open.
+    const stale = (at) => !at || Date.now() - at > META_EVERY;
+    if (ctx.route.view === "flows" && (!ctx.flows || stale(flowsAt))) {
+      const text = await getJson("/api/flows");
+      if (text !== lastFlowsText) { lastFlowsText = text; ctx.flows = JSON.parse(text); changed = true; }
+      flowsAt = Date.now();
+    }
+    if (ctx.route.view === "agents" && (!ctx.agents || stale(agentsAt))) {
+      const text = await getJson("/api/agents");
+      if (text !== lastAgentsText) { lastAgentsText = text; ctx.agents = JSON.parse(text); changed = true; }
+      agentsAt = Date.now();
+    }
     failures = 0;
     lastOk = Date.now();
     loaded = true;
@@ -185,7 +198,9 @@ function chrome() {
   count.className = `tab-count${!c.running && recentErrors ? " is-error" : ""}`;
   count.title = c.running ? `${plural(c.running, "run")} running` : recentErrors ? `${plural(recentErrors, "error")} in the last 24h` : "";
   document.title = c.running ? `(${c.running}) running · auto` : "auto · dashboard";
-  document.getElementById("home-path").textContent = ctx.data.home ? `home: ${ctx.data.home}` : "";
+  const where = document.getElementById("home-path");
+  where.textContent = ctx.data.history ? `runs: ${ctx.data.history}` : "";
+  where.title = ctx.data.home ? `Every auto run on this computer is recorded here. Flows: ${ctx.data.home}` : "";
   document.getElementById("version").textContent = ctx.data.version ? `v${ctx.data.version}` : "";
 }
 

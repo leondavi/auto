@@ -111,9 +111,8 @@ pub fn forget_stale(home: &Path) {
 pub fn running(home: &Path) -> Option<Info> {
     let info = recorded(home)?;
     let health = health_of(info.port)?;
-    let same = health["app"] == "auto"
-        && health["home"].as_str() == Some(&home.display().to_string())
-        && health["pid"].as_u64() == Some(u64::from(info.pid));
+    let same =
+        super::same_history(&health, home) && health["pid"].as_u64() == Some(u64::from(info.pid));
     same.then_some(info)
 }
 

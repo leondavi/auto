@@ -43,7 +43,7 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
 | `ui/` | The terminal UI: `app` (state, keys), `render`/`panes`/`dialogs` (drawing), `create` (Create tab), `browser`, `dirs`, `mouse`, `theme`. |
 | `actions.rs`, `commands.rs` | Thin command handlers that print results. |
 | `scan.rs` | Finds installed agent CLIs (PATH plus common install folders, Windows shims). |
-| `history.rs` | Records every run in `<home>/runs/<id>.json` through `exec::Observer`; a writer thread coalesces updates and sends a heartbeat, so a dead process shows as *interrupted*. |
+| `history.rs` | Records every run in one per-user history folder (`<id>.json`; see the dashboard guide), whichever home it ran in, through `exec::Observer`; a writer thread coalesces updates and sends a heartbeat, so a dead process shows as *interrupted*. |
 | `dashboard/` | A std-only HTTP/1.1 server on 127.0.0.1 (Host-checked, read-only, strict CSP) that serves an embedded single-page app and a JSON API over the run history. |
 
 ## Design decisions

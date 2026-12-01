@@ -70,7 +70,7 @@ units[].attempts[].check             {command, ok, output} when a --check ran
 
 Summarise `units[].attempts[-1].steps[-1].output` for the user, and report any unit with `ok: false` together with its error.
 
-Every run is also recorded in `<auto home>/runs/<id>.json` (same shape, plus timing). The user can watch runs live with `auto dashboard`, and you can read those files to see past runs.
+Every run is also recorded as `<id>.json` (same shape, plus timing, and the `home` it used) in one per-user history folder: `~/Library/Application Support/auto/runs` on macOS, `~/.local/state/auto/runs` on Linux, or `%LOCALAPPDATA%\auto\runs` on Windows (`AUTO_HISTORY_DIR` overrides it). The user can watch runs live with `auto dashboard`, and you can read those files to see past runs.
 
 ## 3. Rules for agents
 

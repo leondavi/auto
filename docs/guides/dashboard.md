@@ -55,7 +55,13 @@ A run's page shows its status, timing, agent, folder and options, plus the exact
   - Tokens and cost are exactly what each agent CLI reported. When an agent reports nothing, you see "—", never $0.00.
   - A compare run's cost includes its judge.
   - The only estimate is a live run's time left, and it says so.
-- **Where the data lives.** Each run is a small file in `<auto home>/runs/` (`~/.auto/runs` for installed copies). auto keeps the newest 500. Set `AUTO_NO_HISTORY=1` to stop recording.
+- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500. The folder is shown at the bottom of the page:
+  - **macOS:** `~/Library/Application Support/auto/runs`
+  - **Linux:** `~/.local/state/auto/runs`
+  - **Windows:** `%LOCALAPPDATA%\auto\runs`
+
+  Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up.
+- **One dashboard for everything.** Starting the dashboard again, from any folder or from `auto ui`, reuses the one already running.
 - **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
 - **Options.**
   - `auto dashboard --port 8080` picks a port.

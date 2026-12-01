@@ -180,11 +180,17 @@ fn someone_listens(port: u16) -> bool {
     .is_ok()
 }
 
-/// Is an auto dashboard for `home` already listening on `port`?
+/// Is an auto dashboard showing the same run history as `home` already
+/// listening on `port`? (All homes of one user share one history, so one
+/// dashboard serves them all.)
 fn probe_same_home(port: u16, home: &Path) -> bool {
-    health_of(port).is_some_and(|v| {
-        v["app"] == "auto" && v["home"].as_str() == Some(&home.display().to_string())
-    })
+    health_of(port).is_some_and(|v| same_history(&v, home))
+}
+
+/// Does a dashboard's `/api/health` answer show `home`'s run history?
+fn same_history(health: &serde_json::Value, home: &Path) -> bool {
+    health["app"] == "auto"
+        && health["history"].as_str() == Some(&history::runs_dir(home).display().to_string())
 }
 
 /// The `/api/health` answer of whatever serves 127.0.0.1:`port`, if it
