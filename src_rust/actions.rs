@@ -29,6 +29,10 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     }
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(name)?;
+    // A chain flow, or `--then`: run the links with checked handovers.
+    if let Some(chain) = crate::chain::Chain::from_run(flow, &args.then) {
+        return crate::chain::run(ws, &cat, chain, args, origin);
+    }
     let meta = RunMeta {
         brand: args.brand.clone(),
         model: args.model.clone(),
@@ -40,9 +44,16 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         timeout: args.timeout,
         check: args.check.clone(),
         paths: args.paths.clone(),
+        vars: args.vars.clone(),
+        note: args.note.clone(),
+        passthrough: args.passthrough.clone(),
+        then: vec![],
+        max_cost: args.max_cost.or(flow.max_cost),
+        raise_cost: args.raise_cost,
     };
     let base = RunOptions {
         paths: args.paths,
+        literal: false,
         vars: args.vars,
         brand: args.brand,
         model: args.model,
@@ -69,6 +80,12 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         // Reports need the agents' output and usage, so capture it.
         capture: wants_report || args.jobs > 1,
         quiet: args.json,
+        budget: exec::budget::from_options(
+            args.max_cost,
+            flow.max_cost,
+            args.raise_cost,
+            args.json,
+        )?,
         ..ExecOptions::default()
     };
     // Record the run for the dashboard (never fails the run itself).
@@ -405,7 +422,7 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
     fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
-fn append_file(path: &Path, text: &str) -> Result<()> {
+pub fn append_file(path: &Path, text: &str) -> Result<()> {
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)

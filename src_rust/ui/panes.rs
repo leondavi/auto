@@ -129,6 +129,46 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         Line::from(""),
     ];
 
+    if flow.is_chain() {
+        section(&mut lines, "Chain");
+        let links: Vec<_> = flow
+            .chain
+            .iter()
+            .map(crate::catalog::LinkRef::spec)
+            .collect();
+        for (i, l) in links.iter().enumerate() {
+            let target = cat.flow(&l.flow);
+            let hands = match (target, links.get(i + 1)) {
+                (Some(f), Some(next)) if f.outputs.is_empty() => {
+                    format!("passes the same files to {}", next.flow)
+                }
+                (Some(f), Some(next)) => {
+                    format!("passes {} to {}", f.outputs.join(", "), next.flow)
+                }
+                (Some(f), None) => f.description.clone(),
+                (None, _) => "missing".to_string(),
+            };
+            bullet(
+                &mut lines,
+                &format!("{}. {}", i + 1, l.flow),
+                &hands,
+                target.is_some_and(|f| !f.is_chain()),
+            );
+            if let Some(c) = &l.check {
+                lines.push(Line::from(Span::styled(
+                    format!("       check: {c}"),
+                    theme::muted(),
+                )));
+            }
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            " enter runs the chain · auto checks each handover · auto resume continues a broken one",
+            theme::muted(),
+        )));
+        return lines;
+    }
+
     section(&mut lines, "Prompts");
     for p in &flow.prompts {
         match p {

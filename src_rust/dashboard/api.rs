@@ -22,6 +22,7 @@ pub fn health(state: &State) -> Value {
         "app": "auto",
         "version": env!("AUTO_VERSION"),
         "home": state.home.display().to_string(),
+        "history": history::runs_dir(&state.home).display().to_string(),
         "pid": std::process::id(),
         "port": state.port,
         "started_at": state.started_at,
@@ -65,6 +66,7 @@ pub fn runs(state: &State) -> Value {
     json!({
         "now": history::now_ms(),
         "home": state.home.display().to_string(),
+        "history": history::runs_dir(&state.home).display().to_string(),
         "version": env!("AUTO_VERSION"),
         "counts": counts,
         "runs": runs,
@@ -130,6 +132,8 @@ pub fn flows(home: &Path) -> Value {
                 "retries": f.retries,
                 "fallback": f.fallback,
                 "check": f.check,
+                "kind": if f.is_chain() { "chain" } else { "flow" },
+                "links": f.chain.iter().map(|l| l.flow().to_string()).collect::<Vec<_>>(),
                 "source_path": f.source.display().to_string(),
             })
         })

@@ -103,7 +103,10 @@ pub fn needs_user_home(ws: &Workspace) -> bool {
     if cfg!(windows) {
         return config::home_choice().is_none() && config::user_home().is_none();
     }
-    config::user_home().is_some_and(|h| h == ws.home) && !ws.home.exists()
+    // The config file marks a set-up home: a folder holding only, say,
+    // `runs/` (from a dashboard) still gets the welcome and starter flows.
+    config::user_home().is_some_and(|h| h == ws.home)
+        && !ws.home.join(config::CONFIG_FILE).is_file()
 }
 
 /// Create a personal home in `dir` (the user picked it) and return it.

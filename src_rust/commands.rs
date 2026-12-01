@@ -136,8 +136,14 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "allow_commands": f.allow_commands,
         "outputs": f.outputs,
         "must_edit": f.must_edit,
+        "max_cost": f.max_cost,
+        "kind": if f.is_chain() { "chain" } else { "flow" },
         "source": f.source.display().to_string(),
     });
+    if f.is_chain() {
+        v["links"] = crate::chain::links_json(f, cat);
+        v["requires_vars"] = serde_json::json!(crate::chain::required_vars(f, cat));
+    }
     if full {
         let prompts: Vec<_> = crate::catalog::resolve_prompts(cat, f)
             .unwrap_or_default()
@@ -167,6 +173,9 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     println!("{} {}", term::gold("◆"), term::gold(&flow.name));
     if !flow.description.is_empty() {
         println!("  {}\n", term::silver(&flow.description));
+    }
+    if flow.is_chain() {
+        return print_chain(cat, flow);
     }
     let mark = |ok: bool| {
         if ok {
@@ -425,6 +434,73 @@ pub fn confirm(question: &str) -> Result<bool> {
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+/// `auto show <chain>`: its links, what each hands over, and its checks.
+fn print_chain(cat: &Catalog, flow: &Flow) {
+    use crate::catalog::LinkRef;
+    let links: Vec<_> = flow.chain.iter().map(LinkRef::spec).collect();
+    term::kv(
+        "chain",
+        &crate::chain::arrow(links.iter().map(|l| l.flow.as_str())),
+    );
+    for (i, l) in links.iter().enumerate() {
+        let target = cat.flow(&l.flow);
+        let state = match target {
+            Some(f) if f.is_chain() => term::red("✗ is a chain (chains can't nest)"),
+            Some(_) => term::green("✓"),
+            None => term::red("✗ missing"),
+        };
+        println!(
+            "  {}. {} {state}  {}",
+            i + 1,
+            term::gold(&l.flow),
+            term::muted(target.map_or("", |f| f.description.as_str()))
+        );
+        if let Some(f) = target.filter(|_| i + 1 < links.len()) {
+            let what = if f.outputs.is_empty() {
+                "the same files".to_string()
+            } else {
+                f.outputs.join(", ")
+            };
+            println!(
+                "     {}",
+                term::muted(&format!("passes {what} to {}", links[i + 1].flow))
+            );
+        }
+        let mut opts = Vec::new();
+        if let Some(c) = &l.check {
+            opts.push(format!("check: {c}"));
+        }
+        for (k, v) in &l.vars {
+            opts.push(format!("{k}={v}"));
+        }
+        if let Some(b) = &l.brand {
+            opts.push(format!("agent: {b}"));
+        }
+        if let Some(m) = &l.model {
+            opts.push(format!("model: {m}"));
+        }
+        if !opts.is_empty() {
+            println!("     {}", term::muted(&opts.join(" · ")));
+        }
+    }
+    println!();
+    let needs = crate::chain::required_vars(flow, cat);
+    if !needs.is_empty() {
+        term::kv(
+            "needs",
+            &needs
+                .iter()
+                .map(|v| format!("--var {v}=…"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
+    if let Some(c) = flow.max_cost {
+        term::kv("max cost", &format!("${c:.2} for the whole chain"));
+    }
+    term::kv("source", &flow.source.display().to_string());
 }
 
 fn report_issues(cat: &Catalog) {

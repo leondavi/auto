@@ -77,14 +77,42 @@ pub fn recorded(home: &Path) -> Option<Info> {
     (info.stops_at > history::now_ms()).then_some(info)
 }
 
+/// Is process `pid` still alive? (Cheap; for the UI's header chip. On
+/// Windows, without a cheap check, assume yes — `running()` verifies.)
+pub fn alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only checks that the process exists.
+        let rc = unsafe { libc::kill(pid, 0) };
+        rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// Remove the state file when nothing answers as its dashboard (it was
+/// killed, or the computer restarted).
+pub fn forget_stale(home: &Path) {
+    if running(home).is_none() {
+        if let Some(stale) = recorded(home) {
+            forget(&state_path(home), stale.pid);
+        }
+    }
+}
+
 /// The background dashboard for `home`, if one is really serving: its port
 /// answers as this home's dashboard, with the recorded process id.
 pub fn running(home: &Path) -> Option<Info> {
     let info = recorded(home)?;
     let health = health_of(info.port)?;
-    let same = health["app"] == "auto"
-        && health["home"].as_str() == Some(&home.display().to_string())
-        && health["pid"].as_u64() == Some(u64::from(info.pid));
+    let same =
+        super::same_history(&health, home) && health["pid"].as_u64() == Some(u64::from(info.pid));
     same.then_some(info)
 }
 
@@ -207,10 +235,24 @@ pub fn start(ws: &Workspace, port: Option<u16>) -> Result<Info> {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         if let Some(info) = running(&ws.home).filter(|i| i.pid == child.id()) {
+            // Reap it when it ends, so a long-lived `auto ui` doesn't keep a
+            // zombie around.
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
             return Ok(info);
         }
         if let Ok(Some(status)) = child.try_wait() {
             if status.code() == Some(EXIT_ALREADY_RUNNING) {
+                // Another start won the race: use its dashboard if it's a
+                // background one that is just recording itself.
+                let settle = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < settle {
+                    if let Some(info) = running(&ws.home) {
+                        return Ok(info);
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
                 bail!("a dashboard for this home is already open in another window — use that one, or close it first");
             }
             bail!("the background dashboard stopped right away ({status})");
@@ -249,8 +291,15 @@ pub fn serve(ws: &Workspace, port: Option<u16>) -> Result<()> {
     // Time's up: tidy up and exit (the accept loop never returns).
     let pid = info.pid;
     let file = path.clone();
+    // Time's up: tidy up and exit (the accept loop never returns). Watch
+    // the wall clock rather than sleeping for the whole lifetime: a sleep
+    // doesn't advance while a laptop is suspended.
+    let stops_at = info.stops_at;
     thread::spawn(move || {
-        thread::sleep(lifetime());
+        while history::now_ms() < stops_at {
+            let left = stops_at - history::now_ms();
+            thread::sleep(Duration::from_millis(left.clamp(10, 30_000)));
+        }
         forget(&file, pid);
         std::process::exit(0);
     });

@@ -35,6 +35,17 @@ impl App {
         }
         let cwd = std::env::current_dir().unwrap_or_default();
         let dir = cwd.join(config::expand_tilde(typed));
+        // Never scatter starter files into a folder that holds other things
+        // (say, Documents): a new, empty or existing auto folder only.
+        let occupied = !dir.join(config::CONFIG_FILE).is_file()
+            && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some());
+        if occupied {
+            self.toast(
+                "that folder already has files — pick a new or empty folder, or an existing auto folder",
+                ToastKind::Error,
+            );
+            return Mode::ChooseHome(Input::new(typed));
+        }
         let created = if dir.join(config::CONFIG_FILE).is_file() {
             Workspace::load(Some(&dir)) // an existing auto folder: just use it
         } else {

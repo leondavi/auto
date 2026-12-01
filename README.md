@@ -135,7 +135,7 @@ When a check fails, its output shows in your terminal and goes into the next att
 - **Preview first.** `--dry-run` prints the exact prompt and command without running anything.
 - **Only the folders it needs.** An agent can reach its work folder, plus the folders of the files you point it at. auto never shares your whole home folder or the filesystem root, even if a path has a typo.
 - **No surprises on disk.** auto asks before creating its folder in `auto ui`, and never edits your settings or flows unless you tell it to.
-- **Limits.** `--timeout` stops a stuck agent, and nesting (an agent running auto running an agent…) is capped.
+- **Limits.** `--max-cost` caps what a run may spend, `--timeout` stops a stuck agent, and nesting (an agent running auto running an agent…) is capped.
 
 ## Everything you can do
 
@@ -148,6 +148,8 @@ When a check fails, its output shows in your terminal and goes into the next att
 | Run in GitHub Actions | `uses: leondavi/auto@v0.1.3` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
+| Chain flows, with checked handovers and resume | `auto draft -p notes.md --then polish_docs`, then `auto resume` if it breaks | [Chains](docs/guides/chains.md) |
+| Cap what a run may spend | `--max-cost 2.00` (auto asks before going over) | [Cost limits](docs/guides/chains.md#cost-limits) |
 | Watch every run live in your browser | `auto dashboard` (`--background` keeps it up for 4 hours), or `w` in `auto ui` | [Dashboard](docs/guides/dashboard.md) |
 
 Under the hood: [architecture](docs/architecture/overview.md) · [flow format](docs/technical/flow-format.md) · [CLI reference](docs/technical/cli-reference.md) · [configuration](docs/technical/configuration.md) · [reports](docs/technical/reports.md).
@@ -163,6 +165,8 @@ Agents can use auto too. They discover flows (`auto list --json`), preview and r
 - **Retries learn from failures.** A retry or fallback agent is told what went wrong, such as the check's output.
 - **Honest results.** Flows that edit in place fail when nothing changed (`must_edit`), and a failing `--check` shows its output in the terminal.
 - **Whole decks.** `shape_slide` reshapes every slide of a deck and keeps its markup and scripts intact.
+- **Chains.** Run flows one after another (`--then`, or `"chain"` in a flow file). auto checks every handover, stops at the first broken link, and `auto resume` continues from there without paying again for what worked.
+- **Cost limits.** `--max-cost` caps a run's spend. In a terminal, auto asks before going over (`--raise-cost` sets the step).
 - **Dashboard in the background.** Keep it running for up to 4 hours after you quit, and stop it from the UI or with `auto dashboard --stop`. In `auto ui` it's one click away, top right.
 - **Accurate dashboard numbers.** Each agent is credited with only its own attempts, time and cost. Crashed runs no longer grow in duration, and the time-left estimate and the 14-day chart are fixed.
 - **Smaller fixes.** `--var` paths are reachable, custom agents get `{targets}`, and `auto show` lists checks, outputs and retries.

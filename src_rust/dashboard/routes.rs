@@ -23,6 +23,11 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/app.js"),
     ),
     (
+        "/assets/theme.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/theme.js"),
+    ),
+    (
         "/assets/ui.js",
         "text/javascript; charset=utf-8",
         include_str!("assets/ui.js"),
@@ -31,6 +36,11 @@ const ASSETS: &[(&str, &str, &str)] = &[
         "/assets/views-list.js",
         "text/javascript; charset=utf-8",
         include_str!("assets/views-list.js"),
+    ),
+    (
+        "/assets/views-chain.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-chain.js"),
     ),
     (
         "/assets/views-run.js",
@@ -120,6 +130,10 @@ mod tests {
         );
         assert_eq!(
             route(&get("/assets/app.js"), &s).content_type,
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            route(&get("/assets/theme.js"), &s).content_type,
             "text/javascript; charset=utf-8"
         );
         assert_eq!(

@@ -20,6 +20,7 @@ use crate::catalog::Catalog;
 use crate::cli::FlowArgs;
 use crate::config::{Config, Workspace};
 
+mod confirm;
 mod dash;
 mod welcome;
 use crate::scan::{self, Detection};
@@ -176,6 +177,8 @@ pub struct App {
     /// This home's background dashboard, as last seen (refreshed on tick).
     pub bg_dashboard: Option<crate::dashboard::background::Info>,
     dashboard_checked: Instant,
+    /// Selected button of the open confirm dialog (and which dialog).
+    focus: (Option<std::mem::Discriminant<Mode>>, usize),
 }
 
 impl App {
@@ -207,6 +210,7 @@ impl App {
             browser_dir: None,
             bg_dashboard: None,
             dashboard_checked: Instant::now(),
+            focus: (None, 0),
         };
         app.refresh_dashboard();
         for list in &mut app.lists {
@@ -334,10 +338,30 @@ impl App {
     // ----- key handling ----------------------------------------------------
 
     pub fn on_key(&mut self, key: KeyEvent) {
+        self.handle_key(key);
+        // A dialog that closed forgets its selection, so the next one of
+        // the same kind opens on its (safe) default button again.
+        if self.confirm().is_none() {
+            self.focus = (None, 0);
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.quit = true;
             return;
         }
+        // Confirm dialogs: arrows move the selection; only a button's key
+        // (or enter on the selected one) reaches the handlers below.
+        let key = if self.confirm().is_some() {
+            match self.confirm_key(key) {
+                Some(k) => k,
+                None => return,
+            }
+        } else {
+            key
+        };
+
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         self.mode = match mode {
             Mode::Normal => {

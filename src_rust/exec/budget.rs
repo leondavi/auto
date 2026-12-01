@@ -1,0 +1,203 @@
+//! Cost limits: `--max-cost USD` (or `"max_cost"` in a flow or chain).
+//!
+//! - Only when a cap is set — without one nothing is counted or asked.
+//! - Before every paid agent step, the run's spend so far is compared with
+//!   the cap. A step that is already running always finishes, so a run can
+//!   end slightly over its cap.
+//! - Reaching the cap in a terminal pauses and asks: raise the cap by the
+//!   `--raise-cost` step (or by a typed amount), or stop. Without a
+//!   terminal (CI, agents, `--json`) it stops.
+//! - Stopping fails the remaining work with "cost limit reached" (no
+//!   retries or fallback after that); a chain can be resumed later with a
+//!   higher cap.
+//! - Cost comes from what the agent CLI reports. An agent that reports none
+//!   can't be counted — auto says so once rather than pretend.
+
+use std::collections::HashSet;
+use std::io::{BufRead, IsTerminal, Write};
+use std::sync::{Arc, Mutex};
+
+use crate::term;
+use crate::usage::Usage;
+
+/// The budget for a run: the cap from `--max-cost` (else the flow's
+/// `max_cost`); `None` when there is no cap. `--raise-cost` needs a cap.
+pub fn from_options(
+    max_cost: Option<f64>,
+    flow_max_cost: Option<f64>,
+    raise_cost: Option<f64>,
+    quiet: bool,
+) -> anyhow::Result<Option<Arc<Budget>>> {
+    match (max_cost.or(flow_max_cost), raise_cost) {
+        (Some(cap), raise) => Ok(Some(Budget::new(cap, raise, quiet))),
+        (None, Some(_)) => {
+            anyhow::bail!("--raise-cost only applies with a cost cap — add --max-cost")
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+/// A run's spending cap, shared by every unit, attempt and chain link.
+#[derive(Debug)]
+pub struct Budget {
+    state: Mutex<State>,
+    /// How much "yes" raises the cap by (default: the original cap).
+    raise: f64,
+    /// Ask before stopping (a person is at the terminal).
+    interactive: bool,
+}
+
+#[derive(Debug)]
+struct State {
+    cap: f64,
+    spent: f64,
+    stopped: bool,
+    /// Agents already reported as not telling their cost.
+    unpriced: HashSet<String>,
+}
+
+impl Budget {
+    /// A cap of `cap` USD; `raise` is the step offered when it's reached.
+    /// `quiet` (JSON output) means nobody can be asked.
+    pub fn new(cap: f64, raise: Option<f64>, quiet: bool) -> Arc<Budget> {
+        let interactive =
+            !quiet && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+        Arc::new(Budget {
+            state: Mutex::new(State {
+                cap,
+                spent: 0.0,
+                stopped: false,
+                unpriced: HashSet::new(),
+            }),
+            raise: raise.filter(|r| *r > 0.0).unwrap_or(cap),
+            interactive,
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Count a finished step's cost.
+    pub fn add(&self, usage: &Usage, brand: &str) {
+        let mut s = self.lock();
+        match usage.cost_usd {
+            Some(cost) => s.spent += cost,
+            None => {
+                if s.unpriced.insert(brand.to_string()) {
+                    term::warn(&format!(
+                        "{brand} doesn't report what a run costs — --max-cost can't count its steps"
+                    ));
+                }
+            }
+        }
+    }
+
+    /// May the next paid step start? `Err` explains why not. Asks the user
+    /// (under `print_lock`, so parallel units ask one at a time).
+    pub fn admit(&self, print_lock: &Mutex<()>) -> Result<(), String> {
+        let _guard = print_lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let (spent, cap, stopped) = {
+                let s = self.lock();
+                (s.spent, s.cap, s.stopped)
+            };
+            let reason =
+                format!("cost limit reached: ${spent:.2} spent of the ${cap:.2} cap (--max-cost)");
+            if stopped {
+                return Err(reason);
+            }
+            if spent < cap {
+                return Ok(());
+            }
+            let raise_by = if self.interactive {
+                ask(spent, cap, self.raise)
+            } else {
+                None
+            };
+            let mut s = self.lock();
+            match raise_by {
+                Some(more) => s.cap += more,
+                None => {
+                    s.stopped = true;
+                    return Err(reason);
+                }
+            }
+        }
+    }
+}
+
+/// Ask whether to raise the cap. `Some(amount)` to go on, `None` to stop.
+fn ask(spent: f64, cap: f64, step: f64) -> Option<f64> {
+    eprint!(
+        "\n{} cost limit: this run has spent ${spent:.2} of its ${cap:.2} cap.\n  raise it by ${step:.2} to ${:.2}? [y = yes, an amount, or n = stop] ",
+        term::gold("◆"),
+        cap + step
+    );
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer).ok()?;
+    parse_answer(&answer, step)
+}
+
+/// `y` → the default step; `2.5` or `$2.5` → that amount; anything else → stop.
+fn parse_answer(answer: &str, step: f64) -> Option<f64> {
+    let a = answer.trim().trim_start_matches('$').to_lowercase();
+    match a.as_str() {
+        "y" | "yes" => Some(step),
+        _ => a.parse::<f64>().ok().filter(|v| *v > 0.0 && v.is_finite()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget(cap: f64) -> Arc<Budget> {
+        Arc::new(Budget {
+            state: Mutex::new(State {
+                cap,
+                spent: 0.0,
+                stopped: false,
+                unpriced: HashSet::new(),
+            }),
+            raise: cap,
+            interactive: false,
+        })
+    }
+
+    #[test]
+    fn stops_once_the_cap_is_reached() {
+        let lock = Mutex::new(());
+        let b = budget(1.0);
+        assert!(b.admit(&lock).is_ok());
+        b.add(
+            &Usage {
+                cost_usd: Some(0.6),
+                ..Usage::default()
+            },
+            "claude",
+        );
+        assert!(b.admit(&lock).is_ok(), "under the cap");
+        b.add(
+            &Usage {
+                cost_usd: Some(0.5),
+                ..Usage::default()
+            },
+            "claude",
+        );
+        let why = b.admit(&lock).unwrap_err();
+        assert!(why.contains("$1.10 spent of the $1.00 cap"), "{why}");
+        // Once stopped, stays stopped (no retries or fallback after it).
+        assert!(b.admit(&lock).is_err());
+    }
+
+    #[test]
+    fn answers_raise_or_stop() {
+        assert_eq!(parse_answer("y\n", 2.0), Some(2.0));
+        assert_eq!(parse_answer("$1.5", 2.0), Some(1.5));
+        assert_eq!(parse_answer("n", 2.0), None);
+        assert_eq!(parse_answer("", 2.0), None);
+        assert_eq!(parse_answer("-3", 2.0), None);
+    }
+}

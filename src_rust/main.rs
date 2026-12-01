@@ -26,6 +26,7 @@ mod actions;
 mod authoring;
 mod brands;
 mod catalog;
+mod chain;
 mod cli;
 mod commands;
 mod compare;
@@ -90,7 +91,10 @@ fn dispatch(cli: Cli) -> Result<()> {
         && !cli.ui
         && !matches!(
             cli.command,
-            Some(Command::Guide) | Some(Command::Scan { .. }) | Some(Command::Ui)
+            Some(Command::Guide)
+                | Some(Command::Scan { .. })
+                | Some(Command::Ui)
+                | Some(Command::Dashboard { .. })
         );
     if needs_home && scaffold::ensure_user_home(&mut ws)? {
         term::success(&format!(
@@ -130,6 +134,24 @@ fn dispatch(cli: Cli) -> Result<()> {
         Some(Command::Run { flow, args }) => {
             actions::run_flow(&ws, &flow, args, history::Origin::Cli)
         }
+        Some(Command::Resume {
+            id,
+            from,
+            as_is,
+            recheck,
+            again,
+            overrides,
+        }) => chain::resume::resume(
+            &ws,
+            chain::resume::ResumeOptions {
+                id,
+                from,
+                as_is,
+                recheck,
+                again,
+                overrides,
+            },
+        ),
         Some(Command::Dashboard {
             port,
             no_open,

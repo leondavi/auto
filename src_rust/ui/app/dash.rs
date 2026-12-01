@@ -12,13 +12,16 @@ use crate::dashboard::{self, background};
 
 impl App {
     /// `w`: open, or ask how to start, the dashboard.
-    pub(super) fn open_dashboard(&mut self) {
+    pub fn open_dashboard(&mut self) {
         if let Some(url) = dashboard::local_url() {
             return self.show_dashboard(&url);
         }
         self.mode = match background::running(&self.ws.home) {
             Some(info) => Mode::DashboardRunning(info),
-            None => Mode::DashboardStart,
+            None => {
+                background::forget_stale(&self.ws.home); // e.g. it was killed
+                Mode::DashboardStart
+            }
         };
         self.refresh_dashboard();
     }
@@ -72,7 +75,8 @@ impl App {
 
     /// Re-read the background dashboard's record (a small file, no network).
     pub(super) fn refresh_dashboard(&mut self) {
-        self.bg_dashboard = background::recorded(&self.ws.home);
+        self.bg_dashboard =
+            background::recorded(&self.ws.home).filter(|i| background::alive(i.pid));
         self.dashboard_checked = Instant::now();
     }
 }

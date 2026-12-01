@@ -6,6 +6,7 @@ import {
   h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
   plural, basename,
 } from "./ui.js";
+import { chainView } from "./views-chain.js";
 
 /** Shell-quote one argument for the re-run command. */
 function q(arg) {
@@ -19,8 +20,13 @@ export function rerunCommand(run) {
     const brands = (run.compare && run.compare.entries || []).map((e) => e.brand).join(",");
     return ["auto", "compare", run.flow, "-b", brands, ...(m.paths || []).flatMap((p) => ["-p", q(p)])].join(" ");
   }
-  const parts = ["auto", q(run.flow)];
+  // A one-off chain (`a --then b`) is re-run the same way; a saved chain by name.
+  const oneOff = run.kind === "chain" && (m.then || []).length && run.chain && run.chain.length;
+  const parts = ["auto", q(oneOff ? run.chain[0].flow : run.flow)];
   for (const p of m.paths || []) parts.push("-p", q(p));
+  for (const [k, v] of m.vars || []) parts.push("--var", q(`${k}=${v}`));
+  if (oneOff) for (const t of m.then) parts.push("--then", q(t));
+  if (m.max_cost != null) parts.push("--max-cost", String(m.max_cost));
   if (m.brand) parts.push("--brand", m.brand);
   if (m.model) parts.push("--model", q(m.model));
   if (m.autonomy) parts.push("--autonomy", m.autonomy);
@@ -35,14 +41,17 @@ export function rerunCommand(run) {
 
 export function runView(ctx, run) {
   if (!run) {
-    return h("div", { class: "card empty" }, h("h2", {}, "Loading run…"));
+    return h("div", {}, h("div", { class: "skeleton sk-hero" }), h("div", { class: "skeleton sk-row" }), h("div", { class: "skeleton sk-row" }));
   }
   if (run.missing) {
     return h("div", { class: "card empty" },
+      h("div", { class: "empty-mark", "aria-hidden": "true" }, h("img", { src: "/assets/logo.svg", alt: "" })),
       h("h2", {}, "This run isn't in history"),
       h("p", {}, "auto keeps the newest 500 runs. It may have been pruned, or the link is wrong."),
       h("a", { class: "btn", href: "#/runs" }, "Back to runs"));
   }
+
+  if (run.kind === "chain") return chainView(ctx, run, rerunCommand(run), fact);
 
   const now = ctx.data.now;
   const status = run.status;
@@ -56,19 +65,22 @@ export function runView(ctx, run) {
   const hero = h("section", { class: "card hero" },
     h("div", { class: "hero-top" },
       h("div", {},
-        h("h1", {}, run.flow, pill(status, true), run.kind === "compare" ? badge("compare", "info") : null),
+        h("span", { class: "eyebrow" }, run.kind === "compare" ? "Compare run" : "Run"),
+        h("h1", {}, run.flow || "—", pill(status, true), run.kind === "compare" ? badge("compare", "info") : null),
         run.description ? h("p", { class: "desc" }, run.description) : null),
       h("div", { class: "chips" },
         h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-run-${run.id}.json` }, "Download JSON"),
         copyButton(run.id, "Copy id"))),
-    status === "running" ? h("div", { class: "section" }, progress(run, true)) : null,
+    status === "running" ? h("div", { class: "hero-progress" }, progress(run, true)) : null,
     h("div", { class: "facts" },
       fact("Started", h("span", { title: fmtAbs(run.started_at) }, since(run.started_at))),
       fact(status === "running" ? "Running for" : "Duration", status === "running" ? since(run.started_at, "elapsed") : fmtDuration(duration)),
-      fact("Agent", run.brand || meta.brand || "—"),
+      fact("Agent", run.brand || meta.brand
+        || ((run.compare && run.compare.entries) || []).map((e) => e.brand).join(" vs ") || "—"),
       fact("Source", badge(run.source || "cli")),
-      fact("Units", `${run.units_ok} ok / ${run.units_total || run.units_done}`),
-      fact("Folder", run.cwd ? h("span", { class: "chips" }, h("span", { class: "mono", title: run.cwd }, shortPath(run.cwd)), copyButton(run.cwd, "Copy")) : "—")),
+      fact("Units", `${run.units_ok || 0} ok / ${run.units_total || run.units_done || 0}`),
+      fact("Folder", run.cwd ? h("span", { class: "chips" }, h("span", { class: "mono", title: run.cwd }, shortPath(run.cwd)), copyButton(run.cwd, "Copy")) : "—"),
+      run.home ? fact("auto home", h("span", { class: "mono", title: run.home }, shortPath(run.home))) : null),
     chipsFromMeta(meta),
     h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerunCommand(run)), copyButton(rerunCommand(run), "Copy")),
     run.error ? h("div", { class: "alert err", role: "alert" }, h("strong", {}, "Error"), h("span", {}, run.error)) : null,
@@ -76,28 +88,32 @@ export function runView(ctx, run) {
       "The process stopped reporting before the run finished (closed terminal, crash or Ctrl+C).") : null);
 
   const totals = h("div", { class: "totals" },
-    total("Units ok", `${run.units_ok}/${run.units_total || run.units_done}`),
+    total("Units ok", `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`),
     total("Retries", String(retries)),
     total("Fallbacks", String(fallbacks)),
     total("Tokens in / out", fmtTokens(run.usage)),
     total("Cost", fmtCost(run.usage)),
-    total("Avg per unit", run.units_done ? fmtDuration(units.reduce((n, u) => n + (u.duration_ms || 0), 0) / Math.max(1, units.length)) : "—"));
+    total("Avg per unit", units.length ? fmtDuration(units.reduce((n, u) => n + (u.duration_ms || 0), 0) / Math.max(1, units.length)) : "—"));
 
-  const tabs = [["units", `Units (${units.length}${(run.current || []).length ? ` + ${run.current.length} running` : ""})`], ["timeline", "Timeline"], ["raw", "Raw JSON"]];
+  const entrants = run.kind === "compare" && !units.length && run.compare ? (run.compare.entries || []).length : null;
+  const tabs = [["units", entrants != null ? `Results (${entrants})` : `Units (${units.length}${(run.current || []).length ? ` + ${run.current.length} running` : ""})`], ["timeline", "Timeline"], ["raw", "Raw JSON"]];
   const subtabs = h("div", { class: "subtabs", role: "tablist" }, tabs.map(([key, label]) =>
     h("button", { type: "button", role: "tab", "aria-selected": String(tab === key), onClick: () => ctx.setParams({ ...ctx.route.params, tab: key === "units" ? undefined : key }) }, label)));
 
   const body = tab === "raw"
-    ? code(JSON.stringify(run, null, 2), { wrap: false })
+    ? code(JSON.stringify(run, null, 2), { wrap: false, key: `${run.id}:raw` })
     : tab === "timeline" ? timeline(run, now)
     : h("div", {},
       run.kind === "compare" && run.compare ? compareTable(run.compare) : null,
       (run.current || []).map((c) => liveUnit(c)),
       units.length || (run.current || []).length ? units.map((u, i) => unitCard(ctx, run, u, i))
-        : h("div", { class: "card muted" }, status === "running" ? "Starting…" : "No units were recorded."));
+        : run.kind === "compare" && run.compare ? null
+          : h("div", { class: "card muted" }, status === "running" ? "Starting…" : run.error ? "The run stopped before any unit started." : "No units were recorded."));
 
   return h("div", {},
-    h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), "/", h("span", {}, run.flow), h("span", { class: "faint mono" }, run.id)),
+    h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"),
+      run.parent ? [h("a", { href: `#/runs/${run.parent}` }, `chain · link ${(run.link || 0) + 1}`), h("span", { class: "sep", "aria-hidden": "true" }, "/")] : null,
+      h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
     hero, totals, subtabs, body);
 }
 
@@ -153,32 +169,33 @@ function unitCard(ctx, run, u, i) {
         h("span", { class: "chips" }, u.brand ? badge(u.brand) : null, rescued ? badge(`rescued by ${u.brand}`, "warn") : null,
           (u.attempts || []).length > 1 ? badge(plural(u.attempts.length, "attempt")) : null)),
       h("div", { class: "u-meta" }, h("span", {}, fmtDuration(u.duration_ms)), h("span", {}, fmtTokens(u.usage)), h("span", {}, fmtCost(u.usage)))),
-    h("div", { class: "unit-body" }, (u.attempts || []).map((a) => attempt(a, run))));
+    h("div", { class: "unit-body" }, (u.attempts || []).length ? u.attempts.map((a, j) => attempt(a, run, `${key}:${j}`))
+      : h("p", { class: "faint" }, "No attempts recorded.")));
   return details;
 }
 
-function attempt(a, run) {
+function attempt(a, run, key) {
   const kind = a.attempt > 1 ? badge(`retry ${a.attempt - 1}`, "warn") : null;
   return h("div", { class: `attempt ${a.ok ? "ok" : "fail"}` },
     h("div", { class: "attempt-head" },
       h("strong", {}, a.brand), badge(`attempt ${a.attempt}`), kind,
       a.ok ? badge("ok", "ok") : badge("failed", "err"),
       h("span", { class: "muted num" }, fmtDuration(a.duration_ms))),
-    a.error ? code(a.error, { error: true, wrap: true }) : null,
-    (a.steps || []).map((s) => h("div", { class: "step" },
+    a.error ? code(a.error, { error: true, wrap: true, key: `${key}:err` }) : null,
+    (a.steps || []).map((s, k) => h("div", { class: "step" },
       h("div", { class: "step-head" },
         h("strong", {}, s.label), s.ok ? badge("ok", "ok") : badge("failed", "err"),
         s.timed_out ? badge("timed out", "warn") : null,
         s.exit_code != null ? h("span", {}, `exit ${s.exit_code}`) : null,
         h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null),
-      s.output != null ? [code(s.output, { wrap: true }), s.output_truncated ? h("p", { class: "muted" }, "Output truncated — download the JSON for all of it.") : null]
+      s.output != null ? [code(s.output, { wrap: true, key: `${key}:${k}:out` }), s.output_truncated ? h("p", { class: "muted" }, "Output truncated — download the JSON for all of it.") : null]
         : h("p", { class: "faint" }, run.source === "ui" || run.units_total === 1
           ? "Output streamed to the terminal (this run predates output capture)." : "No output captured."),
-      s.error ? code(s.error, { error: true, wrap: true }) : null)),
+      s.error ? code(s.error, { error: true, wrap: true, key: `${key}:${k}:err` }) : null)),
     a.check ? h("div", { class: "step" },
       h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, a.check.command),
         a.check.ok ? badge("passed", "ok") : badge("failed", "err"), a.check.exit_code != null ? h("span", {}, `exit ${a.check.exit_code}`) : null),
-      a.check.output ? code(a.check.output, { error: !a.check.ok, wrap: true }) : null) : null);
+      a.check.output ? code(a.check.output, { error: !a.check.ok, wrap: true, key: `${key}:check` }) : null) : null);
 }
 
 /** One bar per unit across the run's time span, split into attempts. */
@@ -209,7 +226,7 @@ function timeline(run, now) {
 
   const axis = h("div", { class: "tl-row tl-axis", "aria-hidden": "true" }, h("span", {}),
     h("div", { class: "tl-track" }, [0, 0.25, 0.5, 0.75, 1].map((f) =>
-      h("span", { class: "tl-tick", css: { left: `${f * 100}%` } }, fmtDuration(f * span)))));
+      h("span", { class: "tl-tick", css: { left: `${f * 100}%` } }, f ? fmtDuration(f * span) : "0s"))));
 
   const bars = rows.map((r) => {
     const total = r.attempts.reduce((n, a) => n + (a.duration_ms || 0), 0) || 1;
@@ -220,12 +237,12 @@ function timeline(run, now) {
       class: `tl-seg ${r.running ? "run" : a.ok ? "ok" : "fail"}`,
       css: { flex: String(Math.max(0.02, (a.duration_ms || 0) / total)) },
       title: `${a.brand} · attempt ${a.attempt} · ${fmtDuration(a.duration_ms)}${a.ok === false ? " · failed" : ""}`,
-    }, (r.attempts.length > 1 || r.running) && (a.duration_ms || 0) / total > 0.15 ? a.brand : "")));
+    }, (r.attempts.length > 1 || r.running) && ((a.duration_ms || 0) / total) * ((r.to - r.from) / span) > 0.06 ? a.brand : "")));
     return h("div", { class: "tl-row" }, h("span", { class: "tl-label", title: r.label }, r.label), h("div", { class: "tl-track" }, bar));
   });
 
   return h("div", { class: "card timeline" },
-    h("div", { class: "row" },
+    h("div", { class: "row tl-head" },
       h("span", { class: "muted" }, `${plural(rows.length, "unit")} over ${fmtDuration(span)} · up to ${peak} at once`),
       h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-done" }), "ok"), h("span", {}, h("i", { class: "l-error" }), "failed attempt"),
         h("span", {}, h("i", { class: "l-running" }), "running"))),
@@ -240,12 +257,12 @@ function compareTable(cmp) {
     h("td", { class: "num" }, fmtDuration(e.duration_ms)),
     h("td", { class: "num" }, fmtTokens(e.usage)),
     h("td", { class: "num" }, fmtCost(e.usage)),
-    h("td", { class: "num" }, `${e.files_changed} files +${e.lines_added} −${e.lines_removed}`),
+    h("td", { class: "num" }, e.files_changed == null ? "—" : `${plural(e.files_changed, "file")} +${e.lines_added || 0} −${e.lines_removed || 0}`),
     h("td", {}, e.check_ok == null ? "—" : e.check_ok ? badge("pass", "ok") : badge("fail", "err")),
     h("td", { class: "muted" }, e.reason || e.error || "")));
   return h("div", { class: "panel table-wrap section" },
     h("table", { class: "data" },
       h("thead", {}, h("tr", {}, ["Agent", "Result", "Score", "Time", "Tokens", "Cost", "Changes", "Check", "Notes"].map((x) => h("th", { scope: "col" }, x)))),
       h("tbody", {}, rows)),
-    cmp.dir ? h("p", { class: "muted", css: { padding: "0 14px 12px" } }, `Results kept in ${cmp.dir}`) : null);
+    cmp.dir ? h("p", { class: "muted table-note" }, `Results kept in ${cmp.dir}`) : null);
 }

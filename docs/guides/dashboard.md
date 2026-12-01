@@ -28,6 +28,10 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 
 A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
 
+## Chains
+
+[Chains](chains.md) appear in **Runs** with a rail of their links (●─●─✗─○) and a status: *complete*, *broken at 2/3*, *running* or *interrupted*. A chain's page shows every link, what it handed to the next one, where it broke and the `auto resume` command to continue. A flow that failed is marked on its link; a refused handover is marked on the arrow after it. Chain runs count once in the totals, and their spend is counted from the flow runs themselves.
+
 ## Statuses
 
 | Status | Meaning |
@@ -55,7 +59,13 @@ A run's page shows its status, timing, agent, folder and options, plus the exact
   - Tokens and cost are exactly what each agent CLI reported. When an agent reports nothing, you see "—", never $0.00.
   - A compare run's cost includes its judge.
   - The only estimate is a live run's time left, and it says so.
-- **Where the data lives.** Each run is a small file in `<auto home>/runs/` (`~/.auto/runs` for installed copies). auto keeps the newest 500. Set `AUTO_NO_HISTORY=1` to stop recording.
+- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500. The folder is shown at the bottom of the page:
+  - **macOS:** `~/Library/Application Support/auto/runs`
+  - **Linux:** `~/.local/state/auto/runs`
+  - **Windows:** `%LOCALAPPDATA%\auto\runs`
+
+  Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up.
+- **One dashboard for everything.** Starting the dashboard again, from any folder or from `auto ui`, reuses the one already running.
 - **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
 - **Options.**
   - `auto dashboard --port 8080` picks a port.

@@ -10,6 +10,7 @@
 //! - **Reports:** results are collected into a [`Report`] for the terminal,
 //!   `--json`, `--report FILE` and Markdown CI summaries.
 
+pub mod budget;
 pub mod process;
 pub mod report;
 mod verify;
@@ -55,6 +56,8 @@ pub struct ExecOptions {
     pub retry_delay: Option<Duration>,
     /// Ignore fallback brands (compare runs each brand on its own).
     pub no_fallback: bool,
+    /// Spending cap (`--max-cost`), shared across units and chain links.
+    pub budget: Option<std::sync::Arc<budget::Budget>>,
 }
 
 /// Ask an agent one read-only question and return its final message and
@@ -161,6 +164,7 @@ struct Ctx<'a> {
     retry_delay: Duration,
     print_lock: Mutex<()>,
     observer: &'a dyn Observer,
+    budget: Option<std::sync::Arc<budget::Budget>>,
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -189,7 +193,9 @@ pub fn run_observed(
     let units = units(flow, base, x.each)?;
     observer.planned(units.len());
     let jobs = x.jobs.max(1).min(units.len().max(1));
-    let stream = !x.capture && jobs == 1 && units.len() == 1;
+    // A cost cap needs each step's cost, which agents report only in their
+    // JSON output: capture it (output is shown when each step finishes).
+    let stream = !x.capture && x.budget.is_none() && jobs == 1 && units.len() == 1;
     let ctx = Ctx {
         ws,
         cat,
@@ -216,6 +222,7 @@ pub fn run_observed(
         retry_delay: x.retry_delay.unwrap_or(Duration::from_secs(1)),
         print_lock: Mutex::new(()),
         observer,
+        budget: x.budget.clone(),
     };
 
     let total = units.len();
@@ -436,6 +443,12 @@ fn run_attempt(
             prompt,
             ..step.request.clone()
         };
+        // A cost cap is checked before every paid step.
+        if let Some(b) = &ctx.budget {
+            if let Err(why) = b.admit(&ctx.print_lock) {
+                return failed_attempt(brand.id(), attempt, why);
+            }
+        }
         let inv = brand.invocation(&req, &settings);
         let report = match process::run(
             executable,
@@ -457,6 +470,9 @@ fn run_attempt(
                 error: Some(format!("{e:#}")),
             },
         };
+        if let Some(b) = &ctx.budget {
+            b.add(&report.usage, brand.id());
+        }
         let ok = report.ok;
         steps.push(report);
         if !ok {
@@ -551,7 +567,25 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
     }
 }
 
-/// Environment for agents and checks: the flow name and its targets.
+/// Run a chain link's handover check: like `--check`, with the handed-over
+/// files as the targets (`AUTO_TARGETS`) and the plan's placeholders.
+pub fn handover_check(
+    cmd: &str,
+    plan: &Plan,
+    files: &[std::path::PathBuf],
+    timeout: Option<Duration>,
+) -> report::CheckReport {
+    let mut plan = plan.clone();
+    plan.targets = files.to_vec();
+    // `{{path}}` means the handed-over files too, not the link's input.
+    let first = files
+        .first()
+        .map(|f| f.display().to_string())
+        .unwrap_or_default();
+    plan.vars.insert("path".into(), first);
+    verify::run_check(cmd, &plan, &env_for(&plan), timeout)
+}
+
 /// Environment for agents and checks: the flow, its targets, the auto
 /// home, and every flow variable as `AUTO_VAR_<NAME>` (upper-cased, other
 /// characters → `_`).

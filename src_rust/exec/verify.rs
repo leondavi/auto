@@ -96,14 +96,33 @@ pub(super) fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<
         .collect()
 }
 
+/// Paths as shell arguments: `'a b.md' 'c.md'` (`"…"` on Windows).
+fn shell_quote_all(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| {
+            let s = p.display().to_string();
+            if cfg!(windows) {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                format!("'{}'", s.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(super) fn run_check(
     cmd: &str,
     plan: &Plan,
     env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> CheckReport {
-    // Checks can use the same {{placeholders}} as prompts.
-    let cmd = &crate::compose::render(cmd, &plan.vars);
+    // Checks can use the same {{placeholders}} as prompts — except that in
+    // a shell command `{{files}}` is the targets as quoted arguments.
+    let mut vars = plan.vars.clone();
+    vars.insert("files".into(), shell_quote_all(&plan.targets));
+    let cmd = &crate::compose::render(cmd, &vars);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => CheckReport {
             command: cmd.to_string(),

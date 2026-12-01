@@ -1,7 +1,14 @@
-//! Run history: every flow (and compare) run is recorded as
-//! `<auto home>/runs/<id>.json` and kept up to date while it runs, so the
-//! web dashboard can show what is running, done, failed or interrupted —
-//! whether it was started from the CLI, the UI or CI.
+//! Run history: every flow (and compare) run is recorded as `<id>.json` in
+//! one per-user folder ([`runs_dir`]) and kept up to date while it runs, so
+//! the web dashboard shows every run on this computer — running, done,
+//! failed or interrupted — whichever auto home it ran in, and whether it
+//! was started from the CLI, the UI or CI.
+//!
+//! - Where: `AUTO_HISTORY_DIR` if set; otherwise
+//!   `~/Library/Application Support/auto/runs` (macOS),
+//!   `$XDG_STATE_HOME/auto/runs` or `~/.local/state/auto/runs` (Linux),
+//!   `%LOCALAPPDATA%\auto\runs` (Windows). Records written by earlier
+//!   versions in `<auto home>/runs` are still read.
 //!
 //! - Recording never breaks a run: if the folder can't be written, the run
 //!   simply goes unrecorded. Set `AUTO_NO_HISTORY=1` to turn it off.
@@ -94,6 +101,21 @@ pub struct RunMeta {
     /// The paths exactly as given (patterns, not expanded), for re-running.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// `--var` values, `--note`, arguments after `--` and `--then` flows:
+    /// what a re-run or `auto resume` needs to repeat the run faithfully.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vars: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passthrough: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<String>,
+    /// `--max-cost` / `--raise-cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raise_cost: Option<f64>,
 }
 
 /// A unit that is running right now.
@@ -128,6 +150,9 @@ pub struct RunRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brand: Option<String>,
     pub cwd: String,
+    /// The auto home the run used (its flows, prompts and skills).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub home: String,
     pub meta: RunMeta,
     pub units_total: usize,
     pub units_done: usize,
@@ -141,6 +166,74 @@ pub struct RunRecord {
     /// Comparison result (`kind = "compare"`).
     #[serde(skip_serializing_if = "Value::is_null")]
     pub compare: Value,
+    /// The links of a chain run (`kind = "chain"`), in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<ChainLink>,
+    /// For a flow run that is one link of a chain: the chain's run id…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// …and its position in the chain (0-based).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<usize>,
+    /// A chain run resumed from an earlier (broken) chain run…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<String>,
+    /// …the first run of that line of resumes…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// …and, on the earlier run, the run that resumed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_by: Option<String>,
+}
+
+/// One link of a recorded chain run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChainLink {
+    pub flow: String,
+    /// The link's own options (from the chain definition).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The files this link received (resolved), for resuming.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// Size and content hash of each handed-over file at handover time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stamps: Vec<FileStamp>,
+    /// Copies of the handed-over files, so a resume can restore exactly
+    /// what the next link received (absent when too large).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
+    /// Whether the link changed any of the files it received.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    /// Carried over from an earlier run by `auto resume` (not run again).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
+    /// `pending`, `running`, `ok`, `failed` (the flow itself failed),
+    /// `broken` (the flow ran but the handover is wrong) or `skipped`
+    /// (an earlier link broke).
+    pub status: String,
+    /// The link's own run record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Files this link handed to the next one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handover: Vec<String>,
+    /// Why the link failed or the handover was refused.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+    /// The link's handover check, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_ok: Option<bool>,
+    pub duration_ms: u64,
+    pub usage: Usage,
 }
 
 impl RunRecord {
@@ -172,8 +265,44 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Where runs are recorded (see the module docs). Falls back to
+/// `<home>/runs` when no per-user folder can be found (and in tests).
 pub fn runs_dir(home: &Path) -> PathBuf {
-    home.join(RUNS_DIR)
+    user_runs_dir().unwrap_or_else(|| home.join(RUNS_DIR))
+}
+
+/// The per-user history folder, if this system has one.
+fn user_runs_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("AUTO_HISTORY_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if cfg!(test) {
+        return None; // tests record into their own temporary homes
+    }
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA")?
+    } else if cfg!(target_os = "macos") {
+        var("HOME")?.join("Library").join("Application Support")
+    } else {
+        var("XDG_STATE_HOME").or_else(|| var("HOME").map(|h| h.join(".local").join("state")))?
+    };
+    Some(base.join("auto").join(RUNS_DIR))
+}
+
+/// Folders to read records from: the history folder, plus `<home>/runs`
+/// from earlier versions.
+fn read_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![runs_dir(home)];
+    let legacy = home.join(RUNS_DIR);
+    if !dirs.contains(&legacy) {
+        dirs.push(legacy);
+    }
+    dirs
 }
 
 // ----- recording -------------------------------------------------------------
@@ -205,6 +334,9 @@ impl Recorder {
         fs::create_dir_all(&dir).ok()?;
         let now = now_ms();
         record.id = new_id(now);
+        if record.home.is_empty() {
+            record.home = home.display().to_string();
+        }
         record.started_at = now;
         record.updated_at = now;
         record.status = Some(Status::Running);
@@ -268,6 +400,11 @@ impl Recorder {
             f(&mut s.record);
             s.dirty = true;
         }
+    }
+
+    /// Change the live record (written out by the writer thread).
+    pub fn edit(&self, f: impl FnOnce(&mut RunRecord)) {
+        self.update(f);
     }
 
     /// Stop the writer thread and write the final state synchronously.
@@ -524,7 +661,26 @@ fn prune(dir: &Path) {
             let _ = fs::remove_file(old);
         }
     }
+    // Handover snapshots (`<id>.handover/`) go with their chain record.
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let Some(id) = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(SNAPSHOT_SUFFIX))
+            else {
+                continue;
+            };
+            if p.is_dir() && !dir.join(format!("{id}.json")).exists() {
+                let _ = fs::remove_dir_all(&p);
+            }
+        }
+    }
 }
+
+/// Folder suffix for a chain run's handover snapshots: `<id>.handover`.
+pub const SNAPSHOT_SUFFIX: &str = ".handover";
 
 fn record_files(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
@@ -546,9 +702,18 @@ pub fn valid_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Path of a record file, if `id` is valid.
+/// Path of a record file, if `id` is valid (and, for reading, exists in
+/// one of the history folders).
 pub fn record_path(home: &Path, id: &str) -> Option<PathBuf> {
-    valid_id(id).then(|| runs_dir(home).join(format!("{id}.json")))
+    if !valid_id(id) {
+        return None;
+    }
+    let name = format!("{id}.json");
+    let dirs = read_dirs(home);
+    dirs.iter()
+        .map(|d| d.join(&name))
+        .find(|p| p.is_file())
+        .or_else(|| dirs.first().map(|d| d.join(&name)))
 }
 
 /// One run in full, with its effective status.
@@ -575,6 +740,64 @@ pub struct BrandAgg {
     pub duration_ms: u64,
     /// Tokens and cost of this agent's attempts.
     pub usage: Usage,
+}
+
+/// A file's size and content hash (FNV-1a, stable across versions).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileStamp {
+    pub path: String,
+    pub size: u64,
+    pub hash: String,
+}
+
+impl FileStamp {
+    /// Stamp a file as it is now (`None` if it can't be read).
+    pub fn of(path: &Path) -> Option<FileStamp> {
+        let bytes = fs::read(path).ok()?;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in &bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(FileStamp {
+            path: path.display().to_string(),
+            size: bytes.len() as u64,
+            hash: format!("{h:016x}"),
+        })
+    }
+}
+
+/// Every chain run in the history, newest first.
+pub fn chain_runs(home: &Path) -> Vec<RunRecord> {
+    let mut out: Vec<RunRecord> = read_dirs(home)
+        .iter()
+        .flat_map(|d| record_files(d))
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .filter_map(|t| serde_json::from_str::<RunRecord>(&t).ok())
+        .filter(|r| r.kind == "chain")
+        .map(|mut r| {
+            r.settle(now_ms());
+            r
+        })
+        .collect();
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out
+}
+
+/// Change a finished record on disk (e.g. mark it resumed).
+pub fn annotate(home: &Path, id: &str, f: impl FnOnce(&mut RunRecord)) -> bool {
+    let Some(path) = record_path(home, id) else {
+        return false;
+    };
+    let Some(mut record) = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<RunRecord>(&t).ok())
+    else {
+        return false;
+    };
+    f(&mut record);
+    write_atomic(&path, &record)
 }
 
 /// A record without unit details, plus figures the dashboard lists.
@@ -685,17 +908,22 @@ impl Index {
     /// Refresh from `home` and return summaries, newest first, with their
     /// effective status as of now.
     pub fn refresh(&mut self, home: &Path) -> Vec<Summary> {
-        let files = record_files(&runs_dir(home));
+        let files: Vec<PathBuf> = read_dirs(home)
+            .iter()
+            .flat_map(|d| record_files(d))
+            .collect();
         self.entries.retain(|p, _| files.contains(p));
         for path in files {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
             let stamp = (meta.modified().unwrap_or(UNIX_EPOCH), meta.len());
-            let fresh = self
-                .entries
-                .get(&path)
-                .is_some_and(|(m, l, _)| (*m, *l) == stamp);
+            // Unchanged files are skipped — except live runs: on filesystems
+            // with coarse timestamps a heartbeat of the same size could look
+            // unchanged, and a live run is exactly what must stay current.
+            let fresh = self.entries.get(&path).is_some_and(|(m, l, s)| {
+                (*m, *l) == stamp && s.record.status != Some(Status::Running)
+            });
             if fresh {
                 continue;
             }
@@ -728,230 +956,4 @@ impl Index {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::exec::report::UnitReport;
-
-    fn temp_home(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("auto-history-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        root
-    }
-
-    fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
-        UnitReport {
-            targets: vec!["/x/a.md".into()],
-            ok,
-            brand: Some(brand.into()),
-            duration_ms: 1200,
-            usage: Usage {
-                input_tokens: Some(10),
-                output_tokens: Some(2),
-                cost_usd: Some(0.01),
-            },
-            attempts: attempts
-                .iter()
-                .map(|(b, n)| crate::exec::report::Attempt {
-                    brand: (*b).into(),
-                    attempt: *n,
-                    ok: false,
-                    duration_ms: 1,
-                    error: None,
-                    steps: vec![],
-                    check: None,
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn dates_and_ids() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(20_423), (2025, 12, 1));
-        let id = new_id(1_764_600_000_000);
-        assert!(id.starts_with("20251201-") && valid_id(&id), "{id}");
-        assert!(
-            !valid_id("../etc/passwd") && !valid_id("-x") && !valid_id("") && !valid_id("a.json")
-        );
-    }
-
-    #[test]
-    fn source_labels() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |k: &str| {
-                pairs
-                    .iter()
-                    .find(|(n, _)| *n == k)
-                    .map(|(_, v)| (*v).to_string())
-            }
-        };
-        assert_eq!(source_label(Origin::Ui, env(&[("CI", "true")])), "ui");
-        assert_eq!(
-            source_label(Origin::Cli, env(&[("GITHUB_ACTIONS", "true")])),
-            "ci"
-        );
-        assert_eq!(source_label(Origin::Cli, env(&[])), "cli");
-    }
-
-    #[test]
-    fn each_agent_is_credited_with_its_own_attempts() {
-        // Claude fails twice (300/30 tokens, $0.03 each); codex rescues the
-        // unit (500/50 tokens, no cost reported).
-        use crate::exec::report::{Attempt, StepReport};
-        let attempt = |brand: &str, n: u32, ok: bool, usage: Usage| Attempt {
-            brand: brand.into(),
-            attempt: n,
-            ok,
-            duration_ms: 10_000,
-            error: None,
-            steps: vec![StepReport {
-                label: "s".into(),
-                ok,
-                exit_code: Some(0),
-                timed_out: false,
-                duration_ms: 10_000,
-                usage,
-                output: None,
-                error: None,
-            }],
-            check: None,
-        };
-        let claude = Usage {
-            input_tokens: Some(300),
-            output_tokens: Some(30),
-            cost_usd: Some(0.03),
-        };
-        let codex = Usage {
-            input_tokens: Some(500),
-            output_tokens: Some(50),
-            cost_usd: None,
-        };
-        let unit = UnitReport {
-            targets: vec!["/x/a.md".into()],
-            ok: true,
-            brand: Some("codex".into()),
-            duration_ms: 31_000,
-            usage: claude.add(claude).add(codex),
-            attempts: vec![
-                attempt("claude", 1, false, claude),
-                attempt("claude", 2, false, claude),
-                attempt("codex", 1, true, codex),
-            ],
-        };
-        let record = RunRecord {
-            units: vec![serde_json::to_value(&unit).unwrap()],
-            ..Default::default()
-        };
-        let s = summarize(record);
-        let (cl, cx) = (&s.by_brand["claude"], &s.by_brand["codex"]);
-        assert_eq!((cl.units, cl.attempts, cl.attempts_ok), (0, 2, 0));
-        assert_eq!((cx.units, cx.ok, cx.attempts, cx.attempts_ok), (1, 1, 1, 1));
-        assert_eq!(
-            (cl.usage.input_tokens, cl.usage.output_tokens),
-            (Some(600), Some(60))
-        );
-        assert!((cl.usage.cost_usd.unwrap() - 0.06).abs() < 1e-9);
-        assert_eq!(
-            (cx.usage.input_tokens, cx.usage.cost_usd),
-            (Some(500), None)
-        );
-        assert_eq!((cl.duration_ms, cx.duration_ms), (20_000, 10_000));
-    }
-
-    #[test]
-    fn interrupted_runs_end_at_their_last_heartbeat() {
-        let mut r = RunRecord {
-            started_at: 1_000,
-            updated_at: 61_000,
-            ..Default::default()
-        };
-        r.settle(61_000 + STALE_AFTER_MS + 1);
-        assert_eq!(r.status, Some(Status::Interrupted));
-        assert_eq!(r.finished_at, Some(61_000));
-    }
-
-    #[test]
-    fn lifecycle_index_and_summary() {
-        let home = temp_home("life");
-        let rec = Recorder::start(
-            &home,
-            RunRecord {
-                flow: "f".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rec.planned(2);
-        rec.unit_started(0, "a.md");
-        rec.attempt_started(0, "claude", 1);
-        let mut index = Index::default();
-        // The start record is on disk immediately (writes are coalesced after).
-        assert_eq!(index.refresh(&home)[0].record.status, Some(Status::Running));
-
-        rec.unit_finished(
-            0,
-            "a.md",
-            &unit(true, "codex", &[("claude", 1), ("claude", 2), ("codex", 1)]),
-        );
-        rec.unit_started(1, "b.md");
-        rec.unit_finished(1, "b.md", &unit(false, "claude", &[("claude", 1)]));
-        let report = Report::new(
-            "f",
-            vec![unit(true, "codex", &[]), unit(false, "claude", &[])],
-            Duration::from_secs(2),
-        );
-        rec.finish(&report);
-
-        let full = get(&home, &rec.id()).unwrap();
-        assert_eq!(full.status, Some(Status::Error));
-        assert_eq!(full.units.len(), 2);
-        assert_eq!(full.units[0]["index"], 0);
-        assert!(full.units[0]["started_at"].as_u64() <= full.units[0]["finished_at"].as_u64());
-        assert!(full.current.is_empty() && full.finished_at.is_some());
-
-        let list = index.refresh(&home);
-        assert_eq!(list.len(), 1);
-        let s = &list[0];
-        assert!(s.record.units.is_empty(), "summaries carry no unit details");
-        assert_eq!((s.retries, s.fallbacks), (1, 1));
-        assert_eq!(s.by_brand["codex"].ok, 1);
-        assert_eq!(s.by_brand["claude"].units, 1);
-    }
-
-    #[test]
-    fn dropping_an_unfinished_recorder_marks_it_interrupted() {
-        let home = temp_home("drop");
-        let id = {
-            let rec = Recorder::start(
-                &home,
-                RunRecord {
-                    flow: "f".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            rec.id()
-        };
-        assert_eq!(get(&home, &id).unwrap().status, Some(Status::Interrupted));
-    }
-
-    #[test]
-    fn silent_running_records_are_interrupted() {
-        let r = RunRecord {
-            status: Some(Status::Running),
-            updated_at: 1_000,
-            ..Default::default()
-        };
-        assert_eq!(
-            r.effective_status(1_000 + STALE_AFTER_MS + 1),
-            Status::Interrupted
-        );
-        assert_eq!(r.effective_status(2_000), Status::Running);
-    }
-
-    #[allow(dead_code)]
-    fn recorder_is_shareable() {
-        fn assert_sync<T: Sync>() {}
-        assert_sync::<Recorder>();
-    }
-}
+mod tests;

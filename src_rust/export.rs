@@ -285,12 +285,27 @@ pub fn command_doc(cat: &Catalog, flow: &Flow) -> Result<CommandDoc> {
 pub fn export(ws: &Workspace, flows: &[String], opts: &ExportOptions) -> Result<Vec<Written>> {
     let cat = Catalog::load(ws);
     let selected: Vec<&Flow> = if flows.is_empty() {
-        cat.flows.iter().collect()
+        // Chains have no prompt of their own to export.
+        for chain in cat.flows.iter().filter(|f| f.is_chain()) {
+            term::dim(&format!(
+                "{} is a chain — not exported; run it with `auto {}`",
+                chain.name, chain.name
+            ));
+        }
+        cat.flows.iter().filter(|f| !f.is_chain()).collect()
     } else {
-        flows
+        let named = flows
             .iter()
             .map(|f| cat.require_flow(f))
-            .collect::<Result<_>>()?
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(chain) = named.iter().find(|f| f.is_chain()) {
+            bail!(
+                "{} is a chain — agents can't run chains natively; run it with `auto {}`",
+                chain.name,
+                chain.name
+            );
+        }
+        named
     };
     if selected.is_empty() {
         bail!("no flows to export");
