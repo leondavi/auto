@@ -111,7 +111,7 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 
 - `mode: "sequential"` runs each prompt as its own pass (draft → review → polish).
 - `autonomy`: `plan` (read-only), `edits` (the default), `full` (any tool; avoid).
-- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`.
+- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run. If the flow's agent needs to run a script, list it here. auto reports refused calls as `denied` in the JSON report.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
 - `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.

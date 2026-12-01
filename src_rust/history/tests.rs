@@ -83,6 +83,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             error: None,
             session: None,
             resume: None,
+            denied: vec![],
         }],
         check: None,
     };

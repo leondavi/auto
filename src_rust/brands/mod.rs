@@ -151,7 +151,7 @@ pub trait Brand: Send + Sync {
             Parsed {
                 text: stdout.to_string(),
                 usage: usage::Usage::default(),
-                session_id: None,
+                ..Default::default()
             }
         }
     }

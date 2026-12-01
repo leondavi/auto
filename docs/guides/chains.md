@@ -32,6 +32,8 @@ A chain is a flow file with a `chain` instead of `prompts`:
 }
 ```
 
+A chain needs at least two links. To gate a single flow, give it a `check` (or run it with `--check "<command>"`). A failing check fails the run, which triggers retries and fallback.
+
 Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `auto list`, `auto ui` and the dashboard.
 
 | Link option | What it does |

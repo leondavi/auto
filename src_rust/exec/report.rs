@@ -31,6 +31,10 @@ pub struct StepReport {
     pub session: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    /// Tool calls the agent was refused because they needed an approval a
+    /// headless run can't give (add them to the flow's `allow_commands`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub denied: Vec<String>,
 }
 
 /// The `--check` command after a successful attempt.
@@ -79,6 +83,22 @@ impl UnitReport {
             .rev()
             .flat_map(|a| a.steps.iter().rev())
             .find_map(|s| s.resume.as_deref())
+    }
+
+    /// Every tool call refused for want of an approval, across attempts.
+    pub fn denied(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for d in self
+            .attempts
+            .iter()
+            .flat_map(|a| &a.steps)
+            .flat_map(|s| &s.denied)
+        {
+            if !out.contains(&d.as_str()) {
+                out.push(d);
+            }
+        }
+        out
     }
 
     /// Final message of the successful attempt's last step, if captured.
@@ -248,10 +268,14 @@ impl Report {
                 secs(u.duration_ms),
                 tokens(&u.usage),
                 cost(&u.usage),
-                if u.ok {
+                if !u.ok {
+                    u.failure().replace('|', "\\|").replace('\n', " ")
+                } else if u.denied().is_empty() {
                     String::new()
                 } else {
-                    u.failure().replace('|', "\\|").replace('\n', " ")
+                    format!("blocked: {}", u.denied().join(", "))
+                        .replace('|', "\\|")
+                        .replace('\n', " ")
                 },
             ));
         }
