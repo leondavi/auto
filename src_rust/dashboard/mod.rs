@@ -4,12 +4,15 @@
 //!
 //! - `auto dashboard` serves until Ctrl+C; `w` in `auto ui` starts it inside
 //!   the UI process (once) and opens the browser.
+//! - Either can instead start it in the background ([`background`]): a
+//!   detached process that serves for up to 4 hours or until stopped.
 //! - Loopback only, Host-header checked (DNS rebinding), GET/HEAD only,
 //!   strict CSP, at most [`MAX_CONNECTIONS`] connections with timeouts.
 //! - Handlers are panic-free by construction (no `unwrap`, `Result`s
 //!   everywhere): a panic would trip the UI's terminal-restoring hook.
 
 mod api;
+pub mod background;
 mod http;
 mod routes;
 
@@ -42,6 +45,8 @@ pub struct State {
     pub home: PathBuf,
     pub port: u16,
     pub started_at: u64,
+    /// When a background dashboard stops by itself (unix ms).
+    pub stops_at: Option<u64>,
     pub index: Mutex<Index>,
 }
 
@@ -51,6 +56,7 @@ impl State {
             home,
             port,
             started_at: history::now_ms(),
+            stops_at: None,
             index: Mutex::new(Index::default()),
         }
     }
@@ -176,22 +182,24 @@ fn someone_listens(port: u16) -> bool {
 
 /// Is an auto dashboard for `home` already listening on `port`?
 fn probe_same_home(port: u16, home: &Path) -> bool {
+    health_of(port).is_some_and(|v| {
+        v["app"] == "auto" && v["home"].as_str() == Some(&home.display().to_string())
+    })
+}
+
+/// The `/api/health` answer of whatever serves 127.0.0.1:`port`, if it
+/// answers with JSON.
+fn health_of(port: u16) -> Option<serde_json::Value> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
-        return false;
-    };
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let request =
         format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
+    stream.write_all(request.as_bytes()).ok()?;
     let mut response = String::new();
     let _ = stream.take(64 * 1024).read_to_string(&mut response);
-    let body = response.split("\r\n\r\n").nth(1).unwrap_or("");
-    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
-        v["app"] == "auto" && v["home"].as_str() == Some(&home.display().to_string())
-    })
+    let body = response.split("\r\n\r\n").nth(1)?;
+    serde_json::from_str(body).ok()
 }
 
 /// Accept connections forever; one short-lived thread per connection.

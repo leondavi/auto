@@ -64,9 +64,23 @@ fn buttons(frame: &mut Frame, hits: &mut Hits, area: Rect, list: &[Button]) -> u
 
 /// Single-line text input dialog.
 pub fn input(frame: &mut Frame, hits: &mut Hits, title: &str, help: &str, input: &Input) {
-    let inner = frame_dialog(frame, hits, title, 72, 9);
+    input_with(frame, hits, title, help, input, ("Save", "Cancel"));
+}
+
+/// A text input whose enter / esc buttons say what they do.
+pub fn input_with(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    title: &str,
+    help: &str,
+    input: &Input,
+    (enter, esc): (&str, &str),
+) {
+    // Grow with the help text (wrapped at the dialog's inner width).
+    let help_lines = (help.chars().count().div_ceil(66) as u16).clamp(2, 5);
+    let inner = frame_dialog(frame, hits, title, 72, 7 + help_lines);
     let [help_area, field, _, keys] = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(help_lines),
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -98,8 +112,8 @@ pub fn input(frame: &mut Frame, hits: &mut Hits, title: &str, help: &str, input:
         hits,
         keys,
         &[
-            ("Save", key(KeyCode::Enter), true),
-            ("Cancel", key(KeyCode::Esc), false),
+            (enter, key(KeyCode::Enter), true),
+            (esc, key(KeyCode::Esc), false),
         ],
     );
 }
@@ -162,7 +176,14 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ),
         ("Settings: d", "restore one setting to default"),
         ("", ""),
-        ("w", "open the web dashboard (every run, live)"),
+        (
+            "w",
+            "web dashboard: every run, live (or click it, top right)",
+        ),
+        (
+            "",
+            "  start it in the background (4h) or while the UI is open",
+        ),
         ("mouse", "click to select, click again to open"),
         ("q / esc", "quit"),
     ];

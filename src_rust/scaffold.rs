@@ -84,13 +84,42 @@ pub fn write_starters(ws: &Workspace) -> Result<Vec<PathBuf>> {
 /// First run of an installed copy: create `~/.auto` with the default config
 /// and the starter flows. Does nothing for repo checkouts or existing homes.
 /// Returns true when the home was just created.
+///
+/// macOS / Linux only. On Windows the folder is never created silently:
+/// `auto ui` lets the user pick it (or keep the repo folder).
 pub fn ensure_user_home(ws: &mut Workspace) -> Result<bool> {
-    let is_user_home = config::user_home().is_some_and(|h| h == ws.home);
-    if !is_user_home || ws.home.exists() {
+    if cfg!(windows) || !needs_user_home(ws) {
         return Ok(false);
     }
+    create_user_home(ws)?;
+    Ok(true)
+}
+
+/// Should the UI offer to create the per-user home?
+///
+/// - macOS / Linux: this is `~/.auto` and it doesn't exist yet.
+/// - Windows: the user hasn't chosen a folder (or the repo) yet.
+pub fn needs_user_home(ws: &Workspace) -> bool {
+    if cfg!(windows) {
+        return config::home_choice().is_none() && config::user_home().is_none();
+    }
+    config::user_home().is_some_and(|h| h == ws.home) && !ws.home.exists()
+}
+
+/// Create a personal home in `dir` (the user picked it) and return it.
+pub fn create_home_at(dir: &std::path::Path) -> Result<Workspace> {
+    let mut ws = Workspace {
+        home: dir.to_path_buf(),
+        config: config::Config::default(),
+    };
+    create_user_home(&mut ws)?;
+    Ok(ws)
+}
+
+/// Create the per-user home with the default config and starter flows.
+pub fn create_user_home(ws: &mut Workspace) -> Result<()> {
     fs::create_dir_all(&ws.home).with_context(|| format!("creating {}", ws.home.display()))?;
     ws.save()?;
     write_starters(ws)?;
-    Ok(true)
+    Ok(())
 }

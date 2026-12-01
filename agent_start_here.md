@@ -77,7 +77,7 @@ Every run is also recorded in `<auto home>/runs/<id>.json` (same shape, plus tim
 - **Runs cost money and change files.** A flow starts *another* agent that may edit files. Use `--dry-run` first, and get the user's go-ahead before real runs on many files (`--each` over a big glob) or with `--autonomy full`.
 - **Don't start interactive or never-ending commands:**
   - `auto ui` needs a human at the keyboard;
-  - `auto dashboard` serves until stopped — tell the user to run it themselves, or start it in the background only if they ask;
+  - `auto dashboard` serves until stopped — tell the user to run it themselves. Only if they ask, use `auto dashboard --background --no-open`: it returns at once, serves for up to 4 hours, and `auto dashboard --stop` ends it;
   - `auto create` asks for approval unless you pass `--yes`.
 - **Nesting is limited.** An agent started by auto that runs auto again is one level deeper (`AUTO_DEPTH`). auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`). If you are already running inside an auto flow (`AUTO_FLOW` is set), prefer doing the work yourself over starting another flow.
 - **Don't change settings** (`auto config set …`, `auto.config.json`) unless the user asks.

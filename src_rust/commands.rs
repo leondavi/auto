@@ -229,6 +229,35 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     if !flow.allow_commands.is_empty() {
         term::kv("may run", &flow.allow_commands.join(", "));
     }
+    // How a run is judged and recovered — shown only when the flow sets it.
+    if let Some(check) = &flow.check {
+        term::kv("check", check);
+    }
+    if !flow.outputs.is_empty() {
+        term::kv(
+            "outputs",
+            &format!(
+                "{} {}",
+                flow.outputs.join(", "),
+                term::muted("(must exist afterwards)")
+            ),
+        );
+    }
+    if flow.must_edit {
+        term::kv(
+            "must edit",
+            &format!("yes {}", term::muted("(fails if no target changed)")),
+        );
+    }
+    if let Some(n) = flow.retries {
+        term::kv("retries", &n.to_string());
+    }
+    if !flow.fallback.is_empty() {
+        term::kv("fallback", &flow.fallback.join(" → "));
+    }
+    if let Some(secs) = flow.timeout {
+        term::kv("timeout", &format!("{secs}s per agent step"));
+    }
     term::kv("source", &flow.source.display().to_string());
     if !flow.vars.is_empty() {
         println!("\n  {}", term::gold("Variables"));

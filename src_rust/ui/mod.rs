@@ -68,8 +68,10 @@ pub fn run(ws: Workspace, resume: Option<Resume>) -> Result<Option<Launch>> {
         bail!("`auto ui` needs an interactive terminal");
     }
     let mut app = app::App::new(ws);
-    if let Some(Resume(carry)) = resume {
-        app.restore(carry);
+    match resume {
+        Some(Resume(carry)) => app.restore(carry),
+        // First open of this session: settle where the user's flows live.
+        None => app.welcome_if_needed(),
     }
     let mut terminal = ratatui::init();
     // ratatui's hook restores the screen on panic; also release the mouse,

@@ -145,6 +145,16 @@ pub struct RunRecord {
 
 impl RunRecord {
     /// Effective status: a silent "running" record is "interrupted".
+    /// Apply [`Self::effective_status`]. A run that stopped reporting ends
+    /// at its last heartbeat, so its duration doesn't keep growing.
+    pub fn settle(&mut self, now: u64) {
+        let status = self.effective_status(now);
+        if status == Status::Interrupted && self.finished_at.is_none() {
+            self.finished_at = Some(self.updated_at);
+        }
+        self.status = Some(status);
+    }
+
     pub fn effective_status(&self, now: u64) -> Status {
         match self.status.unwrap_or(Status::Running) {
             Status::Running if now.saturating_sub(self.updated_at) > STALE_AFTER_MS => {
@@ -329,6 +339,13 @@ impl Recorder {
                         .iter()
                         .filter(|e| e["ok"] == Value::Bool(true))
                         .count();
+                }
+                // The judge's call costs money too: include it in the run.
+                if let Some(judge) = v
+                    .get("judge_usage")
+                    .and_then(|u| serde_json::from_value::<Usage>(u.clone()).ok())
+                {
+                    r.usage = r.usage.add(judge);
                 }
                 r.compare = v;
             }
@@ -538,16 +555,25 @@ pub fn record_path(home: &Path, id: &str) -> Option<PathBuf> {
 pub fn get(home: &Path, id: &str) -> Option<RunRecord> {
     let text = fs::read_to_string(record_path(home, id)?).ok()?;
     let mut r: RunRecord = serde_json::from_str(&text).ok()?;
-    r.status = Some(r.effective_status(now_ms()));
+    r.settle(now_ms());
     Some(r)
 }
 
 /// Per-agent totals inside one run.
+///
+/// `units` / `ok` count the units this agent *finished* (the last agent to
+/// try them). Everything else is per attempt, so with retries and fallback
+/// each agent is credited with exactly its own tries, time and spend.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BrandAgg {
     pub units: usize,
     pub ok: usize,
+    /// Attempts this agent made, and how many succeeded.
+    pub attempts: usize,
+    pub attempts_ok: usize,
+    /// Time spent in this agent's attempts.
     pub duration_ms: u64,
+    /// Tokens and cost of this agent's attempts.
     pub usage: Usage,
 }
 
@@ -578,6 +604,15 @@ struct UnitLite {
 struct AttemptLite {
     brand: String,
     attempt: u32,
+    ok: bool,
+    duration_ms: u64,
+    steps: Vec<StepLite>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StepLite {
+    usage: Usage,
 }
 
 fn summarize(mut record: RunRecord) -> Summary {
@@ -605,12 +640,29 @@ fn summarize(mut record: RunRecord) -> Summary {
         if u.ok && u.brand.as_deref() != first {
             fallbacks += 1;
         }
-        if let Some(b) = u.brand {
-            let agg = by_brand.entry(b).or_default();
+        if let Some(b) = &u.brand {
+            let agg = by_brand.entry(b.clone()).or_default();
             agg.units += 1;
             agg.ok += usize::from(u.ok);
-            agg.duration_ms += u.duration_ms;
-            agg.usage = agg.usage.add(u.usage);
+        }
+        if u.attempts.is_empty() {
+            // No attempt details: credit the unit to the agent that ran it.
+            if let Some(b) = u.brand {
+                let agg = by_brand.entry(b).or_default();
+                agg.attempts += 1;
+                agg.attempts_ok += usize::from(u.ok);
+                agg.duration_ms += u.duration_ms;
+                agg.usage = agg.usage.add(u.usage);
+            }
+        }
+        for a in u.attempts {
+            let agg = by_brand.entry(a.brand).or_default();
+            agg.attempts += 1;
+            agg.attempts_ok += usize::from(a.ok);
+            agg.duration_ms += a.duration_ms;
+            for s in a.steps {
+                agg.usage = agg.usage.add(s.usage);
+            }
         }
     }
     Summary {
@@ -661,7 +713,7 @@ impl Index {
             .values()
             .map(|(_, _, s)| {
                 let mut s = s.clone();
-                s.record.status = Some(s.record.effective_status(now));
+                s.record.settle(now);
                 s
             })
             .collect();
@@ -739,6 +791,83 @@ mod tests {
             "ci"
         );
         assert_eq!(source_label(Origin::Cli, env(&[])), "cli");
+    }
+
+    #[test]
+    fn each_agent_is_credited_with_its_own_attempts() {
+        // Claude fails twice (300/30 tokens, $0.03 each); codex rescues the
+        // unit (500/50 tokens, no cost reported).
+        use crate::exec::report::{Attempt, StepReport};
+        let attempt = |brand: &str, n: u32, ok: bool, usage: Usage| Attempt {
+            brand: brand.into(),
+            attempt: n,
+            ok,
+            duration_ms: 10_000,
+            error: None,
+            steps: vec![StepReport {
+                label: "s".into(),
+                ok,
+                exit_code: Some(0),
+                timed_out: false,
+                duration_ms: 10_000,
+                usage,
+                output: None,
+                error: None,
+            }],
+            check: None,
+        };
+        let claude = Usage {
+            input_tokens: Some(300),
+            output_tokens: Some(30),
+            cost_usd: Some(0.03),
+        };
+        let codex = Usage {
+            input_tokens: Some(500),
+            output_tokens: Some(50),
+            cost_usd: None,
+        };
+        let unit = UnitReport {
+            targets: vec!["/x/a.md".into()],
+            ok: true,
+            brand: Some("codex".into()),
+            duration_ms: 31_000,
+            usage: claude.add(claude).add(codex),
+            attempts: vec![
+                attempt("claude", 1, false, claude),
+                attempt("claude", 2, false, claude),
+                attempt("codex", 1, true, codex),
+            ],
+        };
+        let record = RunRecord {
+            units: vec![serde_json::to_value(&unit).unwrap()],
+            ..Default::default()
+        };
+        let s = summarize(record);
+        let (cl, cx) = (&s.by_brand["claude"], &s.by_brand["codex"]);
+        assert_eq!((cl.units, cl.attempts, cl.attempts_ok), (0, 2, 0));
+        assert_eq!((cx.units, cx.ok, cx.attempts, cx.attempts_ok), (1, 1, 1, 1));
+        assert_eq!(
+            (cl.usage.input_tokens, cl.usage.output_tokens),
+            (Some(600), Some(60))
+        );
+        assert!((cl.usage.cost_usd.unwrap() - 0.06).abs() < 1e-9);
+        assert_eq!(
+            (cx.usage.input_tokens, cx.usage.cost_usd),
+            (Some(500), None)
+        );
+        assert_eq!((cl.duration_ms, cx.duration_ms), (20_000, 10_000));
+    }
+
+    #[test]
+    fn interrupted_runs_end_at_their_last_heartbeat() {
+        let mut r = RunRecord {
+            started_at: 1_000,
+            updated_at: 61_000,
+            ..Default::default()
+        };
+        r.settle(61_000 + STALE_AFTER_MS + 1);
+        assert_eq!(r.status, Some(Status::Interrupted));
+        assert_eq!(r.finished_at, Some(61_000));
     }
 
     #[test]

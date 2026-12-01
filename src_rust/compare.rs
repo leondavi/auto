@@ -76,6 +76,9 @@ pub struct Comparison {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub best: Option<String>,
     pub entries: Vec<Entry>,
+    /// Tokens and cost of the judge's own call (part of the run's spend).
+    #[serde(skip_serializing_if = "Usage::is_empty")]
+    pub judge_usage: Usage,
 }
 
 /// Run the comparison.
@@ -175,6 +178,7 @@ pub fn compare(
         judge: opts.judge.clone(),
         best: None,
         entries,
+        judge_usage: Usage::default(),
     };
     if let Some(judge) = &opts.judge {
         if let Err(e) = judge_results(ws, cat, flow, judge, &mut cmp, opts.timeout) {
@@ -459,13 +463,14 @@ fn judge_results(
     );
     eprintln!("{} judging with {judge}…", term::gold("◆"));
     let workdir = cmp.dir.clone();
-    let (text, _) = exec::ask(
+    let (text, usage) = exec::ask(
         ws,
         judge,
         &prompt,
         &workdir,
         timeout.unwrap_or(Duration::from_secs(600)),
     )?;
+    cmp.judge_usage = usage; // counted even if the reply turns out unusable
     let value = find_json_object(&text).context("the judge did not return JSON scores")?;
     let scores = value["scores"]
         .as_array()

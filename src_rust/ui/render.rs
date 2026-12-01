@@ -27,6 +27,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     .areas(area);
 
     draw_header(frame, app, header);
+    draw_dashboard_chip(frame, app, header);
     draw_tabs(frame, app, tabs);
     let body = body.inner(Margin {
         horizontal: 1,
@@ -144,6 +145,35 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             };
             dialogs::confirm(frame, &mut app.hits, "Unsaved changes", question, buttons)
         }
+        Mode::DashboardStart => dialogs::confirm(
+            frame,
+            &mut app.hits,
+            "Web dashboard",
+            "Watch every run live in your browser. Keep it running in the background (up to 4 hours, even after you quit), or only while auto ui is open?",
+            &[
+                ("While open  enter", key(KeyCode::Enter), true),
+                ("In background  b", key(KeyCode::Char('b')), false),
+                ("Cancel  esc", key(KeyCode::Esc), false),
+            ],
+        ),
+        Mode::DashboardRunning(info) => {
+            let question = format!(
+                "The dashboard is running in the background at {} and stops by itself in {}.",
+                info.url,
+                info.remaining()
+            );
+            dialogs::confirm(
+                frame,
+                &mut app.hits,
+                "Web dashboard",
+                &question,
+                &[
+                    ("Open  enter", key(KeyCode::Enter), true),
+                    ("Stop it  s", key(KeyCode::Char('s')), false),
+                    ("Cancel  esc", key(KeyCode::Esc), false),
+                ],
+            )
+        }
         Mode::ConfirmExport(flow) => {
             let question = format!(
                 "Write {flow} as a native command for Claude Code, Copilot, Gemini and Codex?"
@@ -160,6 +190,36 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ],
             )
         }
+        Mode::ConfirmCreateHome => {
+            let question = format!(
+                "auto keeps your flows, prompts and skills in {}. Create it now, with three starter flows to try?",
+                super::browser::pretty_path(&app.ws.home)
+            );
+            dialogs::confirm(
+                frame,
+                &mut app.hits,
+                "Welcome to auto",
+                &question,
+                &[
+                    ("Create  y", key(KeyCode::Char('y')), true),
+                    ("Not now  n", key(KeyCode::Char('n')), false),
+                ],
+            )
+        }
+        Mode::ChooseHome(input) => {
+            let help = format!(
+                "Where should auto keep your flows, prompts and skills? Enter creates this folder with three starter flows. Esc keeps using {}.",
+                app.ws.home.display()
+            );
+            dialogs::input_with(
+                frame,
+                &mut app.hits,
+                "Welcome to auto",
+                &help,
+                input,
+                ("Create", "Use this folder"),
+            );
+        }
         Mode::Help => dialogs::help(frame, &mut app.hits),
     }
     app.mode = mode;
@@ -173,7 +233,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  ◆ ", theme::gold()),
             Span::styled("a u t o", theme::gold()),
-            Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), theme::faint()),
+            Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
             // The slogan only where it fits beside the status chip.
             Span::styled(
                 if area.width >= 110 {
@@ -260,6 +320,39 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     );
 }
 
+/// The header's dashboard chip (top right): is it live, and for how long?
+/// Clicking it is the same as pressing `w`.
+fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
+    let local = crate::dashboard::local_url().is_some();
+    let background = app
+        .bg_dashboard
+        .as_ref()
+        .filter(|i| i.stops_at > crate::history::now_ms());
+    let (dot, dot_style, label) = match (local, background) {
+        (true, _) => ("●", theme::ok(), " dashboard live".to_string()),
+        (false, Some(info)) => (
+            "●",
+            theme::ok(),
+            format!(" dashboard live · {} left", info.remaining()),
+        ),
+        _ => ("○", theme::muted(), " dashboard".to_string()),
+    };
+    let spans = vec![
+        Span::styled(dot, dot_style),
+        Span::styled(label, theme::champagne()),
+        Span::raw(" "),
+        Span::styled(" w ", theme::key()),
+        Span::raw("  "),
+    ];
+    let width: u16 = spans.iter().map(|s| s.content.chars().count() as u16).sum();
+    if area.height == 0 || width + 20 > area.width {
+        return;
+    }
+    let rect = Rect::new(area.right() - width, area.y, width, 1);
+    frame.render_widget(Paragraph::new(Line::from(spans)), rect);
+    app.hits.status.push((rect, key(KeyCode::Char('w'))));
+}
+
 /// Status-bar hints per tab: (key cap, action, key replayed on click).
 fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
     let k = |c: char| Some(key(KeyCode::Char(c)));
@@ -278,6 +371,7 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("↑↓", "select", None),
             ("pgdn", "scroll", Some(key(KeyCode::PageDown))),
             ("e", "edit", k('e')),
+            ("w", "dashboard", k('w')),
             ("tab", "next", Some(key(KeyCode::Tab))),
             ("?", "help", k('?')),
             ("q", "quit", k('q')),
@@ -286,6 +380,7 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("enter", "make default", Some(key(KeyCode::Enter))),
             ("r", "rescan", k('r')),
             ("s", "save", k('s')),
+            ("w", "dashboard", k('w')),
             ("tab", "next", Some(key(KeyCode::Tab))),
             ("q", "quit", k('q')),
         ],
@@ -302,6 +397,7 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("d", "default", k('d')),
             ("s", "save", k('s')),
             ("R", "reset all", k('R')),
+            ("w", "dashboard", k('w')),
             ("q", "quit", k('q')),
         ],
     }

@@ -50,6 +50,12 @@ The file name is the flow's name (`auto <name>`).
 | `must_edit` | `false` | The flow edits its targets in place. If an attempt finishes with every target file unchanged, it counts as failed ("no target file was changed") and is retried or handed to the fallback, so an agent that only explains why it couldn't do the work is never reported as "ok". |
 | `allow_commands` | `[]` | Extra shell commands the agent may run without asking, in glob style. auto maps them per agent: Claude Code `--allowedTools "Bash(…)"`, Copilot `--allow-tool "shell(<program>)"`, Gemini `--allowed-tools=run_shell_command(<program>)`. Codex's workspace sandbox already allows commands. Use this instead of jumping to `"autonomy": "full"`. |
 
+**Folder access.** An agent can only reach its work folder. For a target, an output or a `--var` path outside it, auto shares **that path's own folder**, and says so in a warning:
+
+- A new output folder is created just before the run (never with `--dry-run`).
+- A `--var` path whose folder doesn't exist is not shared.
+- The filesystem root and your home folder (or anything above it) are never shared, so a typo in a path can't open up the whole disk. auto warns instead; grant such a folder yourself with `-- --add-dir <dir>` if you really mean it.
+
 Command-line options always override the flow's values.
 
 ## Prompt — `prompts/<name>.md` (or `.txt`, `.prompt`)

@@ -31,7 +31,7 @@ Or build from source with [Rust](https://rustup.rs): `cargo install --git https:
 auto ui
 ```
 
-The first time, auto creates `~/.auto` with a few starter flows. The UI has six tabs — click them or press `1`–`6`:
+The first time, auto offers to create a folder for your flows, with three starter flows to try: `~/.auto` on macOS and Linux, a folder you choose on Windows (or you can keep using the repository folder). The UI has six tabs — click them or press `1`–`6`:
 
 | Tab | What you do there |
 |---|---|

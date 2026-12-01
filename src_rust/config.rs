@@ -361,9 +361,78 @@ pub fn user_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The per-user auto home used by installed copies: `~/.auto`.
+/// The per-user auto home.
+///
+/// - macOS / Linux: `~/.auto` (created on first use; the UI asks first).
+/// - Windows: the folder the user picked on the UI's first launch,
+///   remembered in `%APPDATA%\auto\home.txt`. If they chose to keep using
+///   the repo folder instead, there is none. An existing
+///   `%USERPROFILE%\.auto` from earlier versions is still used.
 pub fn user_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return match home_choice() {
+            Some(HomeChoice::Folder(dir)) => Some(dir),
+            Some(HomeChoice::Repo) => None,
+            None => default_user_home().filter(|d| d.is_dir()),
+        };
+    }
+    default_user_home()
+}
+
+/// `~/.auto` (`%USERPROFILE%\.auto` on Windows): where a personal home goes
+/// unless the user picks another folder.
+pub fn default_user_home() -> Option<PathBuf> {
     user_dir().map(|h| h.join(".auto"))
+}
+
+/// What a Windows user chose on first launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeChoice {
+    /// Keep flows in this personal folder.
+    Folder(PathBuf),
+    /// No personal folder: use the repo (or current) folder only.
+    Repo,
+}
+
+const REPO_CHOICE: &str = "repo";
+
+/// Where the Windows choice is remembered (`%APPDATA%\auto\home.txt`).
+fn home_choice_file() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|a| PathBuf::from(a).join("auto").join("home.txt"))
+}
+
+fn parse_home_choice(text: &str) -> Option<HomeChoice> {
+    match text.trim() {
+        "" => None,
+        REPO_CHOICE => Some(HomeChoice::Repo),
+        dir => Some(HomeChoice::Folder(PathBuf::from(dir))),
+    }
+}
+
+/// The remembered choice (Windows only; `None` = never asked).
+pub fn home_choice() -> Option<HomeChoice> {
+    let file = home_choice_file()?;
+    parse_home_choice(&fs::read_to_string(file).ok()?)
+}
+
+/// Remember the user's choice so the UI doesn't ask again (Windows only).
+pub fn save_home_choice(choice: &HomeChoice) -> Result<()> {
+    let Some(file) = home_choice_file() else {
+        return Ok(());
+    };
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let text = match choice {
+        HomeChoice::Folder(dir) => dir.display().to_string(),
+        HomeChoice::Repo => REPO_CHOICE.to_string(),
+    };
+    fs::write(&file, text + "\n").with_context(|| format!("writing {}", file.display()))
 }
 
 /// Expand a leading `~`, `~/` or `~\` to the user's home directory.
@@ -417,6 +486,16 @@ fn find_marked_ancestor(start: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_the_windows_home_choice() {
+        assert_eq!(parse_home_choice(""), None);
+        assert_eq!(parse_home_choice("repo\n"), Some(HomeChoice::Repo));
+        assert_eq!(
+            parse_home_choice("C:\\Users\\me\\auto\r\n"),
+            Some(HomeChoice::Folder(PathBuf::from("C:\\Users\\me\\auto")))
+        );
+    }
 
     #[test]
     fn partial_config_fills_defaults() {

@@ -13,7 +13,8 @@ const DAY = 86400000;
 
 function runDuration(run, now) {
   if (run.finished_at) return run.finished_at - run.started_at;
-  return now - run.started_at;
+  // Only a live run is still going; anything else ended at its last update.
+  return (run.status === "running" ? now : run.updated_at || now) - run.started_at;
 }
 
 function median(values) {
@@ -122,8 +123,11 @@ export function overview(ctx) {
 
   const days = [];
   for (let i = 13; i >= 0; i--) {
-    const start = new Date(now - i * DAY); start.setHours(0, 0, 0, 0);
-    const end = start.getTime() + DAY;
+    // Calendar days in local time: step dates, not 24-hour blocks, so days
+    // around a daylight-saving change (23 or 25 hours) stay exact.
+    const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - i);
+    const next = new Date(start); next.setDate(next.getDate() + 1);
+    const end = next.getTime();
     const inDay = runs.filter((r) => r.started_at >= start.getTime() && r.started_at < end);
     days.push({
       label: start.toLocaleDateString(), short: start.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
@@ -161,8 +165,9 @@ function runningCard(ctx, run) {
   const done = run.units_done || 0, total = run.units_total || 0;
   let eta = null;
   if (done > 0 && total > done) {
+    // Wall-clock time per finished unit already reflects parallel jobs.
     const per = (ctx.data.now - run.started_at) / done;
-    eta = per * (total - done) / Math.max(1, (run.meta && run.meta.jobs) || 1);
+    eta = per * (total - done);
   }
   return h("a", { class: "card hoverable run-card", href: `#/runs/${run.id}` },
     h("div", { class: "row" }, h("span", { class: "title" }, run.flow), h("span", { class: "chips" }, badge(run.source || "cli"), pill("running"))),
@@ -206,10 +211,15 @@ export function filterRuns(runs, p, now) {
   const key = sort.replace("-", "");
   const dir = sort.startsWith("-") ? -1 : 1;
   const val = (r) => ({
-    started: r.started_at, duration: runDuration(r, now), cost: (r.usage && r.usage.cost_usd) || 0,
+    started: r.started_at, duration: runDuration(r, now), cost: r.usage ? r.usage.cost_usd : null,
     flow: r.flow, status: r.status,
   })[key];
-  out = [...out].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
+  // Unknown values (no cost reported) sort last in either direction.
+  out = [...out].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return (x == null) - (y == null);
+    return (x > y ? 1 : x < y ? -1 : 0) * dir;
+  });
   return out;
 }
 
@@ -322,12 +332,16 @@ export function agentsView(ctx) {
   const agg = new Map();
   for (const r of runs) {
     for (const [brand, a] of Object.entries(r.by_brand || {})) {
-      const cur = agg.get(brand) || { runs: 0, units: 0, ok: 0, ms: 0, usage: [] };
-      cur.runs += 1; cur.units += a.units; cur.ok += a.ok; cur.ms += a.duration_ms; cur.usage.push(a.usage);
+      // Per attempt: each agent is credited with its own tries, time and
+      // spend (a fallback agent doesn't inherit the first agent's cost).
+      const tries = a.attempts ?? a.units, triesOk = a.attempts_ok ?? a.ok;
+      const cur = agg.get(brand) || { runs: 0, units: 0, attempts: 0, attemptsOk: 0, ms: 0, usage: [] };
+      cur.runs += 1; cur.units += a.units; cur.attempts += tries; cur.attemptsOk += triesOk;
+      cur.ms += a.duration_ms; cur.usage.push(a.usage);
       agg.set(brand, cur);
     }
   }
-  const agents = [...info.agents].sort((a, b) => (agg.get(b.id)?.units || 0) - (agg.get(a.id)?.units || 0));
+  const agents = [...info.agents].sort((a, b) => (agg.get(b.id)?.attempts || 0) - (agg.get(a.id)?.attempts || 0));
   const cards = agents.map((a) => {
     const s = agg.get(a.id);
     const usage = s ? sumUsage(s.usage) : null;
@@ -341,9 +355,9 @@ export function agentsView(ctx) {
           a.installed ? badge("installed", "ok") : badge("not found", "err"),
           a.custom ? badge("custom") : null)),
       s ? h("div", { class: "stats" },
-        stat("Runs", String(s.runs)), stat("Units", String(s.units)),
-        stat("Success", s.units ? `${Math.round((100 * s.ok) / s.units)}%` : "—"),
-        stat("Avg / unit", s.units ? fmtDuration(s.ms / s.units) : "—"),
+        stat("Runs", String(s.runs)), stat("Units finished", String(s.units)),
+        stat("Attempts ok", s.attempts ? `${Math.round((100 * s.attemptsOk) / s.attempts)}% of ${s.attempts}` : "—"),
+        stat("Avg / attempt", s.attempts ? fmtDuration(s.ms / s.attempts) : "—"),
         stat("Tokens", fmtTokens(usage)), stat("Cost", fmtCost(usage)))
         : h("p", { class: "muted" }, "No runs with this agent yet."),
       h("div", { class: "muted" }, `model: ${a.model || "CLI default"} · ${a.reports_usage ? "reports tokens/cost" : "no usage reporting"}`));
