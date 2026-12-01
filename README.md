@@ -290,6 +290,7 @@ Nothing else needs to change.
 | `./scripts/build.sh` on macOS | `auto_<v>_<arch>.dmg` + `auto-<target>.tar.gz` (`--universal` for one Apple Silicon + Intel image) |
 | `./scripts/build.sh` on Linux | `auto_<v>_<arch>.deb` + `auto-<target>.tar.gz` |
 | `.\scripts\build.ps1` on Windows | `auto_<v>_x64-setup.exe` + `auto-x86_64-pc-windows-msvc.zip` (needs [NSIS](https://nsis.sourceforge.io)) |
+| `./scripts/make_logo.py` | regenerates the logo SVGs (the wheel artwork is generated, not hand-drawn) |
 | `./scripts/make_icons.sh` | regenerates `assets/icons/` from `assets/logo.svg` |
 
 To release, bump `version` in `Cargo.toml`, then run `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) builds every installer on macOS, Windows and Linux. It puts them in a draft release with `SHA256SUMS`, ready for you to review and publish.
