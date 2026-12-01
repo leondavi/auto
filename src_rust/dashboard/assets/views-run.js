@@ -83,12 +83,13 @@ export function runView(ctx, run) {
     total("Cost", fmtCost(run.usage)),
     total("Avg per unit", run.units_done ? fmtDuration(units.reduce((n, u) => n + (u.duration_ms || 0), 0) / Math.max(1, units.length)) : "—"));
 
-  const tabs = [["units", `Units (${units.length}${(run.current || []).length ? ` + ${run.current.length} running` : ""})`], ["raw", "Raw JSON"]];
+  const tabs = [["units", `Units (${units.length}${(run.current || []).length ? ` + ${run.current.length} running` : ""})`], ["timeline", "Timeline"], ["raw", "Raw JSON"]];
   const subtabs = h("div", { class: "subtabs", role: "tablist" }, tabs.map(([key, label]) =>
     h("button", { type: "button", role: "tab", "aria-selected": String(tab === key), onClick: () => ctx.setParams({ ...ctx.route.params, tab: key === "units" ? undefined : key }) }, label)));
 
   const body = tab === "raw"
     ? code(JSON.stringify(run, null, 2), { wrap: false })
+    : tab === "timeline" ? timeline(run, now)
     : h("div", {},
       run.kind === "compare" && run.compare ? compareTable(run.compare) : null,
       (run.current || []).map((c) => liveUnit(c)),
@@ -178,6 +179,57 @@ function attempt(a, run) {
       h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, a.check.command),
         a.check.ok ? badge("passed", "ok") : badge("failed", "err"), a.check.exit_code != null ? h("span", {}, `exit ${a.check.exit_code}`) : null),
       a.check.output ? code(a.check.output, { error: !a.check.ok, wrap: true }) : null) : null);
+}
+
+/** One bar per unit across the run's time span, split into attempts. */
+function timeline(run, now) {
+  const start = run.started_at;
+  const end = run.finished_at || now;
+  const span = Math.max(1, end - start);
+  const pct = (t) => `${Math.max(0, Math.min(100, ((t - start) / span) * 100))}%`;
+  const rows = [
+    ...(run.units || []).filter((u) => u.started_at).map((u) => ({
+      label: (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow,
+      from: u.started_at, to: u.finished_at || u.started_at + (u.duration_ms || 0),
+      ok: u.ok, attempts: u.attempts || [], running: false,
+    })),
+    ...(run.current || []).map((c) => ({
+      label: basename(c.label), from: c.started_at, to: now, ok: null,
+      attempts: [{ brand: c.brand || "…", attempt: c.attempt || 1, duration_ms: now - c.started_at }], running: true,
+    })),
+  ].sort((a, b) => a.from - b.from);
+  if (!rows.length) {
+    return h("div", { class: "card muted" }, "No timing recorded for this run (it may predate the timeline).");
+  }
+
+  // Peak parallelism: sweep over start/end events.
+  const events = rows.flatMap((r) => [[r.from, 1], [r.to, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let live = 0, peak = 0;
+  for (const [, d] of events) { live += d; peak = Math.max(peak, live); }
+
+  const axis = h("div", { class: "tl-row tl-axis", "aria-hidden": "true" }, h("span", {}),
+    h("div", { class: "tl-track" }, [0, 0.25, 0.5, 0.75, 1].map((f) =>
+      h("span", { class: "tl-tick", css: { left: `${f * 100}%` } }, fmtDuration(f * span)))));
+
+  const bars = rows.map((r) => {
+    const total = r.attempts.reduce((n, a) => n + (a.duration_ms || 0), 0) || 1;
+    const bar = h("div", {
+      class: `tl-bar${r.running ? " running" : ""}`, css: { left: pct(r.from), width: `calc(${pct(r.to)} - ${pct(r.from)})` },
+      title: `${r.label}: ${fmtDuration(r.to - r.from)}${r.running ? " so far" : ""}`,
+    }, r.attempts.map((a) => h("span", {
+      class: `tl-seg ${r.running ? "run" : a.ok ? "ok" : "fail"}`,
+      css: { flex: String(Math.max(0.02, (a.duration_ms || 0) / total)) },
+      title: `${a.brand} · attempt ${a.attempt} · ${fmtDuration(a.duration_ms)}${a.ok === false ? " · failed" : ""}`,
+    }, (r.attempts.length > 1 || r.running) && (a.duration_ms || 0) / total > 0.15 ? a.brand : "")));
+    return h("div", { class: "tl-row" }, h("span", { class: "tl-label", title: r.label }, r.label), h("div", { class: "tl-track" }, bar));
+  });
+
+  return h("div", { class: "card timeline" },
+    h("div", { class: "row" },
+      h("span", { class: "muted" }, `${plural(rows.length, "unit")} over ${fmtDuration(span)} · up to ${peak} at once`),
+      h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-done" }), "ok"), h("span", {}, h("i", { class: "l-error" }), "failed attempt"),
+        h("span", {}, h("i", { class: "l-running" }), "running"))),
+    axis, bars);
 }
 
 function compareTable(cmp) {

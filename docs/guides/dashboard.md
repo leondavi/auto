@@ -19,7 +19,7 @@ From the UI, just press **`w`**: the dashboard starts inside `auto ui` and opens
 | **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. |
 | **Agents** | Each agent: installed or not, how much work it did, how reliably, how fast, and what it cost. |
 
-A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. A **Raw JSON** tab and a **Download JSON** button give you everything.
+A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
 
 ## Statuses
 

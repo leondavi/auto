@@ -207,14 +207,14 @@ mod tests {
     /// layout panics (e.g. zero-sized areas) without a real terminal.
     #[test]
     fn renders_every_tab_and_dialog() {
-        for (w, h) in [(40, 12), (140, 40)] {
+        for (w, h) in [(40, 12), (72, 30), (140, 40)] {
             let mut app = App::new(workspace());
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
             for tab in Tab::ALL {
                 term.draw(|f| render::draw(f, &mut app)).unwrap();
                 press(&mut app, KeyCode::Down);
                 term.draw(|f| render::draw(f, &mut app)).unwrap();
-                if w > 100 {
+                if w > 100 || (w == 72 && tab == Tab::Create) {
                     dump(&term, tab.title());
                 }
                 press(&mut app, KeyCode::Tab);

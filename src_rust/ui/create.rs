@@ -369,9 +369,16 @@ const EXAMPLES: [&str; 4] = [
 ];
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let [left, right] = Layout::horizontal([Constraint::Percentage(42), Constraint::Min(30)])
-        .spacing(1)
-        .areas(area);
+    // Side by side when there's room; stacked (description above the
+    // preview) in narrow terminals so neither gets squeezed.
+    let [left, right] = if area.width >= 90 {
+        Layout::horizontal([Constraint::Percentage(42), Constraint::Min(30)])
+            .spacing(1)
+            .areas(area)
+    } else {
+        let top = (area.height / 2).clamp(9, 16).min(area.height);
+        Layout::vertical([Constraint::Length(top), Constraint::Min(0)]).areas(area)
+    };
     draw_left(frame, app, left);
     draw_right(frame, app, right);
 }
@@ -499,7 +506,7 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
             Line::from(vec![
                 Span::styled(" drafted by ", theme::muted()),
                 Span::styled(brand.clone(), theme::gold()),
-                Span::styled("  (ctrl+b to change)", theme::faint()),
+                Span::styled("  (a or ctrl+b to change)", theme::faint()),
             ]),
         ]),
         agent,

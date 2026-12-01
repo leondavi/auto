@@ -174,8 +174,13 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
             Span::styled("  ◆ ", theme::gold()),
             Span::styled("a u t o", theme::gold()),
             Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), theme::faint()),
+            // The slogan only where it fits beside the status chip.
             Span::styled(
-                "   Set the route once. auto drives the distance.",
+                if area.width >= 110 {
+                    "   Set the route once. auto drives the distance."
+                } else {
+                    ""
+                },
                 theme::muted(),
             ),
         ]),
@@ -224,7 +229,8 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
             _ => None,
         };
         let label = match count {
-            Some(n) => format!(" {} {} {n} ", i + 1, tab.title()),
+            Some(n) if area.width >= 80 => format!(" {} {} {n} ", i + 1, tab.title()),
+            Some(_) => format!(" {} {} ", i + 1, tab.title()),
             None => format!(" {} {} ", i + 1, tab.title()),
         };
         let width = label.chars().count();
