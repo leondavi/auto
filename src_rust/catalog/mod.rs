@@ -101,6 +101,9 @@ impl Catalog {
         for path in entries(dir) {
             if path.extension().is_some_and(|e| e == "json") {
                 match Flow::load(&path) {
+                    Ok(flow) if !safe_name(&flow.name) => {
+                        self.issue(&path, unsafe_name(&flow.name))
+                    }
                     // An earlier folder already defined this name: it wins.
                     Ok(flow) if self.flow(&flow.name).is_some() => {}
                     Ok(flow) => self.flows.push(flow),
@@ -125,6 +128,10 @@ impl Catalog {
                     let name = doc
                         .get("name")
                         .map_or_else(|| flow::stem(&path), str::to_string);
+                    if !safe_name(&name) {
+                        self.issue(&path, unsafe_name(&name));
+                        continue;
+                    }
                     if self.prompt(&name).is_some() {
                         continue;
                     }
@@ -165,6 +172,10 @@ impl Catalog {
                         flow::stem(&path)
                     };
                     let name = doc.get("name").map_or(fallback, str::to_string);
+                    if !safe_name(&name) {
+                        self.issue(&file, unsafe_name(&name));
+                        continue;
+                    }
                     if self.skill(&name).is_some() {
                         continue;
                     }
@@ -189,6 +200,22 @@ impl Catalog {
             message,
         });
     }
+}
+
+/// Names become file and folder names (`auto export`, `auto new`), so a
+/// name from a file someone else wrote must not be able to point anywhere
+/// else: no path separators, no `..`, no drive prefix, no leading dot.
+pub fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 100
+        && !name.starts_with('.')
+        && !name
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':' | '\0') || c.is_control())
+}
+
+fn unsafe_name(name: &str) -> String {
+    format!("skipped: the name '{name}' can't be used (no '/', '\\', ':', '..' or leading '.')")
 }
 
 /// Resolve every prompt of a flow to its text.
@@ -269,6 +296,21 @@ fn levenshtein(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_escape_a_folder_are_refused() {
+        for bad in ["../x", "a/b", "a\\b", "..", ".hidden", "c:x", ""] {
+            assert!(!safe_name(bad), "{bad}");
+        }
+        for ok in [
+            "shape_slide",
+            "Polish Docs",
+            "v1.2-notes",
+            "action-item-checklist",
+        ] {
+            assert!(safe_name(ok), "{ok}");
+        }
+    }
 
     #[test]
     fn suggests_close_names() {

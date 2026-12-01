@@ -57,6 +57,19 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
     if let (Some(by), false) = (&record.resumed_by, o.again) {
         bail!("chain {id} was already resumed as {by} — resume that one, or pass --again");
     }
+    let mut overrides = o.overrides;
+    // Options that would change *what* is resumed aren't taken.
+    if !overrides.paths.is_empty()
+        || overrides.each
+        || overrides.jobs > 1
+        || !overrides.then.is_empty()
+    {
+        bail!("auto resume continues the recorded chain: --path, --each, --jobs and --then can't be changed (run the chain again instead)");
+    }
+    // Report files are relative to where *you* are, not the chain's folder.
+    let here = std::env::current_dir().unwrap_or_default();
+    overrides.report = overrides.report.map(|p| here.join(p));
+    overrides.markdown = overrides.markdown.map(|p| here.join(p));
     let _lock = Lock::take(&ws.home, &id)?;
 
     // Run where, and with the auto home, it ran before.
@@ -74,6 +87,7 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
         name: record.flow.clone(),
         description: record.description.clone(),
         links: record.chain.iter().map(spec_of).collect(),
+        saved: None,
     };
     let n = chain.links.len();
     let index = match o.from {
@@ -102,20 +116,31 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
         );
     }
 
+    let args = options(record, overrides);
     // What the first link to run receives.
-    let input = if index == 0 {
-        record.chain[0]
-            .inputs
+    let input: Vec<PathBuf> = if index == 0 {
+        record.chain[0].inputs.iter().map(PathBuf::from).collect()
+    } else {
+        record.chain[index - 1]
+            .handover
             .iter()
             .map(PathBuf::from)
-            .collect::<Vec<_>>()
-    } else {
+            .collect()
+    };
+    // Check the chain can run before touching any file.
+    super::preflight(&ws, &cat, &chain, &args, index, &input)?;
+    if index > 0 && !o.as_is && !o.recheck {
         let prev = &record.chain[index - 1];
-        if !o.as_is && !o.recheck {
+        if args.dry_run {
+            if needs_restore(prev) {
+                term::warn(&format!(
+                    "a real resume would first restore what link {index} handed over (the files changed since)"
+                ));
+            }
+        } else {
             restore(prev, index)?;
         }
-        prev.handover.iter().map(PathBuf::from).collect()
-    };
+    }
     for f in &input {
         if !f.exists() {
             bail!(
@@ -125,7 +150,6 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
         }
     }
 
-    let args = options(record, o.overrides);
     let start = Start {
         index,
         input: (!input.is_empty()).then_some(input),
@@ -243,6 +267,13 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
 /// Put back exactly what link `index` (1-based number of the previous
 /// link) handed over, if those files changed since — the broken link may
 /// have edited them in place. Current versions are backed up first.
+/// Did any handed-over file change since the handover?
+fn needs_restore(prev: &ChainLink) -> bool {
+    prev.stamps
+        .iter()
+        .any(|s| FileStamp::of(Path::new(&s.path)).as_ref() != Some(s))
+}
+
 fn restore(prev: &ChainLink, index: usize) -> Result<()> {
     let changed: Vec<&FileStamp> = prev
         .stamps
@@ -309,10 +340,21 @@ impl Lock {
                     let pid = fs::read_to_string(&path)
                         .ok()
                         .and_then(|t| t.trim().parse::<u32>().ok());
-                    if pid.is_some_and(crate::dashboard::background::alive) {
+                    // A lock written a moment ago may not hold its pid yet.
+                    let fresh = fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| {
+                            t.elapsed().unwrap_or_default() < std::time::Duration::from_secs(10)
+                        });
+                    let held = match pid {
+                        Some(pid) => crate::dashboard::background::alive(pid),
+                        None => fresh,
+                    };
+                    if held {
                         bail!(
-                            "chain {id} is being resumed right now (process {})",
-                            pid.unwrap_or(0)
+                            "chain {id} is being resumed right now{} — if that's wrong, delete {}",
+                            pid.map(|p| format!(" (process {p})")).unwrap_or_default(),
+                            path.display()
                         );
                     }
                     let _ = fs::remove_file(&path); // left by a process that died

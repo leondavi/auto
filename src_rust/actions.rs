@@ -228,6 +228,11 @@ pub fn compare(
     if let Some(path) = markdown {
         append_file(path, &cmp.markdown())?;
     }
+    // Like a flow run: a failed agent makes the command fail (for CI).
+    let failed = cmp.entries.iter().filter(|e| !e.ok).count();
+    if failed > 0 {
+        bail!("{failed} of {} agents failed", cmp.entries.len());
+    }
     Ok(())
 }
 

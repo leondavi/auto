@@ -379,6 +379,11 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
                     &label,
                 );
             }
+            // Out of budget: no retries, no fallback agents.
+            if ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
+                let last = attempts.last().map(|a| a.brand.clone());
+                return finish(ctx, targets, last, attempts, started, &label);
+            }
             if attempt <= ctx.retries {
                 let delay = ctx.retry_delay * 2u32.saturating_pow(attempt - 1);
                 thread::sleep(delay.min(Duration::from_secs(30)));
@@ -446,7 +451,11 @@ fn run_attempt(
         // A cost cap is checked before every paid step.
         if let Some(b) = &ctx.budget {
             if let Err(why) = b.admit(&ctx.print_lock) {
-                return failed_attempt(brand.id(), attempt, why);
+                // Keep the steps that already ran: their cost is real.
+                return Attempt {
+                    steps,
+                    ..failed_attempt(brand.id(), attempt, why)
+                };
             }
         }
         let inv = brand.invocation(&req, &settings);

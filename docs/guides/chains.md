@@ -37,11 +37,11 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | Link option | What it does |
 |---|---|
 | `flow` | The flow to run. It can't be a chain itself. |
-| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (quoted arguments), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). |
+| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted as safely quoted shell arguments, so don't add quotes of your own. |
 | `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
 
-The chain's own `files` and `vars` are defaults for the whole chain, and `max_cost` caps its total spend. A misspelt link option is an error, never silently ignored.
+The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
 
 ## What gets handed over
 
@@ -93,6 +93,7 @@ Resuming:
 - Runs in the original folder and auto home, with the original options, and with your flows as they are *now*, so a prompt you just fixed is used.
 - Reuses the links that already succeeded. They aren't run or paid for again.
 - Gives the broken link exactly what it received the first time. A link that edits in place has usually changed those files before it broke, so auto restores them from a copy it took at handover time (up to 20 MB per link). Your current versions are saved next to the copy first. `--as-is` skips the restore.
+- Can't change *what* is resumed: `--path`, `--each`, `--jobs` and `--then` are refused (run the chain again instead). `--dry-run` shows the plan without restoring or running anything.
 - Records a new chain run linked to the old one. Each run can be resumed once; resume the newest one, or pass `--again`.
 
 ## Cost limits

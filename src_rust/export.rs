@@ -324,6 +324,14 @@ pub fn export(ws: &Workspace, flows: &[String], opts: &ExportOptions) -> Result<
         for flow in &selected {
             let doc = command_doc(&cat, flow)?;
             if let Some(file) = brand.render_command(&doc) {
+                // Defence in depth (names are also checked when loading):
+                // an export never writes outside its folder.
+                if !catalog::safe_name(&file.file_name) {
+                    bail!(
+                        "refusing to export '{}': its name points outside the export folder",
+                        file.file_name
+                    );
+                }
                 let path = commands_dir.join(&file.file_name);
                 written.push(write(brand.id(), &path, "command", &file.content, opts)?);
             }
@@ -455,6 +463,12 @@ fn write_skill(
     skill: &Skill,
     opts: &ExportOptions,
 ) -> Result<Vec<Written>> {
+    if !catalog::safe_name(&skill.name) {
+        bail!(
+            "refusing to export skill '{}': its name points outside the export folder",
+            skill.name
+        );
+    }
     let dir = skills_dir.join(&skill.name);
     if opts.link {
         if let Some(src) = &skill.dir {
