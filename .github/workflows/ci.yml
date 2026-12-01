@@ -59,3 +59,38 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/build.ps1
+
+  # Exercise action.yml end to end with a stand-in agent (`cat`, defined as
+  # a custom brand), so no API keys are needed.
+  action:
+    name: GitHub Action (smoke test)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fixture home with a fake agent
+        run: |
+          home="$RUNNER_TEMP/auto-home"
+          mkdir -p "$home/flows" "$home/prompts"
+          cat > "$home/auto.config.json" <<'JSON'
+          { "default_brand": "echo",
+            "custom_brands": [ { "id": "echo", "binary": "cat", "args": [], "version_args": ["--version"] } ] }
+          JSON
+          echo '{ "description": "smoke", "prompts": ["hello"] }' > "$home/flows/smoke.json"
+          printf -- '---\ndescription: hi\n---\nSay hello to {{path}}\n' > "$home/prompts/hello.md"
+      - name: Run the action
+        id: auto
+        uses: ./
+        with:
+          flow: smoke
+          paths: README.md LICENSE
+          each: "true"
+          jobs: "2"
+          home: ${{ runner.temp }}/auto-home
+          auto-version: source
+      - name: Check outputs
+        run: |
+          test "${{ steps.auto.outputs.ok }}" = "true"
+          jq -e '.ok and .totals.units == 2' "${{ steps.auto.outputs.report }}"

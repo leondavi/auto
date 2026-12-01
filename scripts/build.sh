@@ -175,7 +175,7 @@ Priority: optional
 Architecture: $debarch
 Maintainer: leondavi <leondavi@users.noreply.github.com>
 Homepage: https://github.com/${AUTO_REPO:-leondavi/auto}
-Description: One command, any agent
+Description: Set the route once; auto drives the distance
  Run predefined AI-agent flows (prompts + skills + target files) through
  Claude Code, GitHub Copilot CLI, Gemini CLI, Codex or any agent CLI.
  Free and open source under the MIT License.

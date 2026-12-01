@@ -1,0 +1,478 @@
+//! `auto export`: write flows in each agent CLI's *own* format, so auto
+//! complements those formats instead of competing with them.
+//!
+//! A flow becomes a native command (a Claude Code slash command, a Copilot
+//! prompt file, a Gemini TOML command, a Codex prompt) and its skills are
+//! copied into the CLI's skills folder as standard `SKILL.md` folders. The
+//! per-brand formats live in `brands/<brand>/export.rs`; this module holds
+//! everything shared: placeholder mapping, skill rendering, writing files.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+use crate::brands::{self, Brand};
+use crate::catalog::{self, Catalog, Flow, Skill};
+use crate::config::{user_dir, Workspace};
+use crate::term;
+
+/// Where a CLI keeps commands and skills: project-relative paths, and
+/// home-relative paths for user-wide installs (`None` = not supported).
+#[derive(Debug, Clone, Copy)]
+pub struct NativeLayout {
+    pub commands: &'static str,
+    pub user_commands: Option<&'static str>,
+    pub skills: &'static str,
+    pub user_skills: Option<&'static str>,
+}
+
+/// A flow, flattened for rendering as a native command.
+#[derive(Debug, Clone)]
+pub struct CommandDoc {
+    pub name: String,
+    pub description: String,
+    /// Prompt text with auto's `{{placeholders}}` still in place.
+    pub body: String,
+    /// Names of skills the command relies on (exported alongside).
+    pub skills: Vec<String>,
+    pub model: Option<String>,
+}
+
+impl CommandDoc {
+    /// Body with `{{path}}` / `{{files}}` mapped to the CLI's own argument
+    /// syntax. When the prompt never mentions its targets, a line pointing at
+    /// the arguments is appended so the command still receives them.
+    pub fn body_with(&self, path: &str, files: &str) -> String {
+        let mut text = map_placeholders(&self.body, path, files);
+        if !mentions_targets(&self.body) {
+            text.push_str(&format!("\n\nTarget files: {files}"));
+        }
+        if !self.skills.is_empty() {
+            let list: Vec<String> = self.skills.iter().map(|s| format!("`{s}`")).collect();
+            text.push_str(&format!(
+                "\n\nUse the {} skill{} for this task.\n",
+                list.join(", "),
+                if list.len() == 1 { "" } else { "s" }
+            ));
+        }
+        text
+    }
+}
+
+/// One file of a native command, relative to the commands folder.
+#[derive(Debug, Clone)]
+pub struct NativeFile {
+    pub file_name: String,
+    pub content: String,
+}
+
+/// What `auto export` wrote (or would write), for `--json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct Written {
+    pub brand: String,
+    pub path: PathBuf,
+    pub kind: &'static str,
+    pub status: &'static str,
+}
+
+/// Options for one export.
+#[derive(Debug, Clone)]
+pub struct ExportOptions {
+    /// Brand ids, or empty for every brand with a native format.
+    pub brands: Vec<String>,
+    /// Install user-wide (home folder) instead of into a project.
+    pub user: bool,
+    /// Project root (default: current folder).
+    pub out: PathBuf,
+    pub force: bool,
+    pub dry_run: bool,
+}
+
+/// Replace `{{ path }}` and `{{ files }}` (any spacing) with CLI syntax.
+pub fn map_placeholders(text: &str, path: &str, files: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find("}}") {
+            Some(end) => {
+                match after[..end].trim() {
+                    "path" => out.push_str(path),
+                    "files" => out.push_str(files),
+                    _ => out.push_str(&rest[start..start + end + 4]),
+                }
+                rest = &after[end + 2..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn mentions_targets(body: &str) -> bool {
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("{{path}}") || compact.contains("{{files}}")
+}
+
+/// A standard `SKILL.md` (front-matter + body), understood by every CLI
+/// that supports Agent Skills.
+pub fn skill_markdown(name: &str, description: &str, body: &str) -> String {
+    let desc = description.replace('\n', " ");
+    format!(
+        "---\nname: {name}\ndescription: {}\n---\n\n{}\n",
+        yaml_scalar(&desc),
+        body.trim()
+    )
+}
+
+/// Quote a YAML scalar when it contains characters YAML would misread.
+fn yaml_scalar(s: &str) -> String {
+    let risky = s.is_empty()
+        || s.contains(": ")
+        || s.contains(" #")
+        || s.starts_with(|c: char| "!&*-?[]{}|>'\"%@`,".contains(c));
+    if risky {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        s.to_string()
+    }
+}
+
+/// Flatten a flow's prompts into one command body.
+pub fn command_doc(cat: &Catalog, flow: &Flow) -> Result<CommandDoc> {
+    let prompts = catalog::resolve_prompts(cat, flow)?;
+    let body = if prompts.len() == 1 {
+        prompts[0].1.trim().to_string()
+    } else {
+        prompts
+            .iter()
+            .enumerate()
+            .map(|(i, (_, p))| format!("## Step {} of {}\n\n{}", i + 1, prompts.len(), p.trim()))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    Ok(CommandDoc {
+        name: flow.name.clone(),
+        description: if flow.description.is_empty() {
+            format!("auto flow {}", flow.name)
+        } else {
+            flow.description.clone()
+        },
+        body,
+        skills: flow.skills.clone(),
+        model: flow.model.clone(),
+    })
+}
+
+/// Export the named flows (or all) for the selected brands.
+pub fn export(ws: &Workspace, flows: &[String], opts: &ExportOptions) -> Result<Vec<Written>> {
+    let cat = Catalog::load(ws);
+    let selected: Vec<&Flow> = if flows.is_empty() {
+        cat.flows.iter().collect()
+    } else {
+        flows
+            .iter()
+            .map(|f| cat.require_flow(f))
+            .collect::<Result<_>>()?
+    };
+    if selected.is_empty() {
+        bail!("no flows to export");
+    }
+    let targets = target_brands(ws, &opts.brands)?;
+    let mut written = Vec::new();
+    for brand in &targets {
+        let layout = brand.native_layout().expect("filtered to native brands");
+        let Some((commands_dir, skills_dir)) = roots(&layout, opts)? else {
+            term::warn(&format!(
+                "{} has no user-wide folder for commands — skipped (export into a project instead)",
+                brand.display_name()
+            ));
+            continue;
+        };
+        for flow in &selected {
+            let doc = command_doc(&cat, flow)?;
+            if let Some(file) = brand.render_command(&doc) {
+                let path = commands_dir.join(&file.file_name);
+                written.push(write(brand.id(), &path, "command", &file.content, opts)?);
+            }
+            for skill in catalog::resolve_skills(&cat, flow)? {
+                written.extend(write_skill(brand.id(), &skills_dir, skill, opts)?);
+            }
+        }
+    }
+    Ok(written)
+}
+
+/// Install one skill (by content) into every selected brand's skills
+/// folder — used by `auto teach`.
+pub fn install_skill(
+    ws: &Workspace,
+    name: &str,
+    description: &str,
+    body: &str,
+    opts: &ExportOptions,
+) -> Result<Vec<Written>> {
+    let mut written = Vec::new();
+    for brand in target_brands(ws, &opts.brands)? {
+        let layout = brand.native_layout().expect("filtered to native brands");
+        let Some((_, skills_dir)) = roots(&layout, opts)? else {
+            continue;
+        };
+        let path = skills_dir.join(name).join("SKILL.md");
+        written.push(write(
+            brand.id(),
+            &path,
+            "skill",
+            &skill_markdown(name, description, body),
+            opts,
+        )?);
+    }
+    Ok(written)
+}
+
+/// Brands to export to: the requested ones, or every brand with a native
+/// format. Requesting a brand without one is an error.
+fn target_brands(ws: &Workspace, requested: &[String]) -> Result<Vec<Box<dyn Brand>>> {
+    let all = brands::registry(&ws.config);
+    if requested.is_empty() || requested.iter().any(|b| b == "all") {
+        return Ok(all
+            .into_iter()
+            .filter(|b| b.native_layout().is_some())
+            .collect());
+    }
+    requested
+        .iter()
+        .map(|id| {
+            let brand =
+                brands::find(&ws.config, id).with_context(|| format!("unknown brand '{id}'"))?;
+            if brand.native_layout().is_none() {
+                bail!(
+                    "{} has no native command format to export to",
+                    brand.display_name()
+                );
+            }
+            Ok(brand)
+        })
+        .collect()
+}
+
+/// Resolve the commands and skills folders for the chosen scope.
+fn roots(layout: &NativeLayout, opts: &ExportOptions) -> Result<Option<(PathBuf, PathBuf)>> {
+    if !opts.user {
+        return Ok(Some((
+            opts.out.join(layout.commands),
+            opts.out.join(layout.skills),
+        )));
+    }
+    let home = user_dir().context("cannot find your home folder")?;
+    Ok(match (layout.user_commands, layout.user_skills) {
+        (Some(c), Some(s)) => Some((home.join(c), home.join(s))),
+        _ => None,
+    })
+}
+
+/// Write one file unless it exists (and `--force` was not given).
+fn write(
+    brand: &str,
+    path: &Path,
+    kind: &'static str,
+    content: &str,
+    opts: &ExportOptions,
+) -> Result<Written> {
+    let exists = path.exists();
+    let unchanged = exists && fs::read_to_string(path).is_ok_and(|c| c == content);
+    let status = if unchanged {
+        "unchanged"
+    } else if exists && !opts.force {
+        "skipped (exists — use --force)"
+    } else if opts.dry_run {
+        if exists {
+            "would overwrite"
+        } else {
+            "would create"
+        }
+    } else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+        }
+        fs::write(path, content).with_context(|| format!("writing {}", path.display()))?;
+        if exists {
+            "overwritten"
+        } else {
+            "created"
+        }
+    };
+    Ok(Written {
+        brand: brand.to_string(),
+        path: path.to_path_buf(),
+        kind,
+        status,
+    })
+}
+
+/// Write a skill folder: `SKILL.md` plus any resource files next to it.
+fn write_skill(
+    brand: &str,
+    skills_dir: &Path,
+    skill: &Skill,
+    opts: &ExportOptions,
+) -> Result<Vec<Written>> {
+    let dir = skills_dir.join(&skill.name);
+    let mut out = vec![write(
+        brand,
+        &dir.join("SKILL.md"),
+        "skill",
+        &skill_markdown(&skill.name, &skill.description, &skill.body),
+        opts,
+    )?];
+    if let Some(src) = &skill.dir {
+        for (rel, file) in resource_files(src)? {
+            let content = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+            match String::from_utf8(content) {
+                Ok(text) => out.push(write(
+                    brand,
+                    &dir.join(&rel),
+                    "skill resource",
+                    &text,
+                    opts,
+                )?),
+                Err(raw) => {
+                    // Binary resource: copy bytes directly.
+                    let dest = dir.join(&rel);
+                    if !opts.dry_run && (opts.force || !dest.exists()) {
+                        if let Some(parent) = dest.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        fs::write(&dest, raw.into_bytes())?;
+                    }
+                    out.push(Written {
+                        brand: brand.to_string(),
+                        path: dest,
+                        kind: "skill resource",
+                        status: "copied",
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every file under a skill folder except its main `SKILL.md`.
+fn resource_files(root: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+            let path = entry?.path();
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            if path.is_dir() {
+                stack.push(path);
+            } else if !matches!(rel.to_str(), Some("SKILL.md" | "skill.md" | "README.md")) {
+                out.push((rel, path));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Print an export result table.
+pub fn print(written: &[Written], dry_run: bool) {
+    let mut last = String::new();
+    for w in written {
+        if w.brand != last {
+            println!("\n{} {}", term::gold("◆"), term::gold(&w.brand));
+            last = w.brand.clone();
+        }
+        let mark = match w.status {
+            "created" | "overwritten" | "copied" => term::green("✓"),
+            s if s.starts_with("would") => term::blue("○"),
+            s if s.starts_with("skipped") => term::paint("!", term::palette::AMBER, true),
+            _ => term::muted("="),
+        };
+        println!(
+            "  {mark} {:<15} {}  {}",
+            w.kind,
+            w.path.display(),
+            term::muted(w.status)
+        );
+    }
+    if dry_run {
+        term::dim("\n(dry run — nothing was written)");
+    }
+}
+
+/// Escape text for a TOML multi-line string, preferring a literal string
+/// (no escaping needed) when the text allows it.
+pub fn toml_multiline(text: &str) -> String {
+    if !text.contains("'''") {
+        format!("'''\n{text}'''")
+    } else {
+        let escaped = text.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
+        format!("\"\"\"\n{escaped}\"\"\"")
+    }
+}
+
+/// Escape a one-line TOML basic string.
+pub fn toml_string(text: &str) -> String {
+    format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', " ")
+    )
+}
+
+/// Front-matter value for Markdown command files (same quoting as skills).
+pub fn yaml_value(s: &str) -> String {
+    yaml_scalar(&s.replace('\n', " "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_placeholders_and_keeps_others() {
+        let out = map_placeholders(
+            "Fix {{ path }} then {{files}} and {{tone}}",
+            "$1",
+            "$ARGUMENTS",
+        );
+        assert_eq!(out, "Fix $1 then $ARGUMENTS and {{tone}}");
+    }
+
+    #[test]
+    fn body_appends_targets_and_skills_when_needed() {
+        let doc = CommandDoc {
+            name: "x".into(),
+            description: "d".into(),
+            body: "Summarise".into(),
+            skills: vec!["style".into()],
+            model: None,
+        };
+        let body = doc.body_with("$1", "$ARGUMENTS");
+        assert!(body.contains("Target files: $ARGUMENTS"));
+        assert!(body.contains("Use the `style` skill"));
+    }
+
+    #[test]
+    fn skill_markdown_quotes_risky_descriptions() {
+        let md = skill_markdown("s", "Rules: be brief", "Body");
+        assert!(md.starts_with("---\nname: s\ndescription: \"Rules: be brief\"\n---"));
+    }
+
+    #[test]
+    fn toml_prefers_literal_strings() {
+        assert_eq!(toml_multiline("a \"b\" c\\d\n"), "'''\na \"b\" c\\d\n'''");
+        assert!(toml_multiline("has ''' inside").starts_with("\"\"\""));
+    }
+}

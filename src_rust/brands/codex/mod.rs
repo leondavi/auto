@@ -4,8 +4,11 @@
 //! prompt (skills prepended) from stdin. `--skip-git-repo-check` lets flows
 //! target files outside a git repository (docs, slides, …).
 
+mod export;
+
 use super::{push_opt, AgentRequest, Brand, Spec};
 use crate::config::Autonomy;
+use crate::export::{CommandDoc, NativeFile, NativeLayout};
 
 pub struct Codex;
 
@@ -22,6 +25,18 @@ impl Brand for Codex {
         "codex"
     }
 
+    fn supports_structured(&self) -> bool {
+        true
+    }
+
+    fn native_layout(&self) -> Option<NativeLayout> {
+        Some(export::LAYOUT)
+    }
+
+    fn render_command(&self, cmd: &CommandDoc) -> Option<NativeFile> {
+        Some(export::render(cmd))
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["exec".to_string(), "--skip-git-repo-check".to_string()];
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -30,6 +45,9 @@ impl Brand for Codex {
         for dir in &req.add_dirs {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
+        }
+        if req.structured {
+            args.push("--json".into()); // JSON-lines events incl. token usage
         }
         args.extend(req.extra_args.iter().cloned());
         // `-` = read the prompt from stdin; it must come last.

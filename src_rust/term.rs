@@ -6,7 +6,6 @@
 
 use std::io::IsTerminal;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use crate::compose::Plan;
 
@@ -79,7 +78,7 @@ pub fn banner() {
         "{} {}  {}",
         gold("◆"),
         gold("a u t o"),
-        muted("one command · any agent")
+        muted("Set the route once. auto drives the distance.")
     );
 }
 
@@ -154,14 +153,4 @@ pub fn step_banner(index: usize, total: usize, label: &str) {
             silver(label)
         );
     }
-}
-
-/// Final line after a successful run.
-pub fn done(flow: &str, elapsed: Duration) {
-    println!(
-        "\n{} {} {}",
-        green("✓"),
-        silver(flow),
-        muted(&format!("finished in {:.1}s", elapsed.as_secs_f32()))
-    );
 }

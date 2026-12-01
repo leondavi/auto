@@ -1,0 +1,65 @@
+# Automation and CI
+
+One short command can drive a long route: many files, several passes, retries, a fallback agent, and a check at the end.
+
+## Many files
+
+```bash
+auto polish_docs --path 'docs/**/*.md' --each --jobs 4
+```
+
+- `--each` runs the flow once per file (instead of once for all files).
+- `--jobs 4` runs four at a time. Output is collected and printed per file, so it never interleaves.
+
+## When things go wrong
+
+```bash
+auto polish_docs -p 'docs/**/*.md' --each -j 4 --retries 2 --fallback codex,gemini --timeout 600
+```
+
+| Option | What happens |
+|---|---|
+| `--retries 2` | A failed run is retried twice, waiting 1 s, then 2 s (doubling, at most 30 s). |
+| `--fallback codex,gemini` | If your main agent still fails — or isn't installed — the next one takes over. |
+| `--timeout 600` | An agent step that runs longer than 600 s is stopped and counts as failed. |
+| `--check "npm test"` | After the agent finishes, this command must succeed, or the run counts as failed (and is retried / handed to the fallback). |
+
+Flows can carry these defaults themselves (`retries`, `fallback`, `timeout`, `check` — see the [flow format](../technical/flow-format.md)); command-line options win.
+
+## Machine-readable results
+
+| Option | Output |
+|---|---|
+| `--json` | A JSON report on stdout (agent output is captured, not streamed). |
+| `--report report.json` | The same report, written to a file. |
+| `--markdown summary.md` | A Markdown table appended to a file — perfect for `$GITHUB_STEP_SUMMARY`. |
+
+Reports include each unit's agent, attempts, time, the agent's final message, and **tokens and cost** when the agent CLI reports them (Claude Code, Gemini CLI and Codex do). The schema is in [Reports](../technical/reports.md). auto exits with a non-zero status when any unit fails.
+
+## GitHub Actions
+
+```yaml
+name: Docs polish
+on: workflow_dispatch
+
+jobs:
+  polish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leondavi/auto@v0.1.0
+        with:
+          flow: polish_docs
+          paths: docs/**/*.md
+          each: true
+          jobs: 4
+          retries: 1
+          fallback: codex
+          install-agents: claude,codex
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - uses: peter-evans/create-pull-request@v7   # optional: propose the edits as a PR
+```
+
+The action installs auto (and the agent CLIs you list), runs the flow from your repository's `flows/` folder, writes a results table to the job summary, and exposes `ok` and `report` outputs. All inputs are listed at the top of [`action.yml`](../../action.yml).

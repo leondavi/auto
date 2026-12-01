@@ -1,0 +1,56 @@
+# Configuration
+
+## Where auto keeps things
+
+auto looks for its **home** in this order:
+
+1. `--home <DIR>`
+2. `$AUTO_HOME`
+3. the nearest parent of the current folder that contains `auto.config.json` (a repository can carry its own flows)
+4. the same, next to the auto executable (a source checkout)
+5. `~/.auto` — created with starter flows the first time an installed copy runs
+
+## `auto.config.json`
+
+Every field is optional; missing fields use the defaults below. Edit it in the UI (**Settings**), with `auto config set`, or by hand.
+
+```json
+{
+  "flows_dirs": ["flows", "~/team/auto-flows"],
+  "prompts_dirs": ["prompts"],
+  "skills_dirs": ["skills"],
+  "default_brand": "claude",
+  "autonomy": "edits",
+  "mouse": true,
+  "brands": {
+    "claude": { "model": "opus", "extra_args": ["--verbose"] },
+    "codex": { "binary": "/opt/codex/bin/codex" }
+  },
+  "custom_brands": [
+    { "id": "aider", "binary": "aider", "args": ["--yes-always", "--message", "{full_prompt}"] }
+  ]
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `flows_dirs`, `prompts_dirs`, `skills_dirs` | `["flows"]`, `["prompts"]`, `["skills"]` | Folders searched in order; the first folder wins when two define the same name. Relative paths start at the auto home; `~` works. A single string is accepted too. |
+| `default_brand` | `claude` | Agent used when a flow or command doesn't name one. |
+| `autonomy` | `edits` | `plan`, `edits` or `full`. |
+| `mouse` | `true` | Mouse control in the UI (turn off to select text with the mouse). |
+| `brands.<id>.binary` | the brand's default | Executable name or path. |
+| `brands.<id>.model` | CLI default | Model passed to the CLI. |
+| `brands.<id>.extra_args` | `[]` | Appended to every invocation. |
+| `custom_brands` | `[]` | Template-driven agents — see [Adding an agent](../architecture/adding-an-agent.md). |
+
+## `auto config`
+
+```bash
+auto config keys                                  # every key with its value
+auto config set default_brand gemini
+auto config set flows_dirs "flows; ~/team/flows"  # lists use ';'
+auto config unset brands.claude.model             # back to default
+auto config reset                                 # everything back to default
+```
+
+A broken `auto.config.json` never locks you out: auto reports it and `auto config reset` (or the UI) repairs it.

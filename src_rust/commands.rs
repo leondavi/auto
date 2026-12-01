@@ -254,7 +254,7 @@ pub fn init(ws: &Workspace) -> Result<()> {
     }
     println!(
         "\n  Next: {}",
-        term::gold("auto shape_slide --path <slide.md> --dry-run")
+        term::gold("auto meeting_action_items --path <notes.md> --dry-run")
     );
     Ok(())
 }

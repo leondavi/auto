@@ -1,0 +1,46 @@
+# CLI reference
+
+Run `auto --help` or `auto <command> --help` for the same information in your terminal.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `auto ui` | The interactive UI (also `auto --ui`). |
+| `auto <flow> [options]` | Run a flow. `auto run <flow>` does the same when a flow name clashes with a command. |
+| `auto list [flows\|prompts\|skills]` | List what you have (also `auto --list`). |
+| `auto show <flow>` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces. |
+| `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`. |
+| `auto new <name>` | Blank flow + prompt to fill in by hand. |
+| `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
+| `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--json`. |
+| `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
+| `auto scan [--apply]` | Find installed agent CLIs (also `auto --scan`); `--apply` saves paths and fixes the default. |
+| `auto config [show\|keys\|get\|set\|unset\|reset\|path]` | Read or change settings. |
+| `auto init` | Write the starter flows into your folders. |
+
+Global option: `--home <DIR>` picks the auto home (also accepted after a flow name).
+
+## Flow run options
+
+| Option | Meaning |
+|---|---|
+| `-p, --path <PATH>` | Target file, folder or glob; repeatable. Replaces the flow's `files`. |
+| `--var KEY=VALUE` | Fill `{{KEY}}` in prompts; repeatable. |
+| `-b, --brand <BRAND>` | Agent for this run. |
+| `-m, --model <MODEL>` | Model for this run. |
+| `--autonomy plan\|edits\|full` | What the agent may do without asking. |
+| `-n, --note <TEXT>` | Extra instruction appended to the prompt. |
+| `--dry-run` | Print the exact prompt and command; run nothing. |
+| `--each` | One run per target instead of one for all. |
+| `-j, --jobs <N>` | Parallel runs (with `--each`). |
+| `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). |
+| `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
+| `--timeout <SECS>` | Stop an agent step after this long. |
+| `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set). |
+| `--json` | JSON report on stdout. |
+| `--report <FILE>` | JSON report to a file. |
+| `--markdown <FILE>` | Append a Markdown summary (e.g. `$GITHUB_STEP_SUMMARY`). |
+| `-- <args>` | Pass remaining arguments to the agent CLI. |
+
+Exit status: `0` when every run succeeded, `1` otherwise (the report is still written).

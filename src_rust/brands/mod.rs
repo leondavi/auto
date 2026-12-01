@@ -15,6 +15,8 @@ pub mod gemini;
 use std::path::PathBuf;
 
 use crate::config::{Autonomy, BrandSettings, Config};
+use crate::export::{CommandDoc, NativeFile, NativeLayout};
+use crate::usage::{self, Parsed};
 
 /// Everything an agent needs to perform one step of a flow, independent of
 /// which CLI will run it.
@@ -34,6 +36,9 @@ pub struct AgentRequest {
     pub autonomy: Autonomy,
     /// Extra arguments from the flow and the brand settings.
     pub extra_args: Vec<String>,
+    /// Ask the CLI for machine-readable output (JSON) so auto can report
+    /// tokens and cost. Only honoured by brands that support it.
+    pub structured: bool,
 }
 
 impl AgentRequest {
@@ -117,6 +122,23 @@ pub trait Brand: Send + Sync {
     /// Whether this brand is the built-in template brand (custom).
     fn is_custom(&self) -> bool {
         false
+    }
+    /// Whether `AgentRequest::structured` switches the CLI to JSON output.
+    fn supports_structured(&self) -> bool {
+        false
+    }
+    /// Extract the final message and token/cost usage from captured output.
+    fn parse_output(&self, stdout: &str) -> Parsed {
+        usage::parse(stdout)
+    }
+    /// Where this CLI keeps its own commands and skills, for `auto export`
+    /// and `auto teach`. `None` when it has no native format.
+    fn native_layout(&self) -> Option<NativeLayout> {
+        None
+    }
+    /// Render a flow as one of this CLI's own commands.
+    fn render_command(&self, _cmd: &CommandDoc) -> Option<NativeFile> {
+        None
     }
 
     /// Full invocation using the configured binary override, if any.

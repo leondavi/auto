@@ -10,7 +10,7 @@ use ratatui::Frame;
 
 use super::app::{App, Mode, Tab, ToastKind};
 use super::mouse::key;
-use super::{dialogs, panes, theme};
+use super::{create, dialogs, panes, theme};
 
 /// Draw one full frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -34,6 +34,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     });
     match app.tab {
         Tab::Flows => panes::flows(frame, app, body),
+        Tab::Create => create::draw(frame, app, body),
         Tab::Prompts => panes::prompts(frame, app, body),
         Tab::Skills => panes::skills(frame, app, body),
         Tab::Brands => panes::brands(frame, app, body),
@@ -92,7 +93,10 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  ◆ ", theme::gold()),
             Span::styled("a u t o", theme::gold()),
-            Span::styled("   one command · any agent", theme::muted()),
+            Span::styled(
+                "   Set the route once. auto drives the distance.",
+                theme::muted(),
+            ),
         ]),
     ]);
     frame.render_widget(Paragraph::new(logo), left);
@@ -195,6 +199,11 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("s", "save", k('s')),
             ("tab", "next", Some(key(KeyCode::Tab))),
             ("q", "quit", k('q')),
+        ],
+        Tab::Create => vec![
+            ("⏎", "draft / approve", None),
+            ("tab", "next tab", Some(key(KeyCode::Tab))),
+            ("esc", "back / clear", Some(key(KeyCode::Esc))),
         ],
         Tab::Settings => vec![
             ("enter", "edit", Some(key(KeyCode::Enter))),

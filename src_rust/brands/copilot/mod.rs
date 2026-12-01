@@ -5,8 +5,11 @@
 //! stdin. `edits` allows the file-writing tool; `full` allows every tool,
 //! path and URL.
 
+mod export;
+
 use super::{push_opt, AgentRequest, Brand, Spec};
 use crate::config::Autonomy;
+use crate::export::{CommandDoc, NativeFile, NativeLayout};
 
 pub struct Copilot;
 
@@ -21,6 +24,14 @@ impl Brand for Copilot {
 
     fn default_binary(&self) -> &str {
         "copilot"
+    }
+
+    fn native_layout(&self) -> Option<NativeLayout> {
+        Some(export::LAYOUT)
+    }
+
+    fn render_command(&self, cmd: &CommandDoc) -> Option<NativeFile> {
+        Some(export::render(cmd))
     }
 
     fn build(&self, req: &AgentRequest) -> Spec {

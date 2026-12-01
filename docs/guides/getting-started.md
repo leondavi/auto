@@ -1,0 +1,60 @@
+# Getting started
+
+This takes about five minutes. You need one agent CLI installed — Claude Code, GitHub Copilot CLI, Gemini CLI or Codex — and signed in.
+
+## 1. Install auto
+
+Download the installer for your computer from the [latest release](https://github.com/leondavi/auto/releases/latest):
+
+| Your computer | File |
+|---|---|
+| Mac (Apple Silicon) | `auto_x.y.z_aarch64.dmg` |
+| Mac (Intel) | `auto_x.y.z_x64.dmg` |
+| Windows | `auto_x.y.z_x64-setup.exe` |
+| Debian / Ubuntu | `auto_x.y.z_amd64.deb` |
+
+Or use one line in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.sh | sh     # macOS / Linux
+```
+
+```powershell
+irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex           # Windows
+```
+
+## 2. Open the UI
+
+```bash
+auto ui
+```
+
+The first time, auto creates `~/.auto` with a few starter flows. The UI has six tabs — click them or press `1`–`6`:
+
+| Tab | What you do there |
+|---|---|
+| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. |
+| **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
+| **Prompts** / **Skills** | Read what each flow sends to the agent. |
+| **Brands** | See which agent CLIs you have and pick your default. |
+| **Settings** | Choose folders, defaults, and anything else. |
+
+Everything works with the mouse as well as the keyboard. Press `?` for all keys.
+
+## 3. Run your first flow
+
+Grab any meeting notes in Markdown, then either use the **Flows** tab, or type:
+
+```bash
+auto meeting_action_items --path notes.md
+```
+
+auto loads the flow's prompt and skill, hands them to your agent, and the agent adds a checklist of action items — with owners and due dates — to the end of `notes.md`.
+
+Want to see exactly what would be sent first? Add `--dry-run`.
+
+## 4. Make it yours
+
+- **New flow:** open the **Create** tab, or run `auto create "what it should do"`. See [Creating flows](creating-flows.md).
+- **Many files at once:** `auto polish_docs --path 'docs/**/*.md' --each --jobs 4`. See [Automation and CI](automation-and-ci.md).
+- **Inside your agent:** `auto export --to claude` and use `/meeting_action_items notes.md` in Claude Code. See [Flows inside your agents](flows-inside-agents.md).

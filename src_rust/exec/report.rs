@@ -1,0 +1,322 @@
+//! Results of a flow run: serialisable for `--json` / `--report`, printable
+//! as a terminal summary, and renderable as Markdown for CI job summaries.
+
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::term;
+use crate::usage::Usage;
+
+/// One agent invocation (one prompt step).
+#[derive(Debug, Clone, Serialize)]
+pub struct StepReport {
+    pub label: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Usage::is_empty")]
+    pub usage: Usage,
+    /// The agent's final message (captured runs only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// End of stderr when the step failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The `--check` command after a successful attempt.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckReport {
+    pub command: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+
+/// One try of the whole flow with one brand.
+#[derive(Debug, Clone, Serialize)]
+pub struct Attempt {
+    pub brand: String,
+    pub attempt: u32,
+    pub ok: bool,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub steps: Vec<StepReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckReport>,
+}
+
+/// One unit of work: the flow over one target (`--each`) or all targets.
+#[derive(Debug, Clone, Serialize)]
+pub struct UnitReport {
+    pub targets: Vec<String>,
+    pub ok: bool,
+    /// The brand that succeeded (or the last one tried).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Usage::is_empty")]
+    pub usage: Usage,
+    pub attempts: Vec<Attempt>,
+}
+
+impl UnitReport {
+    /// Final message of the successful attempt's last step, if captured.
+    pub fn output(&self) -> Option<&str> {
+        self.attempts
+            .iter()
+            .rev()
+            .find(|a| a.ok)?
+            .steps
+            .last()?
+            .output
+            .as_deref()
+    }
+
+    /// Short reason for a failed unit.
+    pub fn failure(&self) -> String {
+        let Some(last) = self.attempts.last() else {
+            return "not run".into();
+        };
+        if let Some(e) = &last.error {
+            return e.clone();
+        }
+        if let Some(c) = last.check.as_ref().filter(|c| !c.ok) {
+            return format!("check `{}` failed", c.command);
+        }
+        last.steps
+            .iter()
+            .find(|s| !s.ok)
+            .and_then(|s| s.error.clone())
+            .unwrap_or_else(|| "failed".into())
+    }
+}
+
+/// Totals across all units.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Totals {
+    pub units: usize,
+    pub ok: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Usage::is_empty")]
+    pub usage: Usage,
+}
+
+/// The whole run.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub flow: String,
+    pub ok: bool,
+    pub duration_ms: u64,
+    pub totals: Totals,
+    pub units: Vec<UnitReport>,
+}
+
+impl Report {
+    pub fn new(flow: &str, units: Vec<UnitReport>, elapsed: Duration) -> Report {
+        let usage = units
+            .iter()
+            .fold(Usage::default(), |acc, u| acc.add(u.usage));
+        let ok = units.iter().filter(|u| u.ok).count();
+        Report {
+            flow: flow.to_string(),
+            ok: ok == units.len(),
+            duration_ms: ms(elapsed),
+            totals: Totals {
+                units: units.len(),
+                ok,
+                failed: units.len() - ok,
+                usage,
+            },
+            units,
+        }
+    }
+
+    /// One-line status per unit plus totals, for the terminal (stderr).
+    pub fn print_summary(&self) {
+        if self.units.len() > 1 || !self.ok {
+            eprintln!();
+            for u in &self.units {
+                let what = if u.targets.is_empty() {
+                    "(no targets)".to_string()
+                } else {
+                    short_targets(&u.targets)
+                };
+                let brand = u.brand.as_deref().unwrap_or("—");
+                if u.ok {
+                    eprintln!(
+                        "  {} {what}  {}",
+                        term::green("✓"),
+                        term::muted(&format!("{brand} · {}", secs(u.duration_ms)))
+                    );
+                } else {
+                    eprintln!("  {} {what}  {}", term::red("✗"), term::muted(&u.failure()));
+                }
+            }
+        }
+        let usage = usage_text(&self.totals.usage);
+        let line = format!(
+            "{} of {} ok · {}{}",
+            self.totals.ok,
+            self.totals.units,
+            secs(self.duration_ms),
+            if usage.is_empty() {
+                String::new()
+            } else {
+                format!(" · {usage}")
+            }
+        );
+        let mark = if self.ok {
+            term::green("✓")
+        } else {
+            term::red("✗")
+        };
+        eprintln!(
+            "\n{mark} {} {}",
+            term::silver(&self.flow),
+            term::muted(&line)
+        );
+    }
+
+    /// GitHub-flavoured Markdown for CI job summaries.
+    pub fn markdown(&self) -> String {
+        let mut md = format!(
+            "### {} auto · `{}`\n\n**{} of {} ok** · {}{}\n\n",
+            if self.ok { "✅" } else { "❌" },
+            self.flow,
+            self.totals.ok,
+            self.totals.units,
+            secs(self.duration_ms),
+            match usage_text(&self.totals.usage) {
+                u if u.is_empty() => String::new(),
+                u => format!(" · {u}"),
+            }
+        );
+        md.push_str("| | Targets | Agent | Time | Tokens in / out | Cost | Note |\n|---|---|---|---|---|---|---|\n");
+        for u in &self.units {
+            md.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} | {} |\n",
+                if u.ok { "✅" } else { "❌" },
+                short_targets(&u.targets).replace('|', "\\|"),
+                u.brand.as_deref().unwrap_or("—"),
+                secs(u.duration_ms),
+                tokens(&u.usage),
+                cost(&u.usage),
+                if u.ok {
+                    String::new()
+                } else {
+                    u.failure().replace('|', "\\|").replace('\n', " ")
+                },
+            ));
+        }
+        md
+    }
+}
+
+pub fn ms(d: Duration) -> u64 {
+    d.as_millis() as u64
+}
+
+pub fn secs(ms: u64) -> String {
+    format!("{:.1}s", ms as f64 / 1000.0)
+}
+
+pub fn tokens(u: &Usage) -> String {
+    match (u.input_tokens, u.output_tokens) {
+        (None, None) => "—".into(),
+        (i, o) => format!(
+            "{} / {}",
+            i.map_or("?".into(), compact),
+            o.map_or("?".into(), compact)
+        ),
+    }
+}
+
+pub fn cost(u: &Usage) -> String {
+    u.cost_usd.map_or("—".into(), |c| format!("${c:.4}"))
+}
+
+fn usage_text(u: &Usage) -> String {
+    let mut parts = Vec::new();
+    if u.input_tokens.is_some() || u.output_tokens.is_some() {
+        parts.push(format!("{} tokens", tokens(u)));
+    }
+    if let Some(c) = u.cost_usd {
+        parts.push(format!("${c:.4}"));
+    }
+    parts.join(" · ")
+}
+
+/// 12345 → "12.3k".
+fn compact(n: u64) -> String {
+    if n >= 10_000 {
+        let k = format!("{:.1}", n as f64 / 1000.0);
+        format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
+    } else {
+        n.to_string()
+    }
+}
+
+/// Up to two target names, then "+N more".
+fn short_targets(targets: &[String]) -> String {
+    let names: Vec<String> = targets
+        .iter()
+        .map(|t| {
+            std::path::Path::new(t)
+                .file_name()
+                .map_or(t.clone(), |n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    match names.len() {
+        0 => "—".into(),
+        1 | 2 => names.join(", "),
+        n => format!("{}, {} +{} more", names[0], names[1], n - 2),
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(ok: bool, cost: f64) -> UnitReport {
+        UnitReport {
+            targets: vec!["/x/a.md".into()],
+            ok,
+            brand: Some("claude".into()),
+            duration_ms: 1500,
+            usage: Usage {
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cost_usd: Some(cost),
+            },
+            attempts: vec![],
+        }
+    }
+
+    #[test]
+    fn totals_and_markdown() {
+        let r = Report::new(
+            "f",
+            vec![unit(true, 0.01), unit(false, 0.02)],
+            Duration::from_secs(3),
+        );
+        assert!(!r.ok);
+        assert_eq!((r.totals.ok, r.totals.failed), (1, 1));
+        assert_eq!(r.totals.usage.input_tokens, Some(200));
+        let md = r.markdown();
+        assert!(md.contains("**1 of 2 ok**"));
+        assert!(md.contains("| ✅ | a.md | claude | 1.5s | 100 / 20 | $0.0100 |"));
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["totals"]["failed"], 1);
+    }
+}
