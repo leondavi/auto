@@ -130,7 +130,26 @@ fn dispatch(cli: Cli) -> Result<()> {
         Some(Command::Run { flow, args }) => {
             actions::run_flow(&ws, &flow, args, history::Origin::Cli)
         }
-        Some(Command::Dashboard { port, no_open }) => dashboard::serve(&ws, port, !no_open),
+        Some(Command::Dashboard {
+            port,
+            no_open,
+            background,
+            foreground,
+            stop,
+            status,
+            serve_background,
+        }) => {
+            use dashboard::background::How;
+            let how = match () {
+                _ if serve_background => How::Child,
+                _ if stop => How::Stop,
+                _ if status => How::Status,
+                _ if background => How::Background,
+                _ if foreground => How::Foreground,
+                _ => How::Ask,
+            };
+            dashboard::background::command(&ws, how, port, !no_open)
+        }
         Some(Command::Scan { apply }) => commands::scan(&mut ws, apply),
         Some(Command::Ui) => open_ui(ws),
         Some(Command::Config { action }) => commands::config(&mut ws, action),

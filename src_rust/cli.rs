@@ -168,6 +168,22 @@ pub enum Command {
         /// Print the URL without opening a browser.
         #[arg(long)]
         no_open: bool,
+        /// Keep it running in the background (up to 4 hours, even after
+        /// this terminal closes) without asking.
+        #[arg(long, conflicts_with_all = ["foreground", "stop", "status"])]
+        background: bool,
+        /// Serve in this terminal until Ctrl+C, without asking.
+        #[arg(long, conflicts_with_all = ["stop", "status"])]
+        foreground: bool,
+        /// Stop the background dashboard of this auto home.
+        #[arg(long, conflicts_with = "status")]
+        stop: bool,
+        /// Is a background dashboard running? Where, and for how long?
+        #[arg(long)]
+        status: bool,
+        /// Internal: the background dashboard process itself.
+        #[arg(long, hide = true)]
+        serve_background: bool,
     },
     /// Run one flow on several agents side by side and compare quality,
     /// cost and time. Each agent works on its own copy of the files.
@@ -394,7 +410,8 @@ mod tests {
             cli.command,
             Some(Command::Dashboard {
                 port: Some(0),
-                no_open: true
+                no_open: true,
+                ..
             })
         ));
         assert!(matches!(

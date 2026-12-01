@@ -20,6 +20,7 @@ use crate::catalog::Catalog;
 use crate::cli::FlowArgs;
 use crate::config::{Config, Workspace};
 
+mod dash;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
@@ -115,6 +116,10 @@ pub enum Mode {
     ChooseHome(Input),
     /// Export the named flow into the agents' native formats.
     ConfirmExport(String),
+    /// Start the dashboard: in the background, or while the UI is open?
+    DashboardStart,
+    /// A background dashboard is running: open it or stop it.
+    DashboardRunning(crate::dashboard::background::Info),
     Help,
 }
 
@@ -168,6 +173,9 @@ pub struct App {
     pub run_choices: RunChoices,
     /// Last folder the file browser showed, reused on the next run.
     browser_dir: Option<PathBuf>,
+    /// This home's background dashboard, as last seen (refreshed on tick).
+    pub bg_dashboard: Option<crate::dashboard::background::Info>,
+    dashboard_checked: Instant,
 }
 
 impl App {
@@ -197,7 +205,10 @@ impl App {
             run_choices: RunChoices::default(),
             start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             browser_dir: None,
+            bg_dashboard: None,
+            dashboard_checked: Instant::now(),
         };
+        app.refresh_dashboard();
         for list in &mut app.lists {
             list.select(Some(0));
         }
@@ -256,6 +267,9 @@ impl App {
     /// Called every frame: collect finished background work, expire toasts.
     pub fn tick(&mut self) {
         self.create.poll(&self.ws);
+        if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
+            self.refresh_dashboard();
+        }
         if let Some(rx) = &self.scan_rx {
             if let Ok(result) = rx.try_recv() {
                 let found = result.iter().filter(|d| d.found()).count();
@@ -344,6 +358,22 @@ impl App {
                 }
             },
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
+            Mode::DashboardStart => {
+                match key.code {
+                    KeyCode::Char('b') => self.start_dashboard(true),
+                    KeyCode::Enter | KeyCode::Char('u') => self.start_dashboard(false),
+                    _ => {}
+                }
+                Mode::Normal
+            }
+            Mode::DashboardRunning(info) => {
+                match key.code {
+                    KeyCode::Enter | KeyCode::Char('o') => self.show_dashboard(&info.url),
+                    KeyCode::Char('s') => self.stop_dashboard(),
+                    _ => {}
+                }
+                Mode::Normal
+            }
             Mode::ConfirmExport(flow) => {
                 match key.code {
                     KeyCode::Char('p') => self.export_flow(&flow, false),
@@ -813,20 +843,6 @@ impl App {
                 self.toast(msg, ToastKind::Success);
             }
             Err(e) => self.toast(format!("export failed: {e:#}"), ToastKind::Error),
-        }
-    }
-
-    /// Start the web dashboard in this process (once) and open the browser.
-    fn open_dashboard(&mut self) {
-        match crate::dashboard::ensure_started(&self.ws) {
-            Ok(url) => match crate::dashboard::open_browser(&url) {
-                Ok(()) => self.toast(
-                    format!("dashboard at {url} — opened in your browser"),
-                    ToastKind::Success,
-                ),
-                Err(e) => self.toast(format!("dashboard at {url} — {e:#}"), ToastKind::Info),
-            },
-            Err(e) => self.toast(format!("dashboard: {e:#}"), ToastKind::Error),
         }
     }
 

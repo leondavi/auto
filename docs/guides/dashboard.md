@@ -6,9 +6,16 @@ Watch every auto run, live, in your browser: what's running right now, what fini
 auto dashboard
 ```
 
-auto starts a small web server on your own computer, prints its address (`http://127.0.0.1:7410/`) and opens it in your browser. Leave it open while you work: it updates by itself. Press Ctrl+C in the terminal to stop it.
+auto starts a small web server on your own computer, prints its address (`http://127.0.0.1:7410/`) and opens it in your browser. It updates by itself.
 
-From the UI, just press **`w`**: the dashboard starts inside `auto ui` and opens in your browser. Runs you start from the UI show up there live. (It stops when you quit `auto ui`; use `auto dashboard` for one that stays up.)
+**In the background or in this terminal?** `auto dashboard` asks first:
+
+- **Background:** it keeps serving for up to **4 hours**, even after you close the terminal or quit `auto ui`, then stops by itself. Stop it sooner with `auto dashboard --stop`, or from `auto ui`. `auto dashboard --status` shows where it is and how long it has left.
+- **This terminal:** it serves until you press Ctrl+C.
+
+Skip the question with `--background` or `--foreground`. Scripts and pipes are never asked: they get the foreground server.
+
+**From the UI**, press **`w`** or click **dashboard** at the top right. The first time, auto asks the same question: keep it running in the background, or only while `auto ui` is open. Once one is running, the chip reads *dashboard live*, with the time left for a background one. Pressing `w` then opens it, or offers to stop a background one.
 
 ## What you'll see
 
@@ -17,7 +24,7 @@ From the UI, just press **`w`**: the dashboard starts inside `auto ui` and opens
 | **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens, median duration), cards for every run happening **right now** with live progress and the units in flight, a 14-day activity chart, runs that need attention, and the most recent runs. |
 | **Runs** | Every run, newest first. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent and time range, or search by flow, file, folder or error text. Click a run for the details. |
 | **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. |
-| **Agents** | Each agent: installed or not, how much work it did, how reliably, how fast, and what it cost. |
+| **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
 A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
 
@@ -28,7 +35,7 @@ A run's page shows its status, timing, agent, folder and options, plus the exact
 | **Running** | auto is working on it now. |
 | **Done** | Every unit succeeded. |
 | **Error** | At least one unit failed (after any retries and fallbacks), or the run couldn't start. |
-| **Interrupted** | The process stopped reporting before the run finished: Ctrl+C, a closed terminal or a crash. A run stopped with Ctrl+C shows as running for up to 30 seconds, then as interrupted. |
+| **Interrupted** | The process stopped reporting before the run finished: Ctrl+C, a closed terminal or a crash. A run stopped with Ctrl+C shows as running for up to 30 seconds, then as interrupted. Its duration ends at its last sign of life. |
 
 ## Keyboard
 
@@ -44,6 +51,10 @@ A run's page shows its status, timing, agent, folder and options, plus the exact
 
 ## Good to know
 
+- **Where the numbers come from.** Every figure is computed from the run records auto writes while it works; nothing is sampled, made up or filled in.
+  - Tokens and cost are exactly what each agent CLI reported. When an agent reports nothing, you see "—", never $0.00.
+  - A compare run's cost includes its judge.
+  - The only estimate is a live run's time left, and it says so.
 - **Where the data lives.** Each run is a small file in `<auto home>/runs/` (`~/.auto/runs` for installed copies). auto keeps the newest 500. Set `AUTO_NO_HISTORY=1` to stop recording.
 - **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
 - **Options.**

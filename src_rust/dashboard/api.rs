@@ -25,6 +25,7 @@ pub fn health(state: &State) -> Value {
         "pid": std::process::id(),
         "port": state.port,
         "started_at": state.started_at,
+        "stops_at": state.stops_at,
     })
 }
 

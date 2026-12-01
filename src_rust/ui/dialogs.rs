@@ -176,7 +176,14 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ),
         ("Settings: d", "restore one setting to default"),
         ("", ""),
-        ("w", "open the web dashboard (every run, live)"),
+        (
+            "w",
+            "web dashboard: every run, live (or click it, top right)",
+        ),
+        (
+            "",
+            "  start it in the background (4h) or while the UI is open",
+        ),
         ("mouse", "click to select, click again to open"),
         ("q / esc", "quit"),
     ];
