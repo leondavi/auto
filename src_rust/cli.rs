@@ -158,6 +158,31 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Continue a broken or interrupted chain from the link that broke,
+    /// reusing the links that already succeeded. Without an id: the newest
+    /// unfinished chain started in this folder.
+    Resume {
+        /// The chain run's id (or a unique start or end of it).
+        id: Option<String>,
+        /// Start again from link N (1-based) instead of the broken one.
+        #[arg(long, value_name = "N")]
+        from: Option<usize>,
+        /// Keep the handed-over files as they are now (don't restore the
+        /// versions the broken link received).
+        #[arg(long)]
+        as_is: bool,
+        /// You fixed the files by hand: re-check the broken handover
+        /// without running its agent again, then continue.
+        #[arg(long, conflicts_with = "from")]
+        recheck: bool,
+        /// Resume a run that was already resumed once.
+        #[arg(long)]
+        again: bool,
+        /// Options to change for the resumed run (agent, model, retries,
+        /// --var, --max-cost …); the rest come from the original run.
+        #[command(flatten)]
+        overrides: FlowArgs,
+    },
     /// Open the web dashboard: every run (running, done, error,
     /// interrupted), live in your browser.
     #[command(alias = "web")]
@@ -334,6 +359,23 @@ pub struct FlowArgs {
     #[arg(long, value_name = "FILE", help_heading = "Automation")]
     pub markdown: Option<PathBuf>,
 
+    /// Stop before the next agent step once this run has spent this many
+    /// US dollars (as reported by the agent). In a terminal auto asks
+    /// whether to raise the cap instead. No cap, no limit.
+    #[arg(long, value_name = "USD", value_parser = parse_usd, help_heading = "Automation")]
+    pub max_cost: Option<f64>,
+
+    /// With a cap: how much to offer to raise it by when it's reached
+    /// (default: the cap again).
+    #[arg(long, value_name = "USD", value_parser = parse_usd, help_heading = "Automation")]
+    pub raise_cost: Option<f64>,
+
+    /// Then run this flow on what the previous one handed over (its
+    /// outputs, or the same files); repeatable. This makes a chain: auto
+    /// checks every handover and stops at the first broken link.
+    #[arg(long = "then", value_name = "FLOW", help_heading = "Automation")]
+    pub then: Vec<String>,
+
     /// Arguments after `--` are passed straight to the agent CLI.
     #[arg(last = true)]
     pub passthrough: Vec<String>,
@@ -358,6 +400,9 @@ impl Default for FlowArgs {
             json: false,
             report: None,
             markdown: None,
+            max_cost: None,
+            raise_cost: None,
+            then: vec![],
             passthrough: vec![],
         }
     }
@@ -373,6 +418,15 @@ pub struct ExternalFlow {
     pub home: Option<PathBuf>,
     #[command(flatten)]
     pub args: FlowArgs,
+}
+
+fn parse_usd(s: &str) -> Result<f64, String> {
+    s.trim()
+        .trim_start_matches('$')
+        .parse::<f64>()
+        .ok()
+        .filter(|v| *v > 0.0 && v.is_finite())
+        .ok_or_else(|| "expected an amount in US dollars, e.g. 2.50".to_string())
 }
 
 fn parse_autonomy(s: &str) -> Result<Autonomy, String> {

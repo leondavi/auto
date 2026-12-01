@@ -112,6 +112,14 @@ pub struct Flow {
     /// target file unchanged, it failed ("ok" with nothing done is not ok).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub must_edit: bool,
+    /// Spending cap in US dollars for a run of this flow (`--max-cost`
+    /// overrides it). For a chain, the cap of the whole chain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<f64>,
+    /// A chain: run these flows one after another instead of prompts, each
+    /// working on what the previous one handed over (see `chain.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<LinkRef>,
 
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]
@@ -130,6 +138,61 @@ impl Flow {
         }
         flow.source = path.to_path_buf();
         Ok(flow)
+    }
+}
+
+/// One link of a chain: a flow name, or a [`LinkSpec`] object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LinkRef {
+    Named(String),
+    Full(LinkSpec),
+}
+
+/// A chain link with options: `{"flow": "polish_docs", "check": "…",
+/// "vars": {"out": "final.md"}, "brand": "codex", "model": "…"}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkSpec {
+    pub flow: String,
+    /// Shell command that must pass before the next link starts; it sees
+    /// the handed-over files in `AUTO_TARGETS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    /// Variables for this link only (they win over `--var`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub vars: std::collections::BTreeMap<String, String>,
+    /// Agent for this link (`--brand` on the command line still wins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl LinkRef {
+    /// The link as a full spec (a bare name has no options).
+    pub fn spec(&self) -> LinkSpec {
+        match self {
+            LinkRef::Named(flow) => LinkSpec {
+                flow: flow.clone(),
+                ..LinkSpec::default()
+            },
+            LinkRef::Full(spec) => spec.clone(),
+        }
+    }
+
+    pub fn flow(&self) -> &str {
+        match self {
+            LinkRef::Named(f) => f,
+            LinkRef::Full(spec) => &spec.flow,
+        }
+    }
+}
+
+impl Flow {
+    /// Is this flow a chain of other flows?
+    pub fn is_chain(&self) -> bool {
+        !self.chain.is_empty()
     }
 }
 

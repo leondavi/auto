@@ -16,6 +16,7 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
 | `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--link` (symlink skills), `--check` (fail if exports are out of date), `--json`. |
 | `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
+| `auto resume [ID] [--from N] [--recheck] [--as-is] [--again] [options]` | Continue a broken or interrupted chain from the link that broke, reusing the links that worked. Options such as `--brand`, `--var` or `--max-cost` override the original run's. See [Chains](../guides/chains.md). |
 | `auto dashboard [--port N] [--no-open]` | Web dashboard of every run, live (also `auto web`, or `w` in the UI). In a terminal it asks whether to run in the background; scripts get the foreground server. |
 | `auto dashboard --background` / `--foreground` | Skip the question. A background dashboard keeps serving for up to 4 hours, even after the terminal closes. |
 | `auto dashboard --status` / `--stop` | Where the background dashboard is and how long it has left / stop it now. |
@@ -41,7 +42,10 @@ Global option: `--home <DIR>` picks the auto home (also accepted after a flow na
 | `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). |
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
 | `--timeout <SECS>` | Stop an agent step after this long. |
-| `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set). |
+| `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set; `{{files}}` is the targets as quoted arguments). In a chain it runs after the last link. |
+| `--then <FLOW>` | Then run this flow on what the previous one handed over (repeatable). This makes a [chain](../guides/chains.md). |
+| `--max-cost <USD>` | Stop before the next agent step once the run has spent this much (as reported by the agent). In a terminal, auto asks whether to raise the cap. No cap, no limit. |
+| `--raise-cost <USD>` | With a cap: how much to offer to raise it by when it's reached (default: the cap again). |
 | `--json` | JSON report on stdout. |
 | `--report <FILE>` | JSON report to a file. |
 | `--markdown <FILE>` | Append a Markdown summary (e.g. `$GITHUB_STEP_SUMMARY`). |

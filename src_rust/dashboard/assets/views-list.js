@@ -6,6 +6,7 @@ import {
   h, pill, badge, progress, kpi, meter, empty, since, stackedBars, fmtDuration, fmtTokens, fmtCost,
   fmtAbs, compact, plural, basename, copyButton,
 } from "./ui.js";
+import { isChain, isTop, chainRail, chainState } from "./views-chain.js";
 
 const DAY = 86400000;
 
@@ -57,8 +58,14 @@ function agentCell(run) {
 }
 
 function flowCell(run) {
+  if (isChain(run)) {
+    return h("div", { class: "cell-flow" },
+      h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"),
+      h("span", { class: "desc chain-desc" }, chainRail(run), h("span", {}, chainState(run))));
+  }
   return h("div", { class: "cell-flow" },
     h("strong", {}, run.flow || "—"), run.kind === "compare" ? [" ", badge("compare", "info")] : null,
+    run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null,
     run.description ? h("span", { class: "desc" }, run.description) : null);
 }
 
@@ -104,14 +111,16 @@ function runsTable(ctx, runs, opts = {}) {
 // ---------- Overview ----------
 
 export function overview(ctx) {
-  const { runs, now } = ctx.data;
-  if (!runs.length) return firstRun();
-
+  const all = ctx.data.runs, now = ctx.data.now;
+  if (!all.length) return firstRun();
+  // A chain and its links are one run; spend is counted where it happened
+  // (the flow runs), never again on the chain that sums them.
+  const runs = all.filter(isTop);
   const week = runs.filter((r) => r.started_at >= now - 7 * DAY);
   const finished = week.filter((r) => r.status !== "running");
   const ok = finished.filter((r) => r.status === "done").length;
   const running = runs.filter((r) => r.status === "running");
-  const usage = sumUsage(week.map((r) => r.usage));
+  const usage = sumUsage(all.filter((r) => !isChain(r) && r.started_at >= now - 7 * DAY).map((r) => r.usage));
   const med = median(finished.map((r) => runDuration(r, now)));
 
   const failedWeek = finished.filter((r) => r.status === "error").length;
@@ -246,9 +255,12 @@ export function filterRuns(runs, p, now) {
 }
 
 export function runsView(ctx) {
-  const { runs, counts, now } = ctx.data;
+  const { counts, now } = ctx.data;
   const p = ctx.route.params;
   const set = (k, v) => ctx.setParams({ ...p, [k]: v || undefined });
+  // A chain's links live on the chain's page — unless you look for a flow.
+  const runs = ctx.data.runs.filter((r) => (p.flow ? !isChain(r) || r.flow === p.flow : isTop(r))
+    && (!p.kind || (p.kind === "chain") === isChain(r)));
   const filtered = filterRuns(runs, p, now);
   ctx.state.visible = filtered;
   const shown = filtered.slice(0, ctx.state.limit);
@@ -259,9 +271,9 @@ export function runsView(ctx) {
   const select = (key, label, values) => h("select", { class: "select", "aria-label": label, onChange: (e) => set(key, e.target.value) },
     h("option", { value: "" }, label), values.map((v) => h("option", { value: v, selected: p[key] === v }, v)));
 
-  const flows = [...new Set(runs.map((r) => r.flow))].sort();
+  const flows = [...new Set(ctx.data.runs.filter((r) => !isChain(r)).map((r) => r.flow))].sort();
   const agents = [...new Set(runs.flatMap(runBrands))].sort();
-  const anyFilter = ["status", "source", "flow", "agent", "range", "q"].some((k) => p[k]);
+  const anyFilter = ["status", "source", "flow", "agent", "range", "q", "kind"].some((k) => p[k]);
 
   const search = h("input", {
     class: "input", id: "search", type: "search", placeholder: "Search flow, file, folder, error…  ( / )",
@@ -274,6 +286,7 @@ export function runsView(ctx) {
       ["error", "Error", counts.error], ["interrupted", "Interrupted", counts.interrupted]]),
     h("div", { class: "search-wrap" }, h("span", { class: "glyph", "aria-hidden": "true" }, "⌕"), search),
     seg("source", [["", "Any source"], ["cli", "CLI"], ["ui", "UI"], ["ci", "CI"]]),
+    ctx.data.runs.some(isChain) ? seg("kind", [["", "Flows & chains"], ["chain", "Chains"]]) : null,
     select("flow", "All flows", flows),
     select("agent", "All agents", agents),
     seg("range", [["", "All time"], ["24h", "24h"], ["7d", "7d"], ["30d", "30d"]]),
@@ -298,6 +311,8 @@ export function flowsView(ctx) {
   if (!catalog) return h("div", {}, pageHead("Flows"), h("div", { class: "skeleton sk-kpi" }));
   const byFlow = new Map();
   for (const r of runs) {
+    // One-off chains (`a --then b`) aren't flows; saved chains are.
+    if (isChain(r) && !catalog.flows.some((f) => f.name === r.flow)) continue;
     if (!byFlow.has(r.flow)) byFlow.set(r.flow, []);
     byFlow.get(r.flow).push(r);
   }
@@ -325,7 +340,8 @@ export function flowsView(ctx) {
         stat("Last run", last ? since(last.started_at) : "—")) : null,
       rs.length ? h("div", { class: "strip", role: "img", "aria-label": `Last ${Math.min(20, rs.length)} runs, newest last` },
         rs.slice(0, 20).reverse().map((r) => h("span", { class: r.status, title: `${r.status} · ${fmtAbs(r.started_at)}` }))) : null,
-      f ? h("div", { class: "chips" },
+      f && f.kind === "chain" ? h("div", { class: "chips" }, badge("chain", "accent"), h("span", { class: "muted" }, (f.links || []).join(" → "))) : null,
+      f && f.kind !== "chain" ? h("div", { class: "chips" },
         f.prompts.map((x) => badge(x)), f.skills.map((x) => badge(x, "accent")),
         f.fallback && f.fallback.length ? badge(`fallback → ${f.fallback.join(" → ")}`, "warn") : null) : null,
       h("div", { class: "row entity-foot" },

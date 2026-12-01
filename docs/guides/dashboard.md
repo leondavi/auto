@@ -28,6 +28,10 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 
 A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
 
+## Chains
+
+[Chains](chains.md) appear in **Runs** with a rail of their links (●─●─✗─○) and a status: *complete*, *broken at 2/3*, *running* or *interrupted*. A chain's page shows every link, what it handed to the next one, where it broke and the `auto resume` command to continue. A flow that failed is marked on its link; a refused handover is marked on the arrow after it. Chain runs count once in the totals, and their spend is counted from the flow runs themselves.
+
 ## Statuses
 
 | Status | Meaning |

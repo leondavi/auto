@@ -53,6 +53,10 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 
 Retries and fallback agents receive the previous attempt's failure (for example the check's output), so a retry is a fix, not a redo.
 
+**Chains.** `auto <flow> --then <flow2>`, or a flow file with `"chain": [...]`, runs flows in order. Each link works on the previous one's `outputs` (else the same files), and auto checks every handover. A broken chain exits non-zero; its `--json` has `broken_at`, `reason` and `resume`. Prefer `auto resume <id>` over re-running from scratch, so the links that worked aren't paid for twice. `--recheck` re-verifies a handover you fixed by hand without running the agent. Details: [docs/guides/chains.md](docs/guides/chains.md).
+
+**Cost.** `--max-cost 2` caps a run's spend (in a terminal auto asks whether to raise it; for you, without a terminal, it stops). Use it for chains and big `--each` runs.
+
 **Exit status:** `0` means every run succeeded; non-zero means at least one failed, or the run couldn't start (the message says why). The report is written either way.
 
 **Reading the `--json` report:**
@@ -109,7 +113,8 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 - `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
-- `retries`, `fallback`, `timeout` and `workdir` (relative to the auto home) are optional.
+- `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.
+- For a multi-step job, compose existing flows into a chain (`"chain": ["a", {"flow": "b", "check": "…"}]`) instead of writing one giant flow. Give the producing links `outputs`, and add a link `check` where a bad handover is likely. Validate with `auto show <chain>` and `--dry-run`.
 
 **Prompt** — `prompts/<name>.md`:
 

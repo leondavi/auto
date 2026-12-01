@@ -93,6 +93,7 @@ An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and d
 - `files`: default targets (paths or globs); users override with `--path`. Leave empty when the user should always choose.
 - `autonomy`: `plan` (read-only, e.g. reviews), `edits` (default; may edit files), `full` (may run any tool).
 - `check`: optional shell command that must pass afterwards (tests, lint). Omit unless clearly useful.
+- `chain` (instead of `prompts`): run existing flows one after another, e.g. `"chain": ["draft_report", {"flow": "polish_docs", "check": "…"}]`; each link works on the previous one's `outputs` (else the same files) and every handover is checked. Use it to combine flows that already exist rather than duplicating them.
 
 A **prompt** is Markdown with front-matter and `{{placeholders}}`: `{{path}}` (first target), `{{files}}` (all targets as a list), `{{cwd}}`, and custom `{{key}}` filled by `--var key=value`.
 

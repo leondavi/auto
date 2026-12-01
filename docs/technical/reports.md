@@ -39,3 +39,21 @@
 - **output** is the agent's final message; **error** holds the end of stderr when a step fails.
 
 `auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.
+
+## Chain reports
+
+A chain's `--json` / `--report` has the same `ok` and `totals` (`units` = links) as a flow report, plus:
+
+```text
+kind            "chain"
+chain           the chain's name (or "a → b" for --then)
+chain_id        its run id (resume it with `auto resume <id>`)
+broken_at       the link that broke (1-based), when it broke
+reason          why
+resume          the exact command to continue
+resumed_from    the run it resumed, if any
+links[]         per link: flow, status (ok · failed · broken · skipped · reused),
+                inputs, handover (files passed on), problems, check, check_ok,
+                changed, duration_ms, usage, run_id, and `report` (its flow report)
+```
+

@@ -101,6 +101,21 @@ pub struct RunMeta {
     /// The paths exactly as given (patterns, not expanded), for re-running.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// `--var` values, `--note`, arguments after `--` and `--then` flows:
+    /// what a re-run or `auto resume` needs to repeat the run faithfully.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vars: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passthrough: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<String>,
+    /// `--max-cost` / `--raise-cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raise_cost: Option<f64>,
 }
 
 /// A unit that is running right now.
@@ -151,6 +166,74 @@ pub struct RunRecord {
     /// Comparison result (`kind = "compare"`).
     #[serde(skip_serializing_if = "Value::is_null")]
     pub compare: Value,
+    /// The links of a chain run (`kind = "chain"`), in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<ChainLink>,
+    /// For a flow run that is one link of a chain: the chain's run id…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// …and its position in the chain (0-based).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<usize>,
+    /// A chain run resumed from an earlier (broken) chain run…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<String>,
+    /// …the first run of that line of resumes…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// …and, on the earlier run, the run that resumed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_by: Option<String>,
+}
+
+/// One link of a recorded chain run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChainLink {
+    pub flow: String,
+    /// The link's own options (from the chain definition).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The files this link received (resolved), for resuming.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// Size and content hash of each handed-over file at handover time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stamps: Vec<FileStamp>,
+    /// Copies of the handed-over files, so a resume can restore exactly
+    /// what the next link received (absent when too large).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
+    /// Whether the link changed any of the files it received.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    /// Carried over from an earlier run by `auto resume` (not run again).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
+    /// `pending`, `running`, `ok`, `failed` (the flow itself failed),
+    /// `broken` (the flow ran but the handover is wrong) or `skipped`
+    /// (an earlier link broke).
+    pub status: String,
+    /// The link's own run record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Files this link handed to the next one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handover: Vec<String>,
+    /// Why the link failed or the handover was refused.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+    /// The link's handover check, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_ok: Option<bool>,
+    pub duration_ms: u64,
+    pub usage: Usage,
 }
 
 impl RunRecord {
@@ -317,6 +400,11 @@ impl Recorder {
             f(&mut s.record);
             s.dirty = true;
         }
+    }
+
+    /// Change the live record (written out by the writer thread).
+    pub fn edit(&self, f: impl FnOnce(&mut RunRecord)) {
+        self.update(f);
     }
 
     /// Stop the writer thread and write the final state synchronously.
@@ -573,7 +661,26 @@ fn prune(dir: &Path) {
             let _ = fs::remove_file(old);
         }
     }
+    // Handover snapshots (`<id>.handover/`) go with their chain record.
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let Some(id) = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(SNAPSHOT_SUFFIX))
+            else {
+                continue;
+            };
+            if p.is_dir() && !dir.join(format!("{id}.json")).exists() {
+                let _ = fs::remove_dir_all(&p);
+            }
+        }
+    }
 }
+
+/// Folder suffix for a chain run's handover snapshots: `<id>.handover`.
+pub const SNAPSHOT_SUFFIX: &str = ".handover";
 
 fn record_files(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
@@ -633,6 +740,64 @@ pub struct BrandAgg {
     pub duration_ms: u64,
     /// Tokens and cost of this agent's attempts.
     pub usage: Usage,
+}
+
+/// A file's size and content hash (FNV-1a, stable across versions).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileStamp {
+    pub path: String,
+    pub size: u64,
+    pub hash: String,
+}
+
+impl FileStamp {
+    /// Stamp a file as it is now (`None` if it can't be read).
+    pub fn of(path: &Path) -> Option<FileStamp> {
+        let bytes = fs::read(path).ok()?;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in &bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(FileStamp {
+            path: path.display().to_string(),
+            size: bytes.len() as u64,
+            hash: format!("{h:016x}"),
+        })
+    }
+}
+
+/// Every chain run in the history, newest first.
+pub fn chain_runs(home: &Path) -> Vec<RunRecord> {
+    let mut out: Vec<RunRecord> = read_dirs(home)
+        .iter()
+        .flat_map(|d| record_files(d))
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .filter_map(|t| serde_json::from_str::<RunRecord>(&t).ok())
+        .filter(|r| r.kind == "chain")
+        .map(|mut r| {
+            r.settle(now_ms());
+            r
+        })
+        .collect();
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out
+}
+
+/// Change a finished record on disk (e.g. mark it resumed).
+pub fn annotate(home: &Path, id: &str, f: impl FnOnce(&mut RunRecord)) -> bool {
+    let Some(path) = record_path(home, id) else {
+        return false;
+    };
+    let Some(mut record) = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<RunRecord>(&t).ok())
+    else {
+        return false;
+    };
+    f(&mut record);
+    write_atomic(&path, &record)
 }
 
 /// A record without unit details, plus figures the dashboard lists.

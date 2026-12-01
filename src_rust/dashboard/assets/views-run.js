@@ -6,6 +6,7 @@ import {
   h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
   plural, basename,
 } from "./ui.js";
+import { chainView } from "./views-chain.js";
 
 /** Shell-quote one argument for the re-run command. */
 function q(arg) {
@@ -19,8 +20,13 @@ export function rerunCommand(run) {
     const brands = (run.compare && run.compare.entries || []).map((e) => e.brand).join(",");
     return ["auto", "compare", run.flow, "-b", brands, ...(m.paths || []).flatMap((p) => ["-p", q(p)])].join(" ");
   }
-  const parts = ["auto", q(run.flow)];
+  // A one-off chain (`a --then b`) is re-run the same way; a saved chain by name.
+  const oneOff = run.kind === "chain" && (m.then || []).length && run.chain && run.chain.length;
+  const parts = ["auto", q(oneOff ? run.chain[0].flow : run.flow)];
   for (const p of m.paths || []) parts.push("-p", q(p));
+  for (const [k, v] of m.vars || []) parts.push("--var", q(`${k}=${v}`));
+  if (oneOff) for (const t of m.then) parts.push("--then", q(t));
+  if (m.max_cost != null) parts.push("--max-cost", String(m.max_cost));
   if (m.brand) parts.push("--brand", m.brand);
   if (m.model) parts.push("--model", q(m.model));
   if (m.autonomy) parts.push("--autonomy", m.autonomy);
@@ -44,6 +50,8 @@ export function runView(ctx, run) {
       h("p", {}, "auto keeps the newest 500 runs. It may have been pruned, or the link is wrong."),
       h("a", { class: "btn", href: "#/runs" }, "Back to runs"));
   }
+
+  if (run.kind === "chain") return chainView(ctx, run, rerunCommand(run), fact);
 
   const now = ctx.data.now;
   const status = run.status;
@@ -103,7 +111,9 @@ export function runView(ctx, run) {
           : h("div", { class: "card muted" }, status === "running" ? "Starting…" : run.error ? "The run stopped before any unit started." : "No units were recorded."));
 
   return h("div", {},
-    h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
+    h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"),
+      run.parent ? [h("a", { href: `#/runs/${run.parent}` }, `chain · link ${(run.link || 0) + 1}`), h("span", { class: "sep", "aria-hidden": "true" }, "/")] : null,
+      h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
     hero, totals, subtabs, body);
 }
 

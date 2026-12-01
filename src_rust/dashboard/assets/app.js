@@ -96,6 +96,10 @@ async function refresh() {
     if (stable(text) !== stable(lastRunsText)) {
       lastRunsText = text;
       const data = JSON.parse(text);
+      // A chain and its links are one run to the user: count top-level runs.
+      const top = data.runs.filter((r) => !r.parent);
+      data.counts = { total: top.length, running: 0, done: 0, error: 0, interrupted: 0 };
+      for (const r of top) if (r.status in data.counts) data.counts[r.status] += 1;
       notifyFinished(data.runs);
       ctx.data = data;
       changed = true;

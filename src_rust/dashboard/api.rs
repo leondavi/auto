@@ -132,6 +132,8 @@ pub fn flows(home: &Path) -> Value {
                 "retries": f.retries,
                 "fallback": f.fallback,
                 "check": f.check,
+                "kind": if f.is_chain() { "chain" } else { "flow" },
+                "links": f.chain.iter().map(|l| l.flow().to_string()).collect::<Vec<_>>(),
                 "source_path": f.source.display().to_string(),
             })
         })

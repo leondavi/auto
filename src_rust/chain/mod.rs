@@ -1,0 +1,624 @@
+//! Chains: run flows one after another, each working on what the previous
+//! one handed over, and check every handover.
+//!
+//! - **Define:** a flow file with `"chain": ["draft_report", "polish_docs"]`
+//!   (a link may be `{"flow", "check", "vars", "brand", "model"}`), or a
+//!   one-off `auto <flow> --then <flow> …`.
+//! - **Handover:** link N+1 works on link N's declared `outputs`, or, if it
+//!   declared none, on the same files link N worked on.
+//! - **Before anything runs** (and costs money) every link is composed
+//!   against the input it is predicted to receive ([`check::plan_ahead`]).
+//! - **After each link** the flow must have succeeded, every handed-over
+//!   file must exist and not be empty, and the link's `check` must pass
+//!   ([`check::verify`]). The first failure stops the chain: it is broken
+//!   at that link, later links are skipped, and `auto resume` continues
+//!   from there ([`resume`]).
+//! - Recording: one `kind: "chain"` record with a [`ChainLink`] per link,
+//!   plus an ordinary record per link run (`parent` = the chain's id).
+//!
+//! The checks are structural; whether the content is *good* is what a
+//! link's `check` (tests, a linter, a schema) is for.
+
+mod check;
+mod output;
+pub mod resume;
+#[cfg(all(test, unix))]
+mod tests;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use anyhow::{bail, Result};
+
+use crate::catalog::{Catalog, Flow, LinkRef, LinkSpec};
+use crate::cli::FlowArgs;
+use crate::compose::{self, Plan, RunOptions};
+use crate::config::Workspace;
+use crate::exec::{self, report::Report, ExecOptions};
+use crate::history::{self, ChainLink, FileStamp, Origin, Recorder, RunMeta, RunRecord};
+use crate::usage::Usage;
+
+/// A chain to run.
+#[derive(Debug, Clone)]
+pub struct Chain {
+    pub name: String,
+    pub description: String,
+    pub links: Vec<LinkSpec>,
+}
+
+impl Chain {
+    /// The chain a flow run describes: a chain flow (plus any `--then`), or
+    /// a plain flow followed by `--then` flows. `None` for a plain run.
+    pub fn from_run(flow: &Flow, then: &[String]) -> Option<Chain> {
+        if !flow.is_chain() && then.is_empty() {
+            return None;
+        }
+        let mut links: Vec<LinkSpec> = if flow.is_chain() {
+            flow.chain.iter().map(LinkRef::spec).collect()
+        } else {
+            vec![LinkRef::Named(flow.name.clone()).spec()]
+        };
+        links.extend(then.iter().map(|f| LinkRef::Named(f.clone()).spec()));
+        let names = arrow(links.iter().map(|l| l.flow.as_str()));
+        let (name, description) = match (flow.is_chain(), then.is_empty()) {
+            (true, true) => (flow.name.clone(), flow.description.clone()),
+            (true, false) => (names.clone(), flow.description.clone()),
+            _ => (names.clone(), format!("chain: {names}")),
+        };
+        Some(Chain {
+            name,
+            description,
+            links,
+        })
+    }
+}
+
+/// A saved chain's links for listings: each link's flow (found or not),
+/// its own options, and what it hands over.
+pub fn links_json(flow: &Flow, cat: &Catalog) -> serde_json::Value {
+    let links: Vec<serde_json::Value> = flow
+        .chain
+        .iter()
+        .map(LinkRef::spec)
+        .map(|l| {
+            let target = cat.flow(&l.flow);
+            serde_json::json!({
+                "flow": l.flow,
+                "found": target.is_some(),
+                "description": target.map(|f| f.description.clone()),
+                "check": l.check,
+                "vars": l.vars,
+                "brand": l.brand,
+                "model": l.model,
+                "hands_over": target.map(|f| if f.outputs.is_empty() { "its target files".to_string() } else { f.outputs.join(", ") }),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(links)
+}
+
+/// Variables a chain needs: its own, plus every link's required ones that
+/// neither the chain nor the link itself provides.
+pub fn required_vars(flow: &Flow, cat: &Catalog) -> Vec<String> {
+    let mut out: Vec<String> = flow
+        .vars
+        .iter()
+        .filter(|v| v.required && v.default.is_none())
+        .map(|v| v.name.clone())
+        .collect();
+    for spec in flow.chain.iter().map(LinkRef::spec) {
+        let Some(f) = cat.flow(&spec.flow) else {
+            continue;
+        };
+        for v in &f.vars {
+            let given = spec.vars.contains_key(&v.name)
+                || flow
+                    .vars
+                    .iter()
+                    .any(|c| c.name == v.name && c.default.is_some());
+            if v.required && v.default.is_none() && !given && !out.contains(&v.name) {
+                out.push(v.name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `a → b → c`.
+pub fn arrow<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    names.collect::<Vec<_>>().join(" → ")
+}
+
+/// Where a chain run starts: link 0 for a new run, later for a resume.
+#[derive(Debug, Default)]
+pub struct Start {
+    pub index: usize,
+    /// The files the first link to run receives (`None`: `--path`).
+    pub input: Option<Vec<PathBuf>>,
+    /// Links before `index`, carried over from the earlier run.
+    pub reused: Vec<ChainLink>,
+    pub resumed_from: Option<String>,
+    pub root: Option<String>,
+    /// Re-verify link `index`'s handover without running its agent.
+    pub recheck: bool,
+}
+
+/// `auto <chain>` / `auto <flow> --then …`.
+pub fn run(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: Chain,
+    mut args: FlowArgs,
+    origin: Origin,
+) -> Result<()> {
+    // A saved chain's own `files`, `vars` and `max_cost` are its defaults.
+    if let Some(saved) = cat.flow(&chain.name).filter(|f| f.is_chain()) {
+        args.max_cost = args.max_cost.or(saved.max_cost);
+        if args.paths.is_empty() {
+            args.paths = saved.files.clone();
+        }
+        for v in &saved.vars {
+            if args.vars.iter().any(|(k, _)| *k == v.name) {
+                continue;
+            }
+            match &v.default {
+                Some(d) => args.vars.push((v.name.clone(), d.clone())),
+                None if v.required => bail!("{} needs --var {}=…", chain.name, v.name),
+                None => {}
+            }
+        }
+    }
+    let outcome = execute(ws, cat, &chain, &args, origin, Start::default())?;
+    outcome.result()
+}
+
+/// The end of a chain run.
+#[derive(Debug)]
+pub struct Outcome {
+    pub id: Option<String>,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+impl Outcome {
+    pub fn result(self) -> Result<()> {
+        match self.error {
+            Some(e) if !self.ok => bail!("chain {e}"),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Run (or, with `--dry-run`, preview) `chain` from `start`.
+pub fn execute(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: &Chain,
+    args: &FlowArgs,
+    origin: Origin,
+    start: Start,
+) -> Result<Outcome> {
+    if args.each {
+        bail!("--each isn't supported for chains yet — run the chain once per file instead");
+    }
+    let flows = check::flows(cat, chain)?;
+    let first_input: Vec<String> = match &start.input {
+        Some(files) => files.iter().map(|f| f.display().to_string()).collect(),
+        None => args.paths.clone(),
+    };
+    let ahead = check::plan_ahead(
+        ws,
+        cat,
+        chain,
+        &flows,
+        args,
+        start.index,
+        &first_input,
+        start.input.is_some(),
+    )?;
+    if args.dry_run {
+        output::dry_run(ws, chain, &ahead, start.index)?;
+        return Ok(Outcome {
+            id: None,
+            ok: true,
+            error: None,
+        });
+    }
+    for w in &ahead.warnings {
+        if !args.json {
+            crate::term::warn(w);
+        }
+    }
+    exec::check_depth()?;
+    // One cost cap for the whole chain (what *this* run spends).
+    let budget = exec::budget::from_options(args.max_cost, None, args.raise_cost, args.json)?;
+
+    let started = Instant::now();
+    let mut links: Vec<ChainLink> = chain
+        .links
+        .iter()
+        .enumerate()
+        .map(
+            |(i, spec)| match start.reused.get(i).filter(|_| i < start.index) {
+                Some(prev) => ChainLink {
+                    reused: true,
+                    usage: Usage::default(),
+                    duration_ms: 0,
+                    status: "ok".into(),
+                    ..prev.clone()
+                },
+                None => ChainLink {
+                    flow: spec.flow.clone(),
+                    vars: spec.vars.clone(),
+                    brand: spec.brand.clone(),
+                    model: spec.model.clone(),
+                    check: spec.check.clone(),
+                    status: "pending".into(),
+                    ..ChainLink::default()
+                },
+            },
+        )
+        .collect();
+    let recorder = Recorder::start(
+        &ws.home,
+        RunRecord {
+            kind: "chain".into(),
+            flow: chain.name.clone(),
+            description: chain.description.clone(),
+            source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
+            cwd: cwd(),
+            meta: run_meta(args, &args.paths, &args.vars),
+            units_total: links.len(),
+            chain: links.clone(),
+            resumed_from: start.resumed_from.clone(),
+            root: start.root.clone(),
+            ..RunRecord::default()
+        },
+    );
+    let chain_id = recorder.as_ref().map(Recorder::id);
+    let out = output::Printer {
+        quiet: args.json,
+        links: links.len(),
+    };
+    out.header(chain, chain_id.as_deref(), start.index);
+
+    let mut paths = first_input;
+    let mut broken_at = None;
+    let mut reports: Vec<Option<Report>> = vec![None; links.len()];
+    for i in start.index..links.len() {
+        let flow = flows[i];
+        let spec = &chain.links[i];
+        let base = link_options(
+            args,
+            spec,
+            &paths,
+            i,
+            i > start.index || start.input.is_some(),
+        );
+        links[i].status = "running".into();
+        sync(&recorder, &links);
+        let link_started = Instant::now();
+        let ctx = LinkRun {
+            budget: budget.clone(),
+            ws,
+            cat,
+            args,
+            origin,
+            chain_id: chain_id.as_deref(),
+            index: i,
+            last: i + 1 == links.len(),
+        };
+        let recheck = start.recheck && i == start.index;
+        let outcome = if recheck {
+            ctx.recheck(flow, &base)
+        } else {
+            ctx.run(flow, &base, &out)
+        };
+        links[i].run_id = outcome.run_id.clone();
+        links[i].inputs = outcome
+            .inputs
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        links[i].changed = outcome.changed;
+        links[i].duration_ms = link_started.elapsed().as_millis() as u64;
+        links[i].usage = outcome
+            .report
+            .as_ref()
+            .map(|r| r.totals.usage)
+            .unwrap_or_default();
+
+        let next = flows.get(i + 1).copied();
+        let verdict = check::verify(flow, &outcome, spec.check.as_deref(), next, args.timeout);
+        links[i].handover = verdict
+            .files
+            .iter()
+            .map(|f| f.display().to_string())
+            .collect();
+        links[i].problems = verdict.problems.clone();
+        links[i].check_ok = verdict.check_ok;
+        links[i].status = verdict.status.into();
+        if verdict.problems.is_empty() {
+            links[i].stamps = verdict
+                .files
+                .iter()
+                .filter_map(|f| FileStamp::of(f))
+                .collect();
+            links[i].snapshot = chain_id
+                .as_deref()
+                .and_then(|id| check::snapshot(&ws.home, id, i, &verdict.files));
+        }
+        reports[i] = outcome.report;
+        sync(&recorder, &links);
+        if !verdict.problems.is_empty() {
+            broken_at = Some(i);
+            for later in &mut links[i + 1..] {
+                later.status = "skipped".into();
+            }
+            break;
+        }
+        out.handover(&links, i, next.map(|n| n.name.as_str()));
+        paths = links[i].handover.clone();
+    }
+
+    let ok = broken_at.is_none();
+    let usage = total_usage(&links);
+    let error = broken_at.map(|i| {
+        format!(
+            "broken at link {} of {} ({}): {}",
+            i + 1,
+            links.len(),
+            links[i].flow,
+            links[i].problems.join("; ")
+        )
+    });
+    if let Some(rec) = &recorder {
+        let final_links = links.clone();
+        rec.edit(|r| {
+            set_progress(r, final_links);
+            r.usage = usage;
+        });
+        rec.complete(ok, error.clone(), None);
+    }
+    let report = output::report(
+        chain,
+        chain_id.clone(),
+        &start,
+        broken_at,
+        links,
+        reports,
+        started,
+        usage,
+    );
+    out.finish(&report, args)?;
+    Ok(Outcome {
+        id: chain_id,
+        ok,
+        error,
+    })
+}
+
+/// The run options of link `i`: its input files, the chain's options, and
+/// the link's own `vars`/`brand`/`model`. `--note` goes to the first link;
+/// `--check` is the chain's final gate, so only the last link runs it.
+fn link_options(
+    args: &FlowArgs,
+    spec: &LinkSpec,
+    paths: &[String],
+    i: usize,
+    literal_input: bool,
+) -> RunOptions {
+    let mut vars: Vec<(String, String)> = args
+        .vars
+        .iter()
+        .filter(|(k, _)| !spec.vars.contains_key(k))
+        .cloned()
+        .collect();
+    vars.extend(spec.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+    RunOptions {
+        paths: paths.to_vec(),
+        // Handed-over files (and a resume's inputs) are exact paths.
+        literal: i > 0 || literal_input,
+        vars,
+        brand: args.brand.clone().or_else(|| spec.brand.clone()),
+        model: args.model.clone().or_else(|| spec.model.clone()),
+        autonomy: args.autonomy,
+        note: if i == 0 { args.note.clone() } else { None },
+        passthrough: args.passthrough.clone(),
+        workdir: None,
+    }
+}
+
+/// Everything one link's run needs besides the flow.
+struct LinkRun<'a> {
+    budget: Option<std::sync::Arc<exec::budget::Budget>>,
+    ws: &'a Workspace,
+    cat: &'a Catalog,
+    args: &'a FlowArgs,
+    origin: Origin,
+    chain_id: Option<&'a str>,
+    index: usize,
+    last: bool,
+}
+
+/// What running one link produced.
+pub(crate) struct LinkOutcome {
+    plan: Option<Plan>,
+    report: Option<Report>,
+    run_id: Option<String>,
+    inputs: Vec<PathBuf>,
+    changed: Option<bool>,
+    /// The link could not even start.
+    error: Option<String>,
+    /// Re-verified without running (`auto resume --recheck`).
+    rechecked: bool,
+}
+
+impl LinkRun<'_> {
+    fn compose(&self, flow: &Flow, base: &RunOptions) -> Result<Plan, Box<LinkOutcome>> {
+        compose::plan(self.ws, self.cat, flow, base).map_err(|e| {
+            Box::new(LinkOutcome {
+                plan: None,
+                report: None,
+                run_id: None,
+                inputs: vec![],
+                changed: None,
+                error: Some(format!("{e:#}")),
+                rechecked: false,
+            })
+        })
+    }
+
+    /// Run one link as an ordinary, recorded flow run.
+    fn run(&self, flow: &Flow, base: &RunOptions, out: &output::Printer) -> LinkOutcome {
+        let plan = match self.compose(flow, base) {
+            Ok(plan) => plan,
+            Err(failed) => return *failed,
+        };
+        out.link(self.index, flow, &plan.targets);
+        let args = self.args;
+        let x = ExecOptions {
+            jobs: 1,
+            retries: args.retries,
+            fallback: args.fallback.clone(),
+            timeout: args.timeout.map(std::time::Duration::from_secs),
+            check: if self.last { args.check.clone() } else { None },
+            capture: args.json || args.report.is_some() || args.markdown.is_some(),
+            quiet: args.json,
+            budget: self.budget.clone(),
+            ..ExecOptions::default()
+        };
+        let recorder = Recorder::start(
+            &self.ws.home,
+            RunRecord {
+                flow: flow.name.clone(),
+                description: flow.description.clone(),
+                source: history::source_label(self.origin, |k| std::env::var(k).ok()).into(),
+                cwd: cwd(),
+                meta: run_meta(args, &base.paths, &base.vars),
+                parent: self.chain_id.map(String::from),
+                link: Some(self.index),
+                ..RunRecord::default()
+            },
+        );
+        let run_id = recorder.as_ref().map(Recorder::id);
+        let observer: &dyn exec::Observer = match &recorder {
+            Some(r) => r,
+            None => &exec::NoObserver,
+        };
+        let before: Vec<Option<FileStamp>> =
+            plan.targets.iter().map(|t| FileStamp::of(t)).collect();
+        let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
+        let after: Vec<Option<FileStamp>> = plan.targets.iter().map(|t| FileStamp::of(t)).collect();
+        let changed = Some(before != after);
+        let inputs = plan.targets.clone();
+        match result {
+            Ok(report) => {
+                if let Some(rec) = &recorder {
+                    rec.finish(&report);
+                }
+                if !args.json {
+                    report.print_summary();
+                }
+                LinkOutcome {
+                    plan: Some(plan),
+                    report: Some(report),
+                    run_id,
+                    inputs,
+                    changed,
+                    error: None,
+                    rechecked: false,
+                }
+            }
+            Err(e) => {
+                if let Some(rec) = &recorder {
+                    rec.fail(&format!("{e:#}"));
+                }
+                LinkOutcome {
+                    plan: Some(plan),
+                    report: None,
+                    run_id,
+                    inputs,
+                    changed,
+                    error: Some(format!("{e:#}")),
+                    rechecked: false,
+                }
+            }
+        }
+    }
+
+    /// `auto resume --recheck`: the files were fixed by hand — re-verify
+    /// this link's handover without running its agent again.
+    fn recheck(&self, flow: &Flow, base: &RunOptions) -> LinkOutcome {
+        match self.compose(flow, base) {
+            Ok(plan) => LinkOutcome {
+                inputs: plan.targets.clone(),
+                plan: Some(plan),
+                report: None,
+                run_id: None,
+                changed: None,
+                error: None,
+                rechecked: true,
+            },
+            Err(failed) => *failed,
+        }
+    }
+}
+
+/// Mirror the links into the chain's live record.
+fn sync(recorder: &Option<Recorder>, links: &[ChainLink]) {
+    if let Some(rec) = recorder {
+        let links = links.to_vec();
+        let usage = total_usage(&links);
+        rec.edit(|r| {
+            set_progress(r, links);
+            r.usage = usage;
+        });
+    }
+}
+
+/// A chain's progress in unit terms: one unit per link.
+fn set_progress(r: &mut RunRecord, links: Vec<ChainLink>) {
+    r.units_total = links.len();
+    r.units_done = links
+        .iter()
+        .filter(|l| matches!(l.status.as_str(), "ok" | "failed" | "broken"))
+        .count();
+    r.units_ok = links.iter().filter(|l| l.status == "ok").count();
+    r.chain = links;
+}
+
+/// Spend of the links that ran in *this* run (reused links cost nothing).
+fn total_usage(links: &[ChainLink]) -> Usage {
+    links
+        .iter()
+        .filter(|l| !l.reused)
+        .fold(Usage::default(), |acc, l| acc.add(l.usage))
+}
+
+fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> RunMeta {
+    RunMeta {
+        brand: args.brand.clone(),
+        model: args.model.clone(),
+        autonomy: args.autonomy.map(|a| a.label().to_string()),
+        each: false,
+        jobs: 1,
+        retries: args.retries,
+        fallback: args.fallback.clone(),
+        timeout: args.timeout,
+        check: args.check.clone(),
+        paths: paths.to_vec(),
+        vars: vars.to_vec(),
+        note: args.note.clone(),
+        passthrough: args.passthrough.clone(),
+        then: args.then.clone(),
+        max_cost: args.max_cost,
+        raise_cost: args.raise_cost,
+    }
+}
+
+fn cwd() -> String {
+    std::env::current_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default()
+}

@@ -90,6 +90,9 @@ pub fn compare(
     opts: &CompareOptions,
     observer: &dyn Observer,
 ) -> Result<Comparison> {
+    if flow.is_chain() {
+        bail!("compare runs one flow on several agents; {} is a chain — compare its flows one at a time", flow.name);
+    }
     if opts.brands.len() < 2 {
         bail!("compare needs at least two agents, e.g. --brands claude,gemini");
     }

@@ -38,6 +38,11 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/views-list.js"),
     ),
     (
+        "/assets/views-chain.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-chain.js"),
+    ),
+    (
         "/assets/views-run.js",
         "text/javascript; charset=utf-8",
         include_str!("assets/views-run.js"),
