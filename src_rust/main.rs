@@ -83,7 +83,13 @@ fn dispatch(cli: Cli) -> Result<()> {
             "{err:#} — using defaults until it is fixed or reset"
         ));
     }
-    if scaffold::ensure_user_home(&mut ws)? {
+    // Commands that never read flows must not create ~/.auto as a side effect.
+    let needs_home = !cli.scan
+        && !matches!(
+            cli.command,
+            Some(Command::Guide) | Some(Command::Scan { .. })
+        );
+    if needs_home && scaffold::ensure_user_home(&mut ws)? {
         term::success(&format!(
             "welcome! created {} with three starter flows — yours to edit",
             ws.home.display()
