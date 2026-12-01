@@ -81,6 +81,13 @@ impl Brand for Gemini {
                 .collect();
             args.push(format!("--include-directories={}", dirs.join(",")));
         }
+        // Gemini allows shell commands by program prefix.
+        for pattern in &req.allow_commands {
+            args.push(format!(
+                "--allowed-tools=run_shell_command({})",
+                super::command_head(pattern)
+            ));
+        }
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,

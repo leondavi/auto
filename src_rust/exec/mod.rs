@@ -98,6 +98,20 @@ pub fn ask(
     Ok((parsed.text, parsed.usage))
 }
 
+/// Progress events while a flow runs (used to record run history). Every
+/// method has a no-op default. `index` is 0-based, in unit order.
+pub trait Observer: Sync {
+    /// The work was split into `units` units.
+    fn planned(&self, _units: usize) {}
+    fn unit_started(&self, _index: usize, _label: &str) {}
+    fn attempt_started(&self, _index: usize, _brand: &str, _attempt: u32) {}
+    fn unit_finished(&self, _index: usize, _label: &str, _unit: &UnitReport) {}
+}
+
+/// An observer that ignores everything.
+pub struct NoObserver;
+impl Observer for NoObserver {}
+
 /// Everything a unit needs, shared by the worker threads.
 struct Ctx<'a> {
     ws: &'a Workspace,
@@ -112,10 +126,12 @@ struct Ctx<'a> {
     quiet: bool,
     retry_delay: Duration,
     print_lock: Mutex<()>,
+    observer: &'a dyn Observer,
 }
 
 /// Run `flow` and return the report (never fails just because an agent
 /// failed — that is recorded in the report).
+#[allow(dead_code)] // convenience for callers without an observer (tests)
 pub fn run(
     ws: &Workspace,
     cat: &Catalog,
@@ -123,8 +139,21 @@ pub fn run(
     base: &RunOptions,
     x: &ExecOptions,
 ) -> Result<Report> {
+    run_observed(ws, cat, flow, base, x, &NoObserver)
+}
+
+/// [`run`], reporting progress to `observer` as units start and finish.
+pub fn run_observed(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    x: &ExecOptions,
+    observer: &dyn Observer,
+) -> Result<Report> {
     let started = Instant::now();
     let units = units(flow, base, x.each)?;
+    observer.planned(units.len());
     let jobs = x.jobs.max(1).min(units.len().max(1));
     let stream = !x.capture && jobs == 1 && units.len() == 1;
     let ctx = Ctx {
@@ -156,6 +185,7 @@ pub fn run(
         quiet: x.quiet,
         retry_delay: x.retry_delay.unwrap_or(Duration::from_secs(1)),
         print_lock: Mutex::new(()),
+        observer,
     };
 
     let total = units.len();
@@ -166,7 +196,10 @@ pub fn run(
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 let Some(paths) = units.get(i) else { break };
+                let label = unit_label(flow, paths);
+                observer.unit_started(i, &label);
                 let report = run_unit(&ctx, paths.clone(), i + 1, total);
+                observer.unit_finished(i, &label, &report);
                 *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
             });
         }
@@ -240,11 +273,7 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
     let started = Instant::now();
     let mut attempts: Vec<Attempt> = Vec::new();
     let mut targets = Vec::new();
-    let label = if paths.is_empty() {
-        ctx.flow.name.clone()
-    } else {
-        short(&paths)
-    };
+    let label = unit_label(ctx.flow, &paths);
 
     for brand_id in &ctx.chain {
         let Some(brand) = brands::find(&ctx.ws.config, brand_id) else {
@@ -281,6 +310,7 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
             .collect();
 
         for attempt in 1..=ctx.retries + 1 {
+            ctx.observer.attempt_started(index - 1, brand_id, attempt);
             if total > 1 || attempt > 1 || brand_id != &ctx.chain[0] {
                 progress(ctx, index, total, &label, brand_id, attempt);
             } else if ctx.output == Output::Stream {
@@ -418,9 +448,11 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
 fn run_check(
     cmd: &str,
     plan: &Plan,
-    env: &[(&str, String)],
+    env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> CheckReport {
+    // Checks can use the same {{placeholders}} as prompts.
+    let cmd = &crate::compose::render(cmd, &plan.vars);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => CheckReport {
             command: cmd.to_string(),
@@ -438,16 +470,34 @@ fn run_check(
 }
 
 /// Environment for agents and checks: the flow name and its targets.
-fn env_for(plan: &Plan) -> Vec<(&'static str, String)> {
+/// Environment for agents and checks: the flow, its targets, the auto
+/// home, and every flow variable as `AUTO_VAR_<NAME>` (upper-cased, other
+/// characters → `_`).
+fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
         .iter()
         .map(|t| t.display().to_string())
         .collect();
-    vec![
-        ("AUTO_FLOW", plan.flow.clone()),
-        ("AUTO_TARGETS", targets.join("\n")),
-    ]
+    let mut env = vec![
+        ("AUTO_FLOW".to_string(), plan.flow.clone()),
+        ("AUTO_TARGETS".to_string(), targets.join("\n")),
+        ("AUTO_HOME".to_string(), plan.home.display().to_string()),
+    ];
+    for (name, value) in &plan.user_vars {
+        let key: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        env.push((format!("AUTO_VAR_{key}"), value.clone()));
+    }
+    env
 }
 
 fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attempt {
@@ -522,6 +572,15 @@ fn progress(ctx: &Ctx, index: usize, total: usize, label: &str, brand: &str, att
         term::muted(&format!("via {brand}")),
         term::muted(&retry)
     );
+}
+
+/// Display label of a unit: its target (+N more), or the flow name.
+fn unit_label(flow: &Flow, paths: &[String]) -> String {
+    if paths.is_empty() {
+        flow.name.clone()
+    } else {
+        short(paths)
+    }
 }
 
 fn short(paths: &[String]) -> String {
@@ -681,6 +740,60 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("boom"));
+    }
+
+    /// Records every observer event, for asserting the sequence.
+    #[derive(Default)]
+    struct Events(Mutex<Vec<String>>);
+    impl Observer for Events {
+        fn planned(&self, units: usize) {
+            self.0.lock().unwrap().push(format!("planned {units}"));
+        }
+        fn attempt_started(&self, index: usize, brand: &str, attempt: u32) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("attempt {index} {brand} {attempt}"));
+        }
+        fn unit_finished(&self, index: usize, _label: &str, unit: &UnitReport) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("finished {index} {}", unit.ok));
+        }
+    }
+
+    #[test]
+    fn observer_sees_retries_and_fallback() {
+        let (ws, root) = fixture("observer", "cat > /dev/null; exit 2");
+        let cat = Catalog::load(&ws);
+        let flow = cat.flow("f").unwrap().clone();
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let x = ExecOptions {
+            retries: Some(1),
+            fallback: vec!["good".into()],
+            capture: true,
+            quiet: true,
+            retry_delay: Some(Duration::ZERO),
+            ..Default::default()
+        };
+        let events = Events::default();
+        let r = run_observed(&ws, &cat, &flow, &base, &x, &events).unwrap();
+        assert!(r.ok);
+        let log = events.0.into_inner().unwrap();
+        assert_eq!(
+            log,
+            [
+                "planned 1",
+                "attempt 0 fake 1",
+                "attempt 0 fake 2",
+                "attempt 0 good 1",
+                "finished 0 true"
+            ]
+        );
     }
 
     #[test]

@@ -23,6 +23,8 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex           # Windows
 ```
 
+Or build from source with [Rust](https://rustup.rs): `cargo install --git https://github.com/leondavi/auto`.
+
 ## 2. Open the UI
 
 ```bash

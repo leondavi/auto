@@ -39,6 +39,14 @@ pub struct AgentRequest {
     /// Ask the CLI for machine-readable output (JSON) so auto can report
     /// tokens and cost. Only honoured by brands that support it.
     pub structured: bool,
+    /// Extra shell commands the agent may run without asking (glob-style
+    /// patterns such as `python3 *check.py *`); mapped per brand.
+    pub allow_commands: Vec<String>,
+}
+
+/// The program a command pattern starts with (`python3 *x.py *` → `python3`).
+pub(crate) fn command_head(pattern: &str) -> &str {
+    pattern.split_whitespace().next().unwrap_or(pattern)
 }
 
 impl AgentRequest {

@@ -26,6 +26,7 @@ use crate::config::Autonomy;
         auto create \"summarize a PR for the changelog\"   let your agent draft a flow\n  \
         auto compare polish_docs -b claude,codex    same flow, several agents, side by side\n  \
         auto export --to claude                     use your flows as Claude Code slash commands\n  \
+        auto dashboard                              watch every run live in your browser\n  \
         auto --scan                                 find installed agent CLIs"
 )]
 pub struct Cli {
@@ -120,6 +121,12 @@ pub enum Command {
         /// Show what would be written.
         #[arg(long)]
         dry_run: bool,
+        /// Symlink skill folders to their source instead of copying them.
+        #[arg(long)]
+        link: bool,
+        /// Write nothing; fail if exported files are missing or out of date.
+        #[arg(long, conflicts_with_all = ["force", "dry_run"])]
+        check: bool,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -139,6 +146,17 @@ pub enum Command {
         /// Overwrite an existing skill.
         #[arg(long)]
         force: bool,
+    },
+    /// Open the web dashboard: every run (running, done, error,
+    /// interrupted), live in your browser.
+    #[command(alias = "web")]
+    Dashboard {
+        /// Port on 127.0.0.1 (default 7410; 0 = any free port).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Print the URL without opening a browser.
+        #[arg(long)]
+        no_open: bool,
     },
     /// Run one flow on several agents side by side and compare quality,
     /// cost and time. Each agent works on its own copy of the files.
@@ -356,6 +374,22 @@ mod tests {
             Some(Command::Create { yes: true, .. })
         ));
         assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("/x")));
+    }
+
+    #[test]
+    fn dashboard_parses() {
+        let cli = Cli::try_parse_from(["auto", "dashboard", "--port", "0", "--no-open"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Dashboard {
+                port: Some(0),
+                no_open: true
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["auto", "web"]).unwrap().command,
+            Some(Command::Dashboard { .. })
+        ));
     }
 
     #[test]

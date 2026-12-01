@@ -24,6 +24,8 @@ auto polish_docs -p 'docs/**/*.md' --each -j 4 --retries 2 --fallback codex,gemi
 | `--timeout 600` | An agent step that runs longer than 600 s is stopped and counts as failed. |
 | `--check "npm test"` | After the agent finishes, this command must succeed, or the run counts as failed (and is retried / handed to the fallback). |
 
+The check runs in the flow's work folder and gets `AUTO_FLOW`, `AUTO_TARGETS`, `AUTO_HOME` and every flow variable as `AUTO_VAR_<NAME>`. A flow whose output is a new file can therefore check it: `"check": "python3 {{skill_dir:deck-style}}/check.py \"$AUTO_VAR_OUT\""`.
+
 With `--each -j N`, several agents edit files at the same time, so scope the check to the unit's own files: auto sets `$AUTO_TARGETS` (newline-separated) and `$AUTO_FLOW`. For example `--check 'npx markdownlint-cli2 "$AUTO_TARGETS"'` rather than linting the whole folder, which could fail on another unit's half-finished edit.
 
 Flows can carry these defaults themselves (`retries`, `fallback`, `timeout`, `check` — see the [flow format](../technical/flow-format.md)); command-line options win.

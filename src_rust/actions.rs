@@ -18,16 +18,29 @@ use crate::compose::{self, RunOptions};
 use crate::config::Workspace;
 use crate::exec::{self, ExecOptions};
 use crate::export::{self, ExportOptions};
+use crate::history::{self, Origin, Recorder, RunMeta, RunRecord};
 use crate::term;
 
 /// `auto <flow>` / `auto run <flow>`.
-pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs) -> Result<()> {
+pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> Result<()> {
     crate::commands::check_brand(ws, args.brand.as_deref())?;
     for b in &args.fallback {
         crate::commands::check_brand(ws, Some(b))?;
     }
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(name)?;
+    let meta = RunMeta {
+        brand: args.brand.clone(),
+        model: args.model.clone(),
+        autonomy: args.autonomy.map(|a| a.label().to_string()),
+        each: args.each,
+        jobs: args.jobs,
+        retries: args.retries,
+        fallback: args.fallback.clone(),
+        timeout: args.timeout,
+        check: args.check.clone(),
+        paths: args.paths.clone(),
+    };
     let base = RunOptions {
         paths: args.paths,
         vars: args.vars,
@@ -57,7 +70,46 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs) -> Result<()> {
         quiet: args.json,
         ..ExecOptions::default()
     };
-    let report = exec::run(ws, &cat, flow, &base, &x)?;
+    // Record the run for the dashboard (never fails the run itself).
+    let recorder = Recorder::start(
+        &ws.home,
+        RunRecord {
+            flow: flow.name.clone(),
+            description: flow.description.clone(),
+            source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
+            cwd: std::env::current_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+            meta,
+            ..RunRecord::default()
+        },
+    );
+    if let Some(url) = crate::dashboard::local_url() {
+        if let Some(rec) = &recorder {
+            eprintln!(
+                "{}",
+                term::muted(&format!("watch live: {url}#/runs/{}", rec.id()))
+            );
+        }
+    }
+    let observer: &dyn exec::Observer = match &recorder {
+        Some(r) => r,
+        None => &exec::NoObserver,
+    };
+    let report = match exec::run_observed(ws, &cat, flow, &base, &x, observer) {
+        Ok(report) => {
+            if let Some(rec) = &recorder {
+                rec.finish(&report);
+            }
+            report
+        }
+        Err(e) => {
+            if let Some(rec) = &recorder {
+                rec.fail(&format!("{e:#}"));
+            }
+            return Err(e);
+        }
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -92,7 +144,55 @@ pub fn compare(
 ) -> Result<()> {
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(flow)?;
-    let cmp = compare::compare(ws, &cat, flow, &opts)?;
+    // Validate before recording, so mistakes don't show up as failed runs.
+    if opts.brands.len() < 2 {
+        bail!("compare needs at least two agents, e.g. --brands claude,gemini");
+    }
+    for b in &opts.brands {
+        crate::commands::check_brand(ws, Some(b))?;
+    }
+    let recorder = Recorder::start(
+        &ws.home,
+        RunRecord {
+            kind: "compare".into(),
+            flow: flow.name.clone(),
+            description: format!("Compare: {}", opts.brands.join(" vs ")),
+            source: history::source_label(Origin::Cli, |k| std::env::var(k).ok()).into(),
+            cwd: std::env::current_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+            units_total: opts.brands.len(),
+            meta: RunMeta {
+                paths: opts.paths.clone(),
+                check: opts.check.clone(),
+                ..RunMeta::default()
+            },
+            ..RunRecord::default()
+        },
+    );
+    let observer: &dyn exec::Observer = match &recorder {
+        Some(r) => r,
+        None => &exec::NoObserver,
+    };
+    let cmp = match compare::compare(ws, &cat, flow, &opts, observer) {
+        Ok(cmp) => cmp,
+        Err(e) => {
+            if let Some(rec) = &recorder {
+                rec.fail(&format!("{e:#}"));
+            }
+            return Err(e);
+        }
+    };
+    if let Some(rec) = &recorder {
+        let failed: Vec<&str> = cmp
+            .entries
+            .iter()
+            .filter(|e| !e.ok)
+            .map(|e| e.brand.as_str())
+            .collect();
+        let error = (!failed.is_empty()).then(|| format!("failed: {}", failed.join(", ")));
+        rec.complete(failed.is_empty(), error, serde_json::to_value(&cmp).ok());
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&cmp)?);
     } else {
@@ -110,6 +210,23 @@ pub fn compare(
 /// `auto export`.
 pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool) -> Result<()> {
     let written = export::export(ws, flows, &opts)?;
+    if opts.check {
+        let stale: Vec<_> = written
+            .iter()
+            .filter(|w| w.status == "out of date" || w.status == "missing")
+            .cloned()
+            .collect();
+        if json {
+            println!("{}", serde_json::to_string_pretty(&written)?);
+        } else {
+            export::print(&stale, false);
+        }
+        if !stale.is_empty() {
+            bail!("{} exported file(s) are missing or out of date — run `auto export --force` to refresh them", stale.len());
+        }
+        term::success("exported commands and skills are up to date");
+        return Ok(());
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&written)?);
     } else {

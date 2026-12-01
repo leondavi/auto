@@ -94,6 +94,15 @@ pub struct Flow {
     /// a failing check counts as a failed run (→ retry / fallback).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
+    /// Variables the prompts use as `{{name}}`, in declaration order:
+    /// `"vars": {"out": {"required": true, "description": "…", "default": "…"}}`.
+    #[serde(default, deserialize_with = "vars_from_map", skip_serializing)]
+    pub vars: Vec<VarDecl>,
+    /// Extra shell commands the agent may run without asking, brand-neutral
+    /// (e.g. `"python3 *check_slides.py *"`); each agent maps them to its
+    /// own allow-list flag.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow_commands: Vec<String>,
 
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]
@@ -113,6 +122,37 @@ impl Flow {
         flow.source = path.to_path_buf();
         Ok(flow)
     }
+}
+
+/// A declared flow variable (`--var name=value`, `{{name}}` in prompts).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VarDecl {
+    #[serde(skip)]
+    pub name: String,
+    pub required: bool,
+    pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// `vars` is a JSON object (name → declaration); keep its order.
+fn vars_from_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<VarDecl>, D::Error> {
+    let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+    map.into_iter()
+        .map(|(name, v)| {
+            let mut decl: VarDecl = match v {
+                // Shorthand: "out": "description"
+                serde_json::Value::String(desc) => VarDecl {
+                    description: desc,
+                    ..VarDecl::default()
+                },
+                other => serde_json::from_value(other).map_err(serde::de::Error::custom)?,
+            };
+            decl.name = name;
+            Ok(decl)
+        })
+        .collect()
 }
 
 /// File stem as an owned string.
@@ -140,5 +180,18 @@ mod tests {
             }
         );
         assert_eq!(flow.mode, Mode::Sequential);
+    }
+
+    #[test]
+    fn vars_keep_declaration_order() {
+        let flow: Flow = serde_json::from_str(
+            r#"{"prompts":["p"],"vars":{"zeta":{"required":true,"description":"z"},"alpha":"shorthand","mid":{"default":"x"}}}"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = flow.vars.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["zeta", "alpha", "mid"]);
+        assert!(flow.vars[0].required);
+        assert_eq!(flow.vars[1].description, "shorthand");
+        assert_eq!(flow.vars[2].default.as_deref(), Some("x"));
     }
 }

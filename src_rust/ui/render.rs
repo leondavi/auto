@@ -65,6 +65,48 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 );
             }
         }
+        Mode::RunVars(browser, input) => {
+            if let Some(flow) = app.catalog.flows.get(app.selected()) {
+                dialogs::run(
+                    frame,
+                    &mut app.hits,
+                    flow,
+                    browser,
+                    &app.run_choices,
+                    &app.ws.config.default_brand,
+                );
+                let declared: Vec<String> = flow
+                    .vars
+                    .iter()
+                    .map(|v| {
+                        let need = if v.required && v.default.is_none() {
+                            " (required)"
+                        } else {
+                            ""
+                        };
+                        let desc = if v.description.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {}", v.description)
+                        };
+                        format!("{}{need}{desc}", v.name)
+                    })
+                    .collect();
+                let help = if declared.is_empty() {
+                    "key=value pairs, space-separated; quote values with spaces".to_string()
+                } else {
+                    format!("{} — e.g. {}=…", declared.join(" · "), flow.vars[0].name)
+                };
+                hits_reset_for_overlay(&mut app.hits);
+                dialogs::input(
+                    frame,
+                    &mut app.hits,
+                    &format!("Variables · {}", flow.name),
+                    &help,
+                    input,
+                );
+            }
+        }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
         Mode::ConfirmReset => dialogs::confirm(
             frame,
@@ -77,9 +119,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             ],
         ),
         Mode::ConfirmQuit => {
+            let both = app.dirty() && app.create.has_unsaved_proposal();
             let (question, buttons): (&str, &[dialogs::Button]) = if app.dirty() {
                 (
-                    "You have unsaved settings. Quit anyway?",
+                    if both {
+                        "Unsaved settings, and an unsaved flow on the Create tab. Quit anyway?"
+                    } else {
+                        "You have unsaved settings. Quit anyway?"
+                    },
                     &[
                         ("Save & quit", key(KeyCode::Char('s')), true),
                         ("Quit", key(KeyCode::Char('y')), false),
@@ -88,7 +135,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 )
             } else {
                 (
-                    "The flow proposal on the Create tab is not saved. Quit anyway?",
+                    "Your flow on the Create tab is not saved. Quit anyway?",
                     &[
                         ("Quit", key(KeyCode::Char('y')), false),
                         ("Stay", key(KeyCode::Esc), true),
@@ -215,6 +262,7 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("enter", "run", Some(key(KeyCode::Enter))),
             ("p", "preview", k('p')),
             ("x", "export", k('x')),
+            ("w", "dashboard", k('w')),
             ("e", "edit", k('e')),
             ("tab", "next", Some(key(KeyCode::Tab))),
             ("?", "help", k('?')),
@@ -236,9 +284,11 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
             ("q", "quit", k('q')),
         ],
         Tab::Create => vec![
-            ("⏎", "draft / approve", None),
+            ("⏎", "type / draft", None),
             ("tab", "next tab", Some(key(KeyCode::Tab))),
-            ("esc", "back / clear", Some(key(KeyCode::Esc))),
+            ("esc", "stop typing", None),
+            ("w", "dashboard", k('w')),
+            ("?", "help", k('?')),
         ],
         Tab::Settings => vec![
             ("enter", "edit", Some(key(KeyCode::Enter))),
@@ -252,23 +302,6 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
 }
 
 fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
-    let mut spans = vec![Span::raw(" ")];
-    let mut x = area.x + 1;
-    for (cap, what, replay) in hints(app.tab) {
-        let cap = format!(" {cap} ");
-        let what = format!(" {what}  ");
-        let width = (cap.chars().count() + what.chars().count()) as u16;
-        if let Some(k) = replay {
-            app.hits
-                .status
-                .push((Rect::new(x, area.y, width, 1).intersection(area), k));
-        }
-        x += width;
-        spans.push(Span::styled(cap, theme::key()));
-        spans.push(Span::styled(what, theme::muted()));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-
     let right = if let Some((msg, kind, _)) = &app.toast {
         let style = match kind {
             ToastKind::Info => theme::info(),
@@ -281,7 +314,36 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     } else {
         Line::from(Span::styled("✓ saved ", theme::faint()))
     };
+    // Hints are clickable only where the right-hand message doesn't cover
+    // them, and not at all while a text box has the keyboard (a click would
+    // replay a key into the text).
+    let covered_from = area.right().saturating_sub(right.width() as u16);
+    let clickable = !(app.tab == Tab::Create && app.create.typing());
+
+    let mut spans = vec![Span::raw(" ")];
+    let mut x = area.x + 1;
+    for (cap, what, replay) in hints(app.tab) {
+        let cap = format!(" {cap} ");
+        let what = format!(" {what}  ");
+        let width = (cap.chars().count() + what.chars().count()) as u16;
+        if let (Some(k), true) = (replay, clickable && x + width <= covered_from) {
+            app.hits
+                .status
+                .push((Rect::new(x, area.y, width, 1).intersection(area), k));
+        }
+        x += width;
+        spans.push(Span::styled(cap, theme::key()));
+        spans.push(Span::styled(what, theme::muted()));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
     frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), area);
+}
+
+/// A dialog drawn on top of another: only the top one is clickable.
+fn hits_reset_for_overlay(hits: &mut super::mouse::Hits) {
+    hits.buttons.clear();
+    hits.browser_items.clear();
+    hits.browser = None;
 }
 
 /// A centered rectangle of fixed size, clipped to `area`.

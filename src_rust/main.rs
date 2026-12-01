@@ -16,6 +16,8 @@
 //! - [`compare`]   — the same flow on several agents, side by side
 //! - [`export`]    — flows as each agent's native commands and skills
 //! - [`authoring`] — agents draft flows, users approve them
+//! - [`history`]   — run records under `<home>/runs` (feeds the dashboard)
+//! - [`dashboard`] — local web portal: every run, live
 //! - [`scan`]      — `--scan` detection of installed CLIs
 //! - [`ui`]        — the interactive terminal UI
 //! - [`actions`], [`commands`], [`term`], [`cli`], [`scaffold`] — command plumbing
@@ -29,8 +31,10 @@ mod commands;
 mod compare;
 mod compose;
 mod config;
+mod dashboard;
 mod exec;
 mod export;
+mod history;
 mod scaffold;
 mod scan;
 mod settings;
@@ -67,6 +71,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             || matches!(
                 cli.command,
                 Some(Command::Ui)
+                    | Some(Command::Dashboard { .. })
                     | Some(Command::Config {
                         action: Some(ConfigAction::Reset { .. } | ConfigAction::Path)
                     })
@@ -80,7 +85,11 @@ fn dispatch(cli: Cli) -> Result<()> {
     }
     if scaffold::ensure_user_home(&mut ws)? {
         term::success(&format!(
-            "welcome! created your auto home at {} with starter flows",
+            "welcome! created {} with three starter flows — yours to edit",
+            ws.home.display()
+        ));
+        term::dim(&format!(
+            "  Remove it any time (`rm -rf {}`); repositories can carry their own home with an auto.config.json.",
             ws.home.display()
         ));
     }
@@ -107,7 +116,10 @@ fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Command::Show { flow }) => commands::show(&ws, &flow),
-        Some(Command::Run { flow, args }) => actions::run_flow(&ws, &flow, args),
+        Some(Command::Run { flow, args }) => {
+            actions::run_flow(&ws, &flow, args, history::Origin::Cli)
+        }
+        Some(Command::Dashboard { port, no_open }) => dashboard::serve(&ws, port, !no_open),
         Some(Command::Scan { apply }) => commands::scan(&mut ws, apply),
         Some(Command::Ui) => open_ui(ws),
         Some(Command::Config { action }) => commands::config(&mut ws, action),
@@ -132,6 +144,8 @@ fn dispatch(cli: Cli) -> Result<()> {
             out,
             force,
             dry_run,
+            link,
+            check,
             json,
         }) => {
             let opts = ExportOptions {
@@ -140,6 +154,8 @@ fn dispatch(cli: Cli) -> Result<()> {
                 out: actions::cwd_or(out)?,
                 force,
                 dry_run,
+                link,
+                check,
             };
             actions::export(&ws, &flows, opts, json)
         }
@@ -155,6 +171,8 @@ fn dispatch(cli: Cli) -> Result<()> {
                 out: actions::cwd_or(out)?,
                 force,
                 dry_run: false,
+                link: false,
+                check: false,
             };
             actions::teach(&ws, opts)
         }
@@ -195,7 +213,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             if let Some(home) = parsed.home.as_deref() {
                 ws = Workspace::load(Some(home))?;
             }
-            actions::run_flow(&ws, &parsed.flow, parsed.args)
+            actions::run_flow(&ws, &parsed.flow, parsed.args, history::Origin::Cli)
         }
     }
 }
@@ -204,12 +222,12 @@ fn dispatch(cli: Cli) -> Result<()> {
 /// the agent's output streams to the normal terminal; afterwards the user
 /// can return to the UI (with that flow still selected) or quit.
 fn open_ui(mut ws: Workspace) -> Result<()> {
-    let mut select: Option<String> = None;
+    let mut resume: Option<ui::Resume> = None;
     loop {
-        let Some(launch) = ui::run(ws, select.as_deref())? else {
+        let Some(mut launch) = ui::run(ws, resume.take())? else {
             return Ok(());
         };
-        let result = actions::run_flow(&launch.ws, &launch.flow, launch.args);
+        let result = actions::run_flow(&launch.ws, &launch.flow, launch.args, history::Origin::Ui);
         if let Err(e) = &result {
             term::error(&format!("{e:#}"));
         }
@@ -217,7 +235,7 @@ fn open_ui(mut ws: Workspace) -> Result<()> {
             return result;
         }
         ws = launch.ws;
-        select = Some(launch.flow);
+        resume = launch.resume.take();
     }
 }
 

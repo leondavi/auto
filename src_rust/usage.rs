@@ -6,11 +6,12 @@
 //! deliberately tolerant: it walks whatever JSON it finds and picks the
 //! well-known field names. Plain text is returned unchanged with no usage.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Tokens and cost reported by a CLI. `None` means "not reported".
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Usage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<u64>,

@@ -96,6 +96,12 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
+Or build it from source (needs [Rust](https://rustup.rs)):
+
+```bash
+cargo install --git https://github.com/leondavi/auto
+```
+
 You'll need at least one agent CLI installed and signed in. `auto --scan` shows what you have.
 
 ## Everything you can do
@@ -109,6 +115,7 @@ You'll need at least one agent CLI installed and signed in. `auto --scan` shows 
 | Run in GitHub Actions | `uses: leondavi/auto@v0.1.0` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
+| Watch every run live in your browser | `auto dashboard`, or `w` in `auto ui` | [Dashboard](docs/guides/dashboard.md) |
 
 Under the hood: [architecture](docs/architecture/overview.md) · [flow format](docs/technical/flow-format.md) · [CLI reference](docs/technical/cli-reference.md) · [configuration](docs/technical/configuration.md) · [reports](docs/technical/reports.md).
 

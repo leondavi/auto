@@ -43,6 +43,8 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
 | `ui/` | The terminal UI: `app` (state, keys), `render`/`panes`/`dialogs` (drawing), `create` (Create tab), `browser`, `dirs`, `mouse`, `theme`. |
 | `actions.rs`, `commands.rs` | Thin command handlers that print results. |
 | `scan.rs` | Finds installed agent CLIs (PATH plus common install folders, Windows shims). |
+| `history.rs` | Records every run in `<home>/runs/<id>.json` through `exec::Observer`; a writer thread coalesces updates and sends a heartbeat, so a dead process shows as *interrupted*. |
+| `dashboard/` | A std-only HTTP/1.1 server on 127.0.0.1 (Host-checked, read-only, strict CSP) that serves an embedded single-page app and a JSON API over the run history. |
 
 ## Design decisions
 
@@ -51,4 +53,5 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
 - **Agents propose, people approve.** Drafting a flow runs the agent in read-only mode and returns JSON; nothing is written until the user approves the exact files.
 - **Complement native formats.** auto keeps one source of truth (flows) and exports to each CLI's own commands and skills instead of asking people to abandon them.
 - **Nothing is lost on failure.** Agent failures are recorded in the report (per attempt, with stderr), not thrown away; the command exits non-zero only after reporting.
+- **Polling over SSE for the dashboard.** Runs are written by other processes, so the server has to read files anyway; a 2-second poll is simple, stateless and robust, and costs nothing on loopback.
 - **Files stay small.** No source file exceeds ~1,000 lines; every module starts with a `//!` doc comment.

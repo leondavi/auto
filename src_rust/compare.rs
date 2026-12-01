@@ -22,7 +22,7 @@ use crate::brands;
 use crate::catalog::{self, Catalog, Flow};
 use crate::compose::{self, RunOptions};
 use crate::config::Workspace;
-use crate::exec::{self, report, ExecOptions};
+use crate::exec::{self, report, ExecOptions, Observer};
 use crate::term;
 use crate::usage::{find_json_object, Usage};
 
@@ -79,11 +79,13 @@ pub struct Comparison {
 }
 
 /// Run the comparison.
+/// `observer` sees one unit per agent (index = the agent's position).
 pub fn compare(
     ws: &Workspace,
     cat: &Catalog,
     flow: &Flow,
     opts: &CompareOptions,
+    observer: &dyn Observer,
 ) -> Result<Comparison> {
     if opts.brands.len() < 2 {
         bail!("compare needs at least two agents, e.g. --brands claude,gemini");
@@ -138,10 +140,18 @@ pub fn compare(
     let entries: Vec<Entry> = thread::scope(|scope| {
         let handles: Vec<_> = workspaces
             .iter()
-            .map(|(id, dir, copies)| {
+            .enumerate()
+            .map(|(slot, (id, dir, copies))| {
                 scope.spawn(move || {
                     eprintln!("{} {} started", term::gold("◆"), id);
-                    let entry = run_one(ws, cat, flow, opts, id, dir, copies, cwd, originals);
+                    let observer = Slot {
+                        inner: observer,
+                        index: slot,
+                        label: id,
+                    };
+                    let entry = run_one(
+                        ws, cat, flow, opts, id, dir, copies, cwd, originals, &observer,
+                    );
                     let mark = if entry.ok {
                         term::green("✓")
                     } else {
@@ -186,6 +196,7 @@ fn run_one(
     copies: &[PathBuf],
     cwd: &Path,
     originals: &[PathBuf],
+    observer: &dyn Observer,
 ) -> Entry {
     let base = RunOptions {
         paths: copies.iter().map(|p| p.display().to_string()).collect(),
@@ -204,7 +215,7 @@ fn run_one(
         ..ExecOptions::default()
     };
     let (ok, duration_ms, usage, output, error, check_ok) =
-        match exec::run(ws, cat, flow, &base, &x) {
+        match exec::run_observed(ws, cat, flow, &base, &x, observer) {
             Ok(r) => {
                 let unit = &r.units[0];
                 let check = unit
@@ -246,6 +257,26 @@ fn run_one(
         error,
         output,
         dir: dir.to_path_buf(),
+    }
+}
+
+/// Presents one agent's run to the outer observer as unit `index`, labelled
+/// with the agent's id (each agent's run has exactly one unit).
+struct Slot<'a> {
+    inner: &'a dyn Observer,
+    index: usize,
+    label: &'a str,
+}
+
+impl Observer for Slot<'_> {
+    fn unit_started(&self, _index: usize, _label: &str) {
+        self.inner.unit_started(self.index, self.label);
+    }
+    fn attempt_started(&self, _index: usize, brand: &str, attempt: u32) {
+        self.inner.attempt_started(self.index, brand, attempt);
+    }
+    fn unit_finished(&self, _index: usize, _label: &str, unit: &exec::report::UnitReport) {
+        self.inner.unit_finished(self.index, self.label, unit);
     }
 }
 

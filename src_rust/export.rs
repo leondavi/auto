@@ -14,6 +14,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use crate::brands::{self, Brand};
+use crate::catalog::flow::VarDecl;
 use crate::catalog::{self, Catalog, Flow, Skill};
 use crate::config::{user_dir, Workspace};
 use crate::term;
@@ -38,16 +39,80 @@ pub struct CommandDoc {
     /// Names of skills the command relies on (exported alongside).
     pub skills: Vec<String>,
     pub model: Option<String>,
+    /// Declared variables, in order (they follow the target file as
+    /// arguments of the native command).
+    pub vars: Vec<VarDecl>,
+}
+
+/// How a brand spells command arguments, for [`CommandDoc::render_body`].
+pub struct ArgSyntax<'a> {
+    /// The first target file (`$1`).
+    pub path: &'a str,
+    /// All arguments (`$ARGUMENTS`).
+    pub files: &'a str,
+    /// Declared variable number `i` (0-based) named `name`.
+    pub var: &'a dyn Fn(usize, &VarDecl) -> String,
+    /// Where this brand's exported skills live (for `{{skill_dir:x}}`).
+    pub skills_dir: &'a str,
 }
 
 impl CommandDoc {
-    /// Body with `{{path}}` / `{{files}}` mapped to the CLI's own argument
-    /// syntax. When the prompt never mentions its targets, a line pointing at
-    /// the arguments is appended so the command still receives them.
+    /// Body with `{{path}}` / `{{files}}` mapped (test helper).
+    #[cfg(test)]
     pub fn body_with(&self, path: &str, files: &str) -> String {
-        let mut text = map_placeholders(&self.body, path, files);
+        let var = |_: usize, v: &VarDecl| format!("<{}>", v.name);
+        self.render_body(&ArgSyntax {
+            path,
+            files,
+            var: &var,
+            skills_dir: "",
+        })
+    }
+
+    /// Body with every auto placeholder mapped to the brand's syntax:
+    /// targets, declared variables (`{{out}}` → `$2` …) and skill folders.
+    /// Ends with a short argument guide so the agent knows what it got.
+    pub fn render_body(&self, syntax: &ArgSyntax) -> String {
+        let mut map: Vec<(String, String)> = vec![
+            ("path".into(), syntax.path.to_string()),
+            ("files".into(), syntax.files.to_string()),
+        ];
+        for (i, v) in self.vars.iter().enumerate() {
+            map.push((v.name.clone(), (syntax.var)(i, v)));
+        }
+        if !syntax.skills_dir.is_empty() {
+            for skill in &self.skills {
+                map.push((
+                    format!("skill_dir:{skill}"),
+                    format!("{}/{skill}", syntax.skills_dir),
+                ));
+            }
+        }
+        let mut text = replace_placeholders(&self.body, &map);
         if !mentions_targets(&self.body) {
-            text.push_str(&format!("\n\nTarget files: {files}"));
+            text.push_str(&format!("\n\nTarget files: {}", syntax.files));
+        }
+        if !self.vars.is_empty() {
+            text.push_str("\n\nArguments, in order: the target file, then ");
+            let names: Vec<String> = self
+                .vars
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let desc = if v.description.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", v.description)
+                    };
+                    let default = v
+                        .default
+                        .as_ref()
+                        .map_or(String::new(), |d| format!(" (default: {d})"));
+                    format!("{}{desc}{default} = {}", v.name, (syntax.var)(i, v))
+                })
+                .collect();
+            text.push_str(&names.join("; "));
+            text.push('.');
         }
         if !self.skills.is_empty() {
             let list: Vec<String> = self.skills.iter().map(|s| format!("`{s}`")).collect();
@@ -58,6 +123,40 @@ impl CommandDoc {
             ));
         }
         text
+    }
+
+    /// `<file> <out> …` for argument hints.
+    pub fn argument_hint(&self) -> String {
+        let mut hint = String::from("<file>");
+        for v in &self.vars {
+            hint.push_str(&if v.required {
+                format!(" <{}>", v.name)
+            } else {
+                format!(" [{}]", v.name)
+            });
+        }
+        hint
+    }
+}
+
+/// `$N` for declared variable `i`: `$1` is the file, variables follow.
+fn positional_var(i: usize, _: &VarDecl) -> String {
+    format!("${}", i + 2)
+}
+
+/// Positional syntax shared by Claude Code and Codex prompts: `$1` = the
+/// file, `$2…` = declared variables in order. Without variables
+/// `$ARGUMENTS` stands for every file; with them, one file is passed.
+pub fn positional<'a>(cmd: &CommandDoc, skills_dir: &'a str) -> ArgSyntax<'a> {
+    ArgSyntax {
+        path: "$1",
+        files: if cmd.vars.is_empty() {
+            "$ARGUMENTS"
+        } else {
+            "$1"
+        },
+        var: &positional_var,
+        skills_dir,
     }
 }
 
@@ -88,10 +187,25 @@ pub struct ExportOptions {
     pub out: PathBuf,
     pub force: bool,
     pub dry_run: bool,
+    /// Symlink folder skills to their source instead of copying them, so
+    /// the exported copy can't drift.
+    pub link: bool,
+    /// Write nothing; report exported files that are missing or differ from
+    /// what auto would write now ("out of date").
+    pub check: bool,
 }
 
 /// Replace `{{ path }}` and `{{ files }}` (any spacing) with CLI syntax.
+#[cfg(test)]
 pub fn map_placeholders(text: &str, path: &str, files: &str) -> String {
+    replace_placeholders(
+        text,
+        &[("path".into(), path.into()), ("files".into(), files.into())],
+    )
+}
+
+/// Replace every `{{ key }}` found in `map`; leave the rest untouched.
+fn replace_placeholders(text: &str, map: &[(String, String)]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("{{") {
@@ -99,10 +213,10 @@ pub fn map_placeholders(text: &str, path: &str, files: &str) -> String {
         let after = &rest[start + 2..];
         match after.find("}}") {
             Some(end) => {
-                match after[..end].trim() {
-                    "path" => out.push_str(path),
-                    "files" => out.push_str(files),
-                    _ => out.push_str(&rest[start..start + end + 4]),
+                let key = after[..end].trim();
+                match map.iter().find(|(k, _)| k == key) {
+                    Some((_, v)) => out.push_str(v),
+                    None => out.push_str(&rest[start..start + end + 4]),
                 }
                 rest = &after[end + 2..];
             }
@@ -163,6 +277,7 @@ pub fn command_doc(cat: &Catalog, flow: &Flow) -> Result<CommandDoc> {
         body,
         skills: flow.skills.clone(),
         model: flow.model.clone(),
+        vars: flow.vars.clone(),
     })
 }
 
@@ -285,6 +400,12 @@ fn write(
     let unchanged = exists && fs::read_to_string(path).is_ok_and(|c| c == content);
     let status = if unchanged {
         "unchanged"
+    } else if opts.check {
+        if exists {
+            "out of date"
+        } else {
+            "missing"
+        }
     } else if exists && !opts.force {
         "skipped (exists — use --force)"
     } else if opts.dry_run {
@@ -320,6 +441,12 @@ fn write_skill(
     opts: &ExportOptions,
 ) -> Result<Vec<Written>> {
     let dir = skills_dir.join(&skill.name);
+    if opts.link {
+        if let Some(src) = &skill.dir {
+            return Ok(vec![link_skill(brand, src, &dir, opts)?]);
+        }
+        // Single-file skills have no folder to link; they're written as usual.
+    }
     let mut out = vec![write(
         brand,
         &dir.join("SKILL.md"),
@@ -370,6 +497,54 @@ fn write_skill(
     Ok(out)
 }
 
+/// `--link`: make `dest` a symlink to the skill's source folder.
+fn link_skill(brand: &str, src: &Path, dest: &Path, opts: &ExportOptions) -> Result<Written> {
+    let src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let current = fs::read_link(dest).ok();
+    let status = if current.as_deref() == Some(src.as_path()) {
+        "unchanged"
+    } else if opts.check {
+        if dest.exists() {
+            "out of date"
+        } else {
+            "missing"
+        }
+    } else if dest.exists() && !opts.force {
+        "skipped (exists — use --force)"
+    } else if opts.dry_run {
+        "would link"
+    } else {
+        if dest.is_dir() && current.is_none() {
+            fs::remove_dir_all(dest).with_context(|| format!("replacing {}", dest.display()))?;
+        } else if dest.exists() || current.is_some() {
+            fs::remove_file(dest).with_context(|| format!("replacing {}", dest.display()))?;
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        symlink_dir(&src, dest).with_context(|| {
+            format!("linking {} → {} (on Windows this needs Developer Mode; export without --link to copy)", dest.display(), src.display())
+        })?;
+        "linked"
+    };
+    Ok(Written {
+        brand: brand.to_string(),
+        path: dest.to_path_buf(),
+        kind: "skill link",
+        status,
+    })
+}
+
+#[cfg(unix)]
+fn symlink_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(src, dest)
+}
+
+#[cfg(windows)]
+fn symlink_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(src, dest)
+}
+
 /// Every file under a skill folder except its main `SKILL.md`.
 fn resource_files(root: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut out = Vec::new();
@@ -398,7 +573,8 @@ pub fn print(written: &[Written], dry_run: bool) {
             last = w.brand.clone();
         }
         let mark = match w.status {
-            "created" | "overwritten" | "copied" => term::green("✓"),
+            "created" | "overwritten" | "copied" | "linked" => term::green("✓"),
+            "out of date" | "missing" => term::red("✗"),
             s if s.starts_with("would") => term::blue("○"),
             s if s.starts_with("skipped") => term::paint("!", term::palette::AMBER, true),
             _ => term::muted("="),
@@ -476,10 +652,42 @@ mod tests {
             body: "Summarise".into(),
             skills: vec!["style".into()],
             model: None,
+            vars: vec![],
         };
         let body = doc.body_with("$1", "$ARGUMENTS");
         assert!(body.contains("Target files: $ARGUMENTS"));
         assert!(body.contains("Use the `style` skill"));
+    }
+
+    #[test]
+    fn declared_vars_map_to_positional_arguments() {
+        let doc = CommandDoc {
+            name: "deck".into(),
+            description: "d".into(),
+            body: "Turn {{path}} into {{out}} ({{theme}}); see {{skill_dir:style}}/x.py; {{other}}"
+                .into(),
+            skills: vec!["style".into()],
+            model: None,
+            vars: vec![
+                VarDecl {
+                    name: "out".into(),
+                    required: true,
+                    ..VarDecl::default()
+                },
+                VarDecl {
+                    name: "theme".into(),
+                    default: Some("dark".into()),
+                    ..VarDecl::default()
+                },
+            ],
+        };
+        let body = doc.render_body(&positional(&doc, ".claude/skills"));
+        assert!(
+            body.starts_with("Turn $1 into $2 ($3); see .claude/skills/style/x.py; {{other}}"),
+            "{body}"
+        );
+        assert!(body.contains("out = $2") && body.contains("(default: dark) = $3"));
+        assert_eq!(doc.argument_hint(), "<file> <out> [theme]");
     }
 
     #[test]

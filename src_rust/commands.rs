@@ -121,7 +121,29 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
             term::muted(&format!("({})", autonomy.describe()))
         ),
     );
+    if !flow.allow_commands.is_empty() {
+        term::kv("may run", &flow.allow_commands.join(", "));
+    }
     term::kv("source", &flow.source.display().to_string());
+    if !flow.vars.is_empty() {
+        println!("\n  {}", term::gold("Variables"));
+        for v in &flow.vars {
+            let need = if v.required {
+                term::red("required")
+            } else {
+                term::muted(
+                    &v.default
+                        .as_ref()
+                        .map_or("optional".into(), |d| format!("default: {d}")),
+                )
+            };
+            println!(
+                "  {:<14} {need}  {}",
+                term::silver(&format!("--var {}=…", v.name)),
+                term::muted(&v.description)
+            );
+        }
+    }
 }
 
 /// `auto scan` / `auto --scan`

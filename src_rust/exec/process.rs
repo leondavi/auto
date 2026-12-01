@@ -37,7 +37,7 @@ pub fn run(
     executable: &Path,
     inv: &Invocation,
     workdir: &Path,
-    env: &[(&str, String)],
+    env: &[(String, String)],
     output: Output,
     timeout: Option<Duration>,
 ) -> Result<ProcessResult> {
@@ -59,7 +59,7 @@ pub fn run(
 pub fn run_shell(
     command: &str,
     workdir: &Path,
-    env: &[(&str, String)],
+    env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> Result<ProcessResult> {
     #[cfg(windows)]
