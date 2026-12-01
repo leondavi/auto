@@ -1,5 +1,6 @@
 // Overview: headline numbers, live runs, the 14-day activity (runs or
-// spend), chains that need a resume, tags, recent runs and failures.
+// spend), chains that need a resume, agent handovers, tags, recent runs
+// and what needs attention (failures, stuck handovers).
 // Counting rules live in metrics.js: top-level runs for counts, flow runs
 // for spend.
 
@@ -12,10 +13,15 @@ import {
 } from "./metrics.js";
 import { chainRail, chainState, resumeCommand } from "./views-chain.js";
 import { runsTable, pageHead, firstRun } from "./views-list.js";
+import { handoversCard, handoverAttentionItem, needingAttention } from "./views-handover.js";
 
 export function overview(ctx) {
   const all = ctx.data.runs, now = ctx.data.now;
-  if (!all.length) return h("div", {}, pageHead("Overview", "Every auto run on this computer — live.", null, "Dashboard"), firstRun());
+  if (!all.length) {
+    const hoCard = handoversCard(ctx);
+    return h("div", {}, pageHead("Overview", "Every auto run on this computer — live.", null, "Dashboard"),
+      hoCard ? h("section", { class: "section duo is-single" }, hoCard) : null, firstRun());
+  }
   // A chain and its links are one run; spend is counted where it happened
   // (the flow runs), never again on the chain that sums them.
   const runs = all.filter(isTop);
@@ -45,18 +51,20 @@ export function overview(ctx) {
       : h("div", { class: "card quiet" }, h("span", { class: "quiet-dot", "aria-hidden": "true" }),
         h("span", {}, "Nothing on the road right now. Start a flow and it appears here within seconds.")));
 
-  const side = [chainsCard(ctx, runs, now), tagsCard(all, now)].filter(Boolean);
+  const side = [chainsCard(ctx, runs, now), handoversCard(ctx), tagsCard(all, now)].filter(Boolean);
   // A broken chain that was resumed is taken care of: its resume shows instead.
   const attention = runs.filter((r) => (r.status === "error" || r.status === "interrupted") && !r.resumed_by).slice(0, 5);
+  const hoAttention = needingAttention(ctx).slice(0, 3);
   const split = h("section", { class: "section split" },
     h("div", {},
       h("div", { class: "section-head" }, h("h2", {}, "Recent runs"), h("a", { href: "#/runs" }, "View all runs →")),
       runsTable(ctx, runs.slice(0, 8), { compact: true, selectedId: ctx.state.selId })),
     h("div", {},
-      h("div", { class: "section-head" }, h("h2", {}, "Needs attention"), attention.length ? h("a", { href: "#/runs?status=error" }, "All errors →") : null),
+      h("div", { class: "section-head" }, h("h2", {}, "Needs attention"), attention.length ? h("a", { href: "#/runs?status=error" }, "All errors →")
+        : hoAttention.length ? h("a", { href: "#/handovers?attention=1" }, "All handovers →") : null),
 
-      h("div", { class: "card attention" }, attention.length
-        ? h("ul", { class: "list" }, attention.map((r) => attentionItem(r)))
+      h("div", { class: "card attention" }, attention.length || hoAttention.length
+        ? h("ul", { class: "list" }, hoAttention.map(handoverAttentionItem), attention.map((r) => attentionItem(r)))
         : h("div", { class: "all-clear" }, h("span", { class: "ok-mark", "aria-hidden": "true" }, "✓"), h("p", {}, "No failures. Smooth roads.")))));
 
   return h("div", {}, pageHead("Overview", "Every auto run on this computer — live.", null, "Dashboard"), kpis, live,

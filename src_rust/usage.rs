@@ -49,6 +49,9 @@ pub struct Parsed {
     /// The agent's final message (or the raw output if it was not JSON).
     pub text: String,
     pub usage: Usage,
+    /// The conversation id the CLI reported (Claude/Gemini `session_id`,
+    /// Codex `thread_id`), so the conversation can be resumed.
+    pub session_id: Option<String>,
 }
 
 /// Token-count keys for prompt / input tokens, per CLI family.
@@ -90,6 +93,7 @@ pub fn parse(stdout: &str) -> Parsed {
         return Parsed {
             text: stdout.to_string(),
             usage: Usage::default(),
+            session_id: None,
         };
     }
     from_docs(&docs)
@@ -110,9 +114,17 @@ fn from_docs(docs: &[Value]) -> Parsed {
             text = Some(t); // the last message wins
         }
     }
+    let session_id = docs.iter().find_map(|d| {
+        ["session_id", "sessionId", "thread_id"]
+            .iter()
+            .find_map(|k| d.get(*k).and_then(Value::as_str))
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    });
     Parsed {
         text: text.unwrap_or_default(),
         usage,
+        session_id,
     }
 }
 

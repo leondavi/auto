@@ -54,6 +54,7 @@ impl Brand for Copilot {
             args.push("--allow-tool".into());
             args.push(format!("shell({})", super::command_head(pattern)));
         }
+        super::session::apply("copilot", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
         Spec {
             args,

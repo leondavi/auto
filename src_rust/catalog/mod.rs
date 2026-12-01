@@ -1,6 +1,7 @@
 //! The catalog: everything auto knows how to run — flows, prompts and
 //! skills — discovered from the directories named in the config.
 
+pub mod builtin;
 pub mod flow;
 pub mod frontmatter;
 
@@ -51,6 +52,10 @@ pub struct Catalog {
     pub prompts: Vec<Prompt>,
     pub skills: Vec<Skill>,
     pub issues: Vec<LoadIssue>,
+    /// Built-ins (agent handover): found by name after the user's own,
+    /// but not listed.
+    pub builtin_flows: Vec<Flow>,
+    pub builtin_skills: Vec<Skill>,
 }
 
 impl Catalog {
@@ -67,6 +72,8 @@ impl Catalog {
         for dir in ws.dirs(DirKind::Skills) {
             cat.load_skills(&dir);
         }
+        cat.builtin_flows = builtin::flows();
+        cat.builtin_skills = builtin::skills();
         cat.flows.sort_by(|a, b| a.name.cmp(&b.name));
         cat.prompts.sort_by(|a, b| a.name.cmp(&b.name));
         cat.skills.sort_by(|a, b| a.name.cmp(&b.name));
@@ -74,7 +81,10 @@ impl Catalog {
     }
 
     pub fn flow(&self, name: &str) -> Option<&Flow> {
-        self.flows.iter().find(|f| f.name == name)
+        self.flows
+            .iter()
+            .find(|f| f.name == name)
+            .or_else(|| self.builtin_flows.iter().find(|f| f.name == name))
     }
 
     pub fn prompt(&self, name: &str) -> Option<&Prompt> {
@@ -82,7 +92,10 @@ impl Catalog {
     }
 
     pub fn skill(&self, name: &str) -> Option<&Skill> {
-        self.skills.iter().find(|s| s.name == name)
+        self.skills
+            .iter()
+            .find(|s| s.name == name)
+            .or_else(|| self.builtin_skills.iter().find(|s| s.name == name))
     }
 
     /// Look up a flow, with a "did you mean" hint on failure.

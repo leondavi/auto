@@ -35,7 +35,9 @@ mod config;
 mod dashboard;
 mod exec;
 mod export;
+mod handover;
 mod history;
+mod ids;
 mod scaffold;
 mod scan;
 mod settings;
@@ -133,6 +135,48 @@ fn dispatch(cli: Cli) -> Result<()> {
         Some(Command::Show { flow, .. }) => commands::show(&ws, &flow),
         Some(Command::Run { flow, args }) => {
             actions::run_flow(&ws, &flow, args, history::Origin::Cli)
+        }
+        Some(Command::Handover { action, drive }) => {
+            use cli::HandoverCmd as H;
+            match action {
+                Some(H::New { to, since, json }) => {
+                    handover::new(&ws, to.as_deref(), since.as_deref(), json).map(|_| ())
+                }
+                Some(H::Check {
+                    id,
+                    stage,
+                    run,
+                    allow,
+                    require_commit,
+                    waive,
+                    json,
+                }) => {
+                    let opts = handover::CheckOpts {
+                        run,
+                        allow,
+                        require_commit,
+                        required: vec![],
+                    };
+                    handover::check(&ws, id.as_deref(), stage.as_deref(), &opts, waive, json)
+                        .map(|_| ())
+                }
+                Some(H::Status { id, all, json }) => handover::status(id.as_deref(), all, json),
+                Some(H::Next { id, side, json }) => {
+                    handover::next(id.as_deref(), side.as_deref(), json)
+                }
+                Some(H::Cancel { id }) => handover::cancel(&ws, &id),
+                Some(H::Detach { name, log, command }) => {
+                    print!(
+                        "{}",
+                        handover::procs::detach(&name, log.as_deref(), &command)?
+                    );
+                    Ok(())
+                }
+                None => handover::driver::drive(&ws, drive),
+            }
+        }
+        Some(Command::Takeover { name, json }) => {
+            handover::takeover::takeover(&ws, name.as_deref(), json)
         }
         Some(Command::Resume {
             id,

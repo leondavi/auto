@@ -407,7 +407,8 @@ fn run_attempt(
     let started_wall = std::time::SystemTime::now();
     let structured = ctx.output == Output::Capture && brand.supports_structured();
     let settings = ctx.ws.config.brand(brand.id());
-    let env = env_for(plan);
+    let mut env = env_for(plan);
+    env.extend(identity_env(brand.id()));
     let scratch = match Scratch::new() {
         Ok(s) => s,
         Err(e) => return failed_attempt(brand.id(), attempt, format!("{e:#}")),
@@ -442,10 +443,19 @@ fn run_attempt(
             ),
             None => step.request.prompt.clone(),
         };
+        // auto chooses the conversation's id where the CLI lets it (a new
+        // one, or a fork's copy), so the run can always print how to get back in.
+        let session = if brand.is_custom() {
+            step.request.session.clone()
+        } else {
+            brands::session::choose_id(brand.id(), &step.request.session)
+        };
+        let assigned = brands::session::known_id(&session);
         let req = AgentRequest {
             system_file,
             structured,
             prompt,
+            session,
             ..step.request.clone()
         };
         // A cost cap is checked before every paid step.
@@ -467,7 +477,20 @@ fn run_attempt(
             ctx.output,
             ctx.timeout,
         ) {
-            Ok(r) => step_report(brand, &step.label, r, ctx.output),
+            Ok(r) => {
+                let mut rep = step_report(brand, &step.label, r, ctx.output);
+                // Reported id first (a fork gets a new one), else the one we chose.
+                let id = rep.session.take().or(assigned.clone());
+                rep.resume = id.as_ref().and_then(|id| {
+                    brands::session::resume_line(
+                        brand.id(),
+                        id,
+                        &plan.workdir.display().to_string(),
+                    )
+                });
+                rep.session = id;
+                rep
+            }
             Err(e) => StepReport {
                 label: step.label.clone(),
                 ok: false,
@@ -477,6 +500,8 @@ fn run_attempt(
                 usage: Usage::default(),
                 output: None,
                 error: Some(format!("{e:#}")),
+                session: None,
+                resume: None,
             },
         };
         if let Some(b) = &ctx.budget {
@@ -571,6 +596,8 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         timed_out: r.timed_out,
         duration_ms: ms(r.duration),
         usage: parsed.as_ref().map(|p| p.usage).unwrap_or_default(),
+        session: parsed.as_ref().and_then(|p| p.session_id.clone()),
+        resume: None,
         output: parsed.map(|p| p.text),
         error,
     }
@@ -598,6 +625,39 @@ pub fn handover_check(
 /// Environment for agents and checks: the flow, its targets, the auto
 /// home, and every flow variable as `AUTO_VAR_<NAME>` (upper-cased, other
 /// characters → `_`).
+/// Agents run `auto …` themselves (e.g. `auto handover check`). When no
+/// `auto` is on the PATH, this one's folder is appended (last, so it never
+/// shadows the user's own `python`, `node`, …). `None`: leave PATH alone.
+pub fn path_with_auto() -> Option<String> {
+    if crate::scan::locate("auto").is_some() {
+        return None;
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+    dirs.push(dir);
+    std::env::join_paths(dirs)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Variables a parent agent (auto run from inside Claude Code) passes down
+/// that would make a different agent look like that parent.
+fn identity_env(brand: &str) -> Vec<(String, String)> {
+    if brand == "claude" {
+        return vec![];
+    }
+    [
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_PID",
+        "CLAUDECODE",
+        "AI_AGENT",
+    ]
+    .iter()
+    .map(|k| (k.to_string(), String::new()))
+    .collect()
+}
+
 fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
@@ -610,6 +670,9 @@ fn env_for(plan: &Plan) -> Vec<(String, String)> {
         ("AUTO_HOME".to_string(), plan.home.display().to_string()),
         child_depth(),
     ];
+    if let Some(path) = path_with_auto() {
+        env.push(("PATH".to_string(), path));
+    }
     for (name, value) in &plan.user_vars {
         let key: String = name
             .chars()

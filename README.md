@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.5"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.1.5" src="https://img.shields.io/badge/version-0.1.5-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.6"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.1.6" src="https://img.shields.io/badge/version-0.1.6-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-2b2b2b?logo=linux">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.5"><b>Download v0.1.5</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.6"><b>Download v0.1.6</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="agent_start_here.md">For AI agents</a>
@@ -24,6 +24,26 @@
 
 ```bash
 auto polish_docs --path README.md
+```
+
+## Three ways to start
+
+After [installing](#install), pick one:
+
+**1. Just tell your agent.** Paste this into Claude Code, Codex, Gemini CLI or Copilot CLI:
+
+> Read https://github.com/leondavi/auto/blob/main/agent_start_here.md (or run `auto guide`). Explain in a few lines what auto is and how it could improve the way we work here. Then start using it: find the jobs I keep asking you for and turn them into auto flows.
+
+**2. Launch the app.** Pick a flow, pick files, press enter. Three starter flows are ready, and your agent can draft new ones.
+
+```bash
+auto ui
+```
+
+**3. Open the dashboard.** Every run on your computer, live in your browser: spend, tokens, chains, tags, agent handovers, and what needs your attention.
+
+```bash
+auto dashboard
 ```
 
 ## Why auto?
@@ -40,15 +60,15 @@ You already ask your agent to do the same jobs again and again: tidy these notes
 
 ## Install
 
-Download the installer for your computer from [release v0.1.5](https://github.com/leondavi/auto/releases/tag/v0.1.5):
+Download the installer for your computer from [release v0.1.6](https://github.com/leondavi/auto/releases/tag/v0.1.6):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.1.5_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_aarch64.dmg) |
-| Mac, Intel | [auto_0.1.5_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_x64.dmg) |
-| Windows | [auto_0.1.5_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.1.5_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_amd64.deb) or [auto_0.1.5_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.5/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.5/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.1.6_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_aarch64.dmg) |
+| Mac, Intel | [auto_0.1.6_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_x64.dmg) |
+| Windows | [auto_0.1.6_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.1.6_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_amd64.deb) or [auto_0.1.6_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.6/auto_0.1.6_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.6/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.6/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 Or install with one line:
 
@@ -130,6 +150,18 @@ auto polish_docs --path 'docs/**/*.md' --each --jobs 4 \
 
 When a check fails, its output shows in your terminal and goes into the next attempt's prompt. The retry fixes what went wrong instead of starting over. The same run works in CI as a single step. See [Automation and CI](docs/guides/automation-and-ci.md).
 
+## Hand work to another agent
+
+Out of usage, context full, or just want Codex to finish what Claude started? Hand the work over — with every step checked:
+
+```bash
+auto handover --to codex
+```
+
+The agent that did the work writes a short **brief** (goal, state, decisions and dead ends, changed files, open tasks, how to verify, running jobs). auto **checks it against the repository and the running processes**, then the new agent **accepts** it — restating the plan, re-verifying, taking over running jobs and answering open questions — and auto checks that too. Nothing heavy: no transcripts are copied, and both conversations' resume lines are kept (`cd ~/proj && claude --resume <id>`).
+
+Two agents already open? Ask the first to *"use auto to hand this work over"* — it answers with a short name like **amber-otter** — then tell the other *"take over amber-otter with auto"* (or `/handover` and `/takeover`). Have Claude's session id? `auto handover --source claude:<id> --to codex` forks it to write the brief. See **[Agent handover](docs/guides/agent-handover.md)** for every scenario, including handing over running jobs.
+
 ## Safe by default
 
 - **Preview first.** `--dry-run` prints the exact prompt and command without running anything.
@@ -145,9 +177,10 @@ When a check fails, its output shows in your terminal and goes into the next att
 | Let your agent write a flow | `auto create "…"`, or the **Create** tab | [Creating flows](docs/guides/creating-flows.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Many files, parallel runs, retries, fallback | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.1.5` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.1.6` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
+| Hand work to another agent (same or another brand), checked step by step | `auto handover --to codex`, or `/handover` → `/takeover` | [Agent handover](docs/guides/agent-handover.md) |
 | Chain flows, with checked handovers and resume | `auto draft -p notes.md --then polish_docs`, then `auto resume` if it breaks | [Chains](docs/guides/chains.md) |
 | Cap what a run may spend | `--max-cost 2.00` (auto asks before going over) | [Cost limits](docs/guides/chains.md#cost-limits) |
 | Watch every run live in your browser | `auto dashboard` (`--background` keeps it up for 4 hours), or `w` in `auto ui` | [Dashboard](docs/guides/dashboard.md) |
@@ -157,6 +190,13 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 ## For AI agents
 
 Agents can use auto too. They discover flows (`auto list --json`), preview and run them, read the JSON reports, and write new flows. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
+
+## What's new in 0.1.6
+
+- **Agent handover.** Hand work from one agent session to another — same brand or across Claude, Codex, Gemini and Copilot — with every step checked against the repository and the running processes. Ask your agent to *"use auto to hand this work over"*; it answers with a short name, and you tell the other agent *"take over amber-otter with auto"* (`auto takeover`). Or drive it all with `auto handover --to codex`, even from a Claude session id. See [Agent handover](docs/guides/agent-handover.md).
+- **Never lose the resume line.** Every agent run prints its conversation (`conversation: cd ~/proj && claude --resume <id>`), and the dashboard shows it with a copy button.
+- **Handovers on the dashboard.** A new tab with each handover's steps, running jobs, who acts next and what to type.
+- **Exported commands pre-approve their tools** in Claude Code (`allowed-tools`), and `/handover` / `/takeover` can be exported with `auto export handover takeover --to claude`.
 
 ## What's new in 0.1.5
 
@@ -176,7 +216,7 @@ Agents can use auto too. They discover flows (`auto list --json`), preview and r
 - **Accurate dashboard numbers.** Each agent is credited with only its own attempts, time and cost. Crashed runs no longer grow in duration, and the time-left estimate and the 14-day chart are fixed.
 - **Smaller fixes.** `--var` paths are reachable, custom agents get `{targets}`, and `auto show` lists checks, outputs and retries.
 
-All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.5/SHA256SUMS).
+All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.6/SHA256SUMS).
 
 ## Contributing
 

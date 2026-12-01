@@ -4,7 +4,7 @@
 
 import {
   h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
-  plural, basename, tagChips,
+  plural, basename, tagChips, copy,
 } from "./ui.js";
 import { chainView, chainRail, chainState, resumeCommand, capGauge, capCallout } from "./views-chain.js";
 
@@ -227,7 +227,8 @@ function attempt(a, run, key) {
         h("strong", {}, s.label), s.ok ? badge("ok", "ok") : badge("failed", "err"),
         s.timed_out ? badge("timed out", "warn") : null,
         s.exit_code != null ? h("span", {}, `exit ${s.exit_code}`) : null,
-        h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null),
+        h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null,
+        s.resume ? conversation(s) : null),
       s.output != null ? [code(s.output, { wrap: true, key: `${key}:${k}:out` }), s.output_truncated ? h("p", { class: "muted" }, "Output truncated — download the JSON for all of it.") : null]
         : h("p", { class: "faint" }, run.source === "ui" || run.units_total === 1
           ? "Output streamed to the terminal (this run predates output capture)." : "No output captured."),
@@ -236,6 +237,17 @@ function attempt(a, run, key) {
       h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, a.check.command),
         a.check.ok ? badge("passed", "ok") : badge("failed", "err"), a.check.exit_code != null ? h("span", {}, `exit ${a.check.exit_code}`) : null),
       a.check.output ? code(a.check.output, { error: !a.check.ok, wrap: true, key: `${key}:check` }) : null) : null);
+}
+
+/** The agent conversation a step ran in, and the command that reopens it. */
+function conversation(s) {
+  return h("span", { class: "convo", title: s.resume },
+    h("span", { class: "convo-mark", "aria-hidden": "true" }),
+    "conversation", s.session ? h("span", { class: "mono convo-id" }, String(s.session).slice(0, 8)) : null,
+    h("button", {
+      class: "btn small ghost convo-copy", type: "button", "aria-label": "Copy the command that reopens this conversation",
+      onClick: () => copy(s.resume, "Copied — paste it in a terminal to reopen the conversation"),
+    }, "Copy"));
 }
 
 /** One bar per unit across the run's time span, split into attempts. */

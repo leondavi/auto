@@ -19,6 +19,9 @@ use crate::config::{Autonomy, Workspace};
 pub struct RunOptions {
     /// Target paths; when non-empty they replace the flow's `files`.
     pub paths: Vec<String>,
+    /// Run in an existing agent conversation (resume/fork) instead of a
+    /// new one. `None`: a new conversation (auto assigns its id).
+    pub session: Option<crate::brands::session::Session>,
     /// `paths` are exact file names, never patterns (a chain's handover:
     /// `notes[v2].md` is that file, even before it exists).
     pub literal: bool,
@@ -167,6 +170,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         structured: false,
         allow_commands: flow.allow_commands.clone(),
         targets: targets.clone(),
+        session: opts.session.clone().unwrap_or_default(),
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
         model: opts

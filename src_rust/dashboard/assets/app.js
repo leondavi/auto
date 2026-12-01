@@ -5,6 +5,7 @@ import { h, toast, tickTimes, plural } from "./ui.js";
 import { runsView, flowsView, agentsView } from "./views-list.js";
 import { overview } from "./views-overview.js";
 import { runView } from "./views-run.js";
+import { handoversView, handoverView, needingAttention } from "./views-handover.js";
 
 const FAST = 2000;   // while anything runs
 const SLOW = 8000;   // otherwise
@@ -16,6 +17,8 @@ const ctx = {
   flows: null,
   agents: null,
   run: null,          // the run shown in the detail view
+  handovers: null,    // /api/handovers
+  handover: null,     // the handover shown in its own page
   route: { view: "overview", params: {}, id: null },
   // selId: the run selected with j/k (by id, so it survives re-renders and
   // expanded chains); open: chains expanded in Runs; chart: runs or spend.
@@ -23,7 +26,7 @@ const ctx = {
   navigate(hash) { if (location.hash !== hash) location.hash = hash; else render(); },
   setParams(params) {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
-    const base = ctx.route.id ? `#/runs/${ctx.route.id}` : `#/${ctx.route.view}`;
+    const base = ctx.route.id ? `#/${ctx.route.view === "handover" ? "handovers" : "runs"}/${ctx.route.id}` : `#/${ctx.route.view}`;
     const next = qs.toString() ? `${base}?${qs}` : base;
     history.replaceState(null, "", next);
     parseRoute();
@@ -38,8 +41,10 @@ let loaded = false;
 let inFlight = false;     // one poll at a time
 let again = false;        // a refresh was asked for while one was running
 let backTo = "#/runs";    // where Esc returns from a run (keeps filters)
+let backToHo = "#/handovers";
 let lastRunsText = "";
 let lastRunText = "";
+let lastHosText = "", lastHoText = "", hosAt = 0;
 let failures = 0;
 let timer = 0;
 let lastOk = 0;
@@ -55,19 +60,24 @@ function parseRoute() {
   const params = Object.fromEntries(new URLSearchParams(query || ""));
   if (parts[0] === "runs" && parts[1]) {
     ctx.route = { view: "run", params, id: decodeURIComponent(parts[1]) };
+  } else if (parts[0] === "handovers" && parts[1]) {
+    ctx.route = { view: "handover", params, id: decodeURIComponent(parts[1]) };
   } else {
-    const view = ["overview", "runs", "flows", "agents"].includes(parts[0]) ? parts[0] : "overview";
+    const view = ["overview", "runs", "flows", "agents", "handovers"].includes(parts[0]) ? parts[0] : "overview";
     ctx.route = { view, params, id: null };
   }
 }
 
 window.addEventListener("hashchange", (e) => {
-  const before = ctx.route.id;
+  const before = `${ctx.route.view}:${ctx.route.id}`;
   const from = e.oldURL && e.oldURL.includes("#") ? e.oldURL.slice(e.oldURL.indexOf("#")) : "";
   parseRoute();
   if (ctx.route.view === "run" && from && !from.startsWith("#/runs/")) backTo = from;
+  if (ctx.route.view === "handover" && from && !from.startsWith("#/handovers/")) backToHo = from.startsWith("#/runs/") ? "#/handovers" : from;
   ctx.state.selId = null;
-  if (ctx.route.id && ctx.route.id !== before) { ctx.run = null; lastRunText = ""; refresh(); }
+  if (ctx.route.id && `${ctx.route.view}:${ctx.route.id}` !== before) {
+    ctx.run = null; lastRunText = ""; ctx.handover = null; lastHoText = ""; refresh();
+  }
   render();
   document.getElementById("view").focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -77,7 +87,7 @@ window.addEventListener("hashchange", (e) => {
 
 async function getJson(url) {
   const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
-  if (res.status === 404 && url.startsWith("/api/runs/")) return { missing: true };
+  if (res.status === 404 && (url.startsWith("/api/runs/") || url.startsWith("/api/handovers/"))) return { missing: true };
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.text();
 }
@@ -117,6 +127,25 @@ async function refresh() {
         if (typeof res === "object") { ctx.run = res; changed = true; } else if (stable(res) !== stable(lastRunText)) {
           lastRunText = res;
           ctx.run = JSON.parse(res);
+          changed = true;
+        }
+      }
+    }
+    // Handovers: every poll where they're shown, else now and then (the
+    // tab's attention count).
+    const view = ctx.route.view;
+    if (["overview", "handovers", "handover"].includes(view) || !hosAt || Date.now() - hosAt > META_EVERY) {
+      const text = await getJson("/api/handovers");
+      if (stable(text) !== stable(lastHosText)) { lastHosText = text; ctx.handovers = JSON.parse(text); changed = true; }
+      hosAt = Date.now();
+    }
+    if (view === "handover" && ctx.route.id) {
+      const wanted = ctx.route.id;
+      const res = await getJson(`/api/handovers/${encodeURIComponent(wanted)}`);
+      if (ctx.route.id === wanted) {
+        if (typeof res === "object") { ctx.handover = res; changed = true; } else if (stable(res) !== stable(lastHoText)) {
+          lastHoText = res;
+          ctx.handover = JSON.parse(res);
           changed = true;
         }
       }
@@ -197,7 +226,7 @@ function banner(message) {
 
 function chrome() {
   for (const a of document.querySelectorAll(".tabs a")) {
-    const active = a.dataset.tab === (ctx.route.view === "run" ? "runs" : ctx.route.view);
+    const active = a.dataset.tab === (ctx.route.view === "run" ? "runs" : ctx.route.view === "handover" ? "handovers" : ctx.route.view);
     a.setAttribute("aria-selected", String(active));
     a.tabIndex = active ? 0 : -1;
   }
@@ -207,6 +236,11 @@ function chrome() {
   count.textContent = c.running ? String(c.running) : recentErrors ? String(recentErrors) : "";
   count.className = `tab-count${!c.running && recentErrors ? " is-error" : ""}`;
   count.title = c.running ? `${plural(c.running, "run")} running` : recentErrors ? `${plural(recentErrors, "error")} in the last 24h` : "";
+  const hoCount = document.getElementById("count-handovers");
+  const attn = needingAttention(ctx).length;
+  hoCount.textContent = attn ? String(attn) : "";
+  hoCount.className = `tab-count${attn ? " is-warn" : ""}`;
+  hoCount.title = attn ? `${plural(attn, "handover")} need${attn === 1 ? "s" : ""} attention` : "";
   document.title = c.running ? `(${c.running}) running · auto` : "auto · dashboard";
   const where = document.getElementById("home-path");
   where.textContent = ctx.data.history ? `runs: ${ctx.data.history}` : "";
@@ -263,6 +297,8 @@ function paint() {
   else if (ctx.route.view === "runs") node = runsView(ctx);
   else if (ctx.route.view === "flows") { node = flowsView(ctx); if (!ctx.flows) refreshSoon(); }
   else if (ctx.route.view === "agents") { node = agentsView(ctx); if (!ctx.agents) refreshSoon(); }
+  else if (ctx.route.view === "handovers") { node = handoversView(ctx); if (!ctx.handovers) refreshSoon(); }
+  else if (ctx.route.view === "handover") node = handoverView(ctx, ctx.handover);
   else node = overview(ctx);
 
   view.replaceChildren(node);
@@ -330,12 +366,13 @@ document.addEventListener("keydown", (e) => {
     if (dialog.open) { dialog.close(); return; }
     if (isTyping(e)) { e.target.blur(); return; }
     if (ctx.route.view === "run") { ctx.navigate(backTo); return; }
+    if (ctx.route.view === "handover") { ctx.navigate(backToHo); return; }
   }
   // The help dialog is modal: no shortcuts behind it (and a second "?"
   // would make showModal() throw).
   if (dialog.open || e.defaultPrevented) return;
   if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-  const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents" };
+  const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents", 5: "#/handovers" };
   if (tabs[e.key]) { ctx.navigate(tabs[e.key]); e.preventDefault(); return; }
   switch (e.key) {
     case "/": {
@@ -351,7 +388,7 @@ document.addEventListener("keydown", (e) => {
       // From the page, or from the selected row itself (its own Enter handler
       // already ran, so only "o" gets here for a focused row).
       if (row && (e.target === document.body || e.target === document.getElementById("view") || (e.key === "o" && e.target === row))) {
-        ctx.navigate(`#/runs/${row.dataset.id}`); e.preventDefault();
+        ctx.navigate(row.dataset.href || `#/runs/${row.dataset.id}`); e.preventDefault();
       }
       break;
     }

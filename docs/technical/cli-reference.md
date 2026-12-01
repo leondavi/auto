@@ -16,6 +16,8 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
 | `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--link` (symlink skills), `--check` (fail if exports are out of date), `--json`. |
 | `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
+| `auto takeover [NAME] [--json]` | The receiving side of a handover: take over the only one waiting here (or the named one), or list them to choose from. See [Agent handover](../guides/agent-handover.md). |
+| `auto handover --to BRAND [--source BRAND:ID\|BRAND:last] [--since SHA] [--writer BRAND] [--task TEXT]` | Hand the work in this repo to another agent session, checked step by step (release → accept). Subcommands: `new`, `next`, `check`, `status`, `detach`, `cancel`. See [Agent handover](../guides/agent-handover.md). |
 | `auto resume [ID] [--from N] [--recheck] [--as-is] [--again] [options]` | Continue a broken or interrupted chain from the link that broke, reusing the links that worked. Options such as `--brand`, `--var` or `--max-cost` override the original run's. See [Chains](../guides/chains.md). |
 | `auto dashboard [--port N] [--no-open]` | Web dashboard of every run, live (also `auto web`, or `w` in the UI). In a terminal it asks whether to run in the background; scripts get the foreground server. |
 | `auto dashboard --background` / `--foreground` | Skip the question. A background dashboard keeps serving for up to 4 hours, even after the terminal closes. |

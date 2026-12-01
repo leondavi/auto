@@ -171,9 +171,345 @@ pub fn agents(home: &Path) -> Value {
     json!({ "default_brand": ws.config.default_brand, "agents": agents })
 }
 
+// ----- agent handovers -------------------------------------------------------
+//
+// The records are the CLI's copies of each handover's `state.json` (no
+// brief text; commands and problems already masked). The server only reads
+// them: it never opens a repository or a brief, and never probes a process.
+
+const MIN: u64 = 60_000;
+/// A released handover nobody accepted for this long needs attention.
+const WAITING_MS: u64 = 30 * MIN;
+/// Open questions unanswered for this long (since the last stage change).
+const QUESTIONS_MS: u64 = 15 * MIN;
+/// Process facts older than this are stale: run `auto handover check`.
+const STALE_MS: u64 = 60 * MIN;
+
+/// `GET /api/handovers`: every handover, newest first, as summaries.
+pub fn handovers(state: &State) -> Value {
+    let now = history::now_ms();
+    let list: Vec<Value> = history::handover::list(&state.home)
+        .into_iter()
+        .filter(|r| r["id"].as_str().is_some_and(history::valid_id))
+        .map(|mut r| {
+            normalize(&mut r);
+            handover_summary(&r, now)
+        })
+        .collect();
+    json!({ "now": now, "handovers": list })
+}
+
+/// `GET /api/handovers/<id>`: one handover in full, plus what the list shows.
+pub fn handover(state: &State, id: &str) -> Option<Value> {
+    let mut v = history::handover::get(&state.home, id)?;
+    if !v.is_object() {
+        return None;
+    }
+    normalize(&mut v);
+    let now = history::now_ms();
+    let reasons = attention(&v, now);
+    v["attention"] = reasons.first().map_or(Value::Null, |r| json!(r));
+    v["attention_all"] = json!(reasons);
+    v["repo_name"] = json!(repo_name(str_of(&v, "repo")));
+    v["folder"] = json!(handover_folder(str_of(&v, "repo"), id));
+    v["now"] = json!(now);
+    Some(v)
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+
+fn list_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v[key].as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// Early records kept one `steps` list: split it into release (R…) and
+/// accept (A…, F) so every record has the same shape.
+fn normalize(v: &mut Value) {
+    if v.get("release").is_some() || v.get("accept").is_some() {
+        return;
+    }
+    let Some(steps) = v.get("steps").and_then(Value::as_array).cloned() else {
+        return;
+    };
+    let (release, accept): (Vec<Value>, Vec<Value>) = steps
+        .into_iter()
+        .partition(|s| str_of(s, "id").starts_with('R'));
+    v["release"] = json!(release);
+    v["accept"] = json!(accept);
+}
+
+/// The repository's folder name (`/work/api/` → `api`).
+fn repo_name(repo: &str) -> String {
+    let trimmed = repo.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(trimmed)
+        .to_string()
+}
+
+/// `<repo>/.auto/handovers/<id>`, where the handover's files live.
+fn handover_folder(repo: &str, id: &str) -> String {
+    if repo.is_empty() {
+        return format!(".auto/handovers/{id}");
+    }
+    let sep = if repo.contains('\\') && !repo.contains('/') {
+        "\\"
+    } else {
+        "/"
+    };
+    let base = repo.trim_end_matches(['/', '\\']);
+    format!("{base}{sep}.auto{sep}handovers{sep}{id}")
+}
+
+/// The check list that decides the current stage: the source's (release)
+/// while a draft, the target's (accept) once released.
+fn current_checks(v: &Value) -> &[Value] {
+    match str_of(v, "stage") {
+        "draft" => list_of(v, "release"),
+        "released" if !list_of(v, "accept").is_empty() => list_of(v, "accept"),
+        "released" => list_of(v, "release"),
+        _ => &[],
+    }
+}
+
+fn ok_failed(steps: &[Value]) -> Value {
+    let ok = steps
+        .iter()
+        .filter(|s| s["ok"].as_bool() == Some(true))
+        .count();
+    json!({ "ok": ok, "failed": steps.len() - ok, "total": steps.len() })
+}
+
+/// When the handover reached `stage` last (`re-released` counts as released).
+fn reached_at(v: &Value, stage: &str) -> Option<u64> {
+    list_of(v, "timeline")
+        .iter()
+        .filter(|e| {
+            let s = str_of(e, "stage");
+            s == stage || s.strip_prefix("re-") == Some(stage)
+        })
+        .filter_map(|e| e["at"].as_u64())
+        .max()
+}
+
+fn last_event_at(v: &Value) -> u64 {
+    list_of(v, "timeline")
+        .iter()
+        .filter_map(|e| e["at"].as_u64())
+        .max()
+        .or_else(|| v["created_at"].as_u64())
+        .unwrap_or(0)
+}
+
+/// A process that should be running.
+fn expected_running(p: &Value) -> bool {
+    str_of(p, "expect") != "finished"
+}
+
+fn mins(ms: u64) -> String {
+    let m = ms / MIN;
+    if m >= 120 {
+        format!("{} h", m / 60)
+    } else {
+        format!("{m} min")
+    }
+}
+
+/// Why an open handover needs someone, most urgent first. Closed ones
+/// (accepted, cancelled) never do: the target owns the work, or nobody.
+fn attention(v: &Value, now: u64) -> Vec<String> {
+    let stage = str_of(v, "stage");
+    if stage != "draft" && stage != "released" {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let checks = current_checks(v);
+    let failed: Vec<&str> = checks
+        .iter()
+        .filter(|s| s["ok"].as_bool() == Some(false))
+        .map(|s| str_of(s, "id"))
+        .collect();
+    if !failed.is_empty() {
+        out.push(format!("the last check failed ({})", failed.join(", ")));
+    }
+    let procs = list_of(v, "processes");
+    let dead: Vec<&str> = procs
+        .iter()
+        .filter(|p| expected_running(p) && p["alive"].as_bool() == Some(false))
+        .map(|p| str_of(p, "name"))
+        .collect();
+    if !dead.is_empty() {
+        out.push(format!("process not running: {}", dead.join(", ")));
+    }
+    let risky: Vec<&str> = procs
+        .iter()
+        .filter(|p| str_of(p, "orphan_risk") == "yes")
+        .map(|p| str_of(p, "name"))
+        .collect();
+    if !risky.is_empty() {
+        out.push(format!(
+            "would stop with the source agent: {}",
+            risky.join(", ")
+        ));
+    }
+    let quiet = checks
+        .iter()
+        .flat_map(|s| list_of(s, "warnings"))
+        .filter_map(Value::as_str)
+        .find(|w| w.contains("log quiet"));
+    if let Some(w) = quiet {
+        out.push(w.to_string());
+    }
+    let open_q = v["questions"]["open"].as_u64().unwrap_or(0);
+    let since_change = now.saturating_sub(last_event_at(v));
+    if open_q > 0 && since_change > QUESTIONS_MS {
+        out.push(format!(
+            "{open_q} open question{} for {}",
+            if open_q == 1 { "" } else { "s" },
+            mins(since_change)
+        ));
+    }
+    if stage == "released" {
+        let at = reached_at(v, "released").unwrap_or_else(|| v["updated_at"].as_u64().unwrap_or(0));
+        let waited = now.saturating_sub(at);
+        if at > 0 && waited > WAITING_MS && open_q == 0 {
+            out.push(format!("released {} ago, not accepted yet", mins(waited)));
+        }
+    }
+    let oldest = procs
+        .iter()
+        .filter(|p| expected_running(p))
+        .filter_map(|p| p["observed_at"].as_u64())
+        .filter(|&t| t > 0)
+        .min();
+    if let Some(t) = oldest {
+        if now.saturating_sub(t) > STALE_MS {
+            out.push(format!(
+                "processes last checked {} ago",
+                mins(now.saturating_sub(t))
+            ));
+        }
+    }
+    out
+}
+
+fn party(p: &Value) -> Value {
+    if !p.is_object() {
+        return Value::Null;
+    }
+    json!({ "brand": p["brand"], "resume": p["resume"], "session": p["session"] })
+}
+
+/// The light shape the list and the Overview use.
+fn handover_summary(v: &Value, now: u64) -> Value {
+    let procs = list_of(v, "processes");
+    let alive = procs
+        .iter()
+        .filter(|p| p["alive"].as_bool() == Some(true))
+        .count();
+    let reasons = attention(v, now);
+    let observed = procs.iter().filter_map(|p| p["observed_at"].as_u64()).max();
+    json!({
+        "id": v["id"],
+        "name": v["name"],
+        "title": v["title"],
+        "repo": v["repo"],
+        "repo_name": repo_name(str_of(v, "repo")),
+        "branch": v["branch"],
+        "stage": v["stage"],
+        "from": party(&v["from"]),
+        "writer": party(&v["writer"]),
+        "to": party(&v["to"]),
+        "release": ok_failed(list_of(v, "release")),
+        "accept": ok_failed(list_of(v, "accept")),
+        "check": ok_failed(current_checks(v)),
+        "processes": {
+            "alive": alive,
+            "total": procs.len(),
+            "dead": procs.iter().filter(|p| expected_running(p) && p["alive"].as_bool() == Some(false)).count(),
+            "orphan_risk": procs.iter().any(|p| str_of(p, "orphan_risk") == "yes"),
+            "observed_at": observed,
+        },
+        "questions": v["questions"],
+        "next": v["next"],
+        "reached": {
+            "draft": reached_at(v, "draft").or_else(|| v["created_at"].as_u64()),
+            "released": reached_at(v, "released"),
+            "accepted": reached_at(v, "accepted"),
+            "cancelled": reached_at(v, "cancelled"),
+        },
+        "runs": v["runs"].as_array().map_or(0, Vec::len),
+        "created_at": v["created_at"],
+        "updated_at": v["updated_at"],
+        "checked_at": v["checked_at"],
+        "attention": reasons.first(),
+        "attention_all": reasons,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn released(now: u64) -> Value {
+        json!({
+            "id": "20261201-000000-0000000-0001", "title": "t", "repo": "/work/api/", "stage": "released",
+            "from": { "brand": "claude", "resume": "cd /work/api && claude --resume x" },
+            "timeline": [{ "stage": "draft", "at": now - 50 * MIN, "by": "claude" }, { "stage": "released", "at": now - 40 * MIN, "by": "claude" }],
+            "release": [{ "id": "R1", "label": "Brief", "ok": true }],
+            "accept": [],
+            "processes": [{ "name": "train", "alive": true, "expect": "running", "orphan_risk": "no", "observed_at": now - 5 * MIN }],
+            "questions": { "open": 0 },
+        })
+    }
+
+    #[test]
+    fn handover_attention_reasons() {
+        let now = 10_000 * MIN;
+        let mut v = released(now);
+        assert_eq!(
+            attention(&v, now),
+            vec!["released 40 min ago, not accepted yet"]
+        );
+        v["questions"]["open"] = json!(2);
+        assert_eq!(attention(&v, now), vec!["2 open questions for 40 min"]);
+        v["accept"] = json!([{ "id": "A2", "ok": false }, { "id": "A3", "ok": true, "warnings": ["train: log quiet for 2h (quiet_ok is 30m)"] }]);
+        v["processes"][0]["orphan_risk"] = json!("yes");
+        v["processes"][0]["alive"] = json!(false);
+        v["processes"][0]["observed_at"] = json!(now - 3 * 60 * MIN);
+        let r = attention(&v, now);
+        assert_eq!(r[0], "the last check failed (A2)");
+        assert_eq!(r[1], "process not running: train");
+        assert_eq!(r[2], "would stop with the source agent: train");
+        assert!(r[3].starts_with("train: log quiet"));
+        assert_eq!(r.last().unwrap(), "processes last checked 3 h ago");
+        v["stage"] = json!("accepted");
+        assert!(attention(&v, now).is_empty());
+    }
+
+    #[test]
+    fn handover_summary_shape() {
+        let now = 10_000 * MIN;
+        let mut v = json!({ "id": "x", "name": "amber-otter", "repo": "/work/api/", "stage": "accepted",
+            "steps": [{ "id": "A1", "ok": true }, { "id": "R1", "ok": false }] });
+        normalize(&mut v);
+        let s = handover_summary(&v, now);
+        assert_eq!(
+            (s["repo_name"].as_str(), s["name"].as_str()),
+            (Some("api"), Some("amber-otter"))
+        );
+        assert_eq!(s["release"]["failed"], 1);
+        assert_eq!(s["accept"]["ok"], 1);
+        assert_eq!(s["attention"], Value::Null);
+        assert_eq!(
+            handover_folder("/work/api/", "x"),
+            "/work/api/.auto/handovers/x"
+        );
+    }
 
     #[test]
     fn caps_large_outputs_anywhere() {

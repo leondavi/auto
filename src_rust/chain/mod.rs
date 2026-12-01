@@ -474,6 +474,7 @@ fn link_options(
         .collect();
     vars.extend(spec.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
     RunOptions {
+        session: None,
         paths: paths.to_vec(),
         // Handed-over files (and a resume's inputs) are exact paths.
         literal: i > 0 || literal_input,

@@ -9,6 +9,7 @@
 | use your flows inside Claude Code, Copilot, Gemini or Codex | [Flows inside your agents](guides/flows-inside-agents.md) |
 | watch running, finished and failed runs in your browser | [Dashboard](guides/dashboard.md) |
 | run flows one after another with checked handovers, resume, cost limits | [Chains](guides/chains.md) |
+| hand work from one agent session to another (any brand), checked step by step | [Agent handover](guides/agent-handover.md) |
 | understand how auto is built | [Architecture overview](architecture/overview.md) |
 | add support for another agent CLI | [Adding an agent](architecture/adding-an-agent.md) |
 | look up every field, flag and setting | [Flow format](technical/flow-format.md) · [CLI reference](technical/cli-reference.md) · [Configuration](technical/configuration.md) · [Reports](technical/reports.md) |
