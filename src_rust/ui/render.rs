@@ -109,102 +109,31 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
-        Mode::ConfirmReset => dialogs::confirm(
-            frame,
-            &mut app.hits,
-            "Reset to defaults",
-            "Restore every setting to its default value and save?",
-            &[
-                ("Reset", key(KeyCode::Char('y')), true),
-                ("Cancel", key(KeyCode::Esc), false),
-            ],
-        ),
-        Mode::ConfirmQuit => {
-            let both = app.dirty() && app.create.has_unsaved_proposal();
-            let (question, buttons): (&str, &[dialogs::Button]) = if app.dirty() {
-                (
-                    if both {
-                        "Unsaved settings, and an unsaved flow on the Create tab. Quit anyway?"
-                    } else {
-                        "You have unsaved settings. Quit anyway?"
-                    },
-                    &[
-                        ("Save & quit", key(KeyCode::Char('s')), true),
-                        ("Quit", key(KeyCode::Char('y')), false),
-                        ("Stay", key(KeyCode::Esc), false),
-                    ],
-                )
-            } else {
-                (
-                    "Your flow on the Create tab is not saved. Quit anyway?",
-                    &[
-                        ("Quit", key(KeyCode::Char('y')), false),
-                        ("Stay", key(KeyCode::Esc), true),
-                    ],
-                )
-            };
-            dialogs::confirm(frame, &mut app.hits, "Unsaved changes", question, buttons)
-        }
-        Mode::DashboardStart => dialogs::confirm(
-            frame,
-            &mut app.hits,
-            "Web dashboard",
-            "Watch every run live in your browser. Keep it running in the background (up to 4 hours, even after you quit), or only while auto ui is open?",
-            &[
-                ("While open  enter", key(KeyCode::Enter), true),
-                ("In background  b", key(KeyCode::Char('b')), false),
-                ("Cancel  esc", key(KeyCode::Esc), false),
-            ],
-        ),
-        Mode::DashboardRunning(info) => {
-            let question = format!(
-                "The dashboard is running in the background at {} and stops by itself in {}.",
-                info.url,
-                info.remaining()
-            );
-            dialogs::confirm(
-                frame,
-                &mut app.hits,
-                "Web dashboard",
-                &question,
-                &[
-                    ("Open  enter", key(KeyCode::Enter), true),
-                    ("Stop it  s", key(KeyCode::Char('s')), false),
-                    ("Cancel  esc", key(KeyCode::Esc), false),
-                ],
-            )
-        }
-        Mode::ConfirmExport(flow) => {
-            let question = format!(
-                "Write {flow} as a native command for Claude Code, Copilot, Gemini and Codex?"
-            );
-            dialogs::confirm(
-                frame,
-                &mut app.hits,
-                "Export to your agents",
-                &question,
-                &[
-                    ("This project  p", key(KeyCode::Char('p')), true),
-                    ("All my projects  u", key(KeyCode::Char('u')), false),
-                    ("Cancel  esc", key(KeyCode::Esc), false),
-                ],
-            )
-        }
-        Mode::ConfirmCreateHome => {
-            let question = format!(
-                "auto keeps your flows, prompts and skills in {}. Create it now, with three starter flows to try?",
-                super::browser::pretty_path(&app.ws.home)
-            );
-            dialogs::confirm(
-                frame,
-                &mut app.hits,
-                "Welcome to auto",
-                &question,
-                &[
-                    ("Create  y", key(KeyCode::Char('y')), true),
-                    ("Not now  n", key(KeyCode::Char('n')), false),
-                ],
-            )
+        Mode::ConfirmReset
+        | Mode::ConfirmQuit
+        | Mode::DashboardStart
+        | Mode::DashboardRunning(_)
+        | Mode::ConfirmExport(_)
+        | Mode::ConfirmCreateHome => {
+            // `mode` is taken out of `app` while drawing: put it back to ask.
+            app.mode = std::mem::replace(&mut mode, Mode::Normal);
+            let focus = app.confirm_focus();
+            if let Some(dialog) = app.confirm() {
+                let buttons: Vec<dialogs::Button> = dialog
+                    .buttons
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, k))| (*label, *k, i == focus))
+                    .collect();
+                dialogs::confirm(
+                    frame,
+                    &mut app.hits,
+                    dialog.title,
+                    &dialog.question,
+                    &buttons,
+                );
+            }
+            mode = std::mem::replace(&mut app.mode, Mode::Normal);
         }
         Mode::ChooseHome(input) => {
             let help = format!(
