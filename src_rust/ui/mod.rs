@@ -1,0 +1,293 @@
+//! The interactive terminal UI (`auto ui`).
+//!
+//! Browse flows, prompts and skills, see which agent CLIs are installed,
+//! pick the default brand, manage the content folders, and edit or reset
+//! every setting — with the keyboard or the mouse. Running a flow opens a
+//! file browser to pick targets, then closes the UI and hands the run back
+//! to the normal CLI path, so output streams to a regular terminal.
+//!
+//! - `app.rs`     — state and key handling
+//! - `render.rs`  — frame layout, tab bar, status bar
+//! - `panes.rs`   — per-tab content
+//! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help)
+//! - `browser.rs` — the file / folder browser
+//! - `dirs.rs`    — the folder-list manager
+//! - `mouse.rs`   — click regions and mouse handling
+//! - `theme.rs`   — colours and reusable styles
+
+mod app;
+mod browser;
+mod dialogs;
+mod dirs;
+mod mouse;
+mod panes;
+mod render;
+mod theme;
+
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{bail, Result};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
+};
+use ratatui::crossterm::execute;
+use ratatui::DefaultTerminal;
+
+use crate::cli::FlowArgs;
+use crate::config::Workspace;
+
+/// A flow the user chose to run from the UI.
+pub struct Launch {
+    /// Workspace including any unsaved settings, so the run uses what the
+    /// user sees on screen.
+    pub ws: Workspace,
+    pub flow: String,
+    pub args: FlowArgs,
+}
+
+/// How often the UI redraws while idle (drives the scan animation and toasts).
+const TICK: Duration = Duration::from_millis(120);
+
+/// Run the UI until the user quits. Returns a flow to launch, if any.
+pub fn run(ws: Workspace) -> Result<Option<Launch>> {
+    if !io::stdout().is_terminal() {
+        bail!("`auto ui` needs an interactive terminal");
+    }
+    let mut app = app::App::new(ws);
+    let mut terminal = ratatui::init();
+    // ratatui's hook restores the screen on panic; also release the mouse,
+    // or the shell would keep receiving mouse escape codes afterwards.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        previous(info);
+    }));
+
+    let result = event_loop(&mut terminal, &mut app);
+    set_mouse(false);
+    ratatui::restore();
+    result?;
+    Ok(app.launch.take())
+}
+
+fn set_mouse(on: bool) {
+    let mut out = io::stdout();
+    let _ = if on {
+        execute!(out, EnableMouseCapture)
+    } else {
+        execute!(out, DisableMouseCapture)
+    };
+    let _ = out.flush();
+}
+
+fn event_loop(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<()> {
+    let mut mouse_on = false;
+    while !app.quit {
+        // Follow the Mouse setting live, so toggling it takes effect at once.
+        if app.ws.config.mouse != mouse_on {
+            mouse_on = app.ws.config.mouse;
+            set_mouse(mouse_on);
+        }
+        app.tick();
+        terminal.draw(|frame| render::draw(frame, app))?;
+
+        if event::poll(TICK)? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
+                Event::Mouse(ev) if mouse_on => mouse::on_mouse(app, ev),
+                _ => {}
+            }
+        }
+
+        if let Some(path) = app.pending_edit.take() {
+            set_mouse(false);
+            mouse_on = false;
+            if let Err(e) = open_in_editor(terminal, &path) {
+                app.toast(
+                    format!("could not open editor: {e:#}"),
+                    app::ToastKind::Error,
+                );
+            }
+            if path == app.ws.config_path() {
+                app.reload_config();
+            } else {
+                app.reload();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The editor command: `$VISUAL`, `$EDITOR`, else a platform default.
+fn editor_command() -> Vec<String> {
+    let configured = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .ok();
+    match configured.filter(|e| !e.trim().is_empty()) {
+        // Editors may carry arguments, e.g. "code --wait".
+        Some(e) => e.split_whitespace().map(str::to_string).collect(),
+        None if cfg!(windows) => vec!["notepad".into()],
+        None if cfg!(target_os = "macos") => vec!["open".into(), "-W".into(), "-t".into()],
+        None => vec!["vi".into()],
+    }
+}
+
+/// Suspend the UI, open `path` in the editor, resume — even if it fails.
+fn open_in_editor(terminal: &mut DefaultTerminal, path: &Path) -> Result<()> {
+    let cmd = editor_command();
+    ratatui::restore();
+    let status = Command::new(&cmd[0]).args(&cmd[1..]).arg(path).status();
+    *terminal = ratatui::init();
+    terminal.clear()?;
+    let status = status?;
+    if !status.success() {
+        bail!("{} exited with {status}", cmd[0]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app::{App, Mode, Tab};
+    use super::{mouse, render};
+    use crate::config::Workspace;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+    use ratatui::Terminal;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn click(app: &mut App, x: u16, y: u16) {
+        let ev = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        };
+        mouse::on_mouse(app, ev);
+    }
+
+    fn workspace() -> Workspace {
+        Workspace::load(Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))).unwrap()
+    }
+
+    /// Print the frame when AUTO_UI_DUMP is set (for eyeballing layouts).
+    fn dump(term: &Terminal<TestBackend>, label: &str) {
+        if std::env::var_os("AUTO_UI_DUMP").is_some() {
+            println!("=== {label}\n{}", term.backend());
+        }
+    }
+
+    /// Render every tab and dialog at a small and a large size; catches
+    /// layout panics (e.g. zero-sized areas) without a real terminal.
+    #[test]
+    fn renders_every_tab_and_dialog() {
+        for (w, h) in [(40, 12), (140, 40)] {
+            let mut app = App::new(workspace());
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            for tab in Tab::ALL {
+                term.draw(|f| render::draw(f, &mut app)).unwrap();
+                press(&mut app, KeyCode::Down);
+                term.draw(|f| render::draw(f, &mut app)).unwrap();
+                if w > 100 {
+                    dump(&term, tab.title());
+                }
+                press(&mut app, KeyCode::Tab);
+            }
+            press(&mut app, KeyCode::Char('?'));
+            term.draw(|f| render::draw(f, &mut app)).unwrap();
+            press(&mut app, KeyCode::Esc);
+
+            // Run dialog with the file browser.
+            press(&mut app, KeyCode::Enter);
+            assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+            term.draw(|f| render::draw(f, &mut app)).unwrap();
+            if w > 100 {
+                dump(&term, "run dialog");
+            }
+            press(&mut app, KeyCode::Esc);
+
+            // Folder manager and its picker.
+            press(&mut app, KeyCode::Char('5'));
+            press(&mut app, KeyCode::Up);
+            while app.selected() != 0 {
+                press(&mut app, KeyCode::Up);
+            }
+            press(&mut app, KeyCode::Enter);
+            assert!(matches!(app.mode, Mode::EditDirs(_)));
+            term.draw(|f| render::draw(f, &mut app)).unwrap();
+            if w > 100 {
+                dump(&term, "folders dialog");
+            }
+            press(&mut app, KeyCode::Char('a'));
+            term.draw(|f| render::draw(f, &mut app)).unwrap();
+            if w > 100 {
+                dump(&term, "folder picker");
+            }
+            press(&mut app, KeyCode::Esc);
+            press(&mut app, KeyCode::Esc);
+            assert!(matches!(app.mode, Mode::Normal));
+        }
+    }
+
+    /// Clicking a tab, a row, and a status-bar key behaves like the keys.
+    #[test]
+    fn mouse_clicks_follow_the_hit_map() {
+        let mut app = App::new(workspace());
+        let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        term.draw(|f| render::draw(f, &mut app)).unwrap();
+
+        let (rect, _) = app
+            .hits
+            .tabs
+            .iter()
+            .find(|(_, t)| *t == Tab::Prompts)
+            .copied()
+            .unwrap();
+        click(&mut app, rect.x + 1, rect.y);
+        assert_eq!(app.tab, Tab::Prompts);
+
+        term.draw(|f| render::draw(f, &mut app)).unwrap();
+        let (row, idx) = app
+            .hits
+            .items
+            .iter()
+            .find(|(_, i)| *i == 1)
+            .copied()
+            .unwrap();
+        click(&mut app, row.x + 2, row.y);
+        assert_eq!(app.selected(), idx);
+
+        // Back to Flows; clicking the selected flow opens the Run dialog.
+        let first_tab = app.hits.tabs[0].0;
+        click(&mut app, first_tab.x + 1, first_tab.y);
+        term.draw(|f| render::draw(f, &mut app)).unwrap();
+        let (row, _) = app.hits.items[0];
+        click(&mut app, row.x + 2, row.y);
+        assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+
+        // A click outside the dialog dismisses it.
+        term.draw(|f| render::draw(f, &mut app)).unwrap();
+        click(&mut app, 0, 0);
+        assert!(matches!(app.mode, Mode::Normal));
+
+        // Status-bar "?" opens help.
+        term.draw(|f| render::draw(f, &mut app)).unwrap();
+        let help = app
+            .hits
+            .status
+            .iter()
+            .find(|(_, k)| k.code == KeyCode::Char('?'))
+            .copied()
+            .unwrap();
+        click(&mut app, help.0.x + 1, help.0.y);
+        assert!(matches!(app.mode, Mode::Help));
+    }
+}

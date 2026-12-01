@@ -1,0 +1,49 @@
+#!/bin/bash
+# auto.app launcher.
+#
+# auto is a terminal app, so double-clicking auto.app opens its UI in
+# Terminal. On first launch it also offers to install the `auto` command
+# (a link in /usr/local/bin) so flows can be run from any terminal.
+
+set -u
+CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$CONTENTS/Resources/bin/auto"
+ICON="$CONTENTS/Resources/auto.icns"
+LINK="/usr/local/bin/auto"
+# Kept outside ~/.auto so auto can still seed that folder on its first run.
+STATE="$HOME/Library/Application Support/auto"
+MARKER="$STATE/cli-offered"
+
+offer_command_line_tool() {
+  [ -e "$MARKER" ] && return 0
+  [ "$(readlink "$LINK" 2>/dev/null)" = "$BIN" ] && return 0
+  mkdir -p "$STATE" && touch "$MARKER"
+
+  local answer
+  answer=$(osascript \
+    -e 'on run argv' \
+    -e 'button returned of (display dialog "Install the auto command so you can run flows from any terminal?" & return & return & "This links /usr/local/bin/auto to the app. macOS will ask for your password." buttons {"Not now", "Install"} default button "Install" with title "auto" with icon (POSIX file (item 1 of argv)))' \
+    -e 'end run' "$ICON" 2>/dev/null) || return 0
+
+  if [ "$answer" = "Install" ]; then
+    osascript \
+      -e 'on run argv' \
+      -e 'do shell script "mkdir -p /usr/local/bin && ln -sf " & quoted form of (item 1 of argv) & " /usr/local/bin/auto" with administrator privileges' \
+      -e 'end run' "$BIN" >/dev/null 2>&1 &&
+      osascript -e 'display notification "Type auto in any terminal to get started." with title "auto command installed"'
+  fi
+}
+
+offer_command_line_tool
+
+# Open the UI in Terminal through a throw-away .command file; this needs no
+# Automation permission, unlike scripting Terminal with AppleScript.
+CMD="${TMPDIR:-/tmp}/auto-ui-$$.command"
+cat > "$CMD" <<SCRIPT
+#!/bin/bash
+rm -f "\$0"
+clear
+exec "$BIN" ui
+SCRIPT
+chmod +x "$CMD"
+open -a Terminal "$CMD"

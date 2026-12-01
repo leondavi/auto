@@ -1,0 +1,658 @@
+//! UI state and keyboard handling. Rendering lives in `render.rs`,
+//! `panes.rs` and `dialogs.rs`; mouse events are translated in `mouse.rs`.
+//! This file only decides *what* the UI shows and how input changes it.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::widgets::ListState;
+
+use super::browser::{FileBrowser, Outcome};
+use super::dirs::{DirEditor, DirsOutcome};
+use super::mouse::Hits;
+use super::Launch;
+use crate::catalog::Catalog;
+use crate::cli::FlowArgs;
+use crate::config::{Config, Workspace};
+use crate::scan::{self, Detection};
+use crate::settings::{self, Kind, Setting};
+
+/// How long a toast message stays visible.
+const TOAST_TTL: Duration = Duration::from_secs(4);
+
+/// The top-level tabs, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Flows,
+    Prompts,
+    Skills,
+    Brands,
+    Settings,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 5] = [
+        Tab::Flows,
+        Tab::Prompts,
+        Tab::Skills,
+        Tab::Brands,
+        Tab::Settings,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Flows => "Flows",
+            Tab::Prompts => "Prompts",
+            Tab::Skills => "Skills",
+            Tab::Brands => "Brands",
+            Tab::Settings => "Settings",
+        }
+    }
+
+    fn index(self) -> usize {
+        Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+}
+
+/// A single-line text input with a cursor (measured in chars).
+#[derive(Debug, Clone, Default)]
+pub struct Input {
+    pub value: String,
+    pub cursor: usize,
+}
+
+impl Input {
+    pub fn new(value: &str) -> Self {
+        Input {
+            value: value.to_string(),
+            cursor: value.chars().count(),
+        }
+    }
+
+    fn byte_at(&self, char_idx: usize) -> usize {
+        self.value
+            .char_indices()
+            .nth(char_idx)
+            .map_or(self.value.len(), |(i, _)| i)
+    }
+
+    /// Apply an editing key. Returns false if the key is not an edit key.
+    fn edit(&mut self, key: KeyEvent) -> bool {
+        let len = self.value.chars().count();
+        match key.code {
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.value.clear();
+                self.cursor = 0;
+            }
+            // Ctrl/Alt chords are shortcuts, never text.
+            KeyCode::Char(_)
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                return false
+            }
+            KeyCode::Char(c) => {
+                let at = self.byte_at(self.cursor);
+                self.value.insert(at, c);
+                self.cursor += 1;
+            }
+            KeyCode::Backspace if self.cursor > 0 => {
+                self.cursor -= 1;
+                let at = self.byte_at(self.cursor);
+                self.value.remove(at);
+            }
+            KeyCode::Delete if self.cursor < len => {
+                let at = self.byte_at(self.cursor);
+                self.value.remove(at);
+            }
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => self.cursor = (self.cursor + 1).min(len),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = len,
+            KeyCode::Backspace | KeyCode::Delete => {}
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Modal state: what the keyboard currently controls.
+#[derive(Debug, Clone)]
+pub enum Mode {
+    Normal,
+    /// Editing the text value of the selected setting.
+    EditSetting(Input),
+    /// Picking target files in the browser before running the selected flow.
+    LaunchFlow(Box<FileBrowser>),
+    /// Managing the folder list of a Directories setting.
+    EditDirs(Box<DirEditor>),
+    ConfirmReset,
+    ConfirmQuit,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// The whole UI state.
+pub struct App {
+    pub ws: Workspace,
+    /// Config as last saved, used to detect unsaved changes.
+    pub saved: Config,
+    pub catalog: Catalog,
+    pub tab: Tab,
+    /// List selection per tab (indexed by `Tab::index`).
+    pub lists: [ListState; 5],
+    pub settings: Vec<Setting>,
+    /// Vertical scroll of the right-hand preview pane.
+    pub preview_scroll: u16,
+    /// Flows tab: show the fully composed prompt instead of the summary.
+    pub show_composed: bool,
+    pub mode: Mode,
+    pub toast: Option<(String, ToastKind, Instant)>,
+    pub scan: Option<Vec<Detection>>,
+    scan_rx: Option<Receiver<Vec<Detection>>>,
+    pub scan_started: Instant,
+    /// A file the event loop should open in `$EDITOR`.
+    pub pending_edit: Option<PathBuf>,
+    pub launch: Option<Launch>,
+    pub quit: bool,
+    /// Clickable regions from the last frame.
+    pub hits: Hits,
+    /// Folder the UI was started in; the file browser starts here.
+    pub start_dir: PathBuf,
+    /// Last folder the file browser showed, reused on the next run.
+    browser_dir: Option<PathBuf>,
+}
+
+impl App {
+    pub fn new(ws: Workspace) -> App {
+        let catalog = Catalog::load(&ws);
+        let settings = settings::all(&ws.config);
+        let mut app = App {
+            saved: ws.config.clone(),
+            ws,
+            catalog,
+            tab: Tab::Flows,
+            lists: Default::default(),
+            settings,
+            preview_scroll: 0,
+            show_composed: false,
+            mode: Mode::Normal,
+            toast: None,
+            scan: None,
+            scan_rx: None,
+            scan_started: Instant::now(),
+            pending_edit: None,
+            launch: None,
+            quit: false,
+            hits: Hits::default(),
+            start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            browser_dir: None,
+        };
+        for list in &mut app.lists {
+            list.select(Some(0));
+        }
+        app.start_scan();
+        app
+    }
+
+    // ----- derived state ---------------------------------------------------
+
+    pub fn dirty(&self) -> bool {
+        self.ws.config != self.saved
+    }
+
+    pub fn scanning(&self) -> bool {
+        self.scan_rx.is_some()
+    }
+
+    pub fn selected(&self) -> usize {
+        self.lists[self.tab.index()].selected().unwrap_or(0)
+    }
+
+    pub fn list_state(&mut self) -> &mut ListState {
+        &mut self.lists[self.tab.index()]
+    }
+
+    fn len(&self) -> usize {
+        match self.tab {
+            Tab::Flows => self.catalog.flows.len(),
+            Tab::Prompts => self.catalog.prompts.len(),
+            Tab::Skills => self.catalog.skills.len(),
+            Tab::Brands => self.scan.as_ref().map_or(0, Vec::len),
+            Tab::Settings => self.settings.len(),
+        }
+    }
+
+    pub fn current_setting(&self) -> Option<&Setting> {
+        (self.tab == Tab::Settings)
+            .then(|| self.settings.get(self.selected()))
+            .flatten()
+    }
+
+    // ----- background work -------------------------------------------------
+
+    /// Start (or restart) the brand scan on a background thread.
+    pub fn start_scan(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let config = self.ws.config.clone();
+        thread::spawn(move || {
+            let _ = tx.send(scan::scan(&config));
+        });
+        self.scan_rx = Some(rx);
+        self.scan_started = Instant::now();
+    }
+
+    /// Called every frame: collect finished background work, expire toasts.
+    pub fn tick(&mut self) {
+        if let Some(rx) = &self.scan_rx {
+            if let Ok(result) = rx.try_recv() {
+                let found = result.iter().filter(|d| d.found()).count();
+                self.scan = Some(result);
+                self.scan_rx = None;
+                self.clamp_selection();
+                if self.tab == Tab::Brands {
+                    self.toast(format!("{found} agent CLIs found"), ToastKind::Info);
+                }
+            }
+        }
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, _, at)| at.elapsed() > TOAST_TTL)
+        {
+            self.toast = None;
+        }
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>, kind: ToastKind) {
+        self.toast = Some((msg.into(), kind, Instant::now()));
+    }
+
+    /// Re-read `auto.config.json` after it was edited by hand. Unsaved UI
+    /// changes are dropped in favour of the file, which the user just saved.
+    pub fn reload_config(&mut self) {
+        match Workspace::load(Some(&self.ws.home)) {
+            Ok(ws) => {
+                self.ws = ws;
+                self.saved = self.ws.config.clone();
+                self.reload();
+                self.start_scan();
+            }
+            Err(e) => self.toast(format!("config not reloaded: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// Reload catalog and setting list after a config or file change.
+    pub fn reload(&mut self) {
+        self.catalog = Catalog::load(&self.ws);
+        self.settings = settings::all(&self.ws.config);
+        self.clamp_selection();
+    }
+
+    fn clamp_selection(&mut self) {
+        for tab in Tab::ALL {
+            let len = match tab {
+                Tab::Flows => self.catalog.flows.len(),
+                Tab::Prompts => self.catalog.prompts.len(),
+                Tab::Skills => self.catalog.skills.len(),
+                Tab::Brands => self.scan.as_ref().map_or(0, Vec::len),
+                Tab::Settings => self.settings.len(),
+            };
+            let list = &mut self.lists[tab.index()];
+            let sel = list.selected().unwrap_or(0);
+            list.select(Some(sel.min(len.saturating_sub(1))));
+        }
+    }
+
+    // ----- key handling ----------------------------------------------------
+
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
+        let mode = std::mem::replace(&mut self.mode, Mode::Normal);
+        self.mode = match mode {
+            Mode::Normal => {
+                self.on_normal_key(key);
+                return;
+            }
+            Mode::EditSetting(input) => self.on_edit_key(input, key),
+            Mode::LaunchFlow(browser) => self.on_launch_key(browser, key),
+            Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
+            Mode::ConfirmReset => {
+                if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
+                    self.reset_defaults();
+                }
+                Mode::Normal
+            }
+            Mode::ConfirmQuit => match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.quit = true;
+                    Mode::Normal
+                }
+                KeyCode::Char('s') => {
+                    self.save();
+                    self.quit = !self.dirty();
+                    Mode::Normal
+                }
+                _ => Mode::Normal,
+            },
+            Mode::Help => Mode::Normal,
+        };
+    }
+
+    fn on_normal_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => self.request_quit(),
+            KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Tab => self.switch_tab(1),
+            KeyCode::BackTab => self.switch_tab(Tab::ALL.len() - 1),
+            KeyCode::Char(c @ '1'..='5') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
+            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
+            KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(10),
+            KeyCode::PageUp => self.preview_scroll = self.preview_scroll.saturating_sub(10),
+            KeyCode::Char('s') => self.save(),
+            KeyCode::Char('R') => self.mode = Mode::ConfirmReset,
+            KeyCode::Char('e') => self.edit_selected_file(),
+            _ => self.on_tab_key(key),
+        }
+    }
+
+    /// Keys whose meaning depends on the active tab.
+    fn on_tab_key(&mut self, key: KeyEvent) {
+        match (self.tab, key.code) {
+            (Tab::Flows, KeyCode::Enter) if !self.catalog.flows.is_empty() => {
+                let dir = self
+                    .browser_dir
+                    .clone()
+                    .unwrap_or_else(|| self.start_dir.clone());
+                let dir = if dir.is_dir() {
+                    dir
+                } else {
+                    self.start_dir.clone()
+                };
+                self.mode =
+                    Mode::LaunchFlow(Box::new(FileBrowser::new(dir, self.start_dir.clone())));
+            }
+            (Tab::Flows, KeyCode::Char('p')) => {
+                self.show_composed = !self.show_composed;
+                self.preview_scroll = 0;
+            }
+            (Tab::Brands, KeyCode::Char('r')) if !self.scanning() => self.start_scan(),
+            (Tab::Brands, KeyCode::Enter) => self.make_selected_brand_default(),
+            (Tab::Settings, KeyCode::Enter) => self.begin_setting_edit(),
+            (Tab::Settings, KeyCode::Left) => self.cycle_setting(-1),
+            (Tab::Settings, KeyCode::Right | KeyCode::Char(' ')) => self.cycle_setting(1),
+            (Tab::Settings, KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('d')) => {
+                self.unset_setting()
+            }
+            (_, KeyCode::Left) => self.switch_tab(Tab::ALL.len() - 1),
+            (_, KeyCode::Right) => self.switch_tab(1),
+            _ => {}
+        }
+    }
+
+    fn on_edit_key(&mut self, mut input: Input, key: KeyEvent) -> Mode {
+        match key.code {
+            KeyCode::Esc => Mode::Normal,
+            KeyCode::Enter => {
+                if let Some(setting) = self.current_setting().cloned() {
+                    self.apply_setting(&setting.key, &input.value);
+                }
+                Mode::Normal
+            }
+            _ => {
+                input.edit(key);
+                Mode::EditSetting(input)
+            }
+        }
+    }
+
+    fn on_launch_key(&mut self, mut browser: Box<FileBrowser>, key: KeyEvent) -> Mode {
+        match browser.on_key(key) {
+            Outcome::Stay => Mode::LaunchFlow(browser),
+            Outcome::Cancel => {
+                self.browser_dir = Some(browser.dir.clone());
+                Mode::Normal
+            }
+            Outcome::Run { dry_run } => {
+                self.browser_dir = Some(browser.dir.clone());
+                let paths = browser
+                    .marked
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                self.launch_selected(paths, dry_run);
+                Mode::Normal
+            }
+        }
+    }
+
+    fn on_dirs_key(&mut self, mut editor: Box<DirEditor>, key: KeyEvent) -> Mode {
+        let ws = self.ws.clone();
+        match editor.on_key(key, |p| ws.storable(p)) {
+            DirsOutcome::Stay => Mode::EditDirs(editor),
+            DirsOutcome::Cancel => Mode::Normal,
+            DirsOutcome::Save(dirs) => {
+                *self.ws.config.dirs_mut(editor.kind) = dirs;
+                self.reload();
+                self.toast(
+                    format!("{} folders updated · press s to save", editor.kind.title()),
+                    ToastKind::Success,
+                );
+                Mode::Normal
+            }
+        }
+    }
+
+    // ----- actions ---------------------------------------------------------
+
+    fn request_quit(&mut self) {
+        if self.dirty() {
+            self.mode = Mode::ConfirmQuit;
+        } else {
+            self.quit = true;
+        }
+    }
+
+    pub(super) fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.preview_scroll = 0;
+    }
+
+    fn switch_tab(&mut self, step: usize) {
+        let next = (self.tab.index() + step) % Tab::ALL.len();
+        self.set_tab(Tab::ALL[next]);
+    }
+
+    /// Select row `idx` of the active tab's list.
+    pub(super) fn select(&mut self, idx: usize) {
+        if idx < self.len() {
+            self.list_state().select(Some(idx));
+            self.preview_scroll = 0;
+        }
+    }
+
+    pub(super) fn move_selection(&mut self, delta: isize) {
+        let len = self.len();
+        if len == 0 {
+            return;
+        }
+        let cur = self.selected() as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        self.list_state().select(Some(next));
+        self.preview_scroll = 0;
+    }
+
+    fn save(&mut self) {
+        match self.ws.save() {
+            Ok(()) => {
+                self.saved = self.ws.config.clone();
+                let path = self.ws.config_path();
+                self.toast(format!("saved {}", path.display()), ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("save failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    fn reset_defaults(&mut self) {
+        match self.ws.reset() {
+            Ok(()) => {
+                self.saved = self.ws.config.clone();
+                self.reload();
+                self.start_scan();
+                self.toast("all settings restored to defaults", ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("reset failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    fn begin_setting_edit(&mut self) {
+        let Some(setting) = self.current_setting().cloned() else {
+            return;
+        };
+        match setting.kind {
+            Kind::Choice(_) => {
+                self.cycle_setting(1);
+                return;
+            }
+            Kind::Dirs(kind) => {
+                let dirs = self.ws.config.dirs(kind).clone();
+                self.mode =
+                    Mode::EditDirs(Box::new(DirEditor::new(kind, dirs, self.ws.home.clone())));
+                return;
+            }
+            Kind::Text | Kind::Args => {}
+        }
+        let current = settings::get(&self.ws.config, &setting.key).unwrap_or_default();
+        self.mode = Mode::EditSetting(Input::new(&current));
+    }
+
+    fn cycle_setting(&mut self, delta: isize) {
+        let Some(setting) = self.current_setting().cloned() else {
+            return;
+        };
+        let Kind::Choice(choices) = &setting.kind else {
+            return;
+        };
+        if choices.is_empty() {
+            return;
+        }
+        let current = settings::get(&self.ws.config, &setting.key).unwrap_or_default();
+        let idx = choices.iter().position(|c| *c == current).unwrap_or(0) as isize;
+        let next = &choices[(idx + delta).rem_euclid(choices.len() as isize) as usize];
+        self.apply_setting(&setting.key, next);
+    }
+
+    fn unset_setting(&mut self) {
+        let Some(key) = self.current_setting().map(|s| s.key.clone()) else {
+            return;
+        };
+        match settings::unset(&mut self.ws.config, &key) {
+            Ok(()) => {
+                self.after_setting_change(&key);
+                self.toast(format!("{key} restored to default"), ToastKind::Info);
+            }
+            Err(e) => self.toast(format!("{e:#}"), ToastKind::Error),
+        }
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) {
+        match settings::set(&mut self.ws.config, key, value) {
+            Ok(()) => self.after_setting_change(key),
+            Err(e) => self.toast(format!("{e:#}"), ToastKind::Error),
+        }
+    }
+
+    fn after_setting_change(&mut self, key: &str) {
+        if key.ends_with("_dirs") {
+            self.reload();
+        }
+        if key.ends_with(".binary") {
+            self.start_scan();
+        }
+    }
+
+    fn make_selected_brand_default(&mut self) {
+        let Some(det) = self
+            .scan
+            .as_ref()
+            .and_then(|s| s.get(self.selected()))
+            .cloned()
+        else {
+            return;
+        };
+        self.ws.config.default_brand = det.id.clone();
+        let note = if det.found() { "" } else { " (not installed!)" };
+        let kind = if det.found() {
+            ToastKind::Success
+        } else {
+            ToastKind::Error
+        };
+        self.toast(
+            format!("default brand → {}{note} · press s to save", det.name),
+            kind,
+        );
+    }
+
+    fn edit_selected_file(&mut self) {
+        let idx = self.selected();
+        self.pending_edit = match self.tab {
+            Tab::Flows => self.catalog.flows.get(idx).map(|f| f.source.clone()),
+            Tab::Prompts => self.catalog.prompts.get(idx).map(|p| p.path.clone()),
+            Tab::Skills => self.catalog.skills.get(idx).map(|s| s.path.clone()),
+            Tab::Brands | Tab::Settings => Some(self.ws.config_path()),
+        };
+    }
+
+    fn launch_selected(&mut self, paths: Vec<String>, dry_run: bool) {
+        let Some(flow) = self.catalog.flows.get(self.selected()) else {
+            return;
+        };
+        let args = FlowArgs {
+            paths,
+            dry_run,
+            ..FlowArgs::default()
+        };
+        self.launch = Some(Launch {
+            ws: self.ws.clone(),
+            flow: flow.name.clone(),
+            args,
+        });
+        self.quit = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn input_edits_unicode_safely() {
+        let mut input = Input::new("ab");
+        input.edit(key(KeyCode::Left));
+        input.edit(key(KeyCode::Char('é')));
+        assert_eq!(input.value, "aéb");
+        input.edit(key(KeyCode::Backspace));
+        assert_eq!(input.value, "ab");
+        input.edit(key(KeyCode::End));
+        input.edit(key(KeyCode::Delete));
+        assert_eq!(input.value, "ab");
+    }
+}

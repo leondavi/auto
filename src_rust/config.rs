@@ -1,0 +1,426 @@
+//! Configuration: where auto keeps its flows, prompts and skills, which
+//! agent brand runs them, and per-brand overrides.
+//!
+//! The config lives in `auto.config.json` inside the *auto home* (the repo
+//! directory by default). Every field has a sensible default, so a missing or
+//! partial file is never an error — `auto config reset` simply writes the
+//! defaults back out.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// File name of the configuration inside the auto home.
+pub const CONFIG_FILE: &str = "auto.config.json";
+
+/// Environment variable that pins the auto home explicitly.
+pub const HOME_ENV: &str = "AUTO_HOME";
+
+/// How much freedom the agent gets while running a flow headlessly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Autonomy {
+    /// Read-only / plan mode: the agent may look but not touch.
+    Plan,
+    /// The agent may edit files but must ask before running commands.
+    #[default]
+    Edits,
+    /// The agent may edit files and run any tool without asking.
+    Full,
+}
+
+impl Autonomy {
+    pub const ALL: [Autonomy; 3] = [Autonomy::Plan, Autonomy::Edits, Autonomy::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Autonomy::Plan => "plan",
+            Autonomy::Edits => "edits",
+            Autonomy::Full => "full",
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Autonomy::Plan => "read-only, no changes",
+            Autonomy::Edits => "may edit files",
+            Autonomy::Full => "may edit files and run any tool",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.label().eq_ignore_ascii_case(s))
+    }
+}
+
+/// Per-brand overrides. Every field is optional; empty means "brand default".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrandSettings {
+    /// Explicit binary path or name (otherwise the brand's default name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    /// Model passed with the brand's model flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Extra arguments appended to every invocation.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_args: Vec<String>,
+}
+
+/// A user-defined brand driven purely by an argument template. This is how
+/// auto supports *any* agent CLI without code changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomBrand {
+    /// Identifier used with `--brand` and `default_brand`.
+    pub id: String,
+    /// Binary name or path.
+    pub binary: String,
+    /// Argument template. Placeholders: `{prompt}`, `{system}`, `{model}`,
+    /// `{full_prompt}` (system + prompt). Arguments containing `{model}` are
+    /// dropped when no model is configured.
+    pub args: Vec<String>,
+    /// Arguments used to query the version during `--scan`.
+    #[serde(default = "default_version_args")]
+    pub version_args: Vec<String>,
+}
+
+fn default_version_args() -> Vec<String> {
+    vec!["--version".into()]
+}
+
+/// The three kinds of content directories auto searches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirKind {
+    Flows,
+    Prompts,
+    Skills,
+}
+
+impl DirKind {
+    pub const ALL: [DirKind; 3] = [DirKind::Flows, DirKind::Prompts, DirKind::Skills];
+
+    /// Setting key, e.g. `flows_dirs`.
+    pub fn key(self) -> &'static str {
+        match self {
+            DirKind::Flows => "flows_dirs",
+            DirKind::Prompts => "prompts_dirs",
+            DirKind::Skills => "skills_dirs",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            DirKind::Flows => "Flows",
+            DirKind::Prompts => "Prompts",
+            DirKind::Skills => "Skills",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<DirKind> {
+        DirKind::ALL.into_iter().find(|k| k.key() == key)
+    }
+}
+
+/// The full configuration document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Folders holding flow JSON files, searched in order; when two folders
+    /// define the same name, the earlier one wins. Relative paths resolve
+    /// against the auto home. A single string is accepted too.
+    #[serde(alias = "flows_dir", deserialize_with = "one_or_many")]
+    pub flows_dirs: Vec<String>,
+    /// Folders holding prompt files.
+    #[serde(alias = "prompts_dir", deserialize_with = "one_or_many")]
+    pub prompts_dirs: Vec<String>,
+    /// Folders holding skills.
+    #[serde(alias = "skills_dir", deserialize_with = "one_or_many")]
+    pub skills_dirs: Vec<String>,
+    /// Brand used when neither the flow nor `--brand` names one.
+    pub default_brand: String,
+    /// Default autonomy for headless runs.
+    pub autonomy: Autonomy,
+    /// Per-brand overrides keyed by brand id.
+    pub brands: BTreeMap<String, BrandSettings>,
+    /// Additional template-driven brands.
+    pub custom_brands: Vec<CustomBrand>,
+    /// Enable mouse control in the UI (turn off to select text natively).
+    pub mouse: bool,
+}
+
+/// Accept either `"dir"` or `["dir", ...]`.
+fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    })
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            flows_dirs: vec!["flows".into()],
+            prompts_dirs: vec!["prompts".into()],
+            skills_dirs: vec!["skills".into()],
+            default_brand: "claude".into(),
+            autonomy: Autonomy::Edits,
+            brands: BTreeMap::new(),
+            custom_brands: Vec::new(),
+            mouse: true,
+        }
+    }
+}
+
+impl Config {
+    /// Settings for `brand`, falling back to an empty default.
+    pub fn brand(&self, brand: &str) -> BrandSettings {
+        self.brands.get(brand).cloned().unwrap_or_default()
+    }
+
+    /// Mutable settings for `brand`, inserting an empty entry if needed.
+    pub fn brand_mut(&mut self, brand: &str) -> &mut BrandSettings {
+        self.brands.entry(brand.to_string()).or_default()
+    }
+
+    /// The configured folders of one kind.
+    pub fn dirs(&self, kind: DirKind) -> &Vec<String> {
+        match kind {
+            DirKind::Flows => &self.flows_dirs,
+            DirKind::Prompts => &self.prompts_dirs,
+            DirKind::Skills => &self.skills_dirs,
+        }
+    }
+
+    pub fn dirs_mut(&mut self, kind: DirKind) -> &mut Vec<String> {
+        match kind {
+            DirKind::Flows => &mut self.flows_dirs,
+            DirKind::Prompts => &mut self.prompts_dirs,
+            DirKind::Skills => &mut self.skills_dirs,
+        }
+    }
+
+    /// Drop brand entries that carry no overrides, keeping the file tidy.
+    pub fn prune(&mut self) {
+        self.brands.retain(|_, s| *s != BrandSettings::default());
+    }
+}
+
+/// A loaded configuration together with the home directory it belongs to.
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    pub home: PathBuf,
+    pub config: Config,
+}
+
+impl Workspace {
+    /// Locate the auto home and load its config (defaults if absent).
+    pub fn load(explicit_home: Option<&Path>) -> Result<Self> {
+        let home = resolve_home(explicit_home);
+        let path = home.join(CONFIG_FILE);
+        let config = if path.is_file() {
+            let raw =
+                fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?
+        } else {
+            Config::default()
+        };
+        Ok(Workspace { home, config })
+    }
+
+    /// Like [`Workspace::load`], but a config file that cannot be parsed
+    /// yields the defaults plus the error — so `auto config reset` and the
+    /// UI can repair a broken file instead of refusing to start.
+    pub fn load_or_defaults(explicit_home: Option<&Path>) -> (Self, Option<anyhow::Error>) {
+        match Workspace::load(explicit_home) {
+            Ok(ws) => (ws, None),
+            Err(e) => {
+                let home = resolve_home(explicit_home);
+                (
+                    Workspace {
+                        home,
+                        config: Config::default(),
+                    },
+                    Some(e),
+                )
+            }
+        }
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.home.join(CONFIG_FILE)
+    }
+
+    /// Persist the current config as pretty JSON.
+    pub fn save(&mut self) -> Result<()> {
+        self.config.prune();
+        let json = serde_json::to_string_pretty(&self.config)?;
+        let path = self.config_path();
+        fs::write(&path, json + "\n").with_context(|| format!("writing {}", path.display()))
+    }
+
+    /// Restore every setting to its default value and persist it.
+    pub fn reset(&mut self) -> Result<()> {
+        self.config = Config::default();
+        self.save()
+    }
+
+    /// Every configured folder of `kind`, resolved, in search order.
+    pub fn dirs(&self, kind: DirKind) -> Vec<PathBuf> {
+        self.config
+            .dirs(kind)
+            .iter()
+            .map(|d| self.resolve(d))
+            .collect()
+    }
+
+    /// The first folder of `kind` — where `auto init` writes starters.
+    pub fn primary_dir(&self, kind: DirKind) -> PathBuf {
+        self.dirs(kind)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| self.home.join(kind.title().to_lowercase()))
+    }
+
+    /// The form to store for a folder the user picked: relative to the auto
+    /// home when inside it, `~/…` when inside the user's home, else absolute.
+    pub fn storable(&self, dir: &Path) -> String {
+        if let Ok(rel) = dir.strip_prefix(&self.home) {
+            if rel.as_os_str().is_empty() {
+                return ".".into();
+            }
+            return rel.to_string_lossy().replace('\\', "/");
+        }
+        if let Some(home) = user_dir() {
+            if let Ok(rel) = dir.strip_prefix(&home) {
+                return format!("~/{}", rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        dir.display().to_string()
+    }
+
+    /// Resolve a possibly relative, possibly `~`-prefixed path against home.
+    pub fn resolve(&self, raw: &str) -> PathBuf {
+        let expanded = expand_tilde(raw);
+        if expanded.is_absolute() {
+            expanded
+        } else {
+            self.home.join(expanded)
+        }
+    }
+}
+
+/// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
+pub fn user_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The per-user auto home used by installed copies: `~/.auto`.
+pub fn user_home() -> Option<PathBuf> {
+    user_dir().map(|h| h.join(".auto"))
+}
+
+/// Expand a leading `~`, `~/` or `~\` to the user's home directory.
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(home) = user_dir() {
+        if raw == "~" {
+            return home;
+        }
+        if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(raw)
+}
+
+/// Find the auto home, in priority order:
+///
+/// 1. the `--home` flag,
+/// 2. `$AUTO_HOME`,
+/// 3. the nearest ancestor of the current directory containing
+///    `auto.config.json` (a bare `flows/` folder is too common a name),
+/// 4. the nearest such ancestor of the executable (a repo checkout),
+/// 5. the per-user home `~/.auto` (installed copies; seeded on first use).
+pub fn resolve_home(explicit: Option<&Path>) -> PathBuf {
+    if let Some(p) = explicit {
+        return p.to_path_buf();
+    }
+    if let Some(env) = std::env::var_os(HOME_ENV).filter(|v| !v.is_empty()) {
+        return PathBuf::from(env);
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(found) = find_marked_ancestor(&cwd) {
+        return found;
+    }
+    if let Some(found) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().and_then(find_marked_ancestor))
+    {
+        return found;
+    }
+    user_home().unwrap_or(cwd)
+}
+
+fn find_marked_ancestor(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join(CONFIG_FILE).is_file())
+        .map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_config_fills_defaults() {
+        let cfg: Config = serde_json::from_str(r#"{"default_brand":"gemini"}"#).unwrap();
+        assert_eq!(cfg.default_brand, "gemini");
+        assert_eq!(cfg.flows_dirs, ["flows"]);
+        assert!(cfg.mouse);
+        assert_eq!(cfg.autonomy, Autonomy::Edits);
+    }
+
+    #[test]
+    fn dirs_accept_legacy_string_and_lists() {
+        let cfg: Config =
+            serde_json::from_str(r#"{"flows_dir":"a","prompts_dirs":["b","~/c"]}"#).unwrap();
+        assert_eq!(cfg.flows_dirs, ["a"]);
+        assert_eq!(cfg.prompts_dirs, ["b", "~/c"]);
+        assert_eq!(cfg.skills_dirs, ["skills"]);
+    }
+
+    #[test]
+    fn storable_prefers_relative_paths() {
+        let ws = Workspace {
+            home: PathBuf::from("/x/auto"),
+            config: Config::default(),
+        };
+        assert_eq!(ws.storable(Path::new("/x/auto/team/flows")), "team/flows");
+        assert_eq!(ws.storable(Path::new("/elsewhere/f")), "/elsewhere/f");
+    }
+
+    #[test]
+    fn prune_drops_empty_brand_entries() {
+        let mut cfg = Config::default();
+        cfg.brand_mut("claude");
+        cfg.brand_mut("gemini").model = Some("pro".into());
+        cfg.prune();
+        assert!(!cfg.brands.contains_key("claude"));
+        assert!(cfg.brands.contains_key("gemini"));
+    }
+}
