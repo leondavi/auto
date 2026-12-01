@@ -381,8 +381,9 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
-    fn ws() -> (Workspace, PathBuf) {
-        let root = std::env::temp_dir().join(format!("auto-author-{}", std::process::id()));
+    /// A private folder per test: tests run in parallel.
+    fn ws(name: &str) -> (Workspace, PathBuf) {
+        let root = std::env::temp_dir().join(format!("auto-author-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("prompts")).unwrap();
         fs::write(
@@ -408,7 +409,7 @@ mod tests {
 
     #[test]
     fn parse_check_and_save_a_proposal() {
-        let (ws, root) = ws();
+        let (ws, root) = ws("save");
         let p = parse_proposal(REPLY).unwrap();
         assert_eq!(p.flow.name, "notes_to_tasks");
         assert!(problems(&ws, &p).is_empty(), "{:?}", problems(&ws, &p));
@@ -423,7 +424,7 @@ mod tests {
 
     #[test]
     fn flags_bad_names_and_dangling_references() {
-        let (ws, _) = ws();
+        let (ws, _) = ws("problems");
         let mut p = parse_proposal(REPLY).unwrap();
         p.flow.name = "Bad Name".into();
         p.flow.skills = vec!["ghost".into()];
