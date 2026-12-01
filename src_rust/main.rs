@@ -200,11 +200,39 @@ fn dispatch(cli: Cli) -> Result<()> {
     }
 }
 
-/// Open the UI; if the user launched a flow from it, run that flow after the
-/// terminal has been restored.
-fn open_ui(ws: Workspace) -> Result<()> {
-    match ui::run(ws)? {
-        Some(launch) => actions::run_flow(&launch.ws, &launch.flow, launch.args),
-        None => Ok(()),
+/// Open the UI. When the user runs a flow from it, the UI steps aside so
+/// the agent's output streams to the normal terminal; afterwards the user
+/// can return to the UI (with that flow still selected) or quit.
+fn open_ui(mut ws: Workspace) -> Result<()> {
+    let mut select: Option<String> = None;
+    loop {
+        let Some(launch) = ui::run(ws, select.as_deref())? else {
+            return Ok(());
+        };
+        let result = actions::run_flow(&launch.ws, &launch.flow, launch.args);
+        if let Err(e) = &result {
+            term::error(&format!("{e:#}"));
+        }
+        if !return_to_ui()? {
+            return result;
+        }
+        ws = launch.ws;
+        select = Some(launch.flow);
     }
+}
+
+/// Ask whether to go back to the UI after a run (enter = yes, q = quit).
+fn return_to_ui() -> Result<bool> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    print!(
+        "\n{} press enter to return to auto, or q then enter to quit ",
+        term::gold("◆")
+    );
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    Ok(!matches!(answer.trim(), "q" | "Q" | "quit"))
 }

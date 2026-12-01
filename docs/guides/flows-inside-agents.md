@@ -20,4 +20,6 @@ auto export --user               # install in your home folder instead (all proj
 - Existing files are never overwritten unless you pass `--force`; `--dry-run` shows what would be written.
 - Codex reads custom prompts only from `~/.codex/prompts/`; export with `--user` to install them there.
 
+In the UI, select a flow on the **Flows** tab and press `x`: choose *this project* or *all my projects*.
+
 Commit the exported folders to share flows with teammates who use any of these agents — no auto install needed on their side.

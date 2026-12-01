@@ -55,7 +55,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         Mode::LaunchFlow(browser) => {
             if let Some(flow) = app.catalog.flows.get(app.selected()) {
-                dialogs::run(frame, &mut app.hits, flow, browser);
+                dialogs::run(
+                    frame,
+                    &mut app.hits,
+                    flow,
+                    browser,
+                    &app.run_choices,
+                    &app.ws.config.default_brand,
+                );
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
@@ -69,17 +76,43 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ("Cancel", key(KeyCode::Esc), false),
             ],
         ),
-        Mode::ConfirmQuit => dialogs::confirm(
-            frame,
-            &mut app.hits,
-            "Unsaved changes",
-            "You have unsaved settings. Quit anyway?",
-            &[
-                ("Save & quit", key(KeyCode::Char('s')), true),
-                ("Quit", key(KeyCode::Char('y')), false),
-                ("Stay", key(KeyCode::Esc), false),
-            ],
-        ),
+        Mode::ConfirmQuit => {
+            let (question, buttons): (&str, &[dialogs::Button]) = if app.dirty() {
+                (
+                    "You have unsaved settings. Quit anyway?",
+                    &[
+                        ("Save & quit", key(KeyCode::Char('s')), true),
+                        ("Quit", key(KeyCode::Char('y')), false),
+                        ("Stay", key(KeyCode::Esc), false),
+                    ],
+                )
+            } else {
+                (
+                    "The flow proposal on the Create tab is not saved. Quit anyway?",
+                    &[
+                        ("Quit", key(KeyCode::Char('y')), false),
+                        ("Stay", key(KeyCode::Esc), true),
+                    ],
+                )
+            };
+            dialogs::confirm(frame, &mut app.hits, "Unsaved changes", question, buttons)
+        }
+        Mode::ConfirmExport(flow) => {
+            let question = format!(
+                "Write {flow} as a native command for Claude Code, Copilot, Gemini and Codex?"
+            );
+            dialogs::confirm(
+                frame,
+                &mut app.hits,
+                "Export to your agents",
+                &question,
+                &[
+                    ("This project  p", key(KeyCode::Char('p')), true),
+                    ("All my projects  u", key(KeyCode::Char('u')), false),
+                    ("Cancel  esc", key(KeyCode::Esc), false),
+                ],
+            )
+        }
         Mode::Help => dialogs::help(frame, &mut app.hits),
     }
     app.mode = mode;
@@ -93,6 +126,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  ◆ ", theme::gold()),
             Span::styled("a u t o", theme::gold()),
+            Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), theme::faint()),
             Span::styled(
                 "   Set the route once. auto drives the distance.",
                 theme::muted(),
@@ -179,7 +213,8 @@ fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
     match tab {
         Tab::Flows => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
-            ("p", "prompt preview", k('p')),
+            ("p", "preview", k('p')),
+            ("x", "export", k('x')),
             ("e", "edit", k('e')),
             ("tab", "next", Some(key(KeyCode::Tab))),
             ("?", "help", k('?')),

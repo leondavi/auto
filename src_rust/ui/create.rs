@@ -30,6 +30,8 @@ pub enum Phase {
     Drafting {
         started: Instant,
         rx: Receiver<Result<Proposal, String>>,
+        /// The proposal being revised, restored if the revision fails.
+        restore: Option<Box<Proposal>>,
     },
     /// Reviewing a proposal.
     Review {
@@ -87,6 +89,10 @@ impl CreateState {
             return;
         };
         let Ok(result) = rx.try_recv() else { return };
+        let Phase::Drafting { restore, .. } = std::mem::replace(&mut self.phase, Phase::Describe)
+        else {
+            return;
+        };
         self.phase = match result {
             Ok(p) => {
                 let problems = authoring::problems(ws, &p);
@@ -97,9 +103,33 @@ impl CreateState {
             }
             Err(e) => {
                 self.error = Some(e);
-                Phase::Describe
+                self.restore(ws, restore)
             }
         };
+    }
+
+    /// Back to the proposal being revised (if any), else to describing.
+    fn restore(&self, ws: &Workspace, previous: Option<Box<Proposal>>) -> Phase {
+        match previous {
+            Some(proposal) => {
+                let problems = authoring::problems(ws, &proposal);
+                Phase::Review { proposal, problems }
+            }
+            None => Phase::Describe,
+        }
+    }
+
+    /// A proposal is on screen that hasn't been saved.
+    pub fn has_unsaved_proposal(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Review { .. }
+                | Phase::Revise { .. }
+                | Phase::Drafting {
+                    restore: Some(_),
+                    ..
+                }
+        )
     }
 
     fn start_draft(&mut self, ws: &Workspace, previous: Option<(Box<Proposal>, String)>) {
@@ -110,6 +140,7 @@ impl CreateState {
         }
         self.error = None;
         let (tx, rx) = mpsc::channel();
+        let restore = previous.as_ref().map(|(p, _)| p.clone());
         let (ws, brand) = (ws.clone(), self.brand.clone());
         thread::spawn(move || {
             let prev = previous.as_ref().map(|(p, f)| (p.as_ref(), f.as_str()));
@@ -120,6 +151,7 @@ impl CreateState {
         self.phase = Phase::Drafting {
             started: Instant::now(),
             rx,
+            restore,
         };
     }
 
@@ -156,13 +188,24 @@ impl CreateState {
                 };
                 (Phase::Describe, outcome)
             }
-            Phase::Drafting { started, rx } => {
+            Phase::Drafting {
+                started,
+                rx,
+                restore,
+            } => {
                 if k.code == KeyCode::Esc {
                     // The thread finishes on its own; its result is dropped.
                     self.error = Some("drafting cancelled".into());
-                    (Phase::Describe, Outcome::Handled)
+                    (self.restore(ws, restore), Outcome::Handled)
                 } else {
-                    (Phase::Drafting { started, rx }, Outcome::Ignored)
+                    (
+                        Phase::Drafting {
+                            started,
+                            rx,
+                            restore,
+                        },
+                        Outcome::Ignored,
+                    )
                 }
             }
             Phase::Review { proposal, problems } => match k.code {

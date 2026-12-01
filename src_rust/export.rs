@@ -133,16 +133,11 @@ pub fn skill_markdown(name: &str, description: &str, body: &str) -> String {
 }
 
 /// Quote a YAML scalar when it contains characters YAML would misread.
+/// Always a double-quoted scalar: YAML has too many special cases (`key:`,
+/// `# …`, `true`, `2024`, leading spaces…) to quote selectively. JSON string
+/// escaping is valid YAML double-quoted syntax.
 fn yaml_scalar(s: &str) -> String {
-    let risky = s.is_empty()
-        || s.contains(": ")
-        || s.contains(" #")
-        || s.starts_with(|c: char| "!&*-?[]{}|>'\"%@`,".contains(c));
-    if risky {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s.to_string()
-    }
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
 /// Flatten a flow's prompts into one command body.
@@ -346,17 +341,27 @@ fn write_skill(
                 Err(raw) => {
                     // Binary resource: copy bytes directly.
                     let dest = dir.join(&rel);
-                    if !opts.dry_run && (opts.force || !dest.exists()) {
+                    let exists = dest.exists();
+                    let status = if exists && !opts.force {
+                        "skipped (exists — use --force)"
+                    } else if opts.dry_run {
+                        if exists {
+                            "would overwrite"
+                        } else {
+                            "would create"
+                        }
+                    } else {
                         if let Some(parent) = dest.parent() {
                             fs::create_dir_all(parent)?;
                         }
                         fs::write(&dest, raw.into_bytes())?;
-                    }
+                        "copied"
+                    };
                     out.push(Written {
                         brand: brand.to_string(),
                         path: dest,
                         kind: "skill resource",
-                        status: "copied",
+                        status,
                     });
                 }
             }
@@ -413,12 +418,25 @@ pub fn print(written: &[Written], dry_run: bool) {
 /// Escape text for a TOML multi-line string, preferring a literal string
 /// (no escaping needed) when the text allows it.
 pub fn toml_multiline(text: &str) -> String {
-    if !text.contains("'''") {
-        format!("'''\n{text}'''")
-    } else {
-        let escaped = text.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
-        format!("\"\"\"\n{escaped}\"\"\"")
+    // Literal strings can't hold `'''` or control characters (other than
+    // tab and newline); fall back to an escaped basic string for those.
+    let has_control = text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t');
+    if !text.contains("'''") && !has_control {
+        return format!("'''\n{text}'''");
     }
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' | '\t' => escaped.push(c),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", c as u32)),
+            c => escaped.push(c),
+        }
+    }
+    format!("\"\"\"\n{escaped}\"\"\"")
 }
 
 /// Escape a one-line TOML basic string.
@@ -468,11 +486,16 @@ mod tests {
     fn skill_markdown_quotes_risky_descriptions() {
         let md = skill_markdown("s", "Rules: be brief", "Body");
         assert!(md.starts_with("---\nname: s\ndescription: \"Rules: be brief\"\n---"));
+        assert!(skill_markdown("s", "Checklist:", "B").contains("description: \"Checklist:\""));
     }
 
     #[test]
     fn toml_prefers_literal_strings() {
         assert_eq!(toml_multiline("a \"b\" c\\d\n"), "'''\na \"b\" c\\d\n'''");
         assert!(toml_multiline("has ''' inside").starts_with("\"\"\""));
+        assert_eq!(
+            toml_multiline("esc\u{1b}[0m"),
+            "\"\"\"\nesc\\u001B[0m\"\"\""
+        );
     }
 }

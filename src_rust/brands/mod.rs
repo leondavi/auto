@@ -128,8 +128,17 @@ pub trait Brand: Send + Sync {
         false
     }
     /// Extract the final message and token/cost usage from captured output.
+    /// CLIs without a JSON mode print plain text, which is kept verbatim —
+    /// even when that text happens to be JSON (e.g. a drafted proposal).
     fn parse_output(&self, stdout: &str) -> Parsed {
-        usage::parse(stdout)
+        if self.supports_structured() {
+            usage::parse(stdout)
+        } else {
+            Parsed {
+                text: stdout.to_string(),
+                usage: usage::Usage::default(),
+            }
+        }
     }
     /// Where this CLI keeps its own commands and skills, for `auto export`
     /// and `auto teach`. `None` when it has no native format.

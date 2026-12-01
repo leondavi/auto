@@ -188,6 +188,28 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         &shorten(&flow.source.display().to_string(), 48),
     );
 
+    // Automation defaults, shown only when the flow sets any.
+    let mut auto_lines = Vec::new();
+    if let Some(r) = flow.retries {
+        auto_lines.push(("retries", r.to_string()));
+    }
+    if !flow.fallback.is_empty() {
+        auto_lines.push(("fallback", flow.fallback.join(" → ")));
+    }
+    if let Some(t) = flow.timeout {
+        auto_lines.push(("timeout", format!("{t}s per step")));
+    }
+    if let Some(c) = &flow.check {
+        auto_lines.push(("check", c.clone()));
+    }
+    if !auto_lines.is_empty() {
+        lines.push(Line::from(""));
+        section(&mut lines, "Automation");
+        for (k, v) in auto_lines {
+            kv(&mut lines, k, &v);
+        }
+    }
+
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
@@ -433,6 +455,34 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
             .model
             .unwrap_or_else(|| "CLI default".into());
         kv(&mut lines, "model", &model);
+        if let Some(brand) = brands::find(&app.ws.config, &d.id) {
+            let yes_no = |b: bool| if b { "yes" } else { "no" };
+            lines.push(Line::from(""));
+            section(&mut lines, "Supports");
+            kv(
+                &mut lines,
+                "usage",
+                &format!(
+                    "{} (tokens / cost in reports)",
+                    yes_no(brand.supports_structured())
+                ),
+            );
+            kv(
+                &mut lines,
+                "export",
+                &format!(
+                    "{} (native commands)",
+                    yes_no(brand.native_layout().is_some())
+                ),
+            );
+        }
+        if d.id != app.ws.config.default_brand {
+            lines.push(Line::from(""));
+            lines.push(Line::styled(
+                " Press enter to make this your default agent.",
+                theme::muted(),
+            ));
+        }
     }
     lines.extend(brand_help());
     render_detail(frame, app, right, "Details", lines);

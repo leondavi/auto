@@ -54,11 +54,15 @@ pub struct Launch {
 const TICK: Duration = Duration::from_millis(120);
 
 /// Run the UI until the user quits. Returns a flow to launch, if any.
-pub fn run(ws: Workspace) -> Result<Option<Launch>> {
+/// `select` pre-selects a flow (used when coming back after a run).
+pub fn run(ws: Workspace, select: Option<&str>) -> Result<Option<Launch>> {
     if !io::stdout().is_terminal() {
         bail!("`auto ui` needs an interactive terminal");
     }
     let mut app = app::App::new(ws);
+    if let Some(name) = select {
+        app.select_flow(name);
+    }
     let mut terminal = ratatui::init();
     // ratatui's hook restores the screen on panic; also release the mouse,
     // or the shell would keep receiving mouse escape codes afterwards.
@@ -252,6 +256,23 @@ mod tests {
         assert_eq!(app.tab, Tab::Settings);
         press(&mut app, KeyCode::Left);
         assert_eq!(app.tab, Tab::Brands);
+    }
+
+    /// Run-dialog options (ctrl+e / ctrl+j) reach the launched flow.
+    #[test]
+    fn run_dialog_options_reach_the_launch() {
+        let mut app = App::new(workspace());
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        app.on_key(ctrl('j')); // 2 at a time (turns per-file on)
+        app.on_key(ctrl('j')); // 4 at a time
+        assert!(app.run_choices.each);
+        assert_eq!(app.run_choices.jobs, 4);
+        app.on_key(ctrl('d')); // dry run
+        let launch = app.launch.take().expect("a launch");
+        assert!(launch.args.dry_run && launch.args.each);
+        assert_eq!(launch.args.jobs, 4);
     }
 
     /// Clicking a tab, a row, and a status-bar key behaves like the keys.
