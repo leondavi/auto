@@ -142,6 +142,9 @@ pub struct RunRecord {
     pub status: Option<Status>,
     /// `cli`, `ui` or `ci`.
     pub source: String,
+    /// Labels given with `--tag` (or `AUTO_TAGS`), for finding runs later.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub started_at: u64,
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +259,27 @@ impl RunRecord {
             s => s,
         }
     }
+}
+
+/// A run's tags: those given with `--tag`, plus `AUTO_TAGS` (comma-
+/// separated, e.g. set by CI), each once, in order.
+pub fn run_tags(given: &[String]) -> Vec<String> {
+    let env = std::env::var("AUTO_TAGS").unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for t in given.iter().map(String::as_str).chain(env.split(',')) {
+        let t = t.trim();
+        if valid_tag(t) && !out.iter().any(|x| x == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+/// 1–40 characters: letters, digits and `- _ . / : @ +`.
+pub fn valid_tag(t: &str) -> bool {
+    (1..=40).contains(&t.chars().count())
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || "-_./:@+".contains(c))
 }
 
 pub fn now_ms() -> u64 {

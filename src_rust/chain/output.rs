@@ -23,6 +23,8 @@ use crate::usage::Usage;
 pub struct ChainReport {
     pub kind: &'static str,
     pub chain: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chain_id: Option<String>,
     pub ok: bool,
@@ -70,6 +72,7 @@ pub fn report(
     reports: Vec<Option<Report>>,
     started: Instant,
     usage: Usage,
+    tags: &[String],
 ) -> ChainReport {
     let ok_links = links.iter().filter(|l| l.status == "ok").count();
     let failed = links
@@ -80,6 +83,7 @@ pub fn report(
     ChainReport {
         kind: "chain",
         chain: chain.name.clone(),
+        tags: tags.to_vec(),
         resume: broken_at
             .and(chain_id.as_ref())
             .map(|id| format!("auto resume {id}")),

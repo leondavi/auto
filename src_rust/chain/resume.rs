@@ -228,6 +228,8 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
             o.passthrough
         },
         then: m.then.clone(),
+        // The original run's tags, plus any given to `auto resume`.
+        tags: record.tags.iter().chain(&o.tags).cloned().collect(),
         max_cost: o.max_cost.or(m.max_cost),
         raise_cost: o.raise_cost.or(m.raise_cost),
         json: o.json,

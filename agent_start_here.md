@@ -46,6 +46,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a specific agent or model | `--brand claude` · `--model opus` |
 | resilience | `--retries 1 --fallback codex,gemini` |
 | a hard time limit per agent step | `--timeout 600` |
+| a label to find the run later | `--tag <name>` (the user's dashboard can filter by it) |
 | a pass/fail condition afterwards | `--check "npm test"` |
 | read-only behaviour | `--autonomy plan` |
 

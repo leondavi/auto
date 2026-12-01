@@ -43,6 +43,7 @@ Global option: `--home <DIR>` picks the auto home (also accepted after a flow na
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
 | `--timeout <SECS>` | Stop an agent step after this long. |
 | `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set; `{{files}}` is the targets as quoted arguments). In a chain it runs after the last link. |
+| `--tag <NAME>` | Label the run (repeatable, or comma-separated: `--tag weekly,client-x`). `AUTO_TAGS` adds more (handy in CI). Tags are 1–40 letters, digits or `- _ . / : @ +`; they appear in `--json` reports and on the dashboard, where you can filter by them. Chains pass them to every link; `auto resume` keeps them. |
 | `--then <FLOW>` | Then run this flow on what the previous one handed over (repeatable). This makes a [chain](../guides/chains.md). |
 | `--max-cost <USD>` | Stop before the next agent step once the run has spent this much (as reported by the agent). In a terminal, auto asks whether to raise the cap. No cap, no limit. |
 | `--raise-cost <USD>` | With a cap: how much to offer to raise it by when it's reached (default: the cap again). |

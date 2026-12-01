@@ -266,6 +266,7 @@ pub fn execute(
             flow: chain.name.clone(),
             description: chain.description.clone(),
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
+            tags: history::run_tags(&args.tags),
             cwd: cwd(),
             meta: run_meta(args, &args.paths, &args.vars),
             units_total: links.len(),
@@ -380,6 +381,7 @@ pub fn execute(
         });
         rec.complete(ok, error.clone(), None);
     }
+    let tags = history::run_tags(&args.tags);
     let report = output::report(
         chain,
         chain_id.clone(),
@@ -389,6 +391,7 @@ pub fn execute(
         reports,
         started,
         usage,
+        &tags,
     );
     out.finish(&report, args)?;
     Ok(Outcome {
@@ -494,6 +497,7 @@ impl LinkRun<'_> {
                 flow: flow.name.clone(),
                 description: flow.description.clone(),
                 source: history::source_label(self.origin, |k| std::env::var(k).ok()).into(),
+                tags: history::run_tags(&args.tags),
                 cwd: cwd(),
                 meta: run_meta(args, &base.paths, &base.vars),
                 parent: self.chain_id.map(String::from),

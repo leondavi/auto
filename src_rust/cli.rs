@@ -235,6 +235,9 @@ pub enum Command {
         /// Keep the per-agent results here (default: ./auto-compare/<flow>-<time>).
         #[arg(long, value_name = "DIR")]
         keep: Option<PathBuf>,
+        /// Label this run (repeatable, or comma-separated).
+        #[arg(long = "tag", value_name = "NAME", value_delimiter = ',', value_parser = parse_tag)]
+        tags: Vec<String>,
         /// Print the comparison as JSON.
         #[arg(long)]
         json: bool,
@@ -370,6 +373,11 @@ pub struct FlowArgs {
     #[arg(long, value_name = "USD", value_parser = parse_usd, help_heading = "Automation")]
     pub raise_cost: Option<f64>,
 
+    /// Label this run (repeatable, or comma-separated), e.g. `--tag weekly`.
+    /// Tags show on the dashboard, where you can filter by them.
+    #[arg(long = "tag", value_name = "NAME", value_delimiter = ',', value_parser = parse_tag, help_heading = "Automation")]
+    pub tags: Vec<String>,
+
     /// Then run this flow on what the previous one handed over (its
     /// outputs, or the same files); repeatable. This makes a chain: auto
     /// checks every handover and stops at the first broken link.
@@ -403,6 +411,7 @@ impl Default for FlowArgs {
             max_cost: None,
             raise_cost: None,
             then: vec![],
+            tags: vec![],
             passthrough: vec![],
         }
     }
@@ -418,6 +427,15 @@ pub struct ExternalFlow {
     pub home: Option<PathBuf>,
     #[command(flatten)]
     pub args: FlowArgs,
+}
+
+fn parse_tag(s: &str) -> Result<String, String> {
+    let t = s.trim();
+    if crate::history::valid_tag(t) {
+        Ok(t.to_string())
+    } else {
+        Err("a tag is 1–40 letters, digits or - _ . / : @ +".into())
+    }
 }
 
 fn parse_usd(s: &str) -> Result<f64, String> {

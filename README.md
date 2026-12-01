@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.4"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.1.4" src="https://img.shields.io/badge/version-0.1.4-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.5"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.1.5" src="https://img.shields.io/badge/version-0.1.5-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-2b2b2b?logo=linux">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.4"><b>Download v0.1.4</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.5"><b>Download v0.1.5</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="agent_start_here.md">For AI agents</a>
@@ -40,15 +40,15 @@ You already ask your agent to do the same jobs again and again: tidy these notes
 
 ## Install
 
-Download the installer for your computer from [release v0.1.4](https://github.com/leondavi/auto/releases/tag/v0.1.4):
+Download the installer for your computer from [release v0.1.5](https://github.com/leondavi/auto/releases/tag/v0.1.5):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.1.4_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_aarch64.dmg) |
-| Mac, Intel | [auto_0.1.4_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_x64.dmg) |
-| Windows | [auto_0.1.4_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.1.4_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_amd64.deb) or [auto_0.1.4_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.4/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.4/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.1.5_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_aarch64.dmg) |
+| Mac, Intel | [auto_0.1.5_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_x64.dmg) |
+| Windows | [auto_0.1.5_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.1.5_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_amd64.deb) or [auto_0.1.5_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.5/auto_0.1.5_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.5/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.5/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 Or install with one line:
 
@@ -145,7 +145,7 @@ When a check fails, its output shows in your terminal and goes into the next att
 | Let your agent write a flow | `auto create "…"`, or the **Create** tab | [Creating flows](docs/guides/creating-flows.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Many files, parallel runs, retries, fallback | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.1.4` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.1.5` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Find which agent is best for this job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
 | Chain flows, with checked handovers and resume | `auto draft -p notes.md --then polish_docs`, then `auto resume` if it breaks | [Chains](docs/guides/chains.md) |
@@ -157,6 +157,11 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 ## For AI agents
 
 Agents can use auto too. They discover flows (`auto list --json`), preview and run them, read the JSON reports, and write new flows. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
+
+## What's new in 0.1.5
+
+- **Run tags.** Label runs with `--tag weekly` (or `AUTO_TAGS=ci` in CI), then find and filter them on the dashboard.
+- **A richer dashboard,** and fixes from a full code review.
 
 ## What's new in 0.1.4 (since 0.1.1)
 
@@ -171,7 +176,7 @@ Agents can use auto too. They discover flows (`auto list --json`), preview and r
 - **Accurate dashboard numbers.** Each agent is credited with only its own attempts, time and cost. Crashed runs no longer grow in duration, and the time-left estimate and the 14-day chart are fixed.
 - **Smaller fixes.** `--var` paths are reachable, custom agents get `{targets}`, and `auto show` lists checks, outputs and retries.
 
-All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.4/SHA256SUMS).
+All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.5/SHA256SUMS).
 
 ## Contributing
 
