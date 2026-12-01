@@ -1,0 +1,66 @@
+//! GitHub Copilot CLI (`copilot`).
+//!
+//! Copilot runs non-interactively when its prompt is piped in, so the
+//! prompt (with skills prepended — there is no system-prompt flag) goes on
+//! stdin. `edits` allows the file-writing tool; `full` allows every tool,
+//! path and URL.
+
+use super::{push_opt, AgentRequest, Brand, Spec};
+use crate::config::Autonomy;
+
+pub struct Copilot;
+
+impl Brand for Copilot {
+    fn id(&self) -> &str {
+        "copilot"
+    }
+
+    fn display_name(&self) -> &str {
+        "GitHub Copilot CLI"
+    }
+
+    fn default_binary(&self) -> &str {
+        "copilot"
+    }
+
+    fn build(&self, req: &AgentRequest) -> Spec {
+        let mut args = Vec::new();
+        push_opt(&mut args, "--model", req.model.as_deref());
+        match req.autonomy {
+            Autonomy::Plan => {}
+            Autonomy::Edits => {
+                args.push("--allow-tool".into());
+                args.push("write".into());
+            }
+            Autonomy::Full => args.push("--allow-all".into()),
+        }
+        for dir in &req.add_dirs {
+            args.push("--add-dir".into());
+            args.push(dir.display().to_string());
+        }
+        args.extend(req.extra_args.iter().cloned());
+        Spec {
+            args,
+            stdin: Some(req.full_prompt()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_prompt_on_stdin() {
+        let req = AgentRequest {
+            system: Some("skills".into()),
+            prompt: "go".into(),
+            autonomy: Autonomy::Full,
+            ..Default::default()
+        };
+        let spec = Copilot.build(&req);
+        let stdin = spec.stdin.unwrap();
+        assert!(stdin.starts_with("skills") && stdin.ends_with("go"));
+        assert!(spec.args.contains(&"--allow-all".to_string()));
+    }
+}

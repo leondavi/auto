@@ -1,0 +1,216 @@
+//! Agent brands: the adapters that turn a brand-neutral [`AgentRequest`] into
+//! a concrete command line for a specific agent CLI.
+//!
+//! The shared backbone (catalog, composition, runner, scan, UI) only ever
+//! talks to the [`Brand`] trait. Each built-in brand lives in its own
+//! sub-module with its CLI-specific flags; user-defined brands from the
+//! config are handled by the template-driven [`custom::CustomAdapter`].
+
+pub mod claude;
+pub mod codex;
+pub mod copilot;
+pub mod custom;
+pub mod gemini;
+
+use std::path::PathBuf;
+
+use crate::config::{Autonomy, BrandSettings, Config};
+
+/// Everything an agent needs to perform one step of a flow, independent of
+/// which CLI will run it.
+#[derive(Debug, Clone, Default)]
+pub struct AgentRequest {
+    /// Skill instructions, delivered as a system prompt where supported.
+    pub system: Option<String>,
+    /// The same instructions written to a file by the runner, for CLIs that
+    /// read a system prompt from a file (keeps them off the command line).
+    pub system_file: Option<PathBuf>,
+    /// The task prompt.
+    pub prompt: String,
+    /// Directories the agent should be allowed to read (skill resources).
+    pub add_dirs: Vec<PathBuf>,
+    /// Model override (flow → CLI flag → brand settings).
+    pub model: Option<String>,
+    pub autonomy: Autonomy,
+    /// Extra arguments from the flow and the brand settings.
+    pub extra_args: Vec<String>,
+}
+
+impl AgentRequest {
+    /// System text and prompt merged into one message, for CLIs that have no
+    /// separate system-prompt flag.
+    pub fn full_prompt(&self) -> String {
+        match &self.system {
+            Some(sys) if !sys.trim().is_empty() => format!("{sys}\n\n---\n\n{}", self.prompt),
+            _ => self.prompt.clone(),
+        }
+    }
+}
+
+/// What a brand produces for one request: arguments plus the text to feed
+/// on stdin. Prompts travel on stdin so that no multi-line or huge argument
+/// ever reaches the command line — that would break Windows `.cmd` shims
+/// (npm installs) and hit per-argument size limits on Linux.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Spec {
+    pub args: Vec<String>,
+    pub stdin: Option<String>,
+}
+
+/// A ready-to-spawn command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Invocation {
+    pub program: String,
+    pub args: Vec<String>,
+    pub stdin: Option<String>,
+}
+
+impl Invocation {
+    /// Shell-like rendering for `--dry-run`, eliding long arguments.
+    pub fn display(&self, max_arg: usize) -> String {
+        let mut out = match &self.stdin {
+            Some(text) => format!("<prompt on stdin: {} chars> | ", text.chars().count()),
+            None => String::new(),
+        };
+        out.push_str(&shell_quote(&self.program));
+        for arg in &self.args {
+            out.push(' ');
+            if arg.chars().count() > max_arg {
+                let head: String = arg.chars().take(max_arg).collect();
+                out.push_str(&shell_quote(&format!(
+                    "{head}… [{} chars]",
+                    arg.chars().count()
+                )));
+            } else {
+                out.push_str(&shell_quote(arg));
+            }
+        }
+        out
+    }
+}
+
+fn shell_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@+,".contains(c));
+    if safe {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+/// An adapter for one agent CLI.
+pub trait Brand: Send + Sync {
+    /// Stable identifier used in config and `--brand`.
+    fn id(&self) -> &str;
+    /// Human-friendly name.
+    fn display_name(&self) -> &str;
+    /// Binary name looked up on `PATH` when no override is configured.
+    fn default_binary(&self) -> &str;
+    /// Arguments that print the CLI's version.
+    fn version_args(&self) -> Vec<String> {
+        vec!["--version".into()]
+    }
+    /// Build the arguments (without the program) and stdin for `req`.
+    fn build(&self, req: &AgentRequest) -> Spec;
+    /// Whether this brand is the built-in template brand (custom).
+    fn is_custom(&self) -> bool {
+        false
+    }
+
+    /// Full invocation using the configured binary override, if any.
+    fn invocation(&self, req: &AgentRequest, settings: &BrandSettings) -> Invocation {
+        let spec = self.build(req);
+        Invocation {
+            program: binary_for(self, settings),
+            args: spec.args,
+            stdin: spec.stdin,
+        }
+    }
+}
+
+/// Configured binary override, or the brand's default.
+pub fn binary_for<B: Brand + ?Sized>(brand: &B, settings: &BrandSettings) -> String {
+    settings
+        .binary
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .unwrap_or(brand.default_binary())
+        .to_string()
+}
+
+/// All brands known to this configuration: built-ins first, then custom ones.
+pub fn registry(config: &Config) -> Vec<Box<dyn Brand>> {
+    let mut out: Vec<Box<dyn Brand>> = vec![
+        Box::new(claude::Claude),
+        Box::new(copilot::Copilot),
+        Box::new(gemini::Gemini),
+        Box::new(codex::Codex),
+    ];
+    for custom in &config.custom_brands {
+        // A custom brand with a built-in id replaces the built-in.
+        out.retain(|b| b.id() != custom.id);
+        out.push(Box::new(custom::CustomAdapter::new(custom.clone())));
+    }
+    out
+}
+
+/// Find a brand by id (case-insensitive).
+pub fn find(config: &Config, id: &str) -> Option<Box<dyn Brand>> {
+    registry(config)
+        .into_iter()
+        .find(|b| b.id().eq_ignore_ascii_case(id))
+}
+
+/// Ids of every known brand, for menus and error hints.
+pub fn ids(config: &Config) -> Vec<String> {
+    registry(config)
+        .iter()
+        .map(|b| b.id().to_string())
+        .collect()
+}
+
+/// Push `flag value` when `value` is set and non-empty.
+pub(crate) fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
+    if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
+        args.push(flag.to_string());
+        args.push(v.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_prompt_merges_system() {
+        let req = AgentRequest {
+            system: Some("SYS".into()),
+            prompt: "TASK".into(),
+            ..Default::default()
+        };
+        assert!(req.full_prompt().starts_with("SYS"));
+        assert!(req.full_prompt().ends_with("TASK"));
+    }
+
+    #[test]
+    fn display_quotes_and_elides() {
+        let inv = Invocation {
+            program: "claude".into(),
+            args: vec!["-p".into(), "a b".into()],
+            stdin: None,
+        };
+        assert_eq!(inv.display(80), "claude -p 'a b'");
+        assert!(inv.display(1).contains("[3 chars]"));
+    }
+
+    #[test]
+    fn registry_contains_builtins() {
+        let ids = ids(&Config::default());
+        for id in ["claude", "copilot", "gemini", "codex"] {
+            assert!(ids.contains(&id.to_string()));
+        }
+    }
+}

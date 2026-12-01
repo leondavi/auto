@@ -1,0 +1,295 @@
+//! Implementations of the plain (non-UI) commands: list, show, scan,
+//! config and init. Each prints styled output via [`crate::term`].
+
+use std::io::{self, BufRead, IsTerminal, Write};
+
+use anyhow::{bail, Result};
+
+use crate::brands;
+use crate::catalog::{Catalog, Flow};
+use crate::cli::{ConfigAction, ListWhat};
+use crate::config::{DirKind, Workspace};
+use crate::scan;
+use crate::settings;
+use crate::term;
+
+/// `auto list [what]`
+pub fn list(ws: &Workspace, what: ListWhat) {
+    let cat = Catalog::load(ws);
+    term::banner();
+    let show = |w: ListWhat| what == ListWhat::All || what == w;
+
+    if show(ListWhat::Flows) {
+        term::heading("Flows", cat.flows.len());
+        let width = cat.flows.iter().map(|f| f.name.len()).max().unwrap_or(0);
+        for f in &cat.flows {
+            term::row(&f.name, width, &f.description);
+        }
+        if cat.flows.is_empty() {
+            term::dim(&format!(
+                "  none yet in {} — try `auto init`",
+                ws.primary_dir(DirKind::Flows).display()
+            ));
+        }
+    }
+    if show(ListWhat::Prompts) {
+        term::heading("Prompts", cat.prompts.len());
+        let width = cat.prompts.iter().map(|p| p.name.len()).max().unwrap_or(0);
+        for p in &cat.prompts {
+            term::row(&p.name, width, &p.description);
+        }
+    }
+    if show(ListWhat::Skills) {
+        term::heading("Skills", cat.skills.len());
+        let width = cat.skills.iter().map(|s| s.name.len()).max().unwrap_or(0);
+        for s in &cat.skills {
+            term::row(&s.name, width, &s.description);
+        }
+    }
+    report_issues(&cat);
+    println!();
+}
+
+/// `auto show <flow>`
+pub fn show(ws: &Workspace, name: &str) -> Result<()> {
+    let cat = Catalog::load(ws);
+    let flow = cat.require_flow(name)?;
+    print_flow(ws, &cat, flow);
+    Ok(())
+}
+
+fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
+    println!("{} {}", term::gold("◆"), term::gold(&flow.name));
+    if !flow.description.is_empty() {
+        println!("  {}\n", term::silver(&flow.description));
+    }
+    let mark = |ok: bool| {
+        if ok {
+            term::green("✓")
+        } else {
+            term::red("✗ missing")
+        }
+    };
+    let prompts: Vec<String> = flow
+        .prompts
+        .iter()
+        .map(|p| match p {
+            crate::catalog::PromptRef::Named(n) => format!("{n} {}", mark(cat.prompt(n).is_some())),
+            inline => inline.label(),
+        })
+        .collect();
+    let skills: Vec<String> = flow
+        .skills
+        .iter()
+        .map(|s| format!("{s} {}", mark(cat.skill(s).is_some())))
+        .collect();
+    let none = term::muted("—");
+
+    term::kv("prompts", &prompts.join(", "));
+    term::kv(
+        "skills",
+        &if skills.is_empty() {
+            none.clone()
+        } else {
+            skills.join(", ")
+        },
+    );
+    term::kv(
+        "files",
+        &if flow.files.is_empty() {
+            term::muted("(pass --path)")
+        } else {
+            flow.files.join(", ")
+        },
+    );
+    term::kv(
+        "brand",
+        flow.brand.as_deref().unwrap_or(&format!(
+            "{} {}",
+            ws.config.default_brand,
+            term::muted("(default)")
+        )),
+    );
+    term::kv("model", flow.model.as_deref().unwrap_or("—"));
+    term::kv("mode", &format!("{:?}", flow.mode).to_lowercase());
+    let autonomy = flow.autonomy.unwrap_or(ws.config.autonomy);
+    term::kv(
+        "autonomy",
+        &format!(
+            "{} {}",
+            autonomy.label(),
+            term::muted(&format!("({})", autonomy.describe()))
+        ),
+    );
+    term::kv("source", &flow.source.display().to_string());
+}
+
+/// `auto scan` / `auto --scan`
+pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
+    term::banner();
+    println!("\n{}", term::muted("Scanning for agent CLIs…"));
+    let results = scan::scan(&ws.config);
+
+    let width = results.iter().map(|d| d.name.len()).max().unwrap_or(0);
+    for d in &results {
+        let pad = " ".repeat(width.saturating_sub(d.name.len()));
+        let default = if d.id == ws.config.default_brand {
+            term::gold(" ★ default")
+        } else {
+            String::new()
+        };
+        match &d.path {
+            Some(path) => println!(
+                "  {} {}{pad}  {}  {}{default}",
+                term::green("●"),
+                term::silver(&d.name),
+                d.version.as_deref().unwrap_or("?"),
+                term::muted(&path.display().to_string()),
+            ),
+            None => println!(
+                "  {} {}{pad}  {}{default}",
+                term::muted("○"),
+                term::muted(&d.name),
+                term::muted(&format!("not found ({})", d.binary)),
+            ),
+        }
+    }
+
+    let found: Vec<_> = results.iter().filter(|d| d.found()).collect();
+    println!(
+        "\n  {} of {} agent CLIs available",
+        term::gold(&found.len().to_string()),
+        results.len()
+    );
+
+    let default_ok = found.iter().any(|d| d.id == ws.config.default_brand);
+    if !default_ok {
+        if let Some(first) = found.first() {
+            if apply {
+                ws.config.default_brand = first.id.clone();
+                term::success(&format!("default brand set to {}", first.id));
+            } else {
+                term::warn(&format!(
+                    "default brand '{}' is not installed — run `auto scan --apply` to switch to '{}'",
+                    ws.config.default_brand, first.id
+                ));
+            }
+        }
+    }
+    if apply {
+        // Remember resolved paths for CLIs that live outside PATH.
+        for d in &found {
+            if which::which(&d.binary).is_err() {
+                if let Some(path) = &d.path {
+                    ws.config.brand_mut(&d.id).binary = Some(path.display().to_string());
+                }
+            }
+        }
+        ws.save()?;
+        term::success(&format!("saved {}", ws.config_path().display()));
+    }
+    Ok(())
+}
+
+/// `auto config [action]`
+pub fn config(ws: &mut Workspace, action: Option<ConfigAction>) -> Result<()> {
+    match action.unwrap_or(ConfigAction::Show) {
+        ConfigAction::Show => {
+            term::dim(&format!("# {}", ws.config_path().display()));
+            println!("{}", serde_json::to_string_pretty(&ws.config)?);
+        }
+        ConfigAction::Path => println!("{}", ws.config_path().display()),
+        ConfigAction::Keys => {
+            let all = settings::all(&ws.config);
+            let width = all.iter().map(|s| s.key.len()).max().unwrap_or(0);
+            for s in all {
+                let value = settings::get(&ws.config, &s.key)?;
+                let shown = if value.is_empty() {
+                    term::muted("—")
+                } else {
+                    value
+                };
+                println!(
+                    "  {:<width$}  {}",
+                    term::silver(&s.key),
+                    shown,
+                    width = width
+                );
+            }
+        }
+        ConfigAction::Get { key } => println!("{}", settings::get(&ws.config, &key)?),
+        ConfigAction::Set { key, value } => {
+            settings::set(&mut ws.config, &key, &value)?;
+            ws.save()?;
+            term::success(&format!("{key} = {}", settings::get(&ws.config, &key)?));
+        }
+        ConfigAction::Unset { key } => {
+            settings::unset(&mut ws.config, &key)?;
+            ws.save()?;
+            term::success(&format!("{key} restored to default"));
+        }
+        ConfigAction::Reset { yes } => {
+            if !yes && !confirm("Reset every setting to its default value?")? {
+                term::dim("cancelled");
+                return Ok(());
+            }
+            ws.reset()?;
+            term::success(&format!(
+                "defaults written to {}",
+                ws.config_path().display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `auto init`: create the three folders with a starter flow.
+pub fn init(ws: &Workspace) -> Result<()> {
+    let created = crate::scaffold::write_starters(ws)?;
+    for path in &created {
+        term::success(&format!("created {}", path.display()));
+    }
+    if created.is_empty() {
+        term::dim("everything already in place");
+    }
+    println!(
+        "\n  Next: {}",
+        term::gold("auto shape_slide --path <slide.md> --dry-run")
+    );
+    Ok(())
+}
+
+/// Ask a yes/no question on the terminal. Non-interactive stdin answers no.
+pub fn confirm(question: &str) -> Result<bool> {
+    if !io::stdin().is_terminal() {
+        bail!("refusing to continue without confirmation (pass --yes)");
+    }
+    print!("{} {} [y/N] ", term::gold("?"), question);
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+fn report_issues(cat: &Catalog) {
+    for issue in &cat.issues {
+        term::warn(&format!(
+            "skipped {}: {}",
+            issue.path.display(),
+            issue.message
+        ));
+    }
+}
+
+/// Validate a brand name given on the command line.
+pub fn check_brand(ws: &Workspace, brand: Option<&str>) -> Result<()> {
+    if let Some(b) = brand {
+        if brands::find(&ws.config, b).is_none() {
+            bail!(
+                "unknown brand '{b}' (known: {})",
+                brands::ids(&ws.config).join(", ")
+            );
+        }
+    }
+    Ok(())
+}

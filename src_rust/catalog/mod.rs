@@ -1,0 +1,281 @@
+//! The catalog: everything auto knows how to run — flows, prompts and
+//! skills — discovered from the directories named in the config.
+
+pub mod flow;
+pub mod frontmatter;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+
+pub use flow::{Flow, Mode, PromptRef};
+
+use crate::config::{DirKind, Workspace};
+
+/// File extensions recognised as prompt files.
+const PROMPT_EXTS: [&str; 3] = ["md", "txt", "prompt"];
+
+/// A prompt template from `prompts/`.
+#[derive(Debug, Clone)]
+pub struct Prompt {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub path: PathBuf,
+}
+
+/// A skill from `skills/`: either `skills/<name>/SKILL.md` (with optional
+/// resource files alongside) or a single `skills/<name>.md`.
+#[derive(Debug, Clone)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub path: PathBuf,
+    /// Directory holding the skill's resources, when it is a folder skill.
+    pub dir: Option<PathBuf>,
+}
+
+/// One entry that failed to load, reported instead of aborting the listing.
+#[derive(Debug, Clone)]
+pub struct LoadIssue {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+/// Everything discovered in the configured directories.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub flows: Vec<Flow>,
+    pub prompts: Vec<Prompt>,
+    pub skills: Vec<Skill>,
+    pub issues: Vec<LoadIssue>,
+}
+
+impl Catalog {
+    /// Scan every configured folder. Folders are searched in order and the
+    /// first definition of a name wins; broken entries go to `issues`.
+    pub fn load(ws: &Workspace) -> Catalog {
+        let mut cat = Catalog::default();
+        for dir in ws.dirs(DirKind::Flows) {
+            cat.load_flows(&dir);
+        }
+        for dir in ws.dirs(DirKind::Prompts) {
+            cat.load_prompts(&dir);
+        }
+        for dir in ws.dirs(DirKind::Skills) {
+            cat.load_skills(&dir);
+        }
+        cat.flows.sort_by(|a, b| a.name.cmp(&b.name));
+        cat.prompts.sort_by(|a, b| a.name.cmp(&b.name));
+        cat.skills.sort_by(|a, b| a.name.cmp(&b.name));
+        cat
+    }
+
+    pub fn flow(&self, name: &str) -> Option<&Flow> {
+        self.flows.iter().find(|f| f.name == name)
+    }
+
+    pub fn prompt(&self, name: &str) -> Option<&Prompt> {
+        self.prompts.iter().find(|p| p.name == name)
+    }
+
+    pub fn skill(&self, name: &str) -> Option<&Skill> {
+        self.skills.iter().find(|s| s.name == name)
+    }
+
+    /// Look up a flow, with a "did you mean" hint on failure.
+    pub fn require_flow(&self, name: &str) -> Result<&Flow> {
+        if let Some(flow) = self.flow(name) {
+            return Ok(flow);
+        }
+        let names: Vec<&str> = self.flows.iter().map(|f| f.name.as_str()).collect();
+        match closest(name, &names) {
+            Some(hint) => bail!("no flow named '{name}' — did you mean '{hint}'?"),
+            None => bail!("no flow named '{name}' (run `auto list` to see available flows)"),
+        }
+    }
+
+    fn load_flows(&mut self, dir: &Path) {
+        for path in entries(dir) {
+            if path.extension().is_some_and(|e| e == "json") {
+                match Flow::load(&path) {
+                    // An earlier folder already defined this name: it wins.
+                    Ok(flow) if self.flow(&flow.name).is_some() => {}
+                    Ok(flow) => self.flows.push(flow),
+                    Err(e) => self.issue(&path, format!("{e:#}")),
+                }
+            }
+        }
+    }
+
+    fn load_prompts(&mut self, dir: &Path) {
+        for path in entries(dir) {
+            let ext_ok = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| PROMPT_EXTS.contains(&e));
+            if !path.is_file() || !ext_ok {
+                continue;
+            }
+            match fs::read_to_string(&path) {
+                Ok(raw) => {
+                    let doc = frontmatter::parse(&raw);
+                    let name = doc
+                        .get("name")
+                        .map_or_else(|| flow::stem(&path), str::to_string);
+                    if self.prompt(&name).is_some() {
+                        continue;
+                    }
+                    self.prompts.push(Prompt {
+                        name,
+                        description: doc
+                            .get("description")
+                            .map_or_else(|| frontmatter::first_sentence(&doc.body), str::to_string),
+                        body: doc.body,
+                        path,
+                    });
+                }
+                Err(e) => self.issue(&path, e.to_string()),
+            }
+        }
+    }
+
+    fn load_skills(&mut self, dir: &Path) {
+        for path in entries(dir) {
+            let (file, skill_dir) = if path.is_dir() {
+                match skill_file_in(&path) {
+                    Some(f) => (f, Some(path.clone())),
+                    None => continue,
+                }
+            } else if path.extension().is_some_and(|e| e == "md") {
+                (path.clone(), None)
+            } else {
+                continue;
+            };
+            match fs::read_to_string(&file) {
+                Ok(raw) => {
+                    let doc = frontmatter::parse(&raw);
+                    let fallback = if skill_dir.is_some() {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    } else {
+                        flow::stem(&path)
+                    };
+                    let name = doc.get("name").map_or(fallback, str::to_string);
+                    if self.skill(&name).is_some() {
+                        continue;
+                    }
+                    self.skills.push(Skill {
+                        name,
+                        description: doc
+                            .get("description")
+                            .map_or_else(|| frontmatter::first_sentence(&doc.body), str::to_string),
+                        body: doc.body,
+                        path: file,
+                        dir: skill_dir,
+                    });
+                }
+                Err(e) => self.issue(&file, e.to_string()),
+            }
+        }
+    }
+
+    fn issue(&mut self, path: &Path, message: String) {
+        self.issues.push(LoadIssue {
+            path: path.to_path_buf(),
+            message,
+        });
+    }
+}
+
+/// Resolve every prompt of a flow to its text.
+pub fn resolve_prompts(cat: &Catalog, flow: &Flow) -> Result<Vec<(String, String)>> {
+    flow.prompts
+        .iter()
+        .map(|p| match p {
+            PromptRef::Named(name) => cat
+                .prompt(name)
+                .map(|found| (name.clone(), found.body.clone()))
+                .with_context(|| {
+                    format!("flow '{}' references unknown prompt '{name}'", flow.name)
+                }),
+            PromptRef::Inline { inline } => Ok(("inline".to_string(), inline.clone())),
+        })
+        .collect()
+}
+
+/// Resolve every skill of a flow.
+pub fn resolve_skills<'a>(cat: &'a Catalog, flow: &Flow) -> Result<Vec<&'a Skill>> {
+    flow.skills
+        .iter()
+        .map(|name| {
+            cat.skill(name)
+                .with_context(|| format!("flow '{}' references unknown skill '{name}'", flow.name))
+        })
+        .collect()
+}
+
+/// Sorted directory entries, ignoring hidden files; empty if `dir` is missing.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    !p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// The main file of a folder skill: `SKILL.md`, `skill.md` or `README.md`.
+fn skill_file_in(dir: &Path) -> Option<PathBuf> {
+    ["SKILL.md", "skill.md", "README.md"]
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
+}
+
+/// Closest name by edit distance, if reasonably close.
+pub fn closest<'a>(needle: &str, haystack: &[&'a str]) -> Option<&'a str> {
+    haystack
+        .iter()
+        .map(|h| (levenshtein(needle, h), *h))
+        .filter(|(d, h)| *d <= (h.len().max(needle.len()) / 3).max(2))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, h)| h)
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur.push((prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggests_close_names() {
+        assert_eq!(
+            closest("shape_slid", &["shape_slide", "review"]),
+            Some("shape_slide")
+        );
+        assert_eq!(closest("zzzzzz", &["shape_slide"]), None);
+    }
+}

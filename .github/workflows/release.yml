@@ -1,0 +1,113 @@
+# Build auto installers for macOS, Windows and Linux from a single tag:
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# Produces a draft release with:
+#   auto_<v>_aarch64.dmg / auto_<v>_x64.dmg     macOS (Apple Silicon / Intel)
+#   auto_<v>_x64-setup.exe                      Windows installer
+#   auto_<v>_amd64.deb / auto_<v>_arm64.deb     Debian / Ubuntu
+#   auto-<target>.tar.gz / .zip                 plain binaries for the install scripts
+#   SHA256SUMS
+# Review the draft, then publish it.
+#
+# macOS signing: without secrets the app is signed ad-hoc (users right-click
+# → Open the first time). Set APPLE_SIGNING_IDENTITY plus an imported
+# certificate to sign with a Developer ID instead.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          # 22.04, not the newest image: the binary links against the glibc
+          # it was built with, so the oldest supported Ubuntu gives the widest
+          # compatibility.
+          - name: Linux x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: Linux ARM64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [ "v$version" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version $version"; exit 1; }
+
+      - name: Build installers (macOS / Linux)
+        if: runner.os != 'Windows'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: ./scripts/build.sh --target ${{ matrix.target }}
+
+      - name: Build installers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            dist/*.dmg
+            dist/*.deb
+            dist/*.exe
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" dist/* \
+            --draft --generate-notes --title "auto ${tag}" \
+            || gh release upload "$tag" dist/* --clobber
