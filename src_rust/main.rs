@@ -90,7 +90,10 @@ fn dispatch(cli: Cli) -> Result<()> {
         && !cli.ui
         && !matches!(
             cli.command,
-            Some(Command::Guide) | Some(Command::Scan { .. }) | Some(Command::Ui)
+            Some(Command::Guide)
+                | Some(Command::Scan { .. })
+                | Some(Command::Ui)
+                | Some(Command::Dashboard { .. })
         );
     if needs_home && scaffold::ensure_user_home(&mut ws)? {
         term::success(&format!(

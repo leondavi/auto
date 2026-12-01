@@ -475,13 +475,29 @@ enum Access {
     Var,
 }
 
-/// Folders too broad to hand to an agent: the filesystem root, the user's
-/// home folder, and anything above it (`/Users`, `C:\Users`).
+/// Folders too broad to hand to an agent: the filesystem root, any
+/// top-level folder (`/etc`, `/Volumes`, `C:\Windows`) except the system
+/// temp folder, and the user's home folder or anything above it.
 fn too_broad(dir: &Path) -> bool {
+    use std::path::Component;
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let dir = canon(dir);
-    dir.parent().is_none()
-        || crate::config::user_dir().is_some_and(|home| canon(&home).starts_with(&dir))
+    let depth = |p: &Path| {
+        p.components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .count()
+    };
+    let real = canon(dir);
+    // Judge the path as written and as resolved (macOS: /etc → /private/etc).
+    let top_level = depth(dir) <= 1 || depth(&real) <= 1;
+    let temp = [
+        std::env::temp_dir(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/var/tmp"),
+    ]
+    .iter()
+    .any(|t| canon(t) == real);
+    (top_level && !temp)
+        || crate::config::user_dir().is_some_and(|home| canon(&home).starts_with(&real))
 }
 
 /// Does a variable value look like a file path? (`out/deck.html`,
@@ -667,6 +683,17 @@ mod tests {
         assert_eq!(out, [base.join("a.md"), base.join("b.md")]);
         assert!(warnings.is_empty(), "{warnings:?}");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn broad_folders_are_never_shared() {
+        assert!(too_broad(Path::new("/")));
+        assert!(too_broad(Path::new("/etc")));
+        assert!(too_broad(&crate::config::user_dir().unwrap()));
+        assert!(!too_broad(&std::env::temp_dir()));
+        assert!(!too_broad(&std::env::temp_dir().join("project")));
+        #[cfg(unix)]
+        assert!(!too_broad(Path::new("/tmp")));
     }
 
     #[test]

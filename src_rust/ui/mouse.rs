@@ -28,6 +28,8 @@ pub struct Hits {
     pub buttons: Vec<(Rect, KeyEvent)>,
     pub browser: Option<Rect>,
     pub browser_items: Vec<(Rect, usize)>,
+    /// The header's dashboard chip (acts directly, never as a typed key).
+    pub dashboard_chip: Option<Rect>,
 }
 
 impl Hits {
@@ -71,7 +73,9 @@ fn on_mouse_normal(app: &mut App, kind: MouseEventKind, pos: Position) {
     let hits = app.hits.clone();
     match kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            if let Some(tab) = find(&hits.tabs, pos) {
+            if inside(hits.dashboard_chip, pos) {
+                app.open_dashboard();
+            } else if let Some(tab) = find(&hits.tabs, pos) {
                 app.set_tab(tab);
             } else if let Some(k) = find(&hits.status, pos) {
                 app.on_key(k);
@@ -104,6 +108,8 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
                 app.on_key(k);
             } else if let Some(idx) = find(&hits.browser_items, pos) {
                 click_row(app, idx);
+            } else if matches!(app.mode, Mode::ChooseHome(_) | Mode::ConfirmCreateHome) {
+                // A stray click must not answer "where do my flows live?".
             } else if matches!(app.mode, Mode::Help) || !inside(hits.dialog, pos) {
                 app.on_key(key(KeyCode::Esc));
             }

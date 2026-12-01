@@ -338,6 +338,15 @@ impl App {
     // ----- key handling ----------------------------------------------------
 
     pub fn on_key(&mut self, key: KeyEvent) {
+        self.handle_key(key);
+        // A dialog that closed forgets its selection, so the next one of
+        // the same kind opens on its (safe) default button again.
+        if self.confirm().is_none() {
+            self.focus = (None, 0);
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.quit = true;
             return;
@@ -352,6 +361,7 @@ impl App {
         } else {
             key
         };
+
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         self.mode = match mode {
             Mode::Normal => {

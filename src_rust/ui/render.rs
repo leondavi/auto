@@ -157,23 +157,18 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let [left, right] =
         Layout::horizontal([Constraint::Min(30), Constraint::Length(48)]).areas(area);
-    let logo = Text::from(vec![
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("  ◆ ", theme::gold()),
-            Span::styled("a u t o", theme::gold()),
-            Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
-            // The slogan only where it fits beside the status chip.
-            Span::styled(
-                if area.width >= 110 {
-                    "   Set the route once. auto drives the distance."
-                } else {
-                    ""
-                },
-                theme::muted(),
-            ),
-        ]),
-    ]);
+    const SLOGAN: &str = "   Set the route once. auto drives the distance.";
+    let mut title = vec![
+        Span::styled("  ◆ ", theme::gold()),
+        Span::styled("a u t o", theme::gold()),
+        Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
+    ];
+    // The slogan only where it fits whole beside the status chip.
+    let used: usize = title.iter().map(|s| s.content.chars().count()).sum();
+    if used + SLOGAN.chars().count() <= left.width as usize {
+        title.push(Span::styled(SLOGAN, theme::muted()));
+    }
+    let logo = Text::from(vec![Line::from(""), Line::from(title)]);
     frame.render_widget(Paragraph::new(logo), left);
 
     let brand = &app.ws.config.default_brand;
@@ -279,7 +274,7 @@ fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     let rect = Rect::new(area.right() - width, area.y, width, 1);
     frame.render_widget(Paragraph::new(Line::from(spans)), rect);
-    app.hits.status.push((rect, key(KeyCode::Char('w'))));
+    app.hits.dashboard_chip = Some(rect);
 }
 
 /// Status-bar hints per tab: (key cap, action, key replayed on click).

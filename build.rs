@@ -34,17 +34,16 @@ fn main() {
         }
     };
     println!("cargo:rustc-env=AUTO_VERSION={shown}");
-    // Re-run when the checked-out commit or the tags change.
-    for path in [".git/HEAD", ".git/refs/tags", ".git/packed-refs"] {
-        if std::path::Path::new(path).exists() {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
-    if let Some(head) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        let path = format!(".git/{head}");
-        if std::path::Path::new(&path).exists() {
-            println!("cargo:rerun-if-changed={path}");
+    // Re-run when the checked-out commit or the tags change. Ask git for
+    // the paths: in a worktree `.git` is a file, and refs may be packed.
+    // `logs/HEAD` changes on every commit, checkout and reset.
+    for name in ["HEAD", "logs/HEAD", "packed-refs", "refs/tags"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            if std::path::Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
         }
     }
     println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
+    println!("cargo:rerun-if-env-changed=GITHUB_REF_TYPE");
 }
