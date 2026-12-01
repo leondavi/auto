@@ -52,6 +52,9 @@ pub struct Parsed {
     /// The conversation id the CLI reported (Claude/Gemini `session_id`,
     /// Codex `thread_id`), so the conversation can be resumed.
     pub session_id: Option<String>,
+    /// Tool calls the CLI refused because they needed an approval nobody
+    /// could give (Claude's `permission_denials`), e.g. `Bash(python3 gen.py)`.
+    pub denied: Vec<String>,
 }
 
 /// Token-count keys for prompt / input tokens, per CLI family.
@@ -94,6 +97,7 @@ pub fn parse(stdout: &str) -> Parsed {
             text: stdout.to_string(),
             usage: Usage::default(),
             session_id: None,
+            denied: Vec::new(),
         };
     }
     from_docs(&docs)
@@ -125,7 +129,36 @@ fn from_docs(docs: &[Value]) -> Parsed {
         text: text.unwrap_or_default(),
         usage,
         session_id,
+        denied: docs.iter().flat_map(denials).collect(),
     }
+}
+
+/// The tool calls one document says were refused for want of an approval
+/// (Claude: `"permission_denials": [{"tool_name", "tool_input"}]`), as
+/// `Tool(command)` — or the bare tool name when it had no command.
+fn denials(doc: &Value) -> Vec<String> {
+    let Some(items) = doc.get("permission_denials").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let tool = item
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or("tool");
+        let input = item.get("tool_input");
+        let arg = ["command", "file_path", "url", "pattern"]
+            .iter()
+            .find_map(|k| input.and_then(|i| i.get(*k)).and_then(Value::as_str));
+        let line = match arg {
+            Some(a) => format!("{tool}({a})"),
+            None => tool.to_string(),
+        };
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out
 }
 
 /// Depth-first search for the first numeric value under any of `keys`.
@@ -204,6 +237,29 @@ pub fn find_json_object(text: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_denials_are_kept() {
+        let out = r#"{"type":"result","subtype":"success","result":"Done.","session_id":"s1",
+            "permission_denials":[
+              {"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"python3 -I gen.py","description":"x"}},
+              {"tool_name":"Bash","tool_use_id":"t2","tool_input":{"command":"python3 -I gen.py"}},
+              {"tool_name":"WebFetch","tool_use_id":"t3","tool_input":{"url":"https://example.com"}},
+              {"tool_name":"Mystery","tool_use_id":"t4","tool_input":{}}]}"#;
+        let p = parse(out);
+        assert_eq!(
+            p.denied,
+            [
+                "Bash(python3 -I gen.py)",
+                "WebFetch(https://example.com)",
+                "Mystery"
+            ]
+        );
+        assert!(parse(r#"{"result":"ok","permission_denials":[]}"#)
+            .denied
+            .is_empty());
+        assert!(parse("plain text").denied.is_empty());
+    }
 
     #[test]
     fn claude_result_object() {

@@ -23,7 +23,10 @@ const SNAPSHOT_LIMIT: u64 = 20 * 1024 * 1024;
 /// The chain's flows, in order: each must exist and not be a chain itself.
 pub fn flows<'c>(cat: &'c Catalog, chain: &Chain) -> Result<Vec<&'c Flow>> {
     if chain.links.len() < 2 {
-        bail!("a chain needs at least two links");
+        bail!(
+            "a chain needs at least two links — to gate a single flow, give that flow a \"check\" \
+             (or run it with --check \"<command>\"); a failing check fails the run"
+        );
     }
     let mut flows = Vec::new();
     for (i, link) in chain.links.iter().enumerate() {

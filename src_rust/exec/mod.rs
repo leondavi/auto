@@ -502,8 +502,15 @@ fn run_attempt(
                 error: Some(format!("{e:#}")),
                 session: None,
                 resume: None,
+                denied: Vec::new(),
             },
         };
+        // A headless agent can't ask for approval: say what it was refused,
+        // even when it worked around it and the step looks fine.
+        if !report.denied.is_empty() && !ctx.quiet {
+            let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
+            eprintln!("{}", blocked_warning(&report.denied));
+        }
         if let Some(b) = &ctx.budget {
             b.add(&report.usage, brand.id());
         }
@@ -567,6 +574,32 @@ fn run_attempt(
     }
 }
 
+/// The terminal warning for tool calls a headless agent was refused.
+fn blocked_warning(denied: &[String]) -> String {
+    let mut out = format!(
+        "{} the agent was refused {} that needed approval (nobody can approve in a headless run):",
+        term::paint("!", term::palette::AMBER, true),
+        if denied.len() == 1 {
+            "a tool call".to_string()
+        } else {
+            format!("{} tool calls", denied.len())
+        }
+    );
+    for d in denied.iter().take(5) {
+        out.push_str(&format!("\n    {d}"));
+    }
+    if denied.len() > 5 {
+        out.push_str(&format!("\n    … and {} more", denied.len() - 5));
+    }
+    out.push_str(&format!(
+        "\n  {}",
+        term::muted(
+            "allow the commands the flow needs with \"allow_commands\" (e.g. \"python3 -I *\")"
+        )
+    ));
+    out
+}
+
 fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
     let parsed = (output != Output::Stream).then(|| brand.parse_output(&r.stdout));
     // The agent can fail a step itself: "AUTO_FAILED: <reason>".
@@ -598,6 +631,10 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         usage: parsed.as_ref().map(|p| p.usage).unwrap_or_default(),
         session: parsed.as_ref().and_then(|p| p.session_id.clone()),
         resume: None,
+        denied: parsed
+            .as_ref()
+            .map(|p| p.denied.clone())
+            .unwrap_or_default(),
         output: parsed.map(|p| p.text),
         error,
     }
