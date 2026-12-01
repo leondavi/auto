@@ -8,7 +8,10 @@ auto looks for its **home** in this order:
 2. `$AUTO_HOME`
 3. the nearest parent of the current folder that contains `auto.config.json` (a repository can carry its own flows)
 4. the same, next to the auto executable (a source checkout)
-5. `~/.auto` — created with starter flows the first time an installed copy runs
+5. your personal folder:
+   - **macOS / Linux:** `~/.auto`. The first time you open `auto ui`, auto asks before creating it (with three starter flows). Other commands create it on first use without asking, since a script has no one to answer.
+   - **Windows:** the first time you open `auto ui`, you choose: create a personal folder (`%USERPROFILE%\.auto` is suggested; type any path), or keep using the repository / current folder. The choice is remembered in `%APPDATA%\auto\home.txt`; delete that file to be asked again. Commands never create a folder on Windows. A `%USERPROFILE%\.auto` from an earlier version is still used.
+6. otherwise, the current folder
 
 **Homes are layered.** Inside a repository with its own home, auto searches the repository's folders first, then your personal `~/.auto` folders, so your own flows stay available. When two folders define the same name, the first one wins. To turn this off for a repository:
 

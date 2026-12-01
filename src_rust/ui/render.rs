@@ -160,6 +160,36 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ],
             )
         }
+        Mode::ConfirmCreateHome => {
+            let question = format!(
+                "auto keeps your flows, prompts and skills in {}. Create it now, with three starter flows to try?",
+                super::browser::pretty_path(&app.ws.home)
+            );
+            dialogs::confirm(
+                frame,
+                &mut app.hits,
+                "Welcome to auto",
+                &question,
+                &[
+                    ("Create  y", key(KeyCode::Char('y')), true),
+                    ("Not now  n", key(KeyCode::Char('n')), false),
+                ],
+            )
+        }
+        Mode::ChooseHome(input) => {
+            let help = format!(
+                "Where should auto keep your flows, prompts and skills? Enter creates this folder with three starter flows. Esc keeps using {}.",
+                app.ws.home.display()
+            );
+            dialogs::input_with(
+                frame,
+                &mut app.hits,
+                "Welcome to auto",
+                &help,
+                input,
+                ("Create", "Use this folder"),
+            );
+        }
         Mode::Help => dialogs::help(frame, &mut app.hits),
     }
     app.mode = mode;
@@ -173,7 +203,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  ◆ ", theme::gold()),
             Span::styled("a u t o", theme::gold()),
-            Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), theme::faint()),
+            Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
             // The slogan only where it fits beside the status chip.
             Span::styled(
                 if area.width >= 110 {

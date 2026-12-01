@@ -19,6 +19,8 @@ use super::Launch;
 use crate::catalog::Catalog;
 use crate::cli::FlowArgs;
 use crate::config::{Config, Workspace};
+
+mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
 
@@ -106,6 +108,11 @@ pub enum Mode {
     EditDirs(Box<DirEditor>),
     ConfirmReset,
     ConfirmQuit,
+    /// First launch on macOS/Linux: may auto create `~/.auto`?
+    ConfirmCreateHome,
+    /// First launch on Windows: create a personal folder (path editable)
+    /// or keep using the repo folder.
+    ChooseHome(Input),
     /// Export the named flow into the agents' native formats.
     ConfirmExport(String),
     Help,
@@ -126,6 +133,8 @@ pub struct Carry {
     browser_dir: Option<PathBuf>,
     tab: Tab,
     flow: Option<String>,
+    /// The user already answered the "create ~/.auto?" question.
+    home_asked: bool,
 }
 
 /// The whole UI state.
@@ -195,6 +204,15 @@ impl App {
             list.select(Some(0));
         }
         app.start_scan();
+        // Never create ~/.auto behind the user's back: ask on first launch.
+        if crate::scaffold::needs_user_home(&app.ws) {
+            app.mode = if cfg!(windows) {
+                let suggested = crate::config::default_user_home().unwrap_or_default();
+                Mode::ChooseHome(Input::new(&suggested.display().to_string()))
+            } else {
+                Mode::ConfirmCreateHome
+            };
+        }
         app
     }
 
@@ -345,6 +363,31 @@ impl App {
                 }
                 Mode::Normal
             }
+            Mode::ConfirmCreateHome => {
+                if matches!(
+                    key.code,
+                    KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
+                ) {
+                    self.create_home();
+                } else {
+                    self.toast(
+                        "not created — run `auto init` or reopen auto ui when you want it",
+                        ToastKind::Info,
+                    );
+                }
+                Mode::Normal
+            }
+            Mode::ChooseHome(mut input) => match key.code {
+                KeyCode::Enter => self.choose_home_folder(&input.value),
+                KeyCode::Esc => {
+                    self.keep_repo_home();
+                    Mode::Normal
+                }
+                _ => {
+                    input.edit(key);
+                    Mode::ChooseHome(input)
+                }
+            },
             Mode::ConfirmReset => {
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
                     self.reset_defaults();
@@ -814,6 +857,7 @@ impl App {
             run_choices: self.run_choices.clone(),
             browser_dir: self.browser_dir.clone(),
             tab: self.tab,
+            home_asked: true,
             flow,
         }
     }
@@ -821,6 +865,9 @@ impl App {
     /// Restore state carried over from before a run. Unsaved settings stay
     /// unsaved (the comparison is against what was really saved).
     pub fn restore(&mut self, c: Carry) {
+        if c.home_asked && matches!(self.mode, Mode::ConfirmCreateHome | Mode::ChooseHome(_)) {
+            self.mode = Mode::Normal; // asked once per session is enough
+        }
         self.saved = c.saved;
         self.create = c.create;
         self.create.editing = false;

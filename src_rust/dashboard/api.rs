@@ -20,7 +20,7 @@ const ERROR_CAP: usize = 300;
 pub fn health(state: &State) -> Value {
     json!({
         "app": "auto",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": env!("AUTO_VERSION"),
         "home": state.home.display().to_string(),
         "pid": std::process::id(),
         "port": state.port,
@@ -64,7 +64,7 @@ pub fn runs(state: &State) -> Value {
     json!({
         "now": history::now_ms(),
         "home": state.home.display().to_string(),
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": env!("AUTO_VERSION"),
         "counts": counts,
         "runs": runs,
     })

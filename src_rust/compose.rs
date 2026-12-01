@@ -63,6 +63,9 @@ pub struct Plan {
     pub outputs: Vec<PathBuf>,
     /// At least one target must change during an attempt (`must_edit`).
     pub must_edit: bool,
+    /// Output folders that don't exist yet: created just before the run
+    /// (never while planning, so `--dry-run` changes nothing).
+    pub create_dirs: Vec<PathBuf>,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -179,29 +182,66 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // An agent may only read and write inside its work folder (plus folders
     // it was given). Targets or outputs elsewhere would be unreachable, so
     // grant access to their folders and say so — for read-only runs too.
+    //
+    // Only a path's *own* folder is ever granted — never a parent of it, and
+    // never the filesystem root or the user's home folder (or above): a
+    // typo in a path must not open up the whole disk.
     let mut base = base;
+    let mut create_dirs: Vec<PathBuf> = Vec::new();
     {
-        for path in targets.iter().chain(&outputs).chain(&var_paths) {
+        let kinds = targets
+            .iter()
+            .map(|p| (p, Access::Target))
+            .chain(outputs.iter().map(|p| (p, Access::Output)))
+            .chain(var_paths.iter().map(|p| (p, Access::Var)));
+        for (path, kind) in kinds {
             let dir = if path.is_dir() {
                 path.clone()
             } else {
                 path.parent().map(Path::to_path_buf).unwrap_or_default()
             };
-            // The nearest folder that exists (an output's folder may be new).
-            let Some(dir) = dir.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf) else {
-                continue;
-            };
             let covered =
                 dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
-            if !covered {
+            if covered || dir.as_os_str().is_empty() {
+                continue;
+            }
+            if too_broad(&dir) {
                 warnings.push(format!(
-                    "{} is outside the work folder {} — giving the agent access to {}",
+                    "{} is outside the work folder {}, and its folder {} is too broad to share \
+                     (the filesystem root or your home folder) — move the file into a project \
+                     folder, or grant it yourself with `-- --add-dir {}`",
                     path.display(),
                     workdir.display(),
+                    dir.display(),
                     dir.display()
                 ));
-                base.add_dirs.push(dir);
+                continue;
             }
+            if !dir.is_dir() {
+                if kind != Access::Output {
+                    warnings.push(format!(
+                        "{} is outside the work folder {}, and its folder doesn't exist — not shared with the agent",
+                        path.display(),
+                        workdir.display()
+                    ));
+                    continue;
+                }
+                if !create_dirs.contains(&dir) {
+                    create_dirs.push(dir.clone());
+                }
+            }
+            warnings.push(format!(
+                "{} is outside the work folder {} — giving the agent access to {}{}",
+                path.display(),
+                workdir.display(),
+                dir.display(),
+                if dir.is_dir() {
+                    ""
+                } else {
+                    " (created before the run)"
+                }
+            ));
+            base.add_dirs.push(dir);
         }
     }
 
@@ -274,6 +314,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         home: ws.home.clone(),
         outputs,
         must_edit: flow.must_edit,
+        create_dirs,
     })
 }
 
@@ -424,6 +465,23 @@ pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String,
         }
     }
     Ok(out)
+}
+
+/// Why a path outside the work folder needs access.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Target,
+    Output,
+    Var,
+}
+
+/// Folders too broad to hand to an agent: the filesystem root, the user's
+/// home folder, and anything above it (`/Users`, `C:\Users`).
+fn too_broad(dir: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = canon(dir);
+    dir.parent().is_none()
+        || crate::config::user_dir().is_some_and(|home| canon(&home).starts_with(&dir))
 }
 
 /// Does a variable value look like a file path? (`out/deck.html`,

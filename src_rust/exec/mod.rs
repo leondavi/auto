@@ -400,6 +400,14 @@ fn run_attempt(
         Ok(s) => s,
         Err(e) => return failed_attempt(brand.id(), attempt, format!("{e:#}")),
     };
+    // New output folders (granted to the agent while planning) are created
+    // now, so a dry run never touches the disk.
+    for dir in &plan.create_dirs {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            let why = format!("could not create the output folder {}: {e}", dir.display());
+            return failed_attempt(brand.id(), attempt, why);
+        }
+    }
     // For flows that edit in place: remember what the targets looked like.
     let before = plan.must_edit.then(|| fingerprint(&plan.targets));
     let mut steps = Vec::new();

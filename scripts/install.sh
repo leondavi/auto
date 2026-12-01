@@ -9,7 +9,7 @@
 #   AUTO_REPO=owner/repo     install from a fork
 #
 # Puts the binary in /usr/local/bin when writable, else ~/.local/bin.
-# Your flows live in ~/.auto, created with starter flows on first run.
+# Your flows live in ~/.auto, created with starter flows on first use (auto ui asks first).
 
 set -eu
 

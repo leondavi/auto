@@ -387,3 +387,76 @@ fn failing_check_fails_the_run() {
     assert!(!r.ok);
     assert!(r.units[0].failure().contains("check"));
 }
+
+#[test]
+fn a_mistyped_path_never_grants_a_broad_folder() {
+    let (ws, root) = fixture("broad", "cat > /dev/null");
+    fs::write(root.join("prompts/v.md"), "Write {{path}} to {{out}}").unwrap();
+    fs::write(
+        root.join("flows/v.json"),
+        r#"{"prompts":["v"],"workdir":"work","outputs":["{{out}}"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let plan_for = |out: String| {
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            vars: vec![("out".into(), out)],
+            ..Default::default()
+        };
+        compose::plan(&ws, &cat, cat.flow("v").unwrap(), &base).unwrap()
+    };
+    let home = crate::config::user_dir().unwrap();
+
+    // The report: a typo'd folder used to grant "/"; a new folder in the
+    // home folder used to grant the whole home folder.
+    for out in [
+        "/nonexistent/x/deck.html".to_string(),
+        home.join("newproj-auto-test/deck.html")
+            .display()
+            .to_string(),
+    ] {
+        let plan = plan_for(out.clone());
+        let dirs = &plan.steps[0].request.add_dirs;
+        assert!(
+            !dirs.iter().any(|d| d.parent().is_none() || *d == home),
+            "{out}: {dirs:?}"
+        );
+        // Only the output's own folder, created at run time — not now.
+        let own = PathBuf::from(&out).parent().unwrap().to_path_buf();
+        assert_eq!(plan.create_dirs, vec![own.clone()]);
+        assert!(!own.exists(), "planning must not create {}", own.display());
+    }
+
+    // A file directly in the home folder: the home folder is never shared.
+    let plan = plan_for(home.join("deck.html").display().to_string());
+    assert!(!plan.steps[0].request.add_dirs.contains(&home));
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("too broad")),
+        "{:?}",
+        plan.warnings
+    );
+
+    // Running creates the new output folder (only that one) before the agent starts.
+    let out_dir = std::env::temp_dir().join(format!("auto-newout-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out_dir);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        vars: vec![(
+            "out".into(),
+            out_dir.join("deck.html").display().to_string(),
+        )],
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        capture: true,
+        quiet: true,
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("v").unwrap(), &base, &x).unwrap();
+    assert!(out_dir.is_dir());
+    assert!(!r.ok); // the stand-in agent writes nothing: the output is missing
+    assert!(r.units[0]
+        .failure()
+        .contains("expected output was not produced"));
+}

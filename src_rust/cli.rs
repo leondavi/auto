@@ -15,7 +15,7 @@ use crate::config::Autonomy;
 #[derive(Debug, Parser)]
 #[command(
     name = "auto",
-    version,
+    version = env!("AUTO_VERSION"),
     about = "◆ auto — Set the route once. auto drives the distance.",
     long_about = "Launch long AI-agent flows (prompts + skills + target files) with one short \
                   command, through Claude Code, Copilot CLI, Gemini CLI, Codex or any agent CLI.",

@@ -84,10 +84,13 @@ fn dispatch(cli: Cli) -> Result<()> {
         ));
     }
     // Commands that never read flows must not create ~/.auto as a side effect.
+    // Commands that never read flows don't create ~/.auto; the UI asks the
+    // user first (see ui::app).
     let needs_home = !cli.scan
+        && !cli.ui
         && !matches!(
             cli.command,
-            Some(Command::Guide) | Some(Command::Scan { .. })
+            Some(Command::Guide) | Some(Command::Scan { .. }) | Some(Command::Ui)
         );
     if needs_home && scaffold::ensure_user_home(&mut ws)? {
         term::success(&format!(
