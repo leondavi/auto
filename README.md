@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.4"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
   <img alt="Version 0.1.4" src="https://img.shields.io/badge/version-0.1.4-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.4"><b>Download v0.1.4</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="agent_start_here.md">For AI agents</a>
@@ -40,15 +40,15 @@ You already ask your agent to do the same jobs again and again: tidy these notes
 
 ## Install
 
-Download the installer for your computer from the [latest release](../../releases/latest) (currently **v0.1.4**):
+Download the installer for your computer from [release v0.1.4](https://github.com/leondavi/auto/releases/tag/v0.1.4):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | `auto_0.1.4_aarch64.dmg` |
-| Mac, Intel | `auto_0.1.4_x64.dmg` |
-| Windows | `auto_0.1.4_x64-setup.exe` |
-| Debian / Ubuntu | `auto_0.1.4_amd64.deb` or `auto_0.1.4_arm64.deb` |
-| Any Linux | `auto-x86_64-unknown-linux-gnu.tar.gz` or `auto-aarch64-unknown-linux-gnu.tar.gz` |
+| Mac, Apple Silicon | [auto_0.1.4_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_aarch64.dmg) |
+| Mac, Intel | [auto_0.1.4_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_x64.dmg) |
+| Windows | [auto_0.1.4_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.1.4_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_amd64.deb) or [auto_0.1.4_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.4/auto_0.1.4_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.4/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.4/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 Or install with one line:
 
@@ -171,7 +171,7 @@ Agents can use auto too. They discover flows (`auto list --json`), preview and r
 - **Accurate dashboard numbers.** Each agent is credited with only its own attempts, time and cost. Crashed runs no longer grow in duration, and the time-left estimate and the 14-day chart are fixed.
 - **Smaller fixes.** `--var` paths are reachable, custom agents get `{targets}`, and `auto show` lists checks, outputs and retries.
 
-All releases: [releases page](../../releases).
+All releases: [releases page](https://github.com/leondavi/auto/releases). Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.4/SHA256SUMS).
 
 ## Contributing
 
