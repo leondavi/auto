@@ -39,7 +39,7 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | Link option | What it does |
 |---|---|
 | `flow` | The flow to run. It can't be a chain itself. |
-| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted as safely quoted shell arguments, so don't add quotes of your own. |
+| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted safely quoted, as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. |
 | `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
 

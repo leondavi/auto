@@ -487,3 +487,38 @@ fn check_placeholders_cannot_inject_shell_commands() {
             && !std::env::current_dir().unwrap().join("PWNED").exists()
     );
 }
+
+#[test]
+fn check_placeholders_work_inside_longer_quoted_strings() {
+    let (ws, root) = fixture("quoted", "cat > /dev/null");
+    // A folder name with a space, quotes, `$( )` and a backtick.
+    let dir = root.join("work/my 'odd' \"dir\" $(touch PWNED) `x`");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.json"), "{}").unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        vars: vec![("out".into(), dir.display().to_string())],
+        ..Default::default()
+    };
+    for check in [
+        "test -s \"{{out}}/index.json\"",
+        "test -s '{{out}}/index.json'",
+        "test -s {{out}}/index.json",
+        "cd \"{{out}}\" && test -s index.json",
+    ] {
+        let x = ExecOptions {
+            check: Some(check.into()),
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+        let r = run(&ws, &cat, cat.flow("f").unwrap(), &base, &x).unwrap();
+        assert!(r.ok, "{check}: {}", r.units[0].failure());
+    }
+    assert!(
+        !root.join("work/PWNED").exists()
+            && !dir.join("PWNED").exists()
+            && !std::env::current_dir().unwrap().join("PWNED").exists()
+    );
+}
