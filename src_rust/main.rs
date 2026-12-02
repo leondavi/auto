@@ -55,6 +55,7 @@ use config::Workspace;
 use export::ExportOptions;
 
 fn main() -> ExitCode {
+    quiet_on_closed_output();
     let cli = Cli::parse();
     match dispatch(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -63,6 +64,36 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Exit code of a process whose reader went away (128 + SIGPIPE), what
+/// `auto … | head` would report had auto been killed by the signal.
+const CLOSED_OUTPUT_EXIT: i32 = 141;
+
+/// `auto … | head`: once the reader is gone, `println!` panics ("failed
+/// printing to stdout: Broken pipe"). Stop quietly instead, like other
+/// command-line tools. SIGPIPE itself stays ignored: auto writes prompts to
+/// agents' stdin, and an agent that exits early must not kill auto.
+fn quiet_on_closed_output() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if output_closed(info) {
+            std::process::exit(CLOSED_OUTPUT_EXIT);
+        }
+        previous(info);
+    }));
+}
+
+/// Whether a panic is std's "failed printing to stdout/stderr" (the reader
+/// closed the pipe; the OS message differs per platform).
+fn output_closed(info: &std::panic::PanicHookInfo) -> bool {
+    let payload = info.payload();
+    let msg = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    msg.starts_with("failed printing to stdout") || msg.starts_with("failed printing to stderr")
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
