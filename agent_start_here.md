@@ -6,6 +6,8 @@ You are an AI agent (Claude Code, Copilot CLI, Gemini CLI, Codex or similar) and
 
 Humans use auto through `auto ui` and short commands. You use the same commands, plus `--json` everywhere you need to read results.
 
+**The main idea: compose before you build around auto.** A flow is one agent job. A chain is several jobs whose handovers auto checks. A `check` is any shell command, and it can pass or fail a run. Together these cover most workflows: setup steps, validators, schema checks, scoring, blind grading, waiting for a person's approval, tracking accuracy. So before you write a wrapper script, loop or notes file around auto, or ask for a new auto feature, see whether it is a chain of small flows. [Section 3](#3-compose-most-workflows-are-a-chain-of-flows) shows how.
+
 ---
 
 ## 1. Orient yourself (read-only, free)
@@ -20,7 +22,7 @@ auto --scan                    # which agent CLIs are installed
 auto config path               # where the settings file is
 ```
 
-`auto list --json` gives you, per flow: `name`, `description`, `command`, `vars` (with `required`, `default` and `description`), `files` (its default targets), `prompts`, `skills`, `autonomy`, `retries`, `fallback`, `check` and `source` (its file). Pick the flow whose `description` matches the user's request. If none does, see section 4.
+`auto list --json` gives you, per flow: `name`, `description`, `command`, `vars` (with `required`, `default` and `description`), `files` (its default targets), `prompts`, `skills`, `autonomy`, `retries`, `fallback`, `check` and `source` (its file). Pick the flow whose `description` matches the user's request. If none does, compose one: see sections 3 and 5.
 
 ## 2. Run a flow
 
@@ -77,7 +79,42 @@ Summarise `units[].attempts[-1].steps[-1].output` for the user, and report any u
 
 Every run is also recorded as `<id>.json` (same shape, plus timing, and the `home` it used) in one per-user history folder: `~/Library/Application Support/auto/runs` on macOS, `~/.local/state/auto/runs` on Linux, or `%LOCALAPPDATA%\auto\runs` on Windows (`AUTO_HISTORY_DIR` overrides it). The user can watch runs live with `auto dashboard`, and you can read those files to see past runs.
 
-## 3. Rules for agents
+## 3. Compose: most workflows are a chain of flows
+
+Before you script around auto or ask for a new feature, map the need onto these parts:
+
+| Part | What it gives you |
+|---|---|
+| **flow** | One agent job: prompts, skills, targets, `outputs`, `must_edit`. |
+| **chain** (`"chain": [...]`) | Flows in order. Each link works on what the previous one handed over, and auto checks every handover. |
+| **`check`** (on a flow or a chain link) | Any shell command. It runs after the agent, and a non-zero exit fails the run or breaks the chain at that link. Use it as a validator, a schema check, a scorer, a post-step, or a gate. |
+| **`allow_commands`** | Lets the link's agent run your helper script (e.g. `"python3 -I *prep.py*"`). That gives you a deterministic step inside the chain. |
+| **per-link `model` / `brand` / `vars`** | A cheap model for mechanical links and a strong one for judgment. The same flow can be reused with different settings. |
+| **`auto resume <id> --recheck`** | Re-runs a broken link's checks without paying for its agent again, then continues the chain. This is how a chain waits for a person. |
+| **a skill folder** | A home for shared helper scripts, reachable as `{{skill_dir:<skill>}}` in prompts and in checks. |
+| **run history** (`--tag`, the `<id>.json` files) | A record of every run you can read later, e.g. to count results per tag. |
+
+Recipes, all built from those parts:
+
+- **Setup before the agent works** (fetch logs, build a scratch copy): a first link on a cheap model whose prompt says *run `python3 -I {{skill_dir:tools}}/fetch.py {{out}}` and report the result*, with that command in its `allow_commands`. A link's agent is always started, so a script step costs one small agent call.
+- **Cleanup or a post-step:** the last link's `check` (`"check": "sh {{skill_dir:tools}}/cleanup.sh && test -s {{out}}/report.md"`).
+- **Validate output against a JSON schema:** one shared script in a skill folder, used as the check of every flow that needs it: `"check": "python3 -I {{skill_dir:schemas}}/validate.py {{skill_dir:schemas}}/verdict.schema.json {{out}}/verdict.json"`. That replaces a separate checker per flow.
+- **Approval gate (a person in the loop):** give the link before the gate `"check": "test -f {{out}}/APPROVED"`. The chain stops there as *broken*, with the files ready to review. Tell the user what to look at and what to type: approve with `touch <out>/APPROVED && auto resume <id> --recheck`. To reject, they edit the work or the prompt, then run `auto resume <id>` to run that link again. After the first resume of a run, add `--again`.
+- **Blind grading with canaries:** `blind_prep` (cheap model; it runs a script that shuffles the items, replaces their ids with opaque ones, plants known-bad canaries, and keeps the key in a folder the grader isn't given) → `grade` (strong model, no `allow_commands`, `outputs` = the grades file) with `"check": "python3 -I {{skill_dir:grading}}/unblind.py ..."`. The script restores the ids, scores the grades, and exits non-zero if any canary was graded wrong.
+- **Spot checks and accuracy history:** a `spot_check` link samples N units of a flow's output into a review file, and a gate waits for the person's right/wrong marks. A final check appends them to an accuracy file per flow (e.g. `accuracy/<flow>.jsonl`), so "can I trust this flow?" has a number.
+- **Draft → review → fix:** a chain of the same or different flows, each with its own check, or one flow with `"mode": "sequential"`.
+
+**Not built in. Don't fake these; work around them openly:**
+
+- `--each` over a chain: loop over the items in the shell, one chain run per item, each with its own `--tag`.
+- Per-unit placeholders such as `{{basename}}` or `{{run_id}}`: only `{{path}}`, `{{files}}`, `{{cwd}}`, `{{flow}}`, `{{skill_dir:…}}` and `--var` values exist. Pass anything else with `--var`.
+- A machine-wide limit on how many agents run at once: `--jobs` limits only one run.
+- Retrying on a stronger model: `retries` repeats the same agent, and `fallback` switches brands. A custom brand in the config can pin a model.
+- Live progress while output is captured (`--json`, `--max-cost`): read the run's history file or the dashboard instead.
+
+If something you need is on that list or has no recipe, tell the user. Don't build a large workaround silently.
+
+## 4. Rules for agents
 
 - **Runs cost money and change files.** A flow starts *another* agent that may edit files. Use `--dry-run` first, and get the user's go-ahead before real runs on many files (`--each` over a big glob) or with `--autonomy full`.
 - **Don't start interactive or never-ending commands:**
@@ -88,7 +125,7 @@ Every run is also recorded as `<id>.json` (same shape, plus timing, and the `hom
 - **Don't change settings** (`auto config set …`, `auto.config.json`) unless the user asks.
 - **Never overwrite** an existing flow, prompt or skill file without the user's approval.
 
-## 4. Create or improve a flow
+## 5. Create or improve a flow
 
 If no flow fits and the task will be repeated, offer to make one. Write the files yourself — you are already an agent; `auto create` would start another one.
 
@@ -115,7 +152,7 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
 - `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.
-- For a multi-step job, compose existing flows into a chain (`"chain": ["a", {"flow": "b", "check": "…"}]`) instead of writing one giant flow. Give the producing links `outputs`, and add a link `check` where a bad handover is likely. Validate with `auto show <chain>` and `--dry-run`.
+- For a multi-step job, compose existing flows into a chain (`"chain": ["a", {"flow": "b", "check": "…"}]`) instead of writing one giant flow. Give the producing links `outputs`, and add a link `check` where a bad handover is likely. Validate with `auto show <chain>` and `--dry-run`. Section 3 has recipes for gates, setup and cleanup steps, scoring and blind grading.
 
 **Prompt** — `prompts/<name>.md`:
 
@@ -126,7 +163,7 @@ description: One line shown in listings
 Specific instructions for {{path}}: what to change, what to keep, how to report back.
 ```
 
-Placeholders: `{{path}}` (first target), `{{files}}` (all targets), `{{cwd}}`, `{{flow}}`, `{{<var>}}` (from `--var`), `{{skill_dir:<skill>}}` (a skill's folder). Checks can use the same placeholders and get `AUTO_TARGETS`, `AUTO_HOME` and `AUTO_VAR_<NAME>` as environment variables.
+Placeholders: `{{path}}` (first target), `{{files}}` (all targets), `{{cwd}}`, `{{flow}}`, `{{<var>}}` (from `--var`), `{{skill_dir:<skill>}}` (a skill's folder). A variable's `default` can use these too, e.g. `"out": {"default": "{{path}}.review.md"}`. Checks can use the same placeholders and get `AUTO_TARGETS`, `AUTO_HOME` and `AUTO_VAR_<NAME>` as environment variables.
 
 **Skill** — `skills/<name>/SKILL.md` (front-matter `name`, `description`; durable conventions, not tasks). Reuse existing prompts and skills when they fit.
 
@@ -141,7 +178,7 @@ auto <name> --path <sample> --dry-run     # the exact prompt the agent would rec
 
 Then give the user the one command that runs it: `auto <name> --path <file>`.
 
-## 5. Hand over work (or take it over)
+## 6. Hand over work (or take it over)
 
 Running low on context or usage, or the user wants another agent to continue? Hand over with a checked brief instead of a summary in chat:
 
@@ -154,7 +191,7 @@ Taking over (the user says *"take over [name] with auto"*): run `auto takeover [
 
 Every run auto starts prints its conversation's resume line (`conversation: cd … && claude --resume <id>`); keep it when reporting back.
 
-## 6. Other useful commands
+## 7. Other useful commands
 
 | Command | Use |
 |---|---|
