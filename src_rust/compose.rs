@@ -857,9 +857,12 @@ mod tests {
             ],
             ..Default::default()
         };
-        let cwd = Path::new("/w");
+        let base = std::env::temp_dir().join("w");
+        let cwd = base.as_path();
+        let a = base.join("a.txt").display().to_string();
+        let out = format!("{a}.out");
         let mut builtins = BTreeMap::new();
-        builtins.insert("path".to_string(), "/w/a.txt".to_string());
+        builtins.insert("path".to_string(), a.clone());
         builtins.insert("flow".to_string(), "f".to_string());
         let get = |vars: &[(String, String)], k: &str| {
             vars.iter().find(|(n, _)| n == k).unwrap().1.clone()
@@ -873,17 +876,17 @@ mod tests {
             cwd,
             None,
         );
-        assert_eq!(get(&vars, "out"), "/w/a.txt.out");
+        assert_eq!(get(&vars, "out"), out);
         assert_eq!(
             get(&vars, "cmd"),
-            "wc -l /w/a.txt > /w/a.txt.out # f {{nope}}"
+            format!("wc -l {a} > {out} # f {{{{nope}}}}")
         );
         assert_eq!(
             get(&vars, "cycle"),
             "{{loop}}",
             "a cycle is kept as written"
         );
-        assert_eq!(paths, [PathBuf::from("/w/a.txt.out")]);
+        assert_eq!(paths, [PathBuf::from(&out)]);
 
         // A --var value is literal, and defaults that use it see it resolved.
         let given = [("out".to_string(), "r/{{x}}.md".to_string())];
@@ -895,8 +898,11 @@ mod tests {
             cwd,
             None,
         );
-        assert_eq!(get(&vars, "out"), "/w/r/{{x}}.md");
-        assert!(get(&vars, "cmd").contains("> /w/r/{{x}}.md"));
+        let given_out = absolutize(cwd, Path::new("r/{{x}}.md"))
+            .display()
+            .to_string();
+        assert_eq!(get(&vars, "out"), given_out);
+        assert!(get(&vars, "cmd").ends_with(&format!("> {given_out} # f {{{{nope}}}}")));
     }
 
     #[test]
