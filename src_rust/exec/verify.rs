@@ -96,32 +96,106 @@ pub(super) fn missing_outputs(plan: &Plan, since: std::time::SystemTime) -> Vec<
         .collect()
 }
 
-/// Fill a check command's `{{placeholders}}` safely: every value goes in as
-/// a quoted shell argument (a file named `a;rm -rf x.md` stays one
-/// argument), and `{{files}}` is all targets as separate arguments. Quotes
-/// written around a placeholder (`"{{path}}"`) are dropped — the value is
-/// quoted already.
+/// Fill a check command's `{{placeholders}}` safely: a value goes in as a
+/// quoted shell argument (a file named `a;rm -rf x.md` stays one argument),
+/// or escaped for the quotes it sits in (`"{{out}}/index.json"`), so it can
+/// never run as a command. `{{files}}` is all targets as separate
+/// arguments. Quotes written right around a placeholder (`"{{path}}"`) are
+/// dropped — the value is quoted already.
 pub(super) fn render_shell(cmd: &str, plan: &Plan) -> String {
-    let mut vars: std::collections::BTreeMap<String, String> = plan
-        .vars
+    let mut vars: std::collections::BTreeMap<String, String> = plan.vars.clone();
+    let files: Vec<String> = plan
+        .targets
         .iter()
-        .map(|(k, v)| (k.clone(), shell_quote(v)))
+        .map(|p| p.display().to_string())
         .collect();
-    vars.insert(
-        "files".into(),
-        plan.targets
-            .iter()
-            .map(|p| shell_quote(&p.display().to_string()))
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
+    vars.insert("files".into(), files.join(" "));
     let mut cmd = cmd.to_string();
     for k in vars.keys() {
         for q in ['"', '\''] {
             cmd = cmd.replace(&format!("{q}{{{{{k}}}}}{q}"), &format!("{{{{{k}}}}}"));
         }
     }
-    crate::compose::render(&cmd, &vars)
+    fill_shell(&cmd, |key, quote| {
+        if key == "files" && quote == Quote::None {
+            // All targets, one argument each.
+            return Some(
+                files
+                    .iter()
+                    .map(|f| shell_quote(f))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+        vars.get(key).map(|v| quote_in(v, quote))
+    })
+}
+
+/// The shell quoting a placeholder sits in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Quote {
+    None,
+    Single,
+    Double,
+}
+
+/// Replace every known `{{key}}` in `cmd`, telling `fill` whether it sits
+/// outside quotes or inside `'…'` / `"…"` (so `"{{out}}/index.json"` stays
+/// one working path). Unknown placeholders are kept as written. cmd.exe
+/// (Windows) has no single quotes.
+fn fill_shell(cmd: &str, fill: impl Fn(&str, Quote) -> Option<String>) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut quote = Quote::None;
+    let mut rest = cmd;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("{{") {
+            if let Some(end) = rest[2..].find("}}") {
+                let key = rest[2..2 + end].trim();
+                if let Some(value) = fill(key, quote) {
+                    out.push_str(&value);
+                    rest = &rest[2 + end + 2..];
+                    continue;
+                }
+            }
+        }
+        quote = match (quote, c) {
+            (Quote::None, '\'') if !cfg!(windows) => Quote::Single,
+            (Quote::None, '"') => Quote::Double,
+            (Quote::Single, '\'') | (Quote::Double, '"') => Quote::None,
+            (q, _) => q,
+        };
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+        // A backslash escapes the next character outside single quotes (sh).
+        if c == '\\' && quote != Quote::Single && !cfg!(windows) {
+            if let Some(next) = rest.chars().next() {
+                out.push(next);
+                rest = &rest[next.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// A value placed inside the given quoting, so it stays literal there.
+fn quote_in(value: &str, quote: Quote) -> String {
+    match quote {
+        Quote::None => shell_quote(value),
+        // Close the quote, add an escaped ', reopen.
+        Quote::Single => value.replace('\'', "'\\''"),
+        // cmd.exe can't escape a " inside quotes (paths never contain one).
+        Quote::Double if cfg!(windows) => value.replace('"', ""),
+        Quote::Double => {
+            let mut s = String::with_capacity(value.len());
+            for c in value.chars() {
+                if matches!(c, '\\' | '"' | '$' | '`') {
+                    s.push('\\');
+                }
+                s.push(c);
+            }
+            s
+        }
+    }
 }
 
 /// One shell argument: `'it'\''s'` (`"…"` on Windows).

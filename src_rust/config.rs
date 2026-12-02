@@ -284,7 +284,10 @@ impl Workspace {
     /// Every folder of `kind`, resolved, in search order: this home's own
     /// folders, then (if enabled) the per-user home's.
     pub fn dirs(&self, kind: DirKind) -> Vec<PathBuf> {
-        self.dirs_layered(kind, user_home().as_deref())
+        // Tests never see the real per-user home: its flows would change
+        // their results (the layering itself is tested with a fake one).
+        let user = if cfg!(test) { None } else { user_home() };
+        self.dirs_layered(kind, user.as_deref())
     }
 
     fn dirs_layered(&self, kind: DirKind, user: Option<&Path>) -> Vec<PathBuf> {

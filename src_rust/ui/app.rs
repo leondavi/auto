@@ -262,7 +262,13 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let config = self.ws.config.clone();
         thread::spawn(move || {
-            let _ = tx.send(scan::scan(&config));
+            // Tests never start the installed agent programs.
+            let found = if cfg!(test) {
+                Vec::new()
+            } else {
+                scan::scan(&config)
+            };
+            let _ = tx.send(found);
         });
         self.scan_rx = Some(rx);
         self.scan_started = Instant::now();
