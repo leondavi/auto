@@ -127,26 +127,34 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         );
     }
 
-    let (user_vars, var_paths) = resolve_path_vars(
+    let skill_dirs: Vec<(String, String)> = skills
+        .iter()
+        .map(|skill| {
+            let dir = skill.dir.clone().unwrap_or_else(|| {
+                skill
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default()
+            });
+            (
+                format!("skill_dir:{}", skill.name),
+                dir.display().to_string(),
+            )
+        })
+        .collect();
+    let mut builtins = variables(flow, &targets, &workdir, &[]);
+    builtins.extend(skill_dirs.iter().cloned());
+    let (user_vars, var_paths) = resolve_vars(
         flow,
+        &opts.vars,
         flow_vars(flow, &opts.vars)?,
+        &builtins,
         &cwd,
         opts.workdir.as_deref(),
     );
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
-    for skill in &skills {
-        let dir = skill.dir.clone().unwrap_or_else(|| {
-            skill
-                .path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default()
-        });
-        vars.insert(
-            format!("skill_dir:{}", skill.name),
-            dir.display().to_string(),
-        );
-    }
+    vars.extend(skill_dirs);
     for (name, body) in &prompts {
         for missing in unresolved(body, &vars) {
             warnings.push(format!(
@@ -553,35 +561,89 @@ pub fn looks_like_path(value: &str) -> bool {
 
 /// Make path-valued variables absolute (relative to where auto was run,
 /// like `--path`): the agent works in another folder and would otherwise
-/// write to the wrong place. Returns the variables and those paths.
+/// write to the wrong place. Returns the value and, for a path, the path.
 ///
 /// With an isolated copy (`isolated`, as `auto compare` gives each agent),
 /// a path inside the original folder points to the same place in the copy,
 /// so agents never write into the real tree or over each other.
-fn resolve_path_vars(
+fn resolve_path_var(
     flow: &Flow,
+    name: &str,
+    value: String,
+    cwd: &Path,
+    isolated: Option<&Path>,
+) -> (String, Option<PathBuf>) {
+    let declared = flow.vars.iter().any(|d| d.name == name && d.path);
+    if !(declared || looks_like_path(&value)) {
+        return (value, None);
+    }
+    let mut p = absolutize(cwd, &crate::config::expand_tilde(value.trim()));
+    if let (Some(copy), Ok(rel)) = (isolated, p.strip_prefix(cwd)) {
+        p = copy.join(rel);
+    }
+    (p.display().to_string(), Some(p))
+}
+
+/// The flow's variables, resolved. A default may use placeholders
+/// (`"out": {"default": "{{path}}.review.md"}`): the built-ins (`path`,
+/// `files`, `cwd`, `flow`, `skill_dir:…`) and other variables, each filled
+/// in once that variable is itself resolved (so a path is already
+/// absolute). Values given with `--var` are taken literally. A default
+/// that refers back to itself through others is kept as written.
+fn resolve_vars(
+    flow: &Flow,
+    given: &[(String, String)],
     vars: Vec<(String, String)>,
+    builtins: &BTreeMap<String, String>,
     cwd: &Path,
     isolated: Option<&Path>,
 ) -> (Vec<(String, String)>, Vec<PathBuf>) {
-    let mut paths = Vec::new();
-    let vars = vars
-        .into_iter()
-        .map(|(k, v)| {
-            let declared = flow.vars.iter().any(|d| d.name == k && d.path);
-            if declared || looks_like_path(&v) {
-                let mut p = absolutize(cwd, &crate::config::expand_tilde(v.trim()));
-                if let (Some(copy), Ok(rel)) = (isolated, p.strip_prefix(cwd)) {
-                    p = copy.join(rel);
-                }
-                paths.push(p.clone());
-                (k, p.display().to_string())
-            } else {
-                (k, v)
+    let is_default = |name: &str| !given.iter().any(|(g, _)| g == name);
+    let names: Vec<&str> = vars.iter().map(|(k, _)| k.as_str()).collect();
+    let mut done: Vec<Option<(String, Option<PathBuf>)>> = vec![None; vars.len()];
+    let pending = |done: &[Option<_>], key: &str| {
+        names
+            .iter()
+            .position(|n| *n == key)
+            .is_some_and(|j| done[j].is_none())
+    };
+    loop {
+        let mut progress = false;
+        for (i, (name, value)) in vars.iter().enumerate() {
+            if done[i].is_some() {
+                continue;
             }
-        })
-        .collect();
-    (vars, paths)
+            let expand = is_default(name);
+            let refs = unresolved(value, &BTreeMap::new());
+            if expand && refs.iter().any(|r| r != name && pending(&done, r)) {
+                continue; // wait for the variables it refers to
+            }
+            let value = if expand {
+                let mut known = builtins.clone();
+                for (j, d) in done.iter().enumerate() {
+                    if let Some((v, _)) = d {
+                        known.insert(names[j].to_string(), v.clone());
+                    }
+                }
+                render(value, &known)
+            } else {
+                value.clone()
+            };
+            done[i] = Some(resolve_path_var(flow, name, value, cwd, isolated));
+            progress = true;
+        }
+        if !progress {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    let mut paths = Vec::new();
+    for ((name, raw), d) in vars.into_iter().zip(done) {
+        let (value, path) = d.unwrap_or_else(|| resolve_path_var(flow, &name, raw, cwd, isolated));
+        paths.extend(path);
+        out.push((name, value));
+    }
+    (out, paths)
 }
 
 /// Placeholders in `template` that `vars` can't fill.
@@ -709,6 +771,7 @@ pub fn parse_var(raw: &str) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::flow::VarDecl;
 
     #[test]
     fn render_fills_known_and_keeps_unknown() {
@@ -774,6 +837,72 @@ mod tests {
     fn detects_target_placeholders() {
         assert!(needs_target("Edit {{ path }} now"));
         assert!(!needs_target("Summarise the repo"));
+    }
+
+    #[test]
+    fn defaults_use_placeholders_and_other_vars() {
+        let decl = |name: &str, default: &str| VarDecl {
+            name: name.into(),
+            default: Some(default.into()),
+            ..Default::default()
+        };
+        let flow = Flow {
+            name: "f".into(),
+            vars: vec![
+                // Refers to a variable declared after it.
+                decl("cmd", "wc -l {{path}} > {{out}} # {{flow}} {{nope}}"),
+                decl("out", "{{path}}.out"),
+                decl("loop", "{{loop}}{{cycle}}"),
+                decl("cycle", "{{loop}}"),
+            ],
+            ..Default::default()
+        };
+        let base = std::env::temp_dir().join("w");
+        let cwd = base.as_path();
+        let a = base.join("a.txt").display().to_string();
+        let out = format!("{a}.out");
+        let mut builtins = BTreeMap::new();
+        builtins.insert("path".to_string(), a.clone());
+        builtins.insert("flow".to_string(), "f".to_string());
+        let get = |vars: &[(String, String)], k: &str| {
+            vars.iter().find(|(n, _)| n == k).unwrap().1.clone()
+        };
+
+        let (vars, paths) = resolve_vars(
+            &flow,
+            &[],
+            flow_vars(&flow, &[]).unwrap(),
+            &builtins,
+            cwd,
+            None,
+        );
+        assert_eq!(get(&vars, "out"), out);
+        assert_eq!(
+            get(&vars, "cmd"),
+            format!("wc -l {a} > {out} # f {{{{nope}}}}")
+        );
+        assert_eq!(
+            get(&vars, "cycle"),
+            "{{loop}}",
+            "a cycle is kept as written"
+        );
+        assert_eq!(paths, [PathBuf::from(&out)]);
+
+        // A --var value is literal, and defaults that use it see it resolved.
+        let given = [("out".to_string(), "r/{{x}}.md".to_string())];
+        let (vars, _) = resolve_vars(
+            &flow,
+            &given,
+            flow_vars(&flow, &given).unwrap(),
+            &builtins,
+            cwd,
+            None,
+        );
+        let given_out = absolutize(cwd, Path::new("r/{{x}}.md"))
+            .display()
+            .to_string();
+        assert_eq!(get(&vars, "out"), given_out);
+        assert!(get(&vars, "cmd").ends_with(&format!("> {given_out} # f {{{{nope}}}}")));
     }
 
     #[test]

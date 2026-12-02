@@ -376,6 +376,10 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          ## How to work\n\n\
          1. Ask what the flow should do and what it runs on, if unclear.\n\
          2. Reuse existing prompts and skills; write new ones only when needed.\n\
+            Compose before you build around auto: a multi-step job is a chain of small flows; a validator, \
+         schema check, scorer, post-step or approval gate is a `check` (a gate: the check fails until \
+         a marker file exists, then `auto resume <id> --recheck`); a deterministic step is a link whose \
+         agent runs your script via `allow_commands`. `auto guide` section 3 has the recipes.\n\
          3. Show the user the files you plan to write and get approval before writing.\n\
          4. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
          5. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n",
