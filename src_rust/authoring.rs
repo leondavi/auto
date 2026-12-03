@@ -207,7 +207,7 @@ pub fn parse_proposal(text: &str) -> Result<Proposal> {
     Ok(proposal)
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()

@@ -13,6 +13,9 @@
 //!   ([`check::verify`]). The first failure stops the chain: it is broken
 //!   at that link, later links are skipped, and `auto resume` continues
 //!   from there ([`resume`]).
+//! - **While building** one (the UI's chain builder), [`preview::preview`]
+//!   predicts every handover the same way, with placeholders for what
+//!   isn't known yet.
 //! - Recording: one `kind: "chain"` record with a [`ChainLink`] per link,
 //!   plus an ordinary record per link run (`parent` = the chain's id).
 //!
@@ -21,6 +24,7 @@
 
 mod check;
 mod output;
+pub mod preview;
 pub mod resume;
 #[cfg(all(test, unix))]
 mod tests;

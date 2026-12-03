@@ -21,6 +21,7 @@ use crate::catalog::{Catalog, Flow, LinkRef, LoadIssue};
 use crate::cli::FlowArgs;
 use crate::config::{Autonomy, Config, Workspace};
 
+mod chaining;
 mod confirm;
 mod dash;
 mod resume;
@@ -171,6 +172,8 @@ pub enum Mode {
     ResumeRun(Box<ResumeOffer>),
     /// Typing the note to resume that run with.
     ResumeNote(Box<ResumeOffer>, Input),
+    /// Building or editing a chain (`c` on the Flows tab).
+    ChainBuilder(Box<super::chain_builder::ChainBuilder>),
     Help,
 }
 
@@ -237,6 +240,8 @@ pub struct App {
     launched: Option<resume::Launched>,
     /// …and, back in the UI, the one to look for once history is read.
     after_run: Option<resume::Launched>,
+    /// A chain to run once, riding along with the open Run dialog.
+    chain_run: Option<chaining::PendingChain>,
 }
 
 impl App {
@@ -272,6 +277,7 @@ impl App {
             history: RunHistory::default(),
             launched: None,
             after_run: None,
+            chain_run: None,
         };
         app.refresh_dashboard();
         app.start_history_load();
@@ -406,6 +412,7 @@ impl App {
 
     pub fn on_key(&mut self, key: KeyEvent) {
         self.handle_key(key);
+        self.attach_chain_run();
         // A dialog that closed forgets its selection, so the next one of
         // the same kind opens on its (safe) default button again.
         if self.confirm().is_none() {
@@ -443,6 +450,7 @@ impl App {
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
             Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
+            Mode::ChainBuilder(b) => self.on_chain_key(b, key),
             Mode::DashboardStart => {
                 match key.code {
                     KeyCode::Char('b') => self.start_dashboard(true),
@@ -550,6 +558,7 @@ impl App {
     fn on_tab_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
             (Tab::Flows, KeyCode::Enter) => self.open_run_dialog(),
+            (Tab::Flows, KeyCode::Char('c')) => self.open_chain_builder(),
             (Tab::Flows, KeyCode::Char('x')) => {
                 if let Some(flow) = self.catalog.flows.get(self.selected()) {
                     if flow.is_chain() {

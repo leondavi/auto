@@ -67,6 +67,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
+        Mode::ChainBuilder(b) => dialogs::chain(
+            frame,
+            &mut app.hits,
+            &app.catalog,
+            &app.ws.config.default_brand,
+            b,
+        ),
         Mode::ResumeRun(_) => {
             app.mode = std::mem::replace(&mut mode, Mode::Normal);
             resume_dialog(frame, app);
@@ -268,6 +275,7 @@ fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<K
         Tab::Flows if resumable => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
             ("R", "continue last run", k('R')),
+            ("c", "chain", k('c')),
             ("p", "preview", k('p')),
             ("x", "export", k('x')),
             ("e", "edit", k('e')),
@@ -276,6 +284,7 @@ fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<K
         ],
         Tab::Flows => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
+            ("c", "chain", k('c')),
             ("p", "preview", k('p')),
             ("x", "export", k('x')),
             ("w", "dashboard", k('w')),
@@ -397,6 +406,10 @@ fn run_dialog(frame: &mut Frame, app: &mut App, browser: &mut FileBrowser) -> Op
         missing: missing_vars(&app.catalog, &flow, &app.run_choices),
     };
     dialogs::run(frame, &mut app.hits, &flow, browser, &info);
+    // A chain run without saving: say what runs after this flow.
+    if let Some((then, needs)) = app.chain_banner() {
+        dialogs::then_banner(frame, &app.hits, &then, &needs);
+    }
     Some(flow)
 }
 

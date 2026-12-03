@@ -1,9 +1,12 @@
 //! Modal dialogs: text input, confirmation, help, the Run dialog with its
-//! file browser, the folder manager for the Directories settings, and
-//! continuing a failed run (`dialogs/resume.rs`).
+//! file browser, the folder manager for the Directories settings,
+//! continuing a failed run (`dialogs/resume.rs`), and the chain builder
+//! (`dialogs/chain.rs`).
 //! Each records its area and buttons in [`Hits`] so the mouse works too.
 
+mod chain;
 mod resume;
+pub use chain::{chain, then_banner};
 pub use resume::resume;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -166,6 +169,18 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("", ""),
         ("Flows: enter", "run — pick targets in the file browser"),
         ("Flows: p / x", "composed-prompt preview / export to agents"),
+        (
+            "Flows: c",
+            "chain: start one with this flow, or edit a chain",
+        ),
+        (
+            "Chain: a d K/J",
+            "add · remove · move links · b m c v: options",
+        ),
+        (
+            "Chain: ctrl+s / ctrl+r",
+            "save (shows the file first) / run now",
+        ),
         (
             "Continue: r n k c",
             "resume · with a note · recheck · conversations",

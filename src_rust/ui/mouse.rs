@@ -150,6 +150,7 @@ fn click_row(app: &mut App, idx: usize) {
             Some(p) => p.select(idx),
             None => e.select(idx),
         },
+        Mode::ChainBuilder(_) => app.on_chain_click(idx),
         _ => {}
     }
 }
