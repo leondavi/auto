@@ -267,3 +267,82 @@ fn recorder_is_shareable() {
     fn assert_sync<T: Sync>() {}
     assert_sync::<Recorder>();
 }
+
+/// A failed run as auto before 0.2.0 recorded it: a bare count as the
+/// error, and no `reason` on the unit.
+fn legacy_record(id: &str, attempts: serde_json::Value) -> String {
+    serde_json::json!({
+        "id": id, "kind": "flow", "flow": "f", "status": "error",
+        "started_at": 1, "updated_at": 2, "finished_at": 2,
+        "units_total": 1, "units_done": 1, "units_ok": 0,
+        "error": "1 of 1 runs failed",
+        "units": [{ "targets": ["/x/a.md"], "ok": false, "brand": "claude",
+                    "duration_ms": 5, "index": 0, "attempts": attempts }],
+    })
+    .to_string()
+}
+
+#[test]
+fn old_failed_runs_get_their_reason_from_the_attempts() {
+    let home = temp_home("legacy");
+    let dir = runs_dir(&home);
+    fs::create_dir_all(&dir).unwrap();
+    let id = "20251201-000000-0000000-0001";
+    let attempts = serde_json::json!([{ "brand": "claude", "attempt": 1, "ok": false,
+        "duration_ms": 5, "steps": [{ "label": "p", "ok": false, "exit_code": 1,
+        "duration_ms": 5, "error": "exit code 1: boom" }] }]);
+    let text = legacy_record(id, attempts);
+    let file = dir.join(format!("{id}.json"));
+    fs::write(&file, &text).unwrap();
+
+    let r = get(&home, id).unwrap();
+    assert_eq!(
+        r.error.as_deref(),
+        Some("1 of 1 runs failed: exit code 1: boom")
+    );
+    assert_eq!(r.units[0]["reason"], "exit code 1: boom");
+    // Listings (which drop unit details) say why too.
+    let list = Index::default().refresh(&home);
+    assert_eq!(list[0].record.error, r.error);
+    // The file itself is left as it was.
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn old_failed_runs_without_details_say_none_was_recorded() {
+    // An attempt that kept nothing about why it failed.
+    let attempts = serde_json::json!([{ "brand": "claude", "attempt": 1, "ok": false }]);
+    let mut r: RunRecord = serde_json::from_str(&legacy_record("x", attempts)).unwrap();
+    r.explain_failure();
+    assert_eq!(
+        r.error.as_deref(),
+        Some("1 of 1 runs failed: no reason recorded (run predates auto 0.2.0)")
+    );
+    assert_eq!(r.units[0]["reason"], NO_REASON_RECORDED);
+
+    // A failed chain with no error at all.
+    let mut chain = RunRecord {
+        kind: "chain".into(),
+        status: Some(Status::Error),
+        ..Default::default()
+    };
+    chain.explain_failure();
+    assert_eq!(chain.error.as_deref(), Some(NO_REASON_RECORDED));
+
+    // Records that already say why, or didn't fail, are left alone.
+    let mut new = RunRecord {
+        status: Some(Status::Error),
+        error: Some("1 of 1 runs failed: timed out".into()),
+        ..Default::default()
+    };
+    new.explain_failure();
+    assert_eq!(new.error.as_deref(), Some("1 of 1 runs failed: timed out"));
+    let mut done = RunRecord {
+        status: Some(Status::Done),
+        ..Default::default()
+    };
+    done.explain_failure();
+    assert_eq!(done.error, None);
+    assert!(is_bare_count("12 of 13 runs failed"));
+    assert!(!is_bare_count("1 of 1 runs failed: x"));
+}

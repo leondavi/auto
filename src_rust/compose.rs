@@ -14,6 +14,7 @@ use crate::access::{holds_secrets, too_broad, unshareable};
 use crate::brands::AgentRequest;
 use crate::catalog::{self, Catalog, Flow, Mode, Skill};
 use crate::config::{Autonomy, Workspace};
+use crate::dirspec::DirSpec;
 
 /// Options for a single flow run, gathered from the CLI or the UI.
 #[derive(Debug, Clone, Default)]
@@ -35,8 +36,9 @@ pub struct RunOptions {
     pub note: Option<String>,
     /// Arguments after `--`, forwarded to the agent CLI.
     pub passthrough: Vec<String>,
-    /// Extra folders for the agent (`--dir`), relative to where auto runs.
-    pub dirs: Vec<String>,
+    /// Extra folders for the agent (`--dir`, `--read-dir`), relative to
+    /// where auto runs.
+    pub dirs: Vec<DirSpec>,
     /// Run the agent in this folder instead of the flow's `workdir`
     /// (`auto compare` gives each agent its own copy).
     pub workdir: Option<PathBuf>,
@@ -75,6 +77,9 @@ pub struct Plan {
     /// Output folders that don't exist yet: created just before the run
     /// (never while planning, so `--dry-run` changes nothing).
     pub create_dirs: Vec<PathBuf>,
+    /// Read-only folders the agent's CLI can't keep read-only: the agent
+    /// is only told not to change them.
+    pub unenforced: Vec<PathBuf>,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -184,6 +189,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         session: opts.session.clone().unwrap_or_default(),
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
+        read_only_dirs: Vec::new(),
         model: opts
             .model
             .clone()
@@ -225,17 +231,19 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // never the filesystem root or the user's home folder (or above): a
     // typo in a path must not open up the whole disk.
     let mut base = base;
-    // Folders asked for by name (the flow's `dirs`, `--dir`) come first, so
-    // targets inside them need nothing more. They are shared as given, but
-    // never one that is too broad or holds credentials: that stops the run,
-    // because it was asked for explicitly. A folder that doesn't exist (yet)
-    // is left out with a warning.
+    // Folders asked for by name (the flow's `dirs`, `--dir`, `--read-dir`)
+    // come first, so targets inside them need nothing more. They are shared
+    // as given, but never one that is too broad or holds credentials: that
+    // stops the run, because it was asked for explicitly. A folder that
+    // doesn't exist (yet) is left out with a warning.
     let named = flow
         .dirs
         .iter()
         .map(|d| (d, workdir.as_path()))
         .chain(opts.dirs.iter().map(|d| (d, cwd.as_path())));
-    for (raw, relative_to) in named {
+    let mut read_only: Vec<PathBuf> = Vec::new();
+    for (spec, relative_to) in named {
+        let raw = &spec.path;
         let rendered = render(raw.trim(), &vars);
         if let Some(missing) = unresolved(&rendered, &vars).first() {
             bail!(
@@ -257,11 +265,28 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             ));
             continue;
         }
+        if spec.read_only {
+            if !read_only.contains(&dir) {
+                read_only.push(dir);
+            }
+            continue;
+        }
         let covered = dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
         if !covered {
             base.add_dirs.push(dir);
         }
     }
+    // A folder named both ways stays read-only (the stricter wins).
+    base.add_dirs.retain(|d| !read_only.contains(d));
+    read_only_conflicts(
+        flow,
+        &workdir,
+        &targets,
+        &outputs,
+        &read_only,
+        &base.add_dirs,
+        &mut warnings,
+    )?;
     let mut create_dirs: Vec<PathBuf> = Vec::new();
     {
         let kinds = targets
@@ -275,8 +300,11 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             } else {
                 path.parent().map(Path::to_path_buf).unwrap_or_default()
             };
-            let covered =
-                dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
+            // Inside a read-only folder: readable, which is all a target or
+            // a path variable may need (outputs there were refused above).
+            let covered = dir.starts_with(&workdir)
+                || base.add_dirs.iter().any(|d| dir.starts_with(d))
+                || read_only.iter().any(|d| dir.starts_with(d));
             if covered || dir.as_os_str().is_empty() {
                 continue;
             }
@@ -331,18 +359,38 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     }
 
     // Some agents can't take every folder name (Gemini: no commas).
-    if let Some(adapter) = crate::brands::find(&ws.config, &brand) {
-        base.add_dirs.retain(|d| {
-            let ok = adapter.can_share(d);
-            if !ok {
-                warnings.push(format!(
-                    "{} can't be given {} (its name has a comma) — not shared with the agent",
-                    adapter.display_name(),
-                    d.display()
-                ));
-            }
-            ok
-        });
+    let adapter = crate::brands::find(&ws.config, &brand);
+    if let Some(adapter) = &adapter {
+        for dirs in [&mut base.add_dirs, &mut read_only] {
+            dirs.retain(|d| {
+                let ok = adapter.can_share(d);
+                if !ok {
+                    warnings.push(format!(
+                        "{} can't be given {} (its name has a comma) — not shared with the agent",
+                        adapter.display_name(),
+                        d.display()
+                    ));
+                }
+                ok
+            });
+        }
+    }
+    // Read-only folders: kept read-only as far as the agent's CLI allows,
+    // and the agent is told in any case. Never claim more than that.
+    base.read_only_dirs = read_only.clone();
+    let mut unenforced = Vec::new();
+    for dir in &read_only {
+        let gap = match &adapter {
+            Some(a) => a.read_only_gap(dir, &base, &workdir),
+            None => Some(format!("{brand} is not a known agent")),
+        };
+        if let Some(why) = gap {
+            warnings.push(format!(
+                "{} is meant to be read-only, but {why} — the agent is only told not to change it",
+                dir.display()
+            ));
+            unenforced.push(dir.clone());
+        }
     }
 
     let render_one = |body: &str| {
@@ -351,6 +399,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             &targets,
             opts.note.as_deref(),
             &outputs,
+            &read_only,
         )
     };
     let steps = match flow.mode {
@@ -375,6 +424,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                     &targets,
                     opts.note.as_deref(),
                     &outputs,
+                    &read_only,
                 )
             };
             let label = prompts
@@ -415,7 +465,64 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         outputs,
         must_edit: flow.must_edit,
         create_dirs,
+        unenforced,
     })
+}
+
+/// Read-only folders that contradict the flow stop the run before anything
+/// is paid for: the work folder, a declared output or a target the flow
+/// must edit inside one could never be written by an agent that enforces
+/// read-only. A writable folder inside one only gets a warning.
+fn read_only_conflicts(
+    flow: &Flow,
+    workdir: &Path,
+    targets: &[PathBuf],
+    outputs: &[PathBuf],
+    read_only: &[PathBuf],
+    writable: &[PathBuf],
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let inside = |p: &Path| read_only.iter().find(|r| p.starts_with(r));
+    if let Some(r) = inside(workdir) {
+        bail!(
+            "the read-only folder {} contains the work folder {} — the agent could change nothing; \
+             name a folder beside the work folder instead",
+            r.display(),
+            workdir.display()
+        );
+    }
+    for o in outputs {
+        if let Some(r) = inside(o) {
+            bail!(
+                "flow '{}' must write {}, which is inside the read-only folder {}",
+                flow.name,
+                o.display(),
+                r.display()
+            );
+        }
+    }
+    if flow.must_edit {
+        for t in targets {
+            if let Some(r) = inside(t) {
+                bail!(
+                    "flow '{}' edits its targets in place, but {} is inside the read-only folder {}",
+                    flow.name,
+                    t.display(),
+                    r.display()
+                );
+            }
+        }
+    }
+    for w in writable {
+        if let Some(r) = inside(w) {
+            warnings.push(format!(
+                "{} is inside the read-only folder {} — agents that enforce read-only won't write there either",
+                w.display(),
+                r.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Expand target patterns (paths, directories or globs) relative to `cwd`.
@@ -739,6 +846,7 @@ fn finish_prompt(
     targets: &[PathBuf],
     note: Option<&str>,
     outputs: &[PathBuf],
+    read_only: &[PathBuf],
 ) -> String {
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
@@ -754,6 +862,15 @@ fn finish_prompt(
         text.push_str("\n\n# Expected output\n\nThis task must produce (auto checks each one exists afterwards):\n");
         for o in outputs {
             text.push_str(&format!("- {}\n", o.display()));
+        }
+    }
+    if !read_only.is_empty() {
+        text.push_str(
+            "\n\n# Read-only folders\n\nYou may read these folders, but do not create, change, \
+             move or delete anything in them:\n",
+        );
+        for d in read_only {
+            text.push_str(&format!("- {}\n", d.display()));
         }
     }
     if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
@@ -827,8 +944,8 @@ mod tests {
     #[test]
     fn target_section_only_when_not_mentioned() {
         let t = vec![PathBuf::from("/x/a.md")];
-        assert!(finish_prompt("Fix it", &t, None, &[]).contains("# Target files"));
-        assert!(!finish_prompt("Fix /x/a.md", &t, None, &[]).contains("# Target files"));
+        assert!(finish_prompt("Fix it", &t, None, &[], &[]).contains("# Target files"));
+        assert!(!finish_prompt("Fix /x/a.md", &t, None, &[], &[]).contains("# Target files"));
     }
 
     #[test]

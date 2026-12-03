@@ -1,6 +1,7 @@
 //! Engine tests with real processes: stand-in agents are shell scripts.
 use super::*;
 use crate::config::{Config, CustomBrand};
+use crate::dirspec::DirSpec;
 use std::fs;
 
 /// A workspace with a custom "agent" that is really a shell script, so
@@ -389,6 +390,43 @@ fn failing_check_fails_the_run() {
 }
 
 #[test]
+fn every_way_a_unit_fails_records_a_reason() {
+    // (agent script, check, what the reason must say)
+    let cases = [
+        ("cat > /dev/null; exit 3", None, "exit code 3"),
+        ("cat > /dev/null; kill -TERM $$", None, "signal 15 (SIGTERM"),
+        (
+            "cat > /dev/null; echo 'AUTO_FAILED: no input'",
+            None,
+            "no input",
+        ),
+        ("cat > /dev/null; sleep 5", None, "timed out"),
+        (
+            "cat > /dev/null",
+            Some("echo partial; sleep 5"),
+            "timed out after 1s",
+        ),
+        ("cat > /dev/null", Some("exit 1"), "check `exit 1` failed"),
+    ];
+    for (i, (script, check, want)) in cases.into_iter().enumerate() {
+        let (ws, root) = fixture(&format!("why{i}"), script);
+        let x = ExecOptions {
+            check: check.map(String::from),
+            timeout: Some(Duration::from_secs(1)),
+            capture: true,
+            quiet: true,
+            ..Default::default()
+        };
+        let r = run_flow(&ws, &root, x);
+        assert!(!r.ok, "{script}");
+        let reason = r.units[0].reason.clone().unwrap_or_default();
+        assert!(reason.contains(want), "{script}: {reason}");
+        let summary = r.failure_summary().unwrap();
+        assert!(summary.contains(want), "{script}: {summary}");
+    }
+}
+
+#[test]
 fn a_mistyped_path_never_grants_a_broad_folder() {
     let (ws, root) = fixture("broad", "cat > /dev/null");
     fs::write(root.join("prompts/v.md"), "Write {{path}} to {{out}}").unwrap();
@@ -552,7 +590,7 @@ fn named_dirs_are_shared_relative_and_with_placeholders() {
     let base = RunOptions {
         paths: vec![root.join("work/a.md").display().to_string()],
         vars: vec![("extra".into(), elsewhere.display().to_string())],
-        dirs: vec![cli.display().to_string()],
+        dirs: vec![DirSpec::read_write(cli.display().to_string())],
         ..Default::default()
     };
     let plan = compose::plan(&ws, &cat, cat.flow("d").unwrap(), &base).unwrap();
@@ -562,12 +600,14 @@ fn named_dirs_are_shared_relative_and_with_placeholders() {
     }
     // Shared once, even when also reachable another way.
     assert_eq!(dirs.iter().filter(|d| *d == &elsewhere).count(), 1);
-    assert_eq!(cat.flow("e").unwrap().dirs, vec!["a".to_string()]);
-    assert_eq!(cat.flow("g").unwrap().dirs, vec!["b".to_string()]);
+    assert_eq!(cat.flow("e").unwrap().dirs, vec![DirSpec::read_write("a")]);
+    assert_eq!(cat.flow("g").unwrap().dirs, vec![DirSpec::read_write("b")]);
 
     // A folder that doesn't exist (yet) is left out, with a warning.
     let missing = RunOptions {
-        dirs: vec![root.join("no-such-folder").display().to_string()],
+        dirs: vec![DirSpec::read_write(
+            root.join("no-such-folder").display().to_string(),
+        )],
         ..base.clone()
     };
     let plan = compose::plan(&ws, &cat, cat.flow("d").unwrap(), &missing).unwrap();
@@ -599,7 +639,7 @@ fn named_dirs_never_open_broad_or_credential_folders() {
     for dir in refused {
         let base = RunOptions {
             paths: vec![root.join("work/a.md").display().to_string()],
-            dirs: vec![dir.display().to_string()],
+            dirs: vec![DirSpec::read_write(dir.display().to_string())],
             ..Default::default()
         };
         let err = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base)
@@ -653,7 +693,10 @@ fn gemini_is_never_given_a_folder_with_a_comma() {
     let cat = Catalog::load(&ws);
     let base = |brand: &str| RunOptions {
         paths: vec![root.join("work/a.md").display().to_string()],
-        dirs: vec![comma.display().to_string(), plain.display().to_string()],
+        dirs: crate::dirspec::from_flags(
+            &[comma.display().to_string(), plain.display().to_string()],
+            &[],
+        ),
         brand: Some(brand.into()),
         ..Default::default()
     };
@@ -664,4 +707,116 @@ fn gemini_is_never_given_a_folder_with_a_comma() {
     // Other agents take each folder as its own argument: no problem there.
     let claude = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base("claude")).unwrap();
     assert!(claude.steps[0].request.add_dirs.contains(&comma));
+}
+
+#[test]
+fn read_only_dirs_are_readable_and_enforced_where_the_agent_can() {
+    let (ws, root) = fixture("dirs-ro", "cat > /dev/null");
+    let reference = root.join("ref");
+    let both = root.join("both");
+    let cli = root.join("cli-ref");
+    for d in [&reference, &both, &cli] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(reference.join("data.md"), "x").unwrap();
+    // The object form, and a folder named both ways (read-only wins).
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true},"../both"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = |brand: &str| RunOptions {
+        paths: vec![reference.join("data.md").display().to_string()],
+        dirs: crate::dirspec::from_flags(
+            &[],
+            &[cli.display().to_string(), both.display().to_string()],
+        ),
+        brand: Some(brand.into()),
+        ..Default::default()
+    };
+    let claude = compose::plan(&ws, &cat, cat.flow("r").unwrap(), &base("claude")).unwrap();
+    let req = &claude.steps[0].request;
+    for d in [&reference, &both, &cli] {
+        assert!(
+            req.read_only_dirs.contains(d),
+            "{} not read-only",
+            d.display()
+        );
+        assert!(!req.add_dirs.contains(d), "{} also writable", d.display());
+    }
+    // A target inside a read-only folder needs no other access.
+    assert!(!req.add_dirs.iter().any(|d| d.starts_with(&reference)));
+    assert!(req.prompt.contains("# Read-only folders"));
+    assert!(claude.unenforced.is_empty(), "{:?}", claude.warnings);
+    let line = folders_line(&claude).unwrap();
+    assert!(
+        line.contains("read-only:") && line.contains("(enforced)"),
+        "{line}"
+    );
+    let commands = command_lines(&ws, &claude).unwrap();
+    assert!(
+        commands.iter().any(|c| c.contains("--disallowedTools")),
+        "{commands:?}"
+    );
+
+    // Gemini can't enforce it: said in a warning, the dry run and the prompt.
+    let gemini = compose::plan(&ws, &cat, cat.flow("r").unwrap(), &base("gemini")).unwrap();
+    assert_eq!(gemini.unenforced.len(), 3);
+    assert!(gemini.warnings.iter().any(|w| w.contains("only told")));
+    assert!(folders_line(&gemini).unwrap().contains("not enforced"));
+    assert!(unenforced_warning(&gemini).is_some());
+    assert!(gemini.steps[0]
+        .request
+        .prompt
+        .contains("# Read-only folders"));
+}
+
+#[test]
+fn read_only_dirs_that_contradict_the_flow_stop_the_run() {
+    let (ws, root) = fixture("dirs-ro-conflict", "cat > /dev/null");
+    let reference = root.join("ref");
+    fs::create_dir_all(&reference).unwrap();
+    fs::write(reference.join("a.md"), "x").unwrap();
+    fs::write(
+        root.join("flows/o.json"),
+        r#"{"prompts":["p"],"workdir":"work","outputs":["{{out}}"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/m.json"),
+        r#"{"prompts":["p"],"workdir":"work","must_edit":true}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let read_only =
+        |dir: &std::path::Path| crate::dirspec::from_flags(&[], &[dir.display().to_string()]);
+    let err = |flow: &str, opts: RunOptions| {
+        compose::plan(&ws, &cat, cat.flow(flow).unwrap(), &opts)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+    };
+    // An output inside it.
+    let out = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        vars: vec![("out".into(), reference.join("o.md").display().to_string())],
+        dirs: read_only(&reference),
+        ..Default::default()
+    };
+    assert!(err("o", out).contains("inside the read-only folder"));
+    // A target the flow must edit.
+    let edit = RunOptions {
+        paths: vec![reference.join("a.md").display().to_string()],
+        dirs: read_only(&reference),
+        ..Default::default()
+    };
+    assert!(err("m", edit).contains("edits its targets in place"));
+    // The work folder itself.
+    let around = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        dirs: read_only(&root),
+        ..Default::default()
+    };
+    assert!(err("m", around).contains("contains the work folder"));
 }

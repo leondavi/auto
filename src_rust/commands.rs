@@ -237,7 +237,8 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
         ),
     );
     if !flow.dirs.is_empty() {
-        term::kv("folders", &flow.dirs.join(", "));
+        let list: Vec<String> = flow.dirs.iter().map(ToString::to_string).collect();
+        term::kv("folders", &list.join(", "));
     }
     if !flow.allow_commands.is_empty() {
         term::kv("may run", &flow.allow_commands.join(", "));

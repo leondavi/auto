@@ -47,7 +47,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         vars: args.vars.clone(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
-        dirs: args.dirs.clone(),
+        dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
         then: vec![],
         max_cost: args.max_cost.or(flow.max_cost),
         raise_cost: args.raise_cost,
@@ -62,7 +62,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         autonomy: args.autonomy,
         note: args.note,
         passthrough: args.passthrough,
-        dirs: args.dirs,
+        dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
         workdir: None,
     };
 

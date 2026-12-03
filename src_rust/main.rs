@@ -34,6 +34,7 @@ mod compare;
 mod compose;
 mod config;
 mod dashboard;
+mod dirspec;
 mod exec;
 mod export;
 mod handover;

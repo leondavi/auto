@@ -31,7 +31,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::exec::report::{Report, UnitReport};
+use crate::dirspec::DirSpec;
+use crate::exec::report::{Report, UnitReport, UNKNOWN_FAILURE};
 use crate::exec::Observer;
 use crate::usage::Usage;
 
@@ -48,6 +49,28 @@ pub const STALE_AFTER_MS: u64 = 30_000;
 /// Why a run that went silent is interrupted (it can't say so itself).
 pub const STOPPED_REPORTING: &str =
     "auto stopped reporting before the run finished (Ctrl+C, a closed terminal or a crash)";
+/// A failed run recorded before auto 0.2.0 whose reason can't be recovered
+/// from what the record kept.
+pub const NO_REASON_RECORDED: &str = "no reason recorded (run predates auto 0.2.0)";
+
+/// `"2 of 5 runs failed"` and nothing more: how runs recorded before auto
+/// 0.2.0 described a failure.
+fn is_bare_count(error: &str) -> bool {
+    let words: Vec<&str> = error.split_whitespace().collect();
+    matches!(
+        words.as_slice(),
+        [n, "of", m, "runs" | "run", "failed"]
+            if n.parse::<u64>().is_ok() && m.parse::<u64>().is_ok()
+    )
+}
+
+/// A record as read from disk, with a reason for old failed runs
+/// ([`RunRecord::explain_failure`]).
+fn parse_record(text: &str) -> Option<RunRecord> {
+    let mut r: RunRecord = serde_json::from_str(text).ok()?;
+    r.explain_failure();
+    Some(r)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -112,9 +135,9 @@ pub struct RunMeta {
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub passthrough: Vec<String>,
-    /// `--dir` folders (and a chain's own `dirs`), as given.
+    /// `--dir` / `--read-dir` folders (and a chain's own `dirs`), as given.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub dirs: Vec<String>,
+    pub dirs: Vec<DirSpec>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<String>,
     /// `--max-cost` / `--raise-cost`.
@@ -209,7 +232,7 @@ pub struct ChainLink {
     pub model: Option<String>,
     /// The link's own extra folders (from the chain definition).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub dirs: Vec<String>,
+    pub dirs: Vec<DirSpec>,
     /// The files this link received (resolved), for resuming.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
@@ -262,6 +285,49 @@ impl RunRecord {
             self.error.get_or_insert_with(|| STOPPED_REPORTING.into());
         }
         self.status = Some(status);
+    }
+
+    /// Records written before auto 0.2.0 kept only a count as a failed
+    /// run's error ("1 of 1 runs failed") and no `reason` on failed units,
+    /// though the reason was usually in the units' attempts. Fill both in
+    /// for display, from the attempts where possible, and otherwise say
+    /// plainly that none was recorded. The file itself is never changed.
+    pub fn explain_failure(&mut self) {
+        if self.status != Some(Status::Error) {
+            return;
+        }
+        let mut units: Vec<UnitReport> = Vec::new();
+        for v in &mut self.units {
+            let Ok(mut u) = serde_json::from_value::<UnitReport>(v.clone()) else {
+                continue;
+            };
+            let missing = u.reason.as_deref().is_none_or(|r| r.trim().is_empty());
+            if !u.ok && missing {
+                let why = u.failure();
+                let why = if why == UNKNOWN_FAILURE || why.trim().is_empty() {
+                    NO_REASON_RECORDED.to_string()
+                } else {
+                    why
+                };
+                if let Some(map) = v.as_object_mut() {
+                    map.insert("reason".into(), Value::from(why.clone()));
+                }
+                u.reason = Some(why);
+            }
+            units.push(u);
+        }
+        let error = self.error.as_deref().map(str::trim).unwrap_or_default();
+        if !(error.is_empty() || is_bare_count(error)) {
+            return;
+        }
+        let derived = (self.kind.is_empty() || self.kind == "flow")
+            .then(|| Report::new(&self.flow, units, Duration::ZERO).failure_summary())
+            .flatten();
+        self.error = Some(match derived {
+            Some(summary) => summary,
+            None if error.is_empty() => NO_REASON_RECORDED.into(),
+            None => format!("{error}: {NO_REASON_RECORDED}"),
+        });
     }
 
     pub fn effective_status(&self, now: u64) -> Status {
@@ -752,7 +818,7 @@ pub fn record_path(home: &Path, id: &str) -> Option<PathBuf> {
 /// One run in full, with its effective status.
 pub fn get(home: &Path, id: &str) -> Option<RunRecord> {
     let text = fs::read_to_string(record_path(home, id)?).ok()?;
-    let mut r: RunRecord = serde_json::from_str(&text).ok()?;
+    let mut r = parse_record(&text)?;
     r.settle(now_ms());
     Some(r)
 }
@@ -807,7 +873,7 @@ pub fn chain_runs(home: &Path) -> Vec<RunRecord> {
         .iter()
         .flat_map(|d| record_files(d))
         .filter_map(|p| fs::read_to_string(p).ok())
-        .filter_map(|t| serde_json::from_str::<RunRecord>(&t).ok())
+        .filter_map(|t| parse_record(&t))
         .filter(|r| r.kind == "chain")
         .map(|mut r| {
             r.settle(now_ms());
@@ -976,7 +1042,7 @@ impl Index {
             }
             let parsed = fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| serde_json::from_str::<RunRecord>(&t).ok());
+                .and_then(|t| parse_record(&t));
             if let Some(record) = parsed {
                 self.entries
                     .insert(path, (stamp.0, stamp.1, summarize(record)));

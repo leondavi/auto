@@ -34,6 +34,7 @@ use crate::catalog::{Catalog, Flow, LinkRef, LinkSpec};
 use crate::cli::FlowArgs;
 use crate::compose::{self, Plan, RunOptions};
 use crate::config::Workspace;
+use crate::dirspec;
 use crate::exec::{self, report::Report, ExecOptions};
 use crate::history::{self, ChainLink, FileStamp, Origin, Recorder, RunMeta, RunRecord};
 use crate::usage::Usage;
@@ -94,6 +95,7 @@ pub fn links_json(flow: &Flow, cat: &Catalog) -> serde_json::Value {
                 "vars": l.vars,
                 "brand": l.brand,
                 "model": l.model,
+                "dirs": l.dirs,
                 "hands_over": target.map(|f| if f.outputs.is_empty() { "its target files".to_string() } else { f.outputs.join(", ") }),
             })
         })
@@ -166,8 +168,13 @@ pub fn run(
         // The chain's own folders go to every link (recorded, so a resume
         // keeps them).
         for d in &saved.dirs {
-            if !args.dirs.contains(d) {
-                args.dirs.push(d.clone());
+            let list = if d.read_only {
+                &mut args.read_dirs
+            } else {
+                &mut args.dirs
+            };
+            if !list.contains(&d.path) {
+                list.push(d.path.clone());
             }
         }
         if args.paths.is_empty() {
@@ -492,8 +499,15 @@ fn link_options(
         autonomy: args.autonomy,
         note: if i == 0 { args.note.clone() } else { None },
         passthrough: args.passthrough.clone(),
-        // The chain's folders (`--dir`, its own `dirs`), plus this link's.
-        dirs: args.dirs.iter().chain(&spec.dirs).cloned().collect(),
+        // The chain's folders (`--dir`, `--read-dir`, its own `dirs`), plus
+        // this link's.
+        dirs: {
+            let mut dirs = dirspec::from_flags(&args.dirs, &args.read_dirs);
+            for d in &spec.dirs {
+                dirspec::merge(&mut dirs, d);
+            }
+            dirs
+        },
         workdir: None,
     }
 }
@@ -681,7 +695,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         vars: vars.to_vec(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
-        dirs: args.dirs.clone(),
+        dirs: dirspec::from_flags(&args.dirs, &args.read_dirs),
         then: args.then.clone(),
         max_cost: args.max_cost,
         raise_cost: args.raise_cost,
