@@ -7,7 +7,7 @@ import {
   plural, basename, tagChips, copy,
 } from "./ui.js";
 import {
-  chainView, chainRail, chainState, resumeCommand, flowResumeCommand, runLink, capGauge, capCallout,
+  chainView, chainRail, chainState, resumeCommand, flowResumeCommand, runLink, capGauge, capCallout, liveNotes,
 } from "./views-chain.js";
 
 /** Agents whose conversation `auto resume --continue` can reopen. */
@@ -217,7 +217,7 @@ export function runView(ctx, run) {
     h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"),
       run.parent ? [h("a", { href: `#/runs/${run.parent}` }, `chain · link ${(run.link || 0) + 1}`), h("span", { class: "sep", "aria-hidden": "true" }, "/")] : null,
       h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
-    chainContext(ctx, run), hero, totals, subtabs, body);
+    chainContext(ctx, run), hero, liveNotes(run), totals, subtabs, body);
 }
 
 /** The run's error, plus which units failed and why (their last attempt). */
@@ -340,7 +340,8 @@ function attempt(a, run, key) {
     a.error ? code(a.error, { error: true, wrap: true, key: `${key}:err` }) : null,
     (a.steps || []).map((s, k) => h("div", { class: "step" },
       h("div", { class: "step-head" },
-        h("strong", {}, s.label), s.ok ? badge("ok", "ok") : badge("failed", "err"),
+        h("strong", {}, s.label), s.stopped_for_note ? badge("stopped for a note", "info", "auto note --hard stopped the agent here; the step went on with the note")
+          : s.ok ? badge("ok", "ok") : badge("failed", "err"),
         s.timed_out ? badge("timed out", "warn") : null,
         s.exit_code != null ? h("span", {}, `exit ${s.exit_code}`) : null,
         h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null,

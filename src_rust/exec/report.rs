@@ -18,6 +18,10 @@ pub struct StepReport {
     pub exit_code: Option<i32>,
     #[serde(skip_serializing_if = "is_false")]
     pub timed_out: bool,
+    /// A hard note (`auto note --hard`) stopped the agent here; the step
+    /// went on with the note, so this is not a failure.
+    #[serde(skip_serializing_if = "is_false")]
+    pub stopped_for_note: bool,
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
@@ -157,7 +161,7 @@ impl UnitReport {
         }
         last.steps
             .iter()
-            .find(|s| !s.ok)
+            .find(|s| !s.ok && !s.stopped_for_note)
             .and_then(|s| s.error.clone())
             .unwrap_or_else(|| UNKNOWN_FAILURE.into())
     }
@@ -194,6 +198,9 @@ pub struct Report {
     /// The run this one continued (`auto resume`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resumed_from: Option<String>,
+    /// Notes added while it ran (`auto note`), with where they went.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live_notes: Vec<crate::notes::Note>,
 }
 
 impl Report {
@@ -219,6 +226,7 @@ impl Report {
             run_id: None,
             resume: None,
             resumed_from: None,
+            live_notes: Vec::new(),
         }
     }
 

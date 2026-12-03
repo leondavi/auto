@@ -129,6 +129,10 @@ pub struct Flow {
     /// overrides it). For a chain, the cap of the whole chain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_cost: Option<f64>,
+    /// `false`: refuse live notes (`auto note`) for runs of this flow.
+    /// Notes are allowed by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_notes: Option<bool>,
     /// A chain: run these flows one after another instead of prompts, each
     /// working on what the previous one handed over (see `chain.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]

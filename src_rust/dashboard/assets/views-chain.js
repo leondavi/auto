@@ -178,6 +178,23 @@ function connector(run, l, i, next) {
     l.check ? badge(l.check_ok ? "check ok" : "check", l.check_ok ? "ok" : "", l.check) : null);
 }
 
+/** Notes added while the run ran (`auto note`), read-only: each one's
+ *  level, status, and where and how it reached an agent. */
+export function liveNotes(run) {
+  const notes = run.live_notes || [];
+  if (!notes.length) return null;
+  const tone = { delivered: "ok", waiting: "warn", "not delivered": "err" };
+  const where = (d) => `${d.link != null ? `link ${d.link + 1}, ` : ""}unit ${d.unit + 1}: ${d.how}`;
+  return h("section", { class: "section live-notes", "aria-label": "Live notes" },
+    h("div", { class: "section-head" }, h("h2", {}, "Live notes"), h("span", { class: "faint" }, "added with auto note while it ran")),
+    h("ul", { class: "live-notes-list" }, notes.map((n) => h("li", { class: "card live-note" },
+      h("div", { class: "chips" }, h("strong", {}, `#${n.id}`), badge(n.level, "info"), badge(n.status, tone[n.status] || ""),
+        n.file ? badge(basename(n.file), "", n.file) : null, n.from_agent ? badge("from an agent", "warn") : null,
+        h("span", { class: "faint" }, since(n.added_at))),
+      h("p", { class: "note-text" }, n.text),
+      (n.deliveries || []).length ? h("p", { class: "note-went muted" }, n.deliveries.map(where).join(" · ")) : null))));
+}
+
 export function chainView(ctx, run, rerun, fact) {
   const now = ctx.data.now;
   const links = run.chain || [];
@@ -237,5 +254,5 @@ export function chainView(ctx, run, rerun, fact) {
 
   return h("div", {},
     h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
-    hero, body);
+    hero, liveNotes(run), body);
 }

@@ -41,6 +41,9 @@ pub struct ChainReport {
     pub duration_ms: u64,
     pub totals: Totals,
     pub links: Vec<LinkReport>,
+    /// Notes added while it ran (`auto note`), with where they went.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live_notes: Vec<crate::notes::Note>,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,6 +107,7 @@ pub fn report(
             .zip(reports)
             .map(|(link, report)| LinkReport { link, report })
             .collect(),
+        live_notes: Vec::new(),
     }
 }
 

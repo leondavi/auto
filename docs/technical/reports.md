@@ -39,6 +39,8 @@
 - **output** is the agent's final message. When a step fails, **error** says why: the agent's own `AUTO_FAILED:` reason, "timed out", the exit code with the end of stderr, or the signal that ended the agent (e.g. `terminated by signal 9 (SIGKILL: …)`). A check stopped by `--timeout` ends its output with "timed out after Ns".
 - **reason** appears on a failed unit: one short line saying why it failed (the last attempt's error, a failing check's last line, or the failed step's error), so you don't have to dig through the attempts.
 - **run_id** is the run's id in the run history (when history is on). On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
+- **live_notes** lists the notes added while the run ran (`auto note`; see [Live notes](../guides/live-notes.md)): `{id, level, text, file?, added_at, units?, from_agent?, deliveries: [{link?, unit, at, how}], status}`. `level` is `soft`, `now` or `hard`; `status` is `delivered` or `not delivered` (it never reached an agent). Absent when there were none. Chain reports have it too.
+- A step a hard note stopped has `"stopped_for_note": true` and no `error`: the step went on with the note (the next step in the list), and it isn't a failed attempt.
 - A report made by `auto resume` has **resumed_from** (the run it continued). Units kept from that run have `"reused": true` and don't count toward `totals.usage`; an attempt that only checked files fixed by hand (`--recheck`) has `"rechecked": true` and no steps.
 
 `auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.
@@ -55,6 +57,7 @@ broken_at       the link that broke (1-based), when it broke
 reason          why
 resume          the exact command to continue
 resumed_from    the run it resumed, if any
+live_notes      notes added while it ran (as in a flow report)
 links[]         per link: flow, status (ok · failed · broken · skipped · reused),
                 inputs, handover (files passed on), problems, check, check_ok,
                 changed, duration_ms, usage, run_id, and `report` (its flow report)

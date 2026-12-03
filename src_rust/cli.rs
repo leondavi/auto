@@ -207,6 +207,40 @@ pub enum Command {
         #[command(flatten)]
         overrides: FlowArgs,
     },
+    /// Add a note to a run in progress: guidance the agent gets while it
+    /// works. Soft (the default): after its next tool call. --now: its next
+    /// tool call is refused with the note. --hard: auto stops it and
+    /// continues the same conversation with the note. Without a run id: the
+    /// run in progress started in this folder.
+    #[command(after_help = "Examples:\n  \
+        auto note \"use the v2 API, not v1\"\n  \
+        auto note 20261203-141502 --now \"stop: don't touch the migrations\"\n  \
+        auto note --file docs/intro.md \"keep the intro under 100 words\"\n  \
+        auto note --list")]
+    Note {
+        /// The run's id (or a unique start or end of it), then the note.
+        #[arg(value_name = "RUN] [TEXT", num_args = 0..=2)]
+        args: Vec<String>,
+        /// Refuse the agent's next tool call, with the note as the reason.
+        #[arg(long, conflicts_with = "hard")]
+        now: bool,
+        /// Stop the agent and continue its conversation with the note (for
+        /// an agent stuck in one long step; the conversation is sent again).
+        #[arg(long)]
+        hard: bool,
+        /// Only for the unit working on this file (an --each run).
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        /// Don't ask before --hard stops the agent.
+        #[arg(short, long)]
+        yes: bool,
+        /// Show the run's notes: their status, and where and how each went.
+        #[arg(long, conflicts_with_all = ["now", "hard", "file"])]
+        list: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Open the web dashboard: every run (running, done, error,
     /// interrupted), live in your browser.
     #[command(alias = "web")]
@@ -546,6 +580,41 @@ pub struct ExternalFlow {
     pub home: Option<PathBuf>,
     #[command(flatten)]
     pub args: FlowArgs,
+}
+
+/// `auto note`'s positional words: `[RUN] TEXT`, or `[RUN]` with --list.
+pub fn note_options(
+    args: Vec<String>,
+    now: bool,
+    hard: bool,
+    file: Option<String>,
+    yes: bool,
+    list: bool,
+    json: bool,
+) -> anyhow::Result<crate::notes::command::NoteOptions> {
+    use crate::notes::Level;
+    let mut args = args.into_iter();
+    let (run, text) = match (list, args.len()) {
+        (true, 0) => (None, None),
+        (true, 1) => (args.next(), None),
+        (true, _) => anyhow::bail!("--list takes at most a run id"),
+        (false, 0) => anyhow::bail!("say what the note is: auto note [RUN] \"text\""),
+        (false, 1) => (None, args.next()),
+        (false, _) => (args.next(), args.next()),
+    };
+    Ok(crate::notes::command::NoteOptions {
+        run,
+        text,
+        level: match (now, hard) {
+            (true, _) => Level::Now,
+            (_, true) => Level::Hard,
+            _ => Level::Soft,
+        },
+        file,
+        yes,
+        list,
+        json,
+    })
 }
 
 fn parse_tag(s: &str) -> Result<String, String> {

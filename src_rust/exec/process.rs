@@ -32,12 +32,24 @@ pub struct ProcessResult {
     pub exit_code: Option<i32>,
     pub success: bool,
     pub timed_out: bool,
+    /// Stopped on request (a hard note), not because it failed.
+    pub stopped: bool,
     /// The signal that ended the process, if one did (Unix).
     pub signal: Option<i32>,
     pub stdout: String,
     pub stderr: String,
     pub duration: Duration,
 }
+
+/// Asked about every [`STOP_EVERY`] while an agent runs; `true` stops it
+/// (SIGINT, then a kill after [`STOP_GRACE`]). It must be cheap.
+pub type StopCheck<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// How often a [`StopCheck`] is asked.
+const STOP_EVERY: Duration = Duration::from_millis(300);
+/// How long a stopped agent gets to exit on its own before it is killed.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Run an agent invocation with `executable` in `workdir`.
 pub fn run(
@@ -47,6 +59,19 @@ pub fn run(
     env: &[(String, String)],
     output: Output,
     timeout: Option<Duration>,
+) -> Result<ProcessResult> {
+    run_stoppable(executable, inv, workdir, env, output, timeout, None)
+}
+
+/// [`run`], stopping the agent early when `stop` says so.
+pub fn run_stoppable(
+    executable: &Path,
+    inv: &Invocation,
+    workdir: &Path,
+    env: &[(String, String)],
+    output: Output,
+    timeout: Option<Duration>,
+    stop: Option<StopCheck>,
 ) -> Result<ProcessResult> {
     let mut cmd = Command::new(executable);
     cmd.args(&inv.args).current_dir(workdir);
@@ -58,7 +83,7 @@ pub fn run(
     } else {
         Stdio::null()
     });
-    spawn_and_wait(cmd, inv.stdin.clone(), output, timeout)
+    spawn_and_wait(cmd, inv.stdin.clone(), output, timeout, stop)
         .with_context(|| format!("launching {}", executable.display()))
 }
 
@@ -90,7 +115,7 @@ pub fn run_shell(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    spawn_and_wait(cmd, None, Output::Capture, timeout)
+    spawn_and_wait(cmd, None, Output::Capture, timeout, None)
         .with_context(|| format!("running check `{command}`"))
 }
 
@@ -103,6 +128,7 @@ fn spawn_and_wait(
     stdin: Option<String>,
     output: Output,
     timeout: Option<Duration>,
+    stop: Option<StopCheck>,
 ) -> Result<ProcessResult> {
     let capture = output == Output::Capture;
     if output == Output::Tee {
@@ -141,9 +167,13 @@ fn spawn_and_wait(
     let out_reader = child.stdout.take().map(|p| Reader::start(p, tee));
     let err_reader = child.stderr.take().map(|p| Reader::start(p, false));
 
-    let (status, timed_out) = wait(&mut child, timeout, capture)?;
+    let Waited {
+        status,
+        timed_out,
+        stopped,
+    } = wait(&mut child, timeout, capture, stop)?;
     if let Some(w) = writer {
-        if w.is_finished() || !timed_out {
+        if w.is_finished() || !(timed_out || stopped) {
             let _ = w.join();
         }
     }
@@ -151,8 +181,9 @@ fn spawn_and_wait(
     let collect = |r: Option<Reader>| r.map(|r| r.finish(deadline)).unwrap_or_default();
     Ok(ProcessResult {
         exit_code: status.and_then(|s| s.code()),
-        success: !timed_out && status.is_some_and(|s| s.success()),
+        success: !timed_out && !stopped && status.is_some_and(|s| s.success()),
         timed_out,
+        stopped,
         signal: status.and_then(signal_of),
         stdout: collect(out_reader),
         stderr: collect(err_reader),
@@ -235,28 +266,73 @@ impl Reader {
     }
 }
 
+/// How waiting for a child ended.
+struct Waited {
+    status: Option<std::process::ExitStatus>,
+    timed_out: bool,
+    stopped: bool,
+}
+
 /// Wait for the child, stopping it (and, when it has its own process
-/// group, everything it started) when the timeout passes.
+/// group, everything it started) when the timeout passes or `stop` asks.
 fn wait(
     child: &mut Child,
     timeout: Option<Duration>,
     own_group: bool,
-) -> Result<(Option<std::process::ExitStatus>, bool)> {
-    let Some(limit) = timeout else {
-        return Ok((Some(child.wait()?), false));
+    stop: Option<StopCheck>,
+) -> Result<Waited> {
+    let ended = |status, timed_out, stopped| Waited {
+        status,
+        timed_out,
+        stopped,
     };
+    if timeout.is_none() && stop.is_none() {
+        return Ok(ended(Some(child.wait()?), false, false));
+    }
     let started = Instant::now();
+    let mut asked = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((Some(status), false));
+            return Ok(ended(Some(status), false, false));
         }
-        if started.elapsed() >= limit {
+        if timeout.is_some_and(|limit| started.elapsed() >= limit) {
             kill_tree(child, own_group);
             let _ = child.wait();
-            return Ok((None, true));
+            return Ok(ended(None, true, false));
+        }
+        if let Some(check) = stop.filter(|_| asked.elapsed() >= STOP_EVERY) {
+            asked = Instant::now();
+            if check() {
+                return Ok(ended(interrupt(child, own_group), false, true));
+            }
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Stop the child cleanly: SIGINT (to its whole group when it has one),
+/// then a kill if it hasn't exited within [`STOP_GRACE`]. Windows has no
+/// SIGINT for another console process, so it is killed right away.
+fn interrupt(child: &mut Child, own_group: bool) -> Option<std::process::ExitStatus> {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let target = if own_group { -pid } else { pid };
+        // SAFETY: plain FFI call; a negative pid targets the process group.
+        unsafe {
+            libc::kill(target, libc::SIGINT);
+        }
+        let deadline = Instant::now() + STOP_GRACE;
+        while Instant::now() < deadline {
+            if let Ok(Some(status)) = child.try_wait() {
+                // Anything it started that is still going goes too.
+                kill_tree(child, own_group);
+                return Some(status);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    kill_tree(child, own_group);
+    child.wait().ok()
 }
 
 /// Process groups of captured agents, stopped when auto is interrupted.
@@ -419,6 +495,35 @@ mod tests {
         .unwrap();
         assert!(r.success);
         assert_eq!(r.stdout, "live and kept");
+    }
+
+    #[test]
+    fn a_stop_request_interrupts_the_agent_without_a_timeout() {
+        let inv = Invocation {
+            program: "sh".into(),
+            args: vec!["-c".into(), "sleep 20; echo late".into()],
+            stdin: None,
+        };
+        let started = Instant::now();
+        let asked = Instant::now();
+        let stop = move || asked.elapsed() > Duration::from_millis(400);
+        let r = run_stoppable(
+            Path::new("/bin/sh"),
+            &inv,
+            Path::new("."),
+            &[],
+            Output::Capture,
+            None,
+            Some(&stop),
+        )
+        .unwrap();
+        assert!(r.stopped && !r.success && !r.timed_out);
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(!r.stdout.contains("late"));
     }
 
     #[test]
