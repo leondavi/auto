@@ -311,6 +311,14 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         Span::styled(" Command  ", theme::muted()),
         Span::styled(run_command(cat, flow), theme::gold()),
     ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(" c ", theme::key()),
+        Span::styled(
+            " start a chain with this flow: other flows run after it, on what it hands over",
+            theme::muted(),
+        ),
+    ]));
     lines
 }
 
@@ -418,6 +426,13 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         " enter runs the chain · auto checks each handover · auto resume continues a broken one",
         theme::muted(),
     )));
+    lines.push(Line::from(vec![
+        Span::styled(" c ", theme::key()),
+        Span::styled(
+            " edit this chain: add, remove or reorder links, set a link's agent or check",
+            theme::muted(),
+        ),
+    ]));
 }
 
 /// The variables a run takes, each saying whether it needs a value, has a

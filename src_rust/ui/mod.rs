@@ -12,6 +12,7 @@
 //! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help,
 //!   continue a run)
 //! - `create.rs`  — the Create tab: describe → agent drafts → approve
+//! - `chain_builder.rs` — build or edit a chain of flows (`c` on Flows)
 //! - `browser.rs` — the file / folder browser
 //! - `dirs.rs`    — the folder-list manager
 //! - `mouse.rs`   — click regions and mouse handling
@@ -21,6 +22,7 @@
 
 mod app;
 mod browser;
+mod chain_builder;
 mod create;
 mod dialogs;
 mod dirs;
@@ -30,6 +32,8 @@ mod render;
 mod text;
 mod theme;
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]

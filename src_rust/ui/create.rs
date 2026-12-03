@@ -654,6 +654,11 @@ fn intro() -> Vec<Line<'static>> {
         Line::styled(" Then run it with one short command:", theme::muted()),
         Line::styled("   auto <flow> --path <file>", theme::gold()),
         Line::from(""),
+        Line::styled(
+            " Already have the flows? Chain them instead: on the Flows tab, press c.",
+            theme::muted(),
+        ),
+        Line::from(""),
         Line::styled(" Ideas", theme::gold().add_modifier(Modifier::BOLD)),
     ];
     l.extend(

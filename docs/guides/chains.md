@@ -46,6 +46,32 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 
 The chain's own `dirs` (folders such as logs that every link may use), `--dir` and `--read-dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
 
+## From auto ui
+
+You don't need to write the JSON. On the **Flows** tab:
+
+- Press **c** on a flow to start a chain with it. A list of your flows opens: type to filter, enter to add the next link.
+- Press **c** on a saved chain to edit it.
+
+In the chain builder:
+
+| Key | What it does |
+|---|---|
+| `a` / `enter` | Add a flow after the selected link / put another flow in its place |
+| `d` | Remove the selected link |
+| `K` / `J` (or shift+↑↓) | Move the link up / down |
+| `b` / `m` | The link's agent / model |
+| `c` | The link's check: a command that must pass before the next link starts |
+| `v` | Variables for this link only, e.g. `out=final.md` |
+| `ctrl+s` | Save: a name, a description, then the exact file to approve |
+| `ctrl+r` | Run now, without saving (like `--then`) |
+
+While you build, each link says what it gets from the one before ("gets link 1's outputs: report.md") and what it still needs ("needs a variable `out`"). These are the same checks auto runs before a chain starts, made without running anything. Problems such as a missing flow, too few links, or two links writing the same file are shown under the links.
+
+Saving writes `<name>.json` to your flows folder only after you approve the file it shows. Editing a chain changes only its `description` and `chain`, and keeps everything else in the file as it is (`files`, `vars`, `dirs`, `max_cost`, …).
+
+**Run now** opens the normal Run dialog for the first link, with the others listed as "then …" on its border: pick the files, set the variables, and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list.
+
 ## What gets handed over
 
 **Link N+1 works on the files link N declared as `outputs`, or, if it declared none, on the same files link N worked on.**
