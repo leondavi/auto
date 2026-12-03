@@ -13,6 +13,7 @@
 pub mod budget;
 mod denied;
 pub mod process;
+mod recheck;
 pub mod report;
 mod verify;
 
@@ -32,10 +33,12 @@ use crate::scan;
 use crate::term;
 use crate::usage::Usage;
 use process::{Output, ProcessResult};
+pub use recheck::{recheck_unit, FailedOn, Recheck};
 pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
+pub use verify::attempt_feedback;
 pub use verify::FAILED_MARKER;
-use verify::{declared_failure, fingerprint, missing_outputs, run_check};
+use verify::{declared_failure, fingerprint, missing_outputs, run_check, NOT_PRODUCED, UNCHANGED};
 
 /// How to execute; `None` fields fall back to the flow's own settings.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +62,31 @@ pub struct ExecOptions {
     pub no_fallback: bool,
     /// Spending cap (`--max-cost`), shared across units and chain links.
     pub budget: Option<std::sync::Arc<budget::Budget>>,
+    /// Run exactly these units instead of working them out from the
+    /// targets (`auto resume`: the units an earlier run didn't finish).
+    pub units: Option<Planned>,
+}
+
+/// The units to run, out of how many the whole run has.
+#[derive(Debug, Clone, Default)]
+pub struct Planned {
+    pub units: Vec<UnitSpec>,
+    pub total: usize,
+}
+
+/// One unit of work and what an earlier run learned about it.
+#[derive(Debug, Clone, Default)]
+pub struct UnitSpec {
+    /// Its position in the run (0-based; for a resume, the original run's).
+    pub index: usize,
+    /// Targets as given: patterns, or one file with `--each`.
+    pub paths: Vec<String>,
+    /// Why the earlier run's attempt failed, for the first attempt's prompt
+    /// (later attempts are told about their own predecessor, as usual).
+    pub previous: Option<String>,
+    /// Continue this agent conversation (agent id, conversation id) on the
+    /// first attempt with that agent, instead of starting a new one.
+    pub conversation: Option<(String, String)>,
 }
 
 /// Ask an agent one read-only question and return its final message and
@@ -108,8 +136,9 @@ pub fn ask(
 /// Progress events while a flow runs (used to record run history). Every
 /// method has a no-op default. `index` is 0-based, in unit order.
 pub trait Observer: Sync {
-    /// The work was split into `units` units.
-    fn planned(&self, _units: usize) {}
+    /// The work was split into these units (each one's targets as given),
+    /// so an interrupted run can be resumed with exactly the units it had.
+    fn planned(&self, _units: &[Vec<String>]) {}
     fn unit_started(&self, _index: usize, _label: &str) {}
     fn attempt_started(&self, _index: usize, _brand: &str, _attempt: u32) {}
     fn unit_finished(&self, _index: usize, _label: &str, _unit: &UnitReport) {}
@@ -193,8 +222,25 @@ pub fn run_observed(
     observer: &dyn Observer,
 ) -> Result<Report> {
     let started = Instant::now();
-    let units = units(flow, base, x.each)?;
-    observer.planned(units.len());
+    let Planned { units, total } = match &x.units {
+        Some(p) => p.clone(),
+        None => {
+            let list = units(flow, base, x.each)?;
+            observer.planned(&list);
+            Planned {
+                total: list.len(),
+                units: list
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, paths)| UnitSpec {
+                        index,
+                        paths,
+                        ..UnitSpec::default()
+                    })
+                    .collect(),
+            }
+        }
+    };
     let jobs = x.jobs.max(1).min(units.len().max(1));
     // A cost cap needs each step's cost, which agents report only in their
     // JSON output: capture it (output is shown when each step finishes).
@@ -229,18 +275,17 @@ pub fn run_observed(
         warned: Mutex::new(Vec::new()),
     };
 
-    let total = units.len();
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(paths) = units.get(i) else { break };
-                let label = unit_label(flow, paths);
-                observer.unit_started(i, &label);
-                let report = run_unit(&ctx, paths.clone(), i + 1, total);
-                observer.unit_finished(i, &label, &report);
+                let Some(spec) = units.get(i) else { break };
+                let label = unit_label(flow, &spec.paths);
+                observer.unit_started(spec.index, &label);
+                let report = run_unit(&ctx, spec, total);
+                observer.unit_finished(spec.index, &label, &report);
                 *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
             });
         }
@@ -310,10 +355,12 @@ fn brand_chain(
 }
 
 /// Run one unit through the brand chain with retries.
-fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitReport {
+fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let started = Instant::now();
     let mut attempts: Vec<Attempt> = Vec::new();
     let mut targets = Vec::new();
+    let paths = spec.paths.clone();
+    let index = spec.index + 1;
     let label = unit_label(ctx.flow, &paths);
 
     for brand_id in &ctx.chain {
@@ -369,12 +416,25 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
             } else if ctx.output == Output::Tee {
                 term::plan_header(&plan);
             }
-            // A retry (or a fallback agent) is told what went wrong before.
+            // A retry (or a fallback agent) is told what went wrong before;
+            // the first attempt of a resumed unit, what went wrong last run.
             let previous = attempts
                 .iter()
                 .rev()
                 .find(|a| !a.ok && !a.steps.is_empty())
-                .map(verify::attempt_feedback);
+                .map(verify::attempt_feedback)
+                .or_else(|| spec.previous.clone());
+            // `auto resume --continue`: back into the unit's own conversation,
+            // once, with the agent it belongs to.
+            let conversation = spec
+                .conversation
+                .as_ref()
+                .filter(|(b, _)| b == brand_id && attempt == 1 && attempts.is_empty())
+                .map(|(_, id)| brands::session::Session::Resume {
+                    id: id.clone(),
+                    fork: brands::session::caps(brand_id).fork,
+                    into: None,
+                });
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -382,6 +442,7 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
                 &plan,
                 attempt,
                 previous.as_deref(),
+                conversation,
             );
             let ok = result.ok;
             attempts.push(result);
@@ -418,6 +479,7 @@ fn run_attempt(
     plan: &Plan,
     attempt: u32,
     previous: Option<&str>,
+    conversation: Option<brands::session::Session>,
 ) -> Attempt {
     let started = Instant::now();
     let started_wall = std::time::SystemTime::now();
@@ -461,10 +523,14 @@ fn run_attempt(
         };
         // auto chooses the conversation's id where the CLI lets it (a new
         // one, or a fork's copy), so the run can always print how to get back in.
+        let wanted = match (&conversation, i) {
+            (Some(c), 0) => c.clone(),
+            _ => step.request.session.clone(),
+        };
         let session = if brand.is_custom() {
-            step.request.session.clone()
+            wanted
         } else {
-            brands::session::choose_id(brand.id(), &step.request.session)
+            brands::session::choose_id(brand.id(), &wanted)
         };
         let assigned = brands::session::known_id(&session);
         let req = AgentRequest {
@@ -547,13 +613,14 @@ fn run_attempt(
     } else {
         Vec::new()
     };
-    let mut error = (!missing.is_empty())
-        .then(|| format!("expected output was not produced: {}", missing.join(", ")));
+    let mut error =
+        (!missing.is_empty()).then(|| format!("{NOT_PRODUCED}: {}", missing.join(", ")));
     // "Ok" with every target untouched is not ok for a flow that edits in place.
     if let (true, Some(before)) = (steps_ok && error.is_none(), &before) {
         if !plan.targets.is_empty() && *before == fingerprint(&plan.targets) {
-            error =
-                Some("no target file was changed — this flow edits its targets in place".into());
+            error = Some(format!(
+                "{UNCHANGED} — this flow edits its targets in place"
+            ));
         }
     }
     let check = match (&ctx.check, steps_ok && error.is_none()) {
@@ -590,6 +657,7 @@ fn run_attempt(
         error,
         steps,
         check,
+        rechecked: false,
     }
 }
 
@@ -688,7 +756,7 @@ fn identity_env(brand: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-fn env_for(plan: &Plan) -> Vec<(String, String)> {
+pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
         .iter()
@@ -719,7 +787,7 @@ fn env_for(plan: &Plan) -> Vec<(String, String)> {
     env
 }
 
-fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attempt {
+pub(crate) fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attempt {
     Attempt {
         brand: brand.to_string(),
         attempt,
@@ -728,6 +796,7 @@ fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attempt {
         error: Some(error),
         steps: vec![],
         check: None,
+        rechecked: false,
     }
 }
 
@@ -751,6 +820,7 @@ fn finish(
         usage,
         reason: None,
         attempts,
+        reused: false,
     };
     // Keep the reason with the unit: the run record, the JSON report and the
     // dashboard all read it from here.
@@ -871,6 +941,8 @@ pub fn folders_line(plan: &Plan) -> Option<String> {
             .map(|d| {
                 let how = if plan.unenforced.contains(d) {
                     "not enforced, the agent is only told"
+                } else if plan.commands_unchecked {
+                    "file edits blocked; allowed commands aren't checked"
                 } else {
                     "enforced"
                 };
@@ -882,21 +954,28 @@ pub fn folders_line(plan: &Plan) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The warning for read-only folders the plan's agent can't keep
-/// read-only, if there are any.
+/// The warning for read-only folders the plan's agent can't fully keep
+/// read-only (its CLI can't, or the flow's allowed commands could change
+/// them), if there are any.
 pub fn unenforced_warning(plan: &Plan) -> Option<String> {
-    (!plan.unenforced.is_empty()).then(|| {
+    let req = &plan.steps.first()?.request;
+    let mut parts = Vec::new();
+    if !plan.unenforced.is_empty() {
         let list: Vec<String> = plan
             .unenforced
             .iter()
             .map(|d| d.display().to_string())
             .collect();
-        format!(
+        parts.push(format!(
             "{} can't keep {} read-only — the agent is only told not to change it",
             plan.brand,
             list.join(", ")
-        )
-    })
+        ));
+    }
+    if plan.commands_unchecked {
+        parts.push(compose::commands_reach_read_only(&req.allow_commands));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// A per-attempt scratch folder for files handed to the agent; removed on

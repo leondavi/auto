@@ -4,7 +4,10 @@
 //! `a | b`) on its own: read-only commands such as `grep` or `wc` pass, and
 //! every other part needs an `allow_commands` entry. It reports the whole
 //! command as refused, so the warning names the parts no pattern of the
-//! flow allows yet, and suggests an entry for each.
+//! flow allows yet, and suggests the narrowest entry for each: a tool's
+//! subcommand is kept (`git -C * log *`, never a bare `git *` that would
+//! also allow `git push`), shell keywords are skipped, and an entry that
+//! can change things is pointed out.
 
 use crate::term;
 
@@ -28,13 +31,17 @@ pub fn warning(denied: &[String], allowed: &[String]) -> String {
     let commands: Vec<&str> = denied.iter().filter_map(|d| shell_command(d)).collect();
     let compound = commands.iter().any(|c| split(c).len() > 1);
     let mut missing: Vec<String> = Vec::new();
+    let mut risky: Vec<String> = Vec::new();
     for part in commands.iter().flat_map(|c| split(c)) {
         if allowed.iter().any(|p| glob(p, &part)) {
             continue;
         }
-        if let Some(pattern) = suggest(&part) {
-            if !missing.contains(&pattern) {
-                missing.push(pattern);
+        if let Some(s) = suggest(&part) {
+            if s.changes && !risky.contains(&s.pattern) {
+                risky.push(s.pattern.clone());
+            }
+            if !missing.contains(&s.pattern) {
+                missing.push(s.pattern);
             }
         }
     }
@@ -65,6 +72,12 @@ pub fn warning(denied: &[String], allowed: &[String]) -> String {
         hints.push(format!(
             "to allow them, add to the flow's \"allow_commands\": {}",
             quoted(&missing)
+        ));
+    }
+    if !risky.is_empty() {
+        hints.push(format!(
+            "careful: {} can change or delete things; allow it only if the flow is meant to",
+            quoted(&risky)
         ));
     }
     if !folders.is_empty() {
@@ -161,19 +174,153 @@ pub fn split(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// An `allow_commands` entry for one command: its program and `*`, keeping
-/// a leading `-I` for Python (`python3 -I *`, the isolated mode auto's
-/// examples use). Environment assignments (`FOO=1 cmd`) are skipped.
-fn suggest(part: &str) -> Option<String> {
-    let mut words = part
+/// Shell words that aren't programs: keywords, grouping, and builtins that
+/// only steer the shell. They never need an `allow_commands` entry.
+const NOT_PROGRAMS: &[&str] = &[
+    "for", "in", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case",
+    "esac", "select", "function", "time", "!", "{", "}", "[[", "]]", "cd", "pushd", "popd",
+    "export", "set", "unset", "local", "source", ".", "true", "false", "exit", "return", "break",
+    "continue", "shift", "eval", "exec",
+];
+
+/// Tools whose subcommand decides what they do (`git log` reads, `git
+/// push` writes): an entry for them always keeps the subcommand.
+const SUBCOMMAND_TOOLS: &[&str] = &[
+    "git",
+    "gh",
+    "npm",
+    "pnpm",
+    "yarn",
+    "cargo",
+    "go",
+    "pip",
+    "pip3",
+    "uv",
+    "docker",
+    "kubectl",
+    "terraform",
+    "dotnet",
+    "mvn",
+    "gradle",
+];
+
+/// Commands (or their start) that can change or delete things, so an entry
+/// for them is pointed out rather than suggested silently.
+const CHANGES: &[&str] = &[
+    "git push",
+    "git reset",
+    "git clean",
+    "git checkout",
+    "git switch",
+    "git rebase",
+    "git merge",
+    "git commit",
+    "git rm",
+    "git mv",
+    "git restore",
+    "git stash",
+    "git branch",
+    "git tag",
+    "git am",
+    "git apply",
+    "git cherry-pick",
+    "git revert",
+    "git pull",
+    "gh api",
+    "gh pr merge",
+    "gh pr close",
+    "gh repo delete",
+    "gh release",
+    "gh workflow run",
+    "gh run cancel",
+    "gh run rerun",
+    "gh secret",
+    "gh variable",
+    "docker rm",
+    "docker run",
+    "kubectl delete",
+    "kubectl apply",
+    "terraform apply",
+    "terraform destroy",
+    "npm publish",
+    "cargo publish",
+    "rm",
+    "mv",
+    "dd",
+    "chmod",
+    "chown",
+];
+
+/// A suggested `allow_commands` entry.
+struct Suggestion {
+    pattern: String,
+    /// It can change or delete things (see [`CHANGES`]).
+    changes: bool,
+}
+
+/// The narrowest useful `allow_commands` entry for one refused command:
+/// - a tool with subcommands keeps them, and its leading options (`git -C
+///   <dir> log --oneline` → `git -C * log *`; `gh run list` → `gh run
+///   list`); it is never reduced to a bare `git *` or `gh *`;
+/// - Python keeps `-I` (`python3 -I *`, the isolated mode auto's examples
+///   use); any other program becomes `<program> *`;
+/// - a command with no arguments left is suggested exactly as it was;
+/// - shell keywords, subshell brackets and `VAR=value` prefixes are skipped.
+fn suggest(part: &str) -> Option<Suggestion> {
+    let part = part
+        .trim()
+        .trim_start_matches(['(', '{', '!'])
+        .trim_end_matches([')', '}'])
+        .trim();
+    let words: Vec<&str> = part
         .split_whitespace()
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    let program = words.next()?;
-    let isolated = program.starts_with("python") && words.next() == Some("-I");
-    Some(if isolated {
-        format!("{program} -I *")
-    } else {
-        format!("{program} *")
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'))
+        .collect();
+    let (&program, rest) = words.split_first()?;
+    if NOT_PROGRAMS.contains(&program) {
+        return None;
+    }
+    let mut pattern = vec![program.to_string()];
+    let mut head = vec![program];
+    let mut i = 0;
+    if program.starts_with("python") && rest.first() == Some(&"-I") {
+        pattern.push("-I".into());
+        i = 1;
+    } else if SUBCOMMAND_TOOLS.contains(&program) {
+        // Options before the subcommand; `-C <dir>` / `-c <key=value>`
+        // take a value, which is left open.
+        while let Some(w) = rest.get(i).filter(|w| w.starts_with('-')) {
+            pattern.push((*w).to_string());
+            if matches!(*w, "-C" | "-c") && i + 1 < rest.len() {
+                pattern.push("*".into());
+                i += 1;
+            }
+            i += 1;
+        }
+        // `gh` commands have two levels (`gh run list`), except `gh api`.
+        let levels = if program == "gh" && rest.get(i) != Some(&"api") {
+            2
+        } else {
+            1
+        };
+        for _ in 0..levels {
+            if let Some(w) = rest.get(i).filter(|w| !w.starts_with('-')) {
+                pattern.push((*w).to_string());
+                head.push(w);
+                i += 1;
+            }
+        }
+    }
+    let head = head.join(" ");
+    let changes = CHANGES
+        .iter()
+        .any(|c| head == *c || head.starts_with(&format!("{c} ")));
+    if i < rest.len() {
+        pattern.push("*".into());
+    }
+    Some(Suggestion {
+        pattern: pattern.join(" "),
+        changes,
     })
 }
 
@@ -224,6 +371,45 @@ mod tests {
     }
 
     #[test]
+    fn suggestions_are_the_narrowest_entry() {
+        let s = |c: &str| suggest(c).map(|s| (s.pattern, s.changes));
+        let p = |c: &str| s(c).map(|(p, _)| p);
+        // Tools keep their subcommand (and options before it): never a bare `git *`.
+        assert_eq!(
+            p("git -C /repo log --oneline -5").as_deref(),
+            Some("git -C * log *")
+        );
+        assert_eq!(p("git status").as_deref(), Some("git status"));
+        assert_eq!(p("gh run list --limit 5").as_deref(), Some("gh run list *"));
+        assert_eq!(
+            p("gh api repos/a/b/actions/runs").as_deref(),
+            Some("gh api *")
+        );
+        assert_eq!(
+            p("npm test -- --watch=false").as_deref(),
+            Some("npm test *")
+        );
+        // Other programs: the program and `*`; Python keeps -I.
+        assert_eq!(p("jq .name a.json").as_deref(), Some("jq *"));
+        assert_eq!(p("python3 -I check.py").as_deref(), Some("python3 -I *"));
+        assert_eq!(p("FOO=1 make build").as_deref(), Some("make *"));
+        // Shell keywords and subshells aren't programs.
+        for word in ["for f in *.md", "do echo $f", "done", "(cd src", "cd /repo"] {
+            assert_eq!(p(word), None, "{word}");
+        }
+        assert_eq!(p("git log -1)").as_deref(), Some("git log *"));
+        // What can change things is pointed out.
+        assert_eq!(s("git push origin main"), Some(("git push *".into(), true)));
+        assert_eq!(s("git log"), Some(("git log".into(), false)));
+        assert_eq!(s("rm -rf build"), Some(("rm *".into(), true)));
+        let w = warning(&["Bash(git -C /r push origin)".into()], &[]);
+        assert!(
+            w.contains("careful") && w.contains("\"git -C * push *\""),
+            "{w}"
+        );
+    }
+
+    #[test]
     fn globs_match_like_allow_commands() {
         assert!(glob("python3 -I *", "python3 -I -c 'print(7)'"));
         assert!(glob("grep *", "grep -c ERROR logs/app.log"));
@@ -243,7 +429,7 @@ mod tests {
 
         let simple = warning(&["Bash(npm test)".into()], &[]);
         assert!(!simple.contains("every part"));
-        assert!(simple.contains("\"npm *\""));
+        assert!(simple.contains("\"npm test\""), "{simple}");
 
         // Not a shell call: the generic hint.
         let other = warning(&["WebFetch(https://x)".into()], &[]);
@@ -260,7 +446,8 @@ mod tests {
 
     #[test]
     fn suggestions_skip_env_assignments() {
-        assert_eq!(suggest("FOO=1 make test").as_deref(), Some("make *"));
-        assert_eq!(suggest("python3 x.py").as_deref(), Some("python3 *"));
+        let p = |c: &str| suggest(c).map(|s| s.pattern);
+        assert_eq!(p("FOO=1 make test").as_deref(), Some("make *"));
+        assert_eq!(p("python3 x.py").as_deref(), Some("python3 *"));
     }
 }

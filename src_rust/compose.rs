@@ -80,6 +80,9 @@ pub struct Plan {
     /// Read-only folders the agent's CLI can't keep read-only: the agent
     /// is only told not to change them.
     pub unenforced: Vec<PathBuf>,
+    /// Read-only folders the agent's CLI keeps from file edits, but not
+    /// from the shell commands the flow allows (Claude Code).
+    pub commands_unchecked: bool,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -404,16 +407,23 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             unenforced.push(dir.clone());
         }
     }
-
-    let render_one = |body: &str| {
-        finish_prompt(
-            &render(body, &vars),
-            &targets,
-            opts.note.as_deref(),
-            &outputs,
-            &read_only,
-        )
+    // A read-only folder is protected from the agent's file edits, not from
+    // the shell commands the flow allows (`git -C *` can also reset or push).
+    // Codex's sandbox covers commands too; elsewhere it isn't enforced at all.
+    let commands_unchecked = brand != "codex"
+        && !base.allow_commands.is_empty()
+        && read_only.iter().any(|d| !unenforced.contains(d));
+    if commands_unchecked {
+        warnings.push(commands_reach_read_only(&base.allow_commands));
+    }
+    let extras = Extras {
+        note: opts.note.as_deref(),
+        outputs: &outputs,
+        read_only: &read_only,
+        commands: shell_rules(&brand, autonomy, &base.allow_commands),
     };
+
+    let render_one = |body: &str| finish_prompt(&render(body, &vars), &targets, &extras);
     let steps = match flow.mode {
         Mode::Combined => {
             let text = if prompts.len() == 1 {
@@ -431,13 +441,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                         )
                     })
                     .collect();
-                finish_prompt(
-                    &parts.join("\n\n"),
-                    &targets,
-                    opts.note.as_deref(),
-                    &outputs,
-                    &read_only,
-                )
+                finish_prompt(&parts.join("\n\n"), &targets, &extras)
             };
             let label = prompts
                 .iter()
@@ -478,6 +482,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         must_edit: flow.must_edit,
         create_dirs,
         unenforced,
+        commands_unchecked,
     })
 }
 
@@ -851,15 +856,44 @@ pub fn render(template: &str, vars: &BTreeMap<String, String>) -> String {
     out
 }
 
-/// Append the target list (unless the template already placed it) and the
-/// optional user note.
-fn finish_prompt(
-    rendered: &str,
-    targets: &[PathBuf],
-    note: Option<&str>,
-    outputs: &[PathBuf],
-    read_only: &[PathBuf],
-) -> String {
+/// What a prompt is told besides its task.
+#[derive(Default)]
+struct Extras<'a> {
+    note: Option<&'a str>,
+    outputs: &'a [PathBuf],
+    read_only: &'a [PathBuf],
+    /// The shell commands the agent may run, when its CLI refuses the rest
+    /// in a headless run (`None`: nothing to say).
+    commands: Option<Vec<String>>,
+}
+
+/// The `allow_commands` warning for a flow with read-only folders.
+pub(crate) fn commands_reach_read_only(allowed: &[String]) -> String {
+    format!(
+        "read-only folders are protected from the agent's file edits, not from the commands the flow allows ({}):          one of those could still change them — keep allow_commands to read-only commands, or narrow them",
+        allowed.join(", ")
+    )
+}
+
+/// The shell commands to list in the prompt: under `edits`, Claude Code,
+/// Copilot and Gemini refuse every command that isn't allowed (or read-only)
+/// because nobody can approve it, so the agent should know before it tries.
+/// Codex's sandbox allows commands, `plan` allows none, `full` allows all.
+fn shell_rules(brand: &str, autonomy: Autonomy, allowed: &[String]) -> Option<Vec<String>> {
+    let refuses = matches!(brand, "claude" | "copilot" | "gemini");
+    (refuses && autonomy == Autonomy::Edits).then(|| allowed.to_vec())
+}
+
+/// Append the target list (unless the template already placed it), the
+/// expected outputs, read-only folders, allowed commands and the optional
+/// user note.
+fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String {
+    let Extras {
+        note,
+        outputs,
+        read_only,
+        commands,
+    } = extras;
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
         .iter()
@@ -872,7 +906,7 @@ fn finish_prompt(
     }
     if !outputs.is_empty() {
         text.push_str("\n\n# Expected output\n\nThis task must produce (auto checks each one exists afterwards):\n");
-        for o in outputs {
+        for o in outputs.iter() {
             text.push_str(&format!("- {}\n", o.display()));
         }
     }
@@ -881,9 +915,26 @@ fn finish_prompt(
             "\n\n# Read-only folders\n\nYou may read these folders, but do not create, change, \
              move or delete anything in them:\n",
         );
-        for d in read_only {
+        for d in read_only.iter() {
             text.push_str(&format!("- {}\n", d.display()));
         }
+    }
+    if let Some(allowed) = commands {
+        text.push_str(
+            "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
+             isn't allowed is refused. Read-only commands such as `ls`, `cat` or `grep` usually work.",
+        );
+        if allowed.is_empty() {
+            text.push_str(" No other commands are allowed.\n");
+        } else {
+            text.push_str(" Besides those, you may run commands matching (`*` = anything):\n");
+            for a in allowed {
+                text.push_str(&format!("- `{a}`\n"));
+            }
+        }
+        text.push_str(
+            "If the task needs another command, don't work around the refusal: say which command, and why, in your reply.\n",
+        );
     }
     if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
         text.push_str(&format!(
@@ -956,8 +1007,32 @@ mod tests {
     #[test]
     fn target_section_only_when_not_mentioned() {
         let t = vec![PathBuf::from("/x/a.md")];
-        assert!(finish_prompt("Fix it", &t, None, &[], &[]).contains("# Target files"));
-        assert!(!finish_prompt("Fix /x/a.md", &t, None, &[], &[]).contains("# Target files"));
+        let none = Extras::default();
+        assert!(finish_prompt("Fix it", &t, &none).contains("# Target files"));
+        assert!(!finish_prompt("Fix /x/a.md", &t, &none).contains("# Target files"));
+    }
+
+    #[test]
+    fn the_agent_is_told_which_commands_it_may_run() {
+        let allowed = vec!["git -C * log *".to_string()];
+        let told = |brand: &str, autonomy: Autonomy| {
+            let extras = Extras {
+                commands: shell_rules(brand, autonomy, &allowed),
+                ..Extras::default()
+            };
+            finish_prompt("Review it", &[], &extras)
+        };
+        let claude = told("claude", Autonomy::Edits);
+        assert!(claude.contains("# Shell commands") && claude.contains("`git -C * log *`"));
+        // Codex's sandbox allows commands; plan and full need no list.
+        assert!(!told("codex", Autonomy::Edits).contains("# Shell commands"));
+        assert!(!told("claude", Autonomy::Plan).contains("# Shell commands"));
+        assert!(!told("claude", Autonomy::Full).contains("# Shell commands"));
+        let none = Extras {
+            commands: shell_rules("gemini", Autonomy::Edits, &[]),
+            ..Extras::default()
+        };
+        assert!(finish_prompt("x", &[], &none).contains("No other commands are allowed"));
     }
 
     #[test]

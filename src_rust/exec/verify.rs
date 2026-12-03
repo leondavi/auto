@@ -11,6 +11,10 @@ use crate::compose::Plan;
 
 /// The line an agent ends its reply with to fail a step on purpose.
 pub const FAILED_MARKER: &str = "AUTO_FAILED:";
+/// How a failed attempt says its declared outputs are missing.
+pub(super) const NOT_PRODUCED: &str = "expected output was not produced";
+/// How a failed attempt says a `must_edit` flow changed nothing.
+pub(super) const UNCHANGED: &str = "no target file was changed";
 
 /// `AUTO_FAILED: <reason>` anywhere in the final message (last one wins).
 pub(super) fn declared_failure(text: &str) -> Option<String> {
@@ -57,7 +61,7 @@ pub(super) fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
 /// What went wrong in a failed attempt, written for the next attempt's
 /// prompt: the check and its output, a missing output, an untouched
 /// target, or the agent's own reason. Capped so retries stay affordable.
-pub(super) fn attempt_feedback(a: &super::report::Attempt) -> String {
+pub fn attempt_feedback(a: &super::report::Attempt) -> String {
     let mut text = format!("Attempt {} by {} did not succeed. ", a.attempt, a.brand);
     if let Some(c) = a.check.as_ref().filter(|c| !c.ok) {
         let exit = c
@@ -79,6 +83,30 @@ pub(super) fn attempt_feedback(a: &super::report::Attempt) -> String {
         text.push_str(&format!("Reason: {}", process::tail(e, 1200)));
     }
     text
+}
+
+/// Whether any file under `targets` (files, or files inside target
+/// folders) was modified after `since`.
+pub(super) fn modified_since(targets: &[PathBuf], since: std::time::SystemTime) -> bool {
+    let mut stack: Vec<PathBuf> = targets.to_vec();
+    let mut seen = 0;
+    while let Some(p) = stack.pop() {
+        seen += 1;
+        if seen > 5000 {
+            break; // enough to notice a change; don't walk a whole disk
+        }
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| e.path()));
+            }
+        } else if std::fs::metadata(&p)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t > since)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Declared outputs that don't exist, or weren't modified since `since`.

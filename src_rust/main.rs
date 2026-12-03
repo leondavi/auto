@@ -40,6 +40,7 @@ mod export;
 mod handover;
 mod history;
 mod ids;
+mod resume;
 mod scaffold;
 mod scan;
 mod settings;
@@ -216,16 +217,18 @@ fn dispatch(cli: Cli) -> Result<()> {
             from,
             as_is,
             recheck,
+            continue_conversation,
             again,
             overrides,
-        }) => chain::resume::resume(
+        }) => resume::resume(
             &ws,
-            chain::resume::ResumeOptions {
+            resume::ResumeOptions {
                 id,
                 from,
                 as_is,
                 recheck,
                 again,
+                continue_conversation,
                 overrides,
             },
         ),

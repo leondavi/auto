@@ -20,6 +20,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
             cost_usd: Some(0.01),
         },
         reason: None,
+        reused: false,
         attempts: attempts
             .iter()
             .map(|(b, n)| crate::exec::report::Attempt {
@@ -30,6 +31,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
                 error: None,
                 steps: vec![],
                 check: None,
+                rechecked: false,
             })
             .collect(),
     }
@@ -87,6 +89,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             denied: vec![],
         }],
         check: None,
+        rechecked: false,
     };
     let claude = Usage {
         input_tokens: Some(300),
@@ -105,6 +108,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
         duration_ms: 31_000,
         usage: claude.add(claude).add(codex),
         reason: None,
+        reused: false,
         attempts: vec![
             attempt("claude", 1, false, claude),
             attempt("claude", 2, false, claude),
@@ -194,7 +198,7 @@ fn lifecycle_index_and_summary() {
         },
     )
     .unwrap();
-    rec.planned(2);
+    rec.planned(&[vec!["a.md".into()], vec!["b.md".into()]]);
     rec.unit_started(0, "a.md");
     rec.attempt_started(0, "claude", 1);
     let mut index = Index::default();

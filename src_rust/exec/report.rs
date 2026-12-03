@@ -62,6 +62,10 @@ pub struct Attempt {
     pub steps: Vec<StepReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<CheckReport>,
+    /// `auto resume --recheck`: no agent ran; the files were checked as
+    /// they are (the check, `outputs` and `must_edit`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub rechecked: bool,
 }
 
 /// What [`UnitReport::failure`] says when a failed unit's attempts hold no
@@ -85,6 +89,10 @@ pub struct UnitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub attempts: Vec<Attempt>,
+    /// Kept from the run `auto resume` continued: it succeeded there, so it
+    /// wasn't run (or paid for) again.
+    #[serde(skip_serializing_if = "is_false")]
+    pub reused: bool,
 }
 
 impl UnitReport {
@@ -176,12 +184,24 @@ pub struct Report {
     pub duration_ms: u64,
     pub totals: Totals,
     pub units: Vec<UnitReport>,
+    /// The run's id in the run history (when history is on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// On a failed run: the command that continues it, keeping the units
+    /// that worked (`auto resume <id>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    /// The run this one continued (`auto resume`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<String>,
 }
 
 impl Report {
     pub fn new(flow: &str, units: Vec<UnitReport>, elapsed: Duration) -> Report {
+        // Kept units were paid for by the run they came from.
         let usage = units
             .iter()
+            .filter(|u| !u.reused)
             .fold(Usage::default(), |acc, u| acc.add(u.usage));
         let ok = units.iter().filter(|u| u.ok).count();
         Report {
@@ -196,6 +216,9 @@ impl Report {
                 usage,
             },
             units,
+            run_id: None,
+            resume: None,
+            resumed_from: None,
         }
     }
 
@@ -419,6 +442,7 @@ mod tests {
                 cost_usd: Some(cost),
             },
             reason: None,
+            reused: false,
             attempts: vec![],
         }
     }
@@ -452,6 +476,7 @@ mod tests {
             error: Some(error.into()),
             steps: vec![],
             check: None,
+            rechecked: false,
         }];
         u
     }

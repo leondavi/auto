@@ -51,6 +51,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         then: vec![],
         max_cost: args.max_cost.or(flow.max_cost),
         raise_cost: args.raise_cost,
+        resume: None,
     };
     let base = RunOptions {
         session: None,
@@ -73,6 +74,14 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
 
     exec::check_depth()?;
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
+    // What the end of the run needs, before `args` is taken apart.
+    let ending = FlowArgs {
+        json: args.json,
+        report: args.report.clone(),
+        markdown: args.markdown.clone(),
+        check: args.check.clone(),
+        ..FlowArgs::default()
+    };
     let x = ExecOptions {
         each: args.each,
         jobs: args.jobs,
@@ -135,10 +144,29 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         }
     };
 
+    conclude(report, recorder.as_ref(), flow, &ending)
+}
+
+/// The end of a flow run (or a resumed one): print the report, write the
+/// report files, say how to continue a failed run, and fail the command
+/// when any unit failed.
+pub fn conclude(
+    mut report: exec::Report,
+    recorder: Option<&Recorder>,
+    flow: &crate::catalog::Flow,
+    args: &FlowArgs,
+) -> Result<()> {
+    report.run_id = recorder.map(Recorder::id);
+    if !report.ok {
+        report.resume = report.run_id.as_ref().map(|id| format!("auto resume {id}"));
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         report.print_summary();
+        if let Some(cmd) = &report.resume {
+            resume_hint(&report, cmd, flow, args.check.is_some());
+        }
     }
     if let Some(path) = &args.report {
         write_file(path, &(serde_json::to_string_pretty(&report)? + "\n"))?;
@@ -154,6 +182,31 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         );
     }
     Ok(())
+}
+
+/// How to continue a failed run: run the failed units again (the ones that
+/// worked are kept), or check hand-made fixes without an agent.
+fn resume_hint(report: &exec::Report, cmd: &str, flow: &crate::catalog::Flow, check: bool) {
+    let kept = match report.totals.ok {
+        0 => String::new(),
+        1 => " (the 1 that worked is kept)".into(),
+        n => format!(" (the {n} that worked are kept)"),
+    };
+    eprintln!("\n  fix it, then continue{kept}:");
+    eprintln!("    {}", term::gold(cmd));
+    eprintln!(
+        "  {}",
+        term::muted("add --note \"…\" to tell the agent what to do differently")
+    );
+    if check || flow.check.is_some() || !flow.outputs.is_empty() || flow.must_edit {
+        eprintln!(
+            "  {}",
+            term::muted(
+                "or, if you fixed the files by hand, check them without running the agent:"
+            )
+        );
+        eprintln!("    {}", term::gold(&format!("{cmd} --recheck")));
+    }
 }
 
 /// `auto compare`.

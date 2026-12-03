@@ -176,11 +176,13 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a broken or interrupted chain from the link that broke,
-    /// reusing the links that already succeeded. Without an id: the newest
-    /// unfinished chain started in this folder.
+    /// Continue a failed or interrupted run, keeping the work that already
+    /// succeeded: a flow run's failed units run again, told why they failed
+    /// (add --note to say what to do differently); a chain continues from
+    /// the link that broke. Without an id: the newest unfinished run started
+    /// in this folder.
     Resume {
-        /// The chain run's id (or a unique start or end of it).
+        /// The run's id (or a unique start or end of it).
         id: Option<String>,
         /// Start again from link N (1-based) instead of the broken one.
         #[arg(long, value_name = "N")]
@@ -189,10 +191,14 @@ pub enum Command {
         /// versions the broken link received).
         #[arg(long)]
         as_is: bool,
-        /// You fixed the files by hand: re-check the broken handover
-        /// without running its agent again, then continue.
+        /// You fixed the files by hand: check them again without running
+        /// an agent (a flow's failed units, or a chain's broken handover).
         #[arg(long, conflicts_with = "from")]
         recheck: bool,
+        /// Flow runs: reopen each failed unit's own agent conversation
+        /// (Claude: a copy of it), so the agent keeps what it already read.
+        #[arg(long = "continue", conflicts_with_all = ["recheck", "from"])]
+        continue_conversation: bool,
         /// Resume a run that was already resumed once.
         #[arg(long)]
         again: bool,

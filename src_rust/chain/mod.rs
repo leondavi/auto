@@ -699,6 +699,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         then: args.then.clone(),
         max_cost: args.max_cost,
         raise_cost: args.raise_cost,
+        resume: None,
     }
 }
 

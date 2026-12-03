@@ -29,24 +29,14 @@ use crate::cli::FlowArgs;
 use crate::config::{Autonomy, Workspace};
 use crate::dirspec::DirSpec;
 use crate::history::{self, ChainLink, FileStamp, Origin, RunRecord, Status};
+use crate::resume::{Lock, ResumeOptions};
 use crate::term;
 
-/// What `auto resume` was asked to do.
-#[derive(Debug, Default)]
-pub struct ResumeOptions {
-    pub id: Option<String>,
-    /// Start at this link (1-based) instead of the first one not ok.
-    pub from: Option<usize>,
-    pub as_is: bool,
-    pub recheck: bool,
-    pub again: bool,
-    /// Overrides for the original run's options.
-    pub overrides: FlowArgs,
-}
-
-pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
-    let records = history::chain_runs(&ws.home);
-    let record = find(&records, o.id.as_deref())?;
+/// Continue the chain run `record` (found by [`crate::resume::resume`]).
+pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()> {
+    if o.continue_conversation {
+        bail!("--continue reopens a flow run's agent conversations; a chain resumes from its broken link (leave out --continue)");
+    }
     let id = record.id.clone();
     match record.status {
         Some(Status::Running) => bail!("chain {id} is still running"),
@@ -58,7 +48,7 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
     if let (Some(by), false) = (&record.resumed_by, o.again) {
         bail!("chain {id} was already resumed as {by} — resume that one, or pass --again");
     }
-    let mut overrides = o.overrides;
+    let overrides = o.overrides;
     // Options that would change *what* is resumed aren't taken.
     if !overrides.paths.is_empty()
         || overrides.each
@@ -67,11 +57,7 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
     {
         bail!("auto resume continues the recorded chain: --path, --each, --jobs and --then can't be changed (run the chain again instead)");
     }
-    // Report files are relative to where *you* are, not the chain's folder.
-    let here = std::env::current_dir().unwrap_or_default();
-    overrides.report = overrides.report.map(|p| here.join(p));
-    overrides.markdown = overrides.markdown.map(|p| here.join(p));
-    let _lock = Lock::take(&ws.home, &id)?;
+    let _lock = Lock::take(&ws.home, &id, "chain")?;
 
     // Run where, and with the auto home, it ran before.
     if !record.cwd.is_empty() {
@@ -174,44 +160,6 @@ pub fn resume(ws: &Workspace, o: ResumeOptions) -> Result<()> {
     outcome.result()
 }
 
-/// The chain run `query` names (or the newest unfinished one).
-fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<&'r RunRecord> {
-    let unfinished = |r: &&RunRecord| {
-        matches!(r.status, Some(Status::Error | Status::Interrupted)) && r.resumed_by.is_none()
-    };
-    let Some(q) = query else {
-        let here = std::env::current_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
-        return records
-            .iter()
-            .filter(unfinished)
-            .find(|r| r.cwd == here)
-            .or_else(|| records.iter().find(unfinished))
-            .context("no broken or interrupted chain to resume (see `auto dashboard`, or pass a chain run id)");
-    };
-    if let Some(r) = records.iter().find(|r| r.id == q) {
-        return Ok(r);
-    }
-    let matches: Vec<&RunRecord> = records
-        .iter()
-        .filter(|r| r.id.starts_with(q) || r.id.ends_with(q))
-        .collect();
-    match matches.as_slice() {
-        [one] => Ok(one),
-        [] => bail!("no chain run matches '{q}'"),
-        many => bail!(
-            "'{q}' matches {} chain runs: {} — give more of the id",
-            many.len(),
-            many.iter()
-                .take(4)
-                .map(|r| r.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
 fn spec_of(l: &ChainLink) -> LinkSpec {
     LinkSpec {
         flow: l.flow.clone(),
@@ -224,7 +172,7 @@ fn spec_of(l: &ChainLink) -> LinkSpec {
 }
 
 /// The original run's options, overridden by those given to `auto resume`.
-fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
+pub(crate) fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
     let m = &record.meta;
     let mut vars = m.vars.clone();
     for (k, v) in o.vars {
@@ -239,7 +187,7 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         autonomy: o
             .autonomy
             .or_else(|| m.autonomy.as_deref().and_then(Autonomy::parse)),
-        note: o.note.or_else(|| m.note.clone()),
+        note: add_note(m.note.as_deref(), o.note.as_deref()),
         retries: o.retries.or(m.retries),
         fallback: if o.fallback.is_empty() {
             m.fallback.clone()
@@ -267,6 +215,20 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         markdown: o.markdown,
         dry_run: o.dry_run,
         ..FlowArgs::default()
+    }
+}
+
+/// `--note` on a resume adds to the run's own note (it doesn't replace
+/// it), so the original instructions still hold.
+fn add_note(original: Option<&str>, added: Option<&str>) -> Option<String> {
+    fn clean(n: Option<&str>) -> Option<&str> {
+        n.map(str::trim).filter(|n| !n.is_empty())
+    }
+    match (clean(original), clean(added)) {
+        (Some(a), Some(b)) => Some(format!("{a}\n\nWhen resuming: {b}")),
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(b)) => Some(format!("When resuming: {b}")),
+        (None, None) => None,
     }
 }
 
@@ -329,59 +291,6 @@ fn restore(prev: &ChainLink, index: usize) -> Result<()> {
         backup.display()
     ));
     Ok(())
-}
-
-/// Keeps two resumes of the same run apart (`<id>.resume.lock`, holding
-/// the pid; a lock left by a dead process is taken over).
-struct Lock(PathBuf);
-
-impl Lock {
-    fn take(home: &Path, id: &str) -> Result<Lock> {
-        let path = history::runs_dir(home).join(format!("{id}.resume.lock"));
-        for _ in 0..2 {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut f) => {
-                    use std::io::Write;
-                    let _ = write!(f, "{}", std::process::id());
-                    return Ok(Lock(path));
-                }
-                Err(_) => {
-                    let pid = fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|t| t.trim().parse::<u32>().ok());
-                    // A lock written a moment ago may not hold its pid yet.
-                    let fresh = fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .is_ok_and(|t| {
-                            t.elapsed().unwrap_or_default() < std::time::Duration::from_secs(10)
-                        });
-                    let held = match pid {
-                        Some(pid) => crate::dashboard::background::alive(pid),
-                        None => fresh,
-                    };
-                    if held {
-                        bail!(
-                            "chain {id} is being resumed right now{} — if that's wrong, delete {}",
-                            pid.map(|p| format!(" (process {p})")).unwrap_or_default(),
-                            path.display()
-                        );
-                    }
-                    let _ = fs::remove_file(&path); // left by a process that died
-                }
-            }
-        }
-        bail!("could not lock chain {id} for resuming")
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 #[cfg(test)]
