@@ -203,9 +203,11 @@ function runningCard(ctx, run) {
   const current = ((live && live.current) || []).slice(0, 6);
   const done = run.units_done || 0, total = run.units_total || 0;
   let eta = null;
-  if (!chain && done > 0 && total > done) {
+  // A resume starts with the units it kept already done: they took no time here.
+  const kept = (!chain && run.meta && run.meta.resume && run.meta.resume.kept) || 0;
+  if (!chain && done > kept && total > done) {
     // Wall-clock time per finished unit already reflects parallel jobs.
-    const per = (ctx.data.now - run.started_at) / done;
+    const per = (ctx.data.now - run.started_at) / (done - kept);
     eta = per * (total - done);
   }
   const linkNow = chain ? (run.chain || []).findIndex((l) => l.status === "running") : -1;

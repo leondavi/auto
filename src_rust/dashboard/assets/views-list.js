@@ -39,6 +39,7 @@ function flowCell(ctx, run, opts) {
   const tags = tagChips(tagsOf(run), { max: opts.compact ? 2 : 4, active: ctx.route.params.tag, onPick: opts.onTag });
   const capped = costLimitMessage(run);
   const capBadge = capped ? [" ", badge("cost cap", "warn", capped)] : null;
+  const fromBadge = resumedBadge(run);
   if (isChain(run)) {
     const open = ctx.state.open.has(run.id);
     return h("div", { class: "cell-flow is-chain" },
@@ -49,16 +50,26 @@ function flowCell(ctx, run, opts) {
         onClick: (e) => { e.stopPropagation(); toggleChain(ctx, run.id); },
       }) : null,
       h("div", { class: "cell-main" },
-        h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"), capBadge),
+        h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"), fromBadge, capBadge),
         h("span", { class: "desc chain-desc" }, chainRail(run), h("span", {}, chainState(run)),
           run.resumed_by ? h("span", { class: "faint" }, "· resumed") : null),
         tags));
   }
   return h("div", { class: "cell-flow" },
     h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), run.kind === "compare" ? [" ", badge("compare", "info")] : null,
-      run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null, capBadge),
+      run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null, fromBadge, capBadge,
+      // Like a chain's "· resumed": taken care of by a later run.
+      run.resumed_by ? h("span", { class: "faint", title: `Resumed by run ${run.resumed_by}` }, "· resumed") : null),
     run.description ? h("span", { class: "desc" }, run.description) : null,
     tags);
+}
+
+/** "resume" on a run `auto resume` made, with what it kept and redid. */
+function resumedBadge(run) {
+  if (!run.resumed_from) return null;
+  const r = (run.meta || {}).resume;
+  const how = r ? `: ${r.kept} kept, ${r.redone} ${r.recheck ? "rechecked" : "run again"}` : "";
+  return [" ", badge("resume", "info", `Continues run ${run.resumed_from}${how}`)];
 }
 
 function toggleChain(ctx, id) {
@@ -82,7 +93,7 @@ function runRow(ctx, run, i, opts, links) {
         e.preventDefault();
       }
     },
-    "aria-label": `${run.flow}, ${isChain(run) ? `chain, ${chainState(run)}` : run.status}${tagsOf(run).length ? `, tags ${tagsOf(run).join(", ")}` : ""}`,
+    "aria-label": `${run.flow}, ${isChain(run) ? `chain, ${chainState(run)}` : run.status}${run.resumed_from ? ", a resume" : ""}${run.resumed_by ? ", resumed" : ""}${tagsOf(run).length ? `, tags ${tagsOf(run).join(", ")}` : ""}`,
   },
     h("td", { class: "c-status" }, pill(run.status)),
     h("td", { class: "c-flow" }, flowCell(ctx, run, opts)),
@@ -193,7 +204,7 @@ export function filterRuns(runs, p, now) {
     && (!p.agent || r.brand === p.agent || runBrands(r).includes(p.agent))
     && (!p.tag || tagsOf(r).includes(p.tag))
     && (range === Infinity || r.started_at >= now - range)
-    && (!q || [r.flow, r.id, r.cwd, r.error, r.description, ...tagsOf(r), ...((r.meta && r.meta.paths) || [])]
+    && (!q || [r.flow, r.id, r.resumed_from, r.cwd, r.error, r.description, ...tagsOf(r), ...((r.meta && r.meta.paths) || [])]
       .some((v) => v && String(v).toLowerCase().includes(q))));
   const sort = p.sort || "-started";
   const key = sort.replace("-", "");
