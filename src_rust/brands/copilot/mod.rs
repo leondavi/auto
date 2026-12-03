@@ -34,6 +34,19 @@ impl Brand for Copilot {
         Some(export::render(cmd))
     }
 
+    /// Plan autonomy allows no writes; otherwise a folder it may read, it
+    /// may write (its only per-folder protection is an opt-in sandbox set
+    /// up in the user's own settings).
+    fn read_only_gap(
+        &self,
+        _dir: &std::path::Path,
+        req: &AgentRequest,
+        _workdir: &std::path::Path,
+    ) -> Option<String> {
+        (req.autonomy != Autonomy::Plan)
+            .then(|| "GitHub Copilot CLI can't keep one folder read-only".to_string())
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = Vec::new();
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -45,14 +58,15 @@ impl Brand for Copilot {
             }
             Autonomy::Full => args.push("--allow-all".into()),
         }
-        for dir in &req.add_dirs {
+        // Read-only folders too: Copilot reads only folders it was given,
+        // and a given folder is writable.
+        for dir in req.add_dirs.iter().chain(super::readable_only(req)) {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
-        // Copilot allows shell commands by program: shell(python3).
         for pattern in &req.allow_commands {
             args.push("--allow-tool".into());
-            args.push(format!("shell({})", super::command_head(pattern)));
+            args.push(shell_rule(pattern));
         }
         super::session::apply("copilot", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
@@ -63,9 +77,57 @@ impl Brand for Copilot {
     }
 }
 
+/// Tools Copilot matches together with their first subcommand
+/// (`shell(git status)`), per `copilot help permissions`.
+const SUBCOMMAND_TOOLS: &[&str] = &[
+    "git", "gh", "npm", "pnpm", "yarn", "cargo", "go", "pip", "mvn", "gradle", "dotnet",
+];
+
+/// The Copilot rule for an `allow_commands` pattern. Copilot matches most
+/// commands by program only (`python3 -I *` → `shell(python3)`). For tools
+/// it matches with their subcommand, a fixed subcommand is kept, so
+/// `git status*` allows `git status` and not `git push`. A pattern with no
+/// fixed subcommand (`git *`) still allows the whole tool. A pair Copilot
+/// doesn't recognise is refused, never widened.
+fn shell_rule(pattern: &str) -> String {
+    let mut words = pattern.split_whitespace();
+    let head = words.next().unwrap_or(pattern);
+    let sub = words
+        .next()
+        .map(|w| w.trim_end_matches('*'))
+        .filter(|w| !w.is_empty() && !w.starts_with('-'))
+        .filter(|w| {
+            w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        });
+    match sub {
+        Some(sub) if SUBCOMMAND_TOOLS.contains(&head) => format!("shell({head} {sub})"),
+        _ => format!("shell({head})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_commands_keep_a_fixed_subcommand() {
+        assert_eq!(shell_rule("git status*"), "shell(git status)");
+        assert_eq!(shell_rule("git diff *"), "shell(git diff)");
+        assert_eq!(shell_rule("npm test"), "shell(npm test)");
+        assert_eq!(shell_rule("git *"), "shell(git)");
+        assert_eq!(shell_rule("git -C *"), "shell(git)");
+        assert_eq!(shell_rule("python3 -I *check.py *"), "shell(python3)");
+        assert_eq!(shell_rule("auto handover *"), "shell(auto)");
+        let req = AgentRequest {
+            allow_commands: vec!["git status*".into()],
+            autonomy: Autonomy::Edits,
+            ..Default::default()
+        };
+        let args = Copilot.build(&req).args;
+        assert!(args.contains(&"shell(git status)".to_string()), "{args:?}");
+        assert!(!args.contains(&"shell(git)".to_string()));
+    }
 
     #[test]
     fn full_prompt_on_stdin() {

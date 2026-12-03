@@ -84,7 +84,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 |---|---|
 | **Running** | auto is working on it now. |
 | **Done** | Every unit succeeded. |
-| **Error** | At least one unit failed (after any retries and fallbacks), or the run couldn't start. The run's error says how many failed and why, e.g. `2 of 5 runs failed; notes.md: no target file was changed`. |
+| **Error** | At least one unit failed (after any retries and fallbacks), or the run couldn't start. The run's error says how many failed and why, e.g. `2 of 5 runs failed; notes.md: no target file was changed`. Runs recorded before auto 0.2.0 get their reason from the attempts they kept, or say "no reason recorded (run predates auto 0.2.0)". |
 | **Interrupted** | The process stopped reporting before the run finished: Ctrl+C, a closed terminal or a crash. A run stopped with Ctrl+C shows as running for up to 30 seconds, then as interrupted. Its duration ends at its last sign of life. |
 
 ## Keyboard

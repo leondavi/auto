@@ -166,6 +166,8 @@ struct Ctx<'a> {
     print_lock: Mutex<()>,
     observer: &'a dyn Observer,
     budget: Option<std::sync::Arc<budget::Budget>>,
+    /// Warnings already printed (each once per run, not once per unit).
+    warned: Mutex<Vec<String>>,
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -224,6 +226,7 @@ pub fn run_observed(
         print_lock: Mutex::new(()),
         observer,
         budget: x.budget.clone(),
+        warned: Mutex::new(Vec::new()),
     };
 
     let total = units.len();
@@ -346,6 +349,18 @@ fn run_unit(ctx: &Ctx, paths: Vec<String>, index: usize, total: usize) -> UnitRe
             .iter()
             .map(|t| t.display().to_string())
             .collect();
+        // A streamed run shows the plan's warnings in its header; a captured
+        // one must still say which read-only folders aren't enforced.
+        if ctx.output != Output::Tee && !ctx.quiet {
+            if let Some(w) = unenforced_warning(&plan) {
+                let mut warned = ctx.warned.lock().unwrap_or_else(|e| e.into_inner());
+                if !warned.contains(&w) {
+                    let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    term::warn(&w);
+                    warned.push(w);
+                }
+            }
+        }
 
         for attempt in 1..=ctx.retries + 1 {
             ctx.observer.attempt_started(index - 1, brand_id, attempt);
@@ -597,7 +612,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         Some(match r.exit_code {
             Some(code) if detail.is_empty() => format!("exit code {code}"),
             Some(code) => format!("exit code {code}: {detail}"),
-            None => "terminated by a signal".into(),
+            None => process::signal_reason(r.signal),
         })
     };
     StepReport {
@@ -832,14 +847,53 @@ pub fn command_lines(ws: &Workspace, plan: &Plan) -> Result<Vec<String>> {
         .collect())
 }
 
-/// "folders: …": what the agent may use besides its work folder, in full.
+/// "folders: …": what the agent may use besides its work folder, in full,
+/// and which folders it may only read (and whether its CLI enforces that).
 pub fn folders_line(plan: &Plan) -> Option<String> {
-    let dirs = &plan.steps.first()?.request.add_dirs;
-    (!dirs.is_empty()).then(|| {
-        let list: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-        format!(
+    let req = &plan.steps.first()?.request;
+    let mut parts = Vec::new();
+    if !req.add_dirs.is_empty() {
+        let list: Vec<String> = req
+            .add_dirs
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect();
+        parts.push(format!(
             "folders besides {}: {}",
             plan.workdir.display(),
+            list.join(", ")
+        ));
+    }
+    if !req.read_only_dirs.is_empty() {
+        let list: Vec<String> = req
+            .read_only_dirs
+            .iter()
+            .map(|d| {
+                let how = if plan.unenforced.contains(d) {
+                    "not enforced, the agent is only told"
+                } else {
+                    "enforced"
+                };
+                format!("{} ({how})", d.display())
+            })
+            .collect();
+        parts.push(format!("read-only: {}", list.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The warning for read-only folders the plan's agent can't keep
+/// read-only, if there are any.
+pub fn unenforced_warning(plan: &Plan) -> Option<String> {
+    (!plan.unenforced.is_empty()).then(|| {
+        let list: Vec<String> = plan
+            .unenforced
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect();
+        format!(
+            "{} can't keep {} read-only — the agent is only told not to change it",
+            plan.brand,
             list.join(", ")
         )
     })
@@ -852,11 +906,32 @@ struct Scratch(PathBuf);
 static SCRATCH_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 impl Scratch {
+    /// A new folder that only this user can open. The temp folder may be
+    /// shared (`/tmp` on Linux): a folder or symlink someone else created
+    /// there first is never reused, or they could swap the skills file the
+    /// agent reads, or point it at one of the user's own files.
     fn new() -> Result<Scratch> {
-        let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("auto-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        Ok(Scratch(dir))
+        let base = std::env::temp_dir();
+        for _ in 0..64 {
+            let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
+            let salt = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let dir = base.join(format!("auto-{}-{n}-{salt:x}", std::process::id()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
+            }
+        }
+        bail!(
+            "could not create a private scratch folder in {}",
+            base.display()
+        )
     }
 
     fn write(&self, name: &str, text: &str) -> Result<PathBuf> {

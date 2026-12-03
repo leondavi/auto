@@ -32,6 +32,9 @@ pub struct AgentRequest {
     pub prompt: String,
     /// Directories the agent should be allowed to read (skill resources).
     pub add_dirs: Vec<PathBuf>,
+    /// Folders the agent may read but must not change. Each brand enforces
+    /// this as far as its CLI allows ([`Brand::read_only_gap`]).
+    pub read_only_dirs: Vec<PathBuf>,
     /// Model override (flow → CLI flag → brand settings).
     pub model: Option<String>,
     pub autonomy: Autonomy,
@@ -141,6 +144,22 @@ pub trait Brand: Send + Sync {
         true
     }
 
+    /// Can this CLI keep `dir` (one of `req.read_only_dirs`) read-only while
+    /// the agent works in `workdir`? `None` when it does; otherwise why
+    /// not, in a few words, for the warning. Brands must not claim more
+    /// than their CLI enforces.
+    fn read_only_gap(
+        &self,
+        _dir: &std::path::Path,
+        _req: &AgentRequest,
+        _workdir: &std::path::Path,
+    ) -> Option<String> {
+        Some(format!(
+            "{} has no setting that keeps a folder read-only",
+            self.display_name()
+        ))
+    }
+
     fn is_custom(&self) -> bool {
         false
     }
@@ -223,6 +242,14 @@ pub fn ids(config: &Config) -> Vec<String> {
         .iter()
         .map(|b| b.id().to_string())
         .collect()
+}
+
+/// Read-only folders the agent still has to be given to read them: those
+/// not already inside one of its other folders.
+pub(crate) fn readable_only(req: &AgentRequest) -> impl Iterator<Item = &PathBuf> {
+    req.read_only_dirs
+        .iter()
+        .filter(|d| !req.add_dirs.iter().any(|a| d.starts_with(a)))
 }
 
 /// Push `flag value` when `value` is set and non-empty.

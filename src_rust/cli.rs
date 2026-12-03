@@ -516,6 +516,12 @@ pub struct FlowArgs {
     )]
     pub dirs: Vec<String>,
 
+    /// Extra folder the agent may read but must not change (repeatable,
+    /// or comma-separated), e.g. reference data. Agents that can enforce
+    /// this do; for the others auto warns and only tells the agent.
+    #[arg(long = "read-dir", value_name = "DIR", value_delimiter = ',')]
+    pub read_dirs: Vec<String>,
+
     /// Arguments after `--` are passed straight to the agent CLI.
     #[arg(last = true)]
     pub passthrough: Vec<String>,
@@ -545,6 +551,7 @@ impl Default for FlowArgs {
             then: vec![],
             tags: vec![],
             dirs: vec![],
+            read_dirs: vec![],
             passthrough: vec![],
         }
     }

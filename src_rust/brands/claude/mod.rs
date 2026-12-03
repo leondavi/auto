@@ -3,7 +3,10 @@
 //! The prompt goes in on stdin (`claude -p` reads it from there). Skills are
 //! appended to Claude's own system prompt with `--append-system-prompt-file`,
 //! so they sit beside its built-in instructions instead of inside the user
-//! message. Skill folders are made readable with `--add-dir`.
+//! message. Skill folders are made readable with `--add-dir`. A read-only
+//! folder is added the same way, with an `Edit(//<folder>/**)` deny rule:
+//! Claude Code refuses every file-editing tool there (and shell output
+//! redirected into it) in every permission mode, `bypassPermissions` too.
 
 mod export;
 
@@ -38,6 +41,20 @@ impl Brand for Claude {
         Some(export::render(cmd))
     }
 
+    /// File edits are refused in every mode; with full autonomy its shell
+    /// commands aren't checked, so a command could still write there.
+    fn read_only_gap(
+        &self,
+        _dir: &std::path::Path,
+        req: &AgentRequest,
+        _workdir: &std::path::Path,
+    ) -> Option<String> {
+        (req.autonomy == Autonomy::Full).then(|| {
+            "with full autonomy Claude Code refuses only file edits there, not shell commands that write"
+                .to_string()
+        })
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string()];
         let mut stdin = req.prompt.clone();
@@ -55,9 +72,13 @@ impl Brand for Claude {
         }
         args.push("--permission-mode".into());
         args.push(permission_mode(req.autonomy).into());
-        for dir in &req.add_dirs {
+        for dir in req.add_dirs.iter().chain(super::readable_only(req)) {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
+        }
+        for dir in &req.read_only_dirs {
+            args.push("--disallowedTools".into());
+            args.push(format!("Edit({}/**)", rule_path(dir)));
         }
         // Claude's patterns use the same glob style: Bash(python3 *check.py *).
         for pattern in &req.allow_commands {
@@ -70,6 +91,22 @@ impl Brand for Claude {
             args,
             stdin: Some(stdin),
         }
+    }
+}
+
+/// An absolute folder as a Claude Code permission rule path: `//` marks it
+/// absolute (a single `/` is relative to the project), and Windows paths
+/// are written POSIX-style (`C:\x` → `//c/x`).
+fn rule_path(dir: &std::path::Path) -> String {
+    let text = dir.display().to_string().replace('\\', "/");
+    let text = text.trim_end_matches('/');
+    match text.split_once(':') {
+        Some((drive, rest))
+            if drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic()) =>
+        {
+            format!("//{}{rest}", drive.to_ascii_lowercase())
+        }
+        _ => format!("/{text}"),
     }
 }
 
@@ -108,6 +145,30 @@ mod tests {
             .windows(2)
             .any(|w| w == ["--permission-mode", "acceptEdits"]));
         assert!(spec.args.iter().all(|a| !a.contains('\n')));
+    }
+
+    #[test]
+    fn read_only_folders_are_readable_and_edits_denied() {
+        let req = AgentRequest {
+            add_dirs: vec![PathBuf::from("/w/skills")],
+            read_only_dirs: vec![PathBuf::from("/data/ref"), PathBuf::from("/w/skills/x")],
+            ..Default::default()
+        };
+        let spec = Claude.build(&req);
+        let pairs: Vec<[&str; 2]> = spec
+            .args
+            .windows(2)
+            .map(|w| [w[0].as_str(), w[1].as_str()])
+            .collect();
+        assert!(pairs.contains(&["--add-dir", "/data/ref"]));
+        // Already readable through its parent: not added twice.
+        assert!(!pairs.contains(&["--add-dir", "/w/skills/x"]));
+        assert!(pairs.contains(&["--disallowedTools", "Edit(//data/ref/**)"]));
+        assert!(pairs.contains(&["--disallowedTools", "Edit(//w/skills/x/**)"]));
+        assert_eq!(
+            rule_path(std::path::Path::new("C:\\Users\\a\\logs")),
+            "//c/Users/a/logs"
+        );
     }
 
     #[test]

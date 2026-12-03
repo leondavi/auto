@@ -27,6 +27,7 @@ use super::{execute, Chain, Start};
 use crate::catalog::{Catalog, LinkSpec};
 use crate::cli::FlowArgs;
 use crate::config::{Autonomy, Workspace};
+use crate::dirspec::DirSpec;
 use crate::history::{self, ChainLink, FileStamp, Origin, RunRecord, Status};
 use crate::term;
 
@@ -252,8 +253,10 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         } else {
             o.passthrough
         },
-        // The original run's folders, plus any given to `auto resume`.
-        dirs: m.dirs.iter().chain(&o.dirs).cloned().collect(),
+        // The original run's folders, plus any given to `auto resume`
+        // (read-only ones stay read-only).
+        dirs: folders(&m.dirs, false).chain(o.dirs).collect(),
+        read_dirs: folders(&m.dirs, true).chain(o.read_dirs).collect(),
         then: m.then.clone(),
         // The original run's tags, plus any given to `auto resume`.
         tags: record.tags.iter().chain(&o.tags).cloned().collect(),
@@ -265,6 +268,13 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         dry_run: o.dry_run,
         ..FlowArgs::default()
     }
+}
+
+/// The recorded folders that are (or aren't) read-only, as paths.
+fn folders(dirs: &[DirSpec], read_only: bool) -> impl Iterator<Item = String> + '_ {
+    dirs.iter()
+        .filter(move |d| d.read_only == read_only)
+        .map(|d| d.path.clone())
 }
 
 /// Put back exactly what link `index` (1-based number of the previous
@@ -371,5 +381,36 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::RunMeta;
+
+    #[test]
+    fn a_resume_keeps_read_only_folders_read_only() {
+        // As recorded: one folder of each kind, in the stored format.
+        let record: RunRecord = serde_json::from_str(
+            r#"{"kind":"chain","meta":{"dirs":["logs",{"path":"ref","read_only":true}]},
+                "chain":[{"flow":"a","dirs":[{"path":"x","read_only":true}],"status":"ok"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            record.meta.dirs,
+            [DirSpec::read_write("logs"), DirSpec::read_only("ref")]
+        );
+        let given = FlowArgs {
+            read_dirs: vec!["more".into()],
+            ..FlowArgs::default()
+        };
+        let args = options(&record, given);
+        assert_eq!(args.dirs, ["logs"]);
+        assert_eq!(args.read_dirs, ["ref", "more"]);
+        assert_eq!(spec_of(&record.chain[0]).dirs, [DirSpec::read_only("x")]);
+        // Old records (plain strings only) still load.
+        let old: RunMeta = serde_json::from_str(r#"{"dirs":["logs"]}"#).unwrap();
+        assert_eq!(old.dirs, [DirSpec::read_write("logs")]);
     }
 }

@@ -38,6 +38,7 @@ Global option: `--home <DIR>` picks the auto home (also accepted after a flow na
 | `-m, --model <MODEL>` | Model for this run. |
 | `--autonomy plan\|edits\|full` | What the agent may do without asking. |
 | `--dir <DIR>` | An extra folder the agent may use, such as a log folder (repeatable, or comma-separated). Also accepted as `--add-dir` and `--include-directories`. Each agent gets its own flag for it, relative to where you run auto. In a chain it applies to every link, and `auto resume` keeps it. The root, top-level, home and credential folders are refused (see [Folder access](flow-format.md)). |
+| `--read-dir <DIR>` | An extra folder the agent may read but must not change, such as reference data (repeatable, or comma-separated). Enforced where the agent's CLI allows it (Claude Code, Codex), otherwise auto warns and only tells the agent (see [Read-only folders](flow-format.md)). Kept by `auto resume`. |
 | `-n, --note <TEXT>` | Extra instruction appended to the prompt. |
 | `--dry-run` | Print the exact prompt and command, and the folders the agent may use; run nothing. For a chain, every link's folders and command, then the first link's prompt. |
 | `--each` | One run per target instead of one for all. |
