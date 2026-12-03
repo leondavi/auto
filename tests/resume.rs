@@ -201,6 +201,41 @@ fn a_failed_run_says_how_to_continue() {
 }
 
 #[test]
+fn a_resume_with_a_bad_option_leaves_the_run_as_it_was() {
+    let f = Fixture::new("bad-option");
+    let id = failed_run(&f);
+    for bad in [&["--brand", "nosuch"][..], &["--raise-cost", "2"]] {
+        let out = f.auto(&[&["resume", &id][..], bad].concat());
+        assert!(!out.status.success());
+    }
+    // The run is still the one to resume, and still knows why bad.md failed.
+    let dry = f.auto(&["resume", &id, "--dry-run"]);
+    assert!(dry.status.success(), "{}", stderr(&dry));
+    let err = stderr(&dry);
+    assert!(err.contains("check `grep -q ok"), "{err}");
+    assert!(!err.contains("not started"), "{err}");
+    assert_eq!(f.prompts().len(), 3, "no agent ran");
+}
+
+#[test]
+fn jobs_given_to_a_resume_win_even_when_fewer() {
+    let f = Fixture::new("jobs");
+    let out = f.auto(&["fix", "-p", "*.md", "--each", "-j", "3", "--json"]);
+    let id = json(&out)["run_id"].as_str().unwrap().to_string();
+    let jobs_of = |out: &Output| {
+        let new = json(out)["run_id"].as_str().unwrap().to_string();
+        let text = fs::read_to_string(f.root.join("history").join(format!("{new}.json"))).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["meta"]["jobs"].clone()
+    };
+    // Without --jobs: as the original run.
+    let kept = f.auto(&["resume", &id, "--json"]);
+    assert_eq!(jobs_of(&kept), 3, "{}", stderr(&kept));
+    // `-j 1` (e.g. for a rate limit) is taken, though it is the default.
+    let one = f.auto(&["resume", &id, "--again", "-j", "1", "--json"]);
+    assert_eq!(jobs_of(&one), 1, "{}", stderr(&one));
+}
+
+#[test]
 fn what_a_resume_refuses() {
     let f = Fixture::new("refuse");
     let id = failed_run(&f);
