@@ -1,6 +1,10 @@
 //! Modal dialogs: text input, confirmation, help, the Run dialog with its
-//! file browser, and the folder manager for the Directories settings.
+//! file browser, the folder manager for the Directories settings, and
+//! continuing a failed run (`dialogs/resume.rs`).
 //! Each records its area and buttons in [`Hits`] so the mouse works too.
+
+mod resume;
+pub use resume::resume;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -158,9 +162,14 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("e", "open the selected file in $EDITOR"),
         ("s", "save settings"),
         ("R", "reset all settings to defaults"),
+        ("", "  on the Flows tab: continue the flow's last run"),
         ("", ""),
         ("Flows: enter", "run — pick targets in the file browser"),
         ("Flows: p / x", "composed-prompt preview / export to agents"),
+        (
+            "Continue: r n k c",
+            "resume · with a note · recheck · conversations",
+        ),
         (
             "Run dialog: ctrl+b/e/j",
             "agent · one run per file · how many at a time",

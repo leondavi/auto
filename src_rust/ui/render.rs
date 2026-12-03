@@ -67,6 +67,31 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
+        Mode::ResumeRun(_) => {
+            app.mode = std::mem::replace(&mut mode, Mode::Normal);
+            resume_dialog(frame, app);
+            mode = std::mem::replace(&mut app.mode, Mode::Normal);
+        }
+        Mode::ResumeNote(offer, input) => {
+            // The dialog stays visible under the note box; only the box
+            // takes clicks.
+            app.mode = Mode::ResumeRun(offer.clone());
+            resume_dialog(frame, app);
+            app.mode = Mode::Normal;
+            hits_reset_for_overlay(&mut app.hits);
+            let help = format!(
+                "An instruction for the agent, added to the prompt of every {} that runs again (e.g. \"the tests live in tests/, not test/\").",
+                offer.run.unit_word(1)
+            );
+            dialogs::input_with(
+                frame,
+                &mut app.hits,
+                &format!("Note · {}", offer.run.flow),
+                &help,
+                input,
+                ("Resume", "Back"),
+            );
+        }
         Mode::ConfirmReset
         | Mode::ConfirmQuit
         | Mode::DashboardStart
@@ -236,9 +261,19 @@ fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Status-bar hints per tab: (key cap, action, key replayed on click).
-fn hints(tab: Tab) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
+/// `resumable`: the selected flow's last run can be continued (`R`).
+fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
     let k = |c: char| Some(key(KeyCode::Char(c)));
     match tab {
+        Tab::Flows if resumable => vec![
+            ("enter", "run", Some(key(KeyCode::Enter))),
+            ("R", "continue last run", k('R')),
+            ("p", "preview", k('p')),
+            ("x", "export", k('x')),
+            ("e", "edit", k('e')),
+            ("?", "help", k('?')),
+            ("q", "quit", k('q')),
+        ],
         Tab::Flows => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
             ("p", "preview", k('p')),
@@ -306,7 +341,14 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
-    for (cap, what, replay) in hints(app.tab) {
+    let resumable = app.tab == Tab::Flows
+        && app
+            .catalog
+            .flows
+            .get(app.selected())
+            .and_then(|f| app.history.latest(&f.name))
+            .is_some_and(|r| r.resumable());
+    for (cap, what, replay) in hints(app.tab, resumable) {
         let cap = format!(" {cap} ");
         let what = format!(" {what}  ");
         let width = (cap.chars().count() + what.chars().count()) as u16;
@@ -321,6 +363,28 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
     frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), area);
+}
+
+/// The "Continue a run" dialog (the mode must be `ResumeRun`), with its
+/// buttons and the focused one's explanation.
+fn resume_dialog(frame: &mut Frame, app: &mut App) {
+    let focus = app.confirm_focus();
+    let (Some(dialog), Mode::ResumeRun(offer)) = (app.confirm(), &app.mode) else {
+        return;
+    };
+    let buttons: Vec<dialogs::Button> = dialog
+        .buttons
+        .iter()
+        .enumerate()
+        .map(|(i, (label, k))| (*label, *k, i == focus))
+        .collect();
+    let about = dialog
+        .buttons
+        .get(focus)
+        .map(|(_, k)| offer.about(*k))
+        .unwrap_or_default();
+    let offer = offer.clone();
+    dialogs::resume(frame, &mut app.hits, &offer, &buttons, &about);
 }
 
 /// The Run dialog for the selected flow; returns that flow.

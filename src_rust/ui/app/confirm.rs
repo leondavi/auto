@@ -1,4 +1,5 @@
-//! Confirm dialogs (quit, reset, export, dashboard, first launch): what
+//! Confirm dialogs (quit, reset, export, dashboard, first launch, continue
+//! a run): what
 //! they ask and which buttons they offer, defined once for drawing *and*
 //! for the keyboard.
 //!
@@ -83,6 +84,12 @@ impl App {
                     crate::ui::browser::pretty_path(&self.ws.home)
                 ),
                 buttons: vec![("Create  y", k('y')), ("Not now  n", k('n'))],
+                default: 0,
+            },
+            Mode::ResumeRun(offer) => Confirm {
+                title: "Continue a run",
+                question: offer.run.headline(),
+                buttons: offer.buttons(),
                 default: 0,
             },
             _ => return None,

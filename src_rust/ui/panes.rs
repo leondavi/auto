@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::app::{run_vars, App};
+use super::app::{ago, run_vars, App};
 use super::dialogs::dir_status;
 use super::render::{record_rows, shorten};
 use super::theme;
@@ -189,6 +189,10 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         )),
         Line::from(""),
     ];
+    if let Some(line) = last_run_line(app, flow) {
+        lines.push(line);
+        lines.push(Line::from(""));
+    }
 
     if flow.is_chain() {
         chain_lines(app, flow, &mut lines);
@@ -308,6 +312,36 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         Span::styled(run_command(cat, flow), theme::gold()),
     ]));
     lines
+}
+
+/// "Last run  failed · 2 of 5 ok · 3 h ago · R to continue" (from the
+/// history read when the tab was shown, never per frame).
+fn last_run_line(app: &App, flow: &Flow) -> Option<Line<'static>> {
+    let run = app.history.latest(&flow.name)?;
+    let style = match run.status {
+        crate::history::Status::Done => theme::ok(),
+        crate::history::Status::Error => theme::bad(),
+        crate::history::Status::Interrupted => theme::warn(),
+        crate::history::Status::Running => theme::info(),
+    };
+    let mut spans = vec![
+        Span::styled(" Last run  ", theme::muted()),
+        Span::styled(run.status_word(), style),
+        Span::styled(
+            format!(
+                " · {} of {} ok · {}",
+                run.ok,
+                run.total,
+                ago(run.started_at, crate::history::now_ms())
+            ),
+            theme::text(),
+        ),
+    ];
+    if run.resumable() {
+        spans.push(Span::styled(" · ", theme::faint()));
+        spans.push(Span::styled("R to continue", theme::gold()));
+    }
+    Some(Line::from(spans))
 }
 
 /// A chain's links (with each one's own options), its variables and limits.
