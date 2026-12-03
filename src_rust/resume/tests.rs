@@ -164,16 +164,18 @@ fn a_run_whose_process_is_gone_is_resumable_at_once() {
 
 #[test]
 fn paths_given_to_a_resume_are_relative_to_where_you_are() {
-    let here = std::path::Path::new("/me/project");
+    // Built the platform's way (Windows paths start with a drive).
+    let here = std::env::temp_dir().join("project");
+    let elsewhere = std::env::temp_dir().join("abs").display().to_string();
     let mut o = FlowArgs {
-        dirs: vec!["../logs".into(), "/abs".into()],
+        dirs: vec!["logs".into(), elsewhere.clone()],
         read_dirs: vec!["data".into()],
         report: Some("out.json".into()),
         ..FlowArgs::default()
     };
-    anchor(&mut o, here);
-    assert_eq!(o.dirs, ["/me/project/../logs", "/abs"]);
-    assert_eq!(o.read_dirs, ["/me/project/data"]);
+    anchor(&mut o, &here);
+    assert_eq!(o.dirs, [here.join("logs").display().to_string(), elsewhere]);
+    assert_eq!(o.read_dirs, [here.join("data").display().to_string()]);
     assert_eq!(o.report.unwrap(), here.join("out.json"));
 }
 
