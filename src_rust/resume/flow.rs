@@ -22,7 +22,9 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     let id = record.id.clone();
     refuse(record, &o)?;
     let correction = o.overrides.note.clone().filter(|n| !n.trim().is_empty());
-    let jobs = o.overrides.jobs;
+    // `-j 1` must win over the original run's `-j 4` (fewer at once is the
+    // fix for an agent's rate limit), so a given --jobs always counts.
+    let jobs = (o.overrides.jobs > 1 || super::jobs_given()).then_some(o.overrides.jobs);
     let _lock = Lock::take(&ws.home, &id, "run")?;
 
     // Run where, and with the auto home, it ran before.
@@ -47,17 +49,19 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     }
     let mut args = crate::chain::resume::options(record, o.overrides);
     args.each = record.meta.each;
-    args.jobs = if jobs > 1 {
-        jobs
-    } else {
-        record.meta.jobs.max(1)
-    };
+    args.jobs = jobs.unwrap_or(record.meta.jobs).max(1);
 
     let mut work = units::work_out(record, flow)?;
     if work.redo.is_empty() {
         bail!("every unit of run {id} succeeded — nothing to resume");
     }
     let mut base = run_options(&args);
+    // Options that can't work are refused before the old run is marked as
+    // resumed: a typo must not leave a run that knows nothing of the
+    // failures (and repeats the typo when resumed in turn).
+    exec::check_brands(&ws, flow, &base, &args.fallback)?;
+    let budget =
+        exec::budget::from_options(args.max_cost, flow.max_cost, args.raise_cost, args.json)?;
     // With --each, each unit is one exact file (never a pattern again).
     base.literal = record.meta.each;
     let check = args.check.clone().or_else(|| flow.check.clone());
@@ -128,7 +132,7 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
             observer,
         )
     } else {
-        match rerun(&ws, &cat, flow, &base, &work, &args, observer) {
+        match rerun(&ws, &cat, flow, &base, &work, &args, budget, observer) {
             Ok(units) => units,
             Err(e) => {
                 if let Some(rec) = &recorder {
@@ -172,6 +176,7 @@ fn refuse(record: &RunRecord, o: &ResumeOptions) -> Result<()> {
 }
 
 /// Run the redone units with their agents. Returns them with their index.
+#[allow(clippy::too_many_arguments)]
 fn rerun(
     ws: &Workspace,
     cat: &Catalog,
@@ -179,6 +184,7 @@ fn rerun(
     base: &RunOptions,
     work: &Work,
     args: &FlowArgs,
+    budget: Option<std::sync::Arc<exec::budget::Budget>>,
     observer: &dyn exec::Observer,
 ) -> Result<Vec<(usize, UnitReport)>> {
     let x = ExecOptions {
@@ -189,12 +195,7 @@ fn rerun(
         check: args.check.clone(),
         capture: args.json || args.report.is_some() || args.markdown.is_some() || args.jobs > 1,
         quiet: args.json,
-        budget: exec::budget::from_options(
-            args.max_cost,
-            flow.max_cost,
-            args.raise_cost,
-            args.json,
-        )?,
+        budget,
         units: Some(Planned {
             units: work.redo.iter().map(|r| r.spec.clone()).collect(),
             total: work.planned.len(),

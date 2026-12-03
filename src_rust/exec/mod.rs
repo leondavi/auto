@@ -322,6 +322,18 @@ fn units(flow: &Flow, base: &RunOptions, each: bool) -> Result<Vec<Vec<String>>>
         .collect())
 }
 
+/// Fail when an agent the run would use (its brand, the flow's or the
+/// configured default, and the fallbacks) is unknown: [`run_observed`]
+/// would refuse it, so callers can say so before recording anything.
+pub fn check_brands(
+    ws: &Workspace,
+    flow: &Flow,
+    base: &RunOptions,
+    fallback: &[String],
+) -> Result<()> {
+    brand_chain(ws, flow, base, fallback).map(|_| ())
+}
+
 /// Main brand followed by fallbacks, canonical ids, no duplicates.
 fn brand_chain(
     ws: &Workspace,
