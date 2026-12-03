@@ -155,7 +155,7 @@ pub fn run(
     mut args: FlowArgs,
     origin: Origin,
 ) -> Result<()> {
-    // A saved chain's own `files`, `vars` and `max_cost` are its defaults.
+    // A saved chain's own `files`, `vars`, `dirs` and `max_cost` are its defaults.
     if let Some(saved) = chain
         .saved
         .as_deref()
@@ -163,6 +163,13 @@ pub fn run(
         .filter(|f| f.is_chain())
     {
         args.max_cost = args.max_cost.or(saved.max_cost);
+        // The chain's own folders go to every link (recorded, so a resume
+        // keeps them).
+        for d in &saved.dirs {
+            if !args.dirs.contains(d) {
+                args.dirs.push(d.clone());
+            }
+        }
         if args.paths.is_empty() {
             args.paths = saved.files.clone();
         }
@@ -291,6 +298,7 @@ pub fn execute(
                     vars: spec.vars.clone(),
                     brand: spec.brand.clone(),
                     model: spec.model.clone(),
+                    dirs: spec.dirs.clone(),
                     check: spec.check.clone(),
                     status: "pending".into(),
                     ..ChainLink::default()
@@ -484,6 +492,8 @@ fn link_options(
         autonomy: args.autonomy,
         note: if i == 0 { args.note.clone() } else { None },
         passthrough: args.passthrough.clone(),
+        // The chain's folders (`--dir`, its own `dirs`), plus this link's.
+        dirs: args.dirs.iter().chain(&spec.dirs).cloned().collect(),
         workdir: None,
     }
 }
@@ -671,6 +681,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         vars: vars.to_vec(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
+        dirs: args.dirs.clone(),
         then: args.then.clone(),
         max_cost: args.max_cost,
         raise_cost: args.raise_cost,

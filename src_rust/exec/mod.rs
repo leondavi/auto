@@ -11,6 +11,7 @@
 //!   `--json`, `--report FILE` and Markdown CI summaries.
 
 pub mod budget;
+mod denied;
 pub mod process;
 pub mod report;
 mod verify;
@@ -509,7 +510,10 @@ fn run_attempt(
         // even when it worked around it and the step looks fine.
         if !report.denied.is_empty() && !ctx.quiet {
             let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
-            eprintln!("{}", blocked_warning(&report.denied));
+            eprintln!(
+                "{}",
+                denied::warning(&report.denied, &ctx.flow.allow_commands)
+            );
         }
         if let Some(b) = &ctx.budget {
             b.add(&report.usage, brand.id());
@@ -572,32 +576,6 @@ fn run_attempt(
         steps,
         check,
     }
-}
-
-/// The terminal warning for tool calls a headless agent was refused.
-fn blocked_warning(denied: &[String]) -> String {
-    let mut out = format!(
-        "{} the agent was refused {} that needed approval (nobody can approve in a headless run):",
-        term::paint("!", term::palette::AMBER, true),
-        if denied.len() == 1 {
-            "a tool call".to_string()
-        } else {
-            format!("{} tool calls", denied.len())
-        }
-    );
-    for d in denied.iter().take(5) {
-        out.push_str(&format!("\n    {d}"));
-    }
-    if denied.len() > 5 {
-        out.push_str(&format!("\n    … and {} more", denied.len() - 5));
-    }
-    out.push_str(&format!(
-        "\n  {}",
-        term::muted(
-            "allow the commands the flow needs with \"allow_commands\" (e.g. \"python3 -I *\")"
-        )
-    ));
-    out
 }
 
 fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
@@ -826,22 +804,45 @@ fn short(paths: &[String]) -> String {
 
 /// Print what would run without running it.
 pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
-    let brand = brands::find(&ws.config, &plan.brand)
-        .with_context(|| format!("unknown brand '{}'", plan.brand))?;
-    let settings = ws.config.brand(brand.id());
+    let commands = command_lines(ws, plan)?;
     term::plan_header(plan);
+    if let Some(line) = folders_line(plan) {
+        term::dim(&line);
+    }
     for (i, step) in plan.steps.iter().enumerate() {
         term::step_banner(i + 1, plan.steps.len(), &step.label);
-        term::dim(&format!(
-            "$ {}",
-            brand.invocation(&step.request, &settings).display(48)
-        ));
+        term::dim(&format!("$ {}", commands[i]));
         if let Some(system) = &step.request.system {
             term::section("system / skills", system);
         }
         term::section("prompt", &step.request.prompt);
     }
     Ok(())
+}
+
+/// The agent command line of each step (long arguments shortened).
+pub fn command_lines(ws: &Workspace, plan: &Plan) -> Result<Vec<String>> {
+    let brand = brands::find(&ws.config, &plan.brand)
+        .with_context(|| format!("unknown brand '{}'", plan.brand))?;
+    let settings = ws.config.brand(brand.id());
+    Ok(plan
+        .steps
+        .iter()
+        .map(|s| brand.invocation(&s.request, &settings).display(48))
+        .collect())
+}
+
+/// "folders: …": what the agent may use besides its work folder, in full.
+pub fn folders_line(plan: &Plan) -> Option<String> {
+    let dirs = &plan.steps.first()?.request.add_dirs;
+    (!dirs.is_empty()).then(|| {
+        let list: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+        format!(
+            "folders besides {}: {}",
+            plan.workdir.display(),
+            list.join(", ")
+        )
+    })
 }
 
 /// A per-attempt scratch folder for files handed to the agent; removed on

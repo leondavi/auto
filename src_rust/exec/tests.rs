@@ -522,3 +522,146 @@ fn check_placeholders_work_inside_longer_quoted_strings() {
             && !std::env::current_dir().unwrap().join("PWNED").exists()
     );
 }
+
+#[test]
+fn named_dirs_are_shared_relative_and_with_placeholders() {
+    let (ws, root) = fixture("dirs", "cat > /dev/null");
+    let logs = root.join("logs");
+    let elsewhere = std::env::temp_dir().join(format!("auto-dirs-else-{}", std::process::id()));
+    let cli = std::env::temp_dir().join(format!("auto-dirs-cli-{}", std::process::id()));
+    for d in [&logs, &elsewhere, &cli] {
+        fs::create_dir_all(d).unwrap();
+    }
+    // Relative to the work folder; a placeholder; the two aliases.
+    fs::write(
+        root.join("flows/d.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":["../logs","{{extra}}"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/e.json"),
+        r#"{"prompts":["p"],"add_dirs":["a"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/g.json"),
+        r#"{"prompts":["p"],"include_directories":["b"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        vars: vec![("extra".into(), elsewhere.display().to_string())],
+        dirs: vec![cli.display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("d").unwrap(), &base).unwrap();
+    let dirs = &plan.steps[0].request.add_dirs;
+    for want in [&logs, &elsewhere, &cli] {
+        assert!(dirs.contains(want), "{} not in {dirs:?}", want.display());
+    }
+    // Shared once, even when also reachable another way.
+    assert_eq!(dirs.iter().filter(|d| *d == &elsewhere).count(), 1);
+    assert_eq!(cat.flow("e").unwrap().dirs, vec!["a".to_string()]);
+    assert_eq!(cat.flow("g").unwrap().dirs, vec!["b".to_string()]);
+
+    // A folder that doesn't exist (yet) is left out, with a warning.
+    let missing = RunOptions {
+        dirs: vec![root.join("no-such-folder").display().to_string()],
+        ..base.clone()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("d").unwrap(), &missing).unwrap();
+    assert!(plan.warnings.iter().any(|w| w.contains("doesn't exist")));
+    assert!(!plan.steps[0]
+        .request
+        .add_dirs
+        .iter()
+        .any(|d| d.ends_with("no-such-folder")));
+}
+
+#[test]
+fn named_dirs_never_open_broad_or_credential_folders() {
+    let (ws, root) = fixture("dirs-unsafe", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let home = crate::config::user_dir().unwrap();
+    let link = root.join("home-link");
+    let _ = std::os::unix::fs::symlink(&home, &link);
+    let refused = [
+        PathBuf::from("/"),
+        PathBuf::from("/etc"),
+        home.clone(),
+        home.join(".."),
+        home.join(".ssh"),
+        home.join(".aws/sso"),
+        home.join(".config"), // holds ~/.config/gcloud
+        link,                 // a symlink to the home folder
+    ];
+    for dir in refused {
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            dirs: vec![dir.display().to_string()],
+            ..Default::default()
+        };
+        let err = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base)
+            .err()
+            .unwrap_or_else(|| panic!("{} was shared", dir.display()));
+        assert!(
+            err.to_string().contains("won't give the agent access"),
+            "{}: {err}",
+            dir.display()
+        );
+    }
+}
+
+#[test]
+fn outputs_inside_credential_folders_are_not_shared() {
+    let (ws, root) = fixture("dirs-secret-out", "cat > /dev/null");
+    fs::write(
+        root.join("flows/o.json"),
+        r#"{"prompts":["p"],"workdir":"work","outputs":["{{out}}"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let ssh = crate::config::user_dir().unwrap().join(".ssh");
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        vars: vec![(
+            "out".into(),
+            ssh.join("auto-test.txt").display().to_string(),
+        )],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("o").unwrap(), &base).unwrap();
+    assert!(!plan.steps[0].request.add_dirs.contains(&ssh));
+    assert!(!plan.create_dirs.contains(&ssh));
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.contains("holds credentials")),
+        "{:?}",
+        plan.warnings
+    );
+}
+
+#[test]
+fn gemini_is_never_given_a_folder_with_a_comma() {
+    let (ws, root) = fixture("dirs-comma", "cat > /dev/null");
+    let comma = std::env::temp_dir().join(format!("auto-dirs-a,b-{}", std::process::id()));
+    let plain = std::env::temp_dir().join(format!("auto-dirs-plain-{}", std::process::id()));
+    fs::create_dir_all(&comma).unwrap();
+    fs::create_dir_all(&plain).unwrap();
+    let cat = Catalog::load(&ws);
+    let base = |brand: &str| RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        dirs: vec![comma.display().to_string(), plain.display().to_string()],
+        brand: Some(brand.into()),
+        ..Default::default()
+    };
+    let gemini = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base("gemini")).unwrap();
+    let dirs = &gemini.steps[0].request.add_dirs;
+    assert!(!dirs.contains(&comma) && dirs.contains(&plain), "{dirs:?}");
+    assert!(gemini.warnings.iter().any(|w| w.contains("comma")));
+    // Other agents take each folder as its own argument: no problem there.
+    let claude = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base("claude")).unwrap();
+    assert!(claude.steps[0].request.add_dirs.contains(&comma));
+}

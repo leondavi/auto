@@ -350,6 +350,12 @@ pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Res
             term::gold(&link.flow),
             term::muted(&format!("on {}{source} · {agent}", names(&plan.targets)))
         );
+        if let Some(line) = exec::folders_line(plan) {
+            println!("     {}", term::muted(&line));
+        }
+        for cmd in exec::command_lines(ws, plan)? {
+            println!("     {}", term::muted(&format!("$ {cmd}")));
+        }
         if let Some(cmd) = &link.check {
             println!("     {}", term::muted(&format!("handover check: {cmd}")));
         }
@@ -357,6 +363,8 @@ pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Res
     for w in &ahead.warnings {
         term::warn(w);
     }
+    // The first link's prompt in full (later links' inputs only exist once
+    // the links before them have run).
     println!();
     match ahead.plans.get(from).and_then(Option::as_ref) {
         Some(plan) => exec::dry_run(ws, plan),

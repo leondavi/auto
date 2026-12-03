@@ -25,6 +25,7 @@ The file name is the flow's name (`auto <name>`).
     "theme": { "default": "dark", "description": "color theme" }
   },
   "allow_commands": ["python3 *check_slides.py *"],
+  "dirs": ["../logs"],
   "outputs": ["{{out}}"]
 }
 ```
@@ -50,13 +51,18 @@ The file name is the flow's name (`auto <name>`).
 | `max_cost` | none | Spending cap in US dollars for a run (`--max-cost` overrides it); for a chain, the whole chain. See [cost limits](../guides/chains.md#cost-limits). |
 | `chain` | `[]` | Makes this flow a [chain](../guides/chains.md): flows to run one after another instead of prompts. Links are flow names or `{"flow", "check", "vars", "brand", "model"}`. |
 | `must_edit` | `false` | The flow edits its targets in place. If an attempt finishes with every target file unchanged, it counts as failed ("no target file was changed") and is retried or handed to the fallback, so an agent that only explains why it couldn't do the work is never reported as "ok". |
-| `allow_commands` | `[]` | Extra shell commands the agent may run without asking, in glob style. auto maps them per agent: Claude Code `--allowedTools "Bash(…)"`, Copilot `--allow-tool "shell(<program>)"`, Gemini `--allowed-tools=run_shell_command(<program>)`. Codex's workspace sandbox already allows commands. Use this instead of jumping to `"autonomy": "full"`. Under `edits`, a command that isn't listed is refused, because a headless run has nobody to approve it. When output is captured (`--json`, `--report`, `--markdown`, `--each`, `--jobs`, `--max-cost`), auto warns about each refused call and lists it under `denied` in the step's report (Claude Code). |
+| `allow_commands` | `[]` | Extra shell commands the agent may run without asking, in glob style. auto maps them per agent: Claude Code `--allowedTools "Bash(…)"`, Copilot `--allow-tool "shell(<program>)"`, Gemini `--allowed-tools=run_shell_command(<program>)`. Codex's workspace sandbox already allows commands. Use this instead of jumping to `"autonomy": "full"`. Under `edits`, a command that isn't listed is refused, because a headless run has nobody to approve it. When output is captured (`--json`, `--report`, `--markdown`, `--each`, `--jobs`, `--max-cost`), auto warns about each refused call and lists it under `denied` in the step's report (Claude Code). A command joined with `&&`, `;` or `|` is allowed only when every part is: read-only commands such as `grep` or `wc` pass on their own, and each other part needs its own entry. The warning for a refused call names the entries to add. |
+| `dirs` | `[]` | Extra folders the agent may use besides its work folder, such as log folders or a shared data folder. Also accepted as `add_dirs` or `include_directories`. Each agent gets its own flag for them (Claude Code, Codex and Copilot `--add-dir`, Gemini `--include-directories=`), so one flow works with every agent. `{{placeholders}}` are allowed, and a relative path is relative to the work folder. The agent can read these folders and, under `edits` or `full`, change files in them too. A folder that doesn't exist is left out with a warning. A folder that is never safe to share stops the run (see **Folder access**). `--dir` on the command line adds more. |
 
 **Folder access.** An agent can only reach its work folder. For a target, an output or a `--var` path outside it, auto shares **that path's own folder**, and says so in a warning:
 
 - A new output folder is created just before the run (never with `--dry-run`).
 - A `--var` path whose folder doesn't exist is not shared.
-- The filesystem root and your home folder (or anything above it) are never shared, so a typo in a path can't open up the whole disk. auto warns instead; grant such a folder yourself with `-- --add-dir <dir>` if you really mean it.
+- The filesystem root, top-level folders (`/etc`, `/Users`) and your home folder (or anything above it) are never shared, so a typo in a path can't open up the whole disk.
+- Credential folders are never shared either: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.password-store`, `~/.config/gcloud`, `~/.config/gh` and `~/Library/Keychains`, nor any folder that contains one (such as `~/.config`). Symlinks are followed before checking.
+- For a target, output or variable, auto warns and leaves such a folder out. For a folder you named in `dirs` or `--dir`, the run stops instead, because it was asked for explicitly. If you really mean it, pass the agent's own flag yourself after `--` (e.g. `-- --add-dir <dir>`).
+- Gemini takes its folders as one comma-separated list, so a folder whose name contains a comma isn't given to Gemini (auto warns).
+- A flow's `dirs` give its agent access to those folders. Before running a flow you didn't write, check it with `auto show <flow>`, which lists its folders, and look at its `autonomy` and `extra_args` too.
 
 Command-line options always override the flow's values.
 

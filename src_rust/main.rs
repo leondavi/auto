@@ -22,6 +22,7 @@
 //! - [`ui`]        — the interactive terminal UI
 //! - [`actions`], [`commands`], [`term`], [`cli`], [`scaffold`] — command plumbing
 
+mod access;
 mod actions;
 mod authoring;
 mod brands;

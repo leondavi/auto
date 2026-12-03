@@ -48,6 +48,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a specific agent or model | `--brand claude` · `--model opus` |
 | resilience | `--retries 1 --fallback codex,gemini` |
 | a hard time limit per agent step | `--timeout 600` |
+| a folder outside the work folder (logs, data) | `--dir ../logs` (or `"dirs"` in the flow) |
 | a label to find the run later | `--tag <name>` (the user's dashboard can filter by it) |
 | a pass/fail condition afterwards | `--check "npm test"` |
 | read-only behaviour | `--autonomy plan` |
@@ -149,7 +150,8 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 
 - `mode: "sequential"` runs each prompt as its own pass (draft → review → polish).
 - `autonomy`: `plan` (read-only), `edits` (the default), `full` (any tool; avoid).
-- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run. If the flow's agent needs to run a script, list it here. auto reports refused calls as `denied` in the JSON report.
+- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run. If the flow's agent needs to run a script, list it here. A command joined with `&&`, `;` or `|` needs every part allowed (read-only ones such as `grep` pass on their own). auto reports refused calls as `denied` in the JSON report.
+- `dirs: ["../logs"]` gives the agent folders outside its work folder (log folders, shared data), for every agent and every link of a chain. Declare the folders a job always needs here, so nobody has to remember to pass them; `--dir` adds more for one run. Root, top-level, home and credential folders (`~/.ssh`, `~/.aws`…) are refused.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
 - `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.

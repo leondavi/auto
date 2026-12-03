@@ -134,6 +134,7 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "timeout": f.timeout,
         "check": f.check,
         "allow_commands": f.allow_commands,
+        "dirs": f.dirs,
         "outputs": f.outputs,
         "must_edit": f.must_edit,
         "max_cost": f.max_cost,
@@ -235,6 +236,9 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
             term::muted(&format!("({})", autonomy.describe()))
         ),
     );
+    if !flow.dirs.is_empty() {
+        term::kv("folders", &flow.dirs.join(", "));
+    }
     if !flow.allow_commands.is_empty() {
         term::kv("may run", &flow.allow_commands.join(", "));
     }

@@ -134,6 +134,13 @@ pub trait Brand: Send + Sync {
     /// Build the arguments (without the program) and stdin for `req`.
     fn build(&self, req: &AgentRequest) -> Spec;
     /// Whether this brand is the built-in template brand (custom).
+    /// Can this CLI be given `dir` as an extra folder? (Gemini takes a
+    /// comma-separated list, so a folder with a comma in its name would be
+    /// split into two different paths.)
+    fn can_share(&self, _dir: &std::path::Path) -> bool {
+        true
+    }
+
     fn is_custom(&self) -> bool {
         false
     }

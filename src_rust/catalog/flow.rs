@@ -103,6 +103,17 @@ pub struct Flow {
     /// own allow-list flag.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow_commands: Vec<String>,
+    /// Extra folders the agent may use besides its work folder (e.g. log
+    /// folders), brand-neutral: each agent gets its own flag (`--add-dir`,
+    /// `--include-directories=`). `{{placeholders}}` allowed; a relative
+    /// path is relative to the work folder. Never the filesystem root, a
+    /// top-level folder, the home folder or a credentials folder (`~/.ssh`…).
+    #[serde(
+        alias = "add_dirs",
+        alias = "include_directories",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dirs: Vec<String>,
     /// Files the flow must produce (paths with `{{placeholders}}`, relative
     /// to the work folder). After the agent runs, each must exist and have
     /// been written during the run, or the attempt fails.
@@ -167,6 +178,14 @@ pub struct LinkSpec {
     pub brand: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Extra folders for this link's agent, on top of the chain's `dirs`.
+    #[serde(
+        default,
+        alias = "add_dirs",
+        alias = "include_directories",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dirs: Vec<String>,
 }
 
 impl LinkRef {

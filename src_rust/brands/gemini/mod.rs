@@ -65,6 +65,12 @@ impl Brand for Gemini {
         Some(export::render(cmd))
     }
 
+    /// `--include-directories=` is comma-separated: a comma in a folder's
+    /// name would turn one folder into two different paths.
+    fn can_share(&self, dir: &std::path::Path) -> bool {
+        !dir.to_string_lossy().contains(',')
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string(), NUDGE.to_string()];
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -73,11 +79,12 @@ impl Brand for Gemini {
         }
         args.push("--approval-mode".into());
         args.push(approval_mode(req.autonomy).into());
-        if !req.add_dirs.is_empty() {
+        if req.add_dirs.iter().any(|d| self.can_share(d)) {
             let dirs: Vec<String> = req
                 .add_dirs
                 .iter()
                 .map(|d| d.display().to_string())
+                .filter(|d| !d.contains(','))
                 .collect();
             args.push(format!("--include-directories={}", dirs.join(",")));
         }
