@@ -21,6 +21,24 @@ use crate::export::{self, ExportOptions};
 use crate::history::{self, Origin, Recorder, RunMeta, RunRecord};
 use crate::term;
 
+/// What composing one run of a flow takes from its options (shared with
+/// the UI's check before a run, `ui::preflight`).
+pub fn run_options(args: &FlowArgs) -> RunOptions {
+    RunOptions {
+        session: None,
+        paths: args.paths.clone(),
+        literal: false,
+        vars: args.vars.clone(),
+        brand: args.brand.clone(),
+        model: args.model.clone(),
+        autonomy: args.autonomy,
+        note: args.note.clone(),
+        passthrough: args.passthrough.clone(),
+        dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
+        workdir: None,
+    }
+}
+
 /// `auto <flow>` / `auto run <flow>`.
 pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> Result<()> {
     crate::commands::check_brand(ws, args.brand.as_deref())?;
@@ -54,19 +72,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         raise_cost: args.raise_cost,
         resume: None,
     };
-    let base = RunOptions {
-        session: None,
-        paths: args.paths,
-        literal: false,
-        vars: args.vars,
-        brand: args.brand,
-        model: args.model,
-        autonomy: args.autonomy,
-        note: args.note,
-        passthrough: args.passthrough,
-        dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
-        workdir: None,
-    };
+    let base = run_options(&args);
 
     if args.dry_run {
         let plan = compose::plan(ws, &cat, flow, &base)?;
@@ -160,10 +166,12 @@ pub fn conclude(
     report.run_id = recorder.map(Recorder::id);
     // Resuming helps only when some work was done: a run that failed before
     // any agent started (a missing target or variable) is run again instead.
-    let worked = report
-        .units
-        .iter()
-        .any(|u| u.reused || u.attempts.iter().any(|a| !a.steps.is_empty() || a.rechecked));
+    let worked = report.units.iter().any(|u| {
+        u.reused
+            || u.attempts
+                .iter()
+                .any(|a| !a.steps.is_empty() || a.rechecked)
+    });
     if !report.ok && worked {
         report.resume = report.run_id.as_ref().map(|id| format!("auto resume {id}"));
     }

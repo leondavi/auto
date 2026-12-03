@@ -131,14 +131,14 @@ fn last_run_line_and_r_offer_every_action() {
     dump(&text);
     for want in [
         "Continue a run",
-        "a_draft failed: 1 of 2 ok — check `test -s out.md` failed: empty",
-        "1 unit kept · 1 to run again",
+        "a_draft failed: 1 of 2 files ok — check `test -s out.md` failed: empty",
+        "1 file kept · 1 to run again",
         "Resume  r",
         "With a note  n",
         "Recheck  k",
         "Continue conversations  c",
         "Dismiss  esc",
-        "Run the 1 unit that didn't finish again",
+        "Run the 1 file that didn't finish again",
     ] {
         assert!(text.contains(want), "missing {want:?} in\n{text}");
     }
@@ -357,7 +357,7 @@ fn a_broken_chain_resumes_from_its_link() {
     press(&mut app, KeyCode::Char('R'));
     let text = screen(&mut app, 140, 40);
     for want in [
-        "b_chain failed: 1 of 2 ok — out.md is empty",
+        "b_chain failed: 1 of 2 links ok — out.md is empty",
         "1 link kept · resumes at link 2 of 2",
         "Recheck  k",
     ] {
@@ -376,6 +376,7 @@ fn a_failed_run_is_offered_after_it() {
     let mut app = app_on(ws.clone());
     select(&mut app, "c_edit");
     press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('.'));
     ctrl(&mut app, 'r');
     assert!(app.launch.take().is_some());
     let carry = app.carry();
@@ -408,6 +409,7 @@ fn a_failed_run_is_offered_after_it() {
     let mut app = app_on(ws.clone());
     select(&mut app, "c_edit");
     press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('.'));
     ctrl(&mut app, 'd');
     let carry = app.carry();
     let mut back = App::new(ws);
@@ -477,4 +479,50 @@ fn renders_at_any_size_and_follows_the_mouse() {
         .expect("a Continue button");
     click(&mut app, rect.x + 1, rect.y);
     assert!(launched(&mut app).continue_conversation);
+}
+
+/// One run of a flow (not one per file) used to be described in "units"
+/// ("0 units kept · 1 to run again"), centred and wrapped mid-phrase. It
+/// now speaks of the run, left-aligned, every line whole; a run per file
+/// speaks of files (see `last_run_line_and_r_offer_every_action`).
+#[test]
+fn the_dialog_speaks_of_the_run_left_aligned() {
+    let (root, ws) = fixture("resume-words");
+    let mut single = flow_run(
+        "20261203-100000-0000012-aa12",
+        "a_draft",
+        Status::Error,
+        vec![unit(0, false, "claude", None)],
+    );
+    single.meta.each = false;
+    write(&root, &single);
+    let mut app = app_on(ws);
+    select(&mut app, "a_draft");
+    press(&mut app, KeyCode::Char('R'));
+    for (w, h) in [(140, 40), (60, 30)] {
+        let text = screen(&mut app, w, h);
+        dump(&text);
+        let dialog: Vec<&str> = text.lines().filter(|l| l.contains('║')).collect();
+        let dialog = dialog.join("\n");
+        assert!(!dialog.contains("unit"), "no jargon:\n{text}");
+        assert!(!dialog.contains(" of 1 "), "no counts for one run:\n{text}");
+        for want in [
+            "║ a_draft failed — check",
+            "║ Resuming runs it again;",
+            "║ Run it again;",
+        ] {
+            assert!(
+                text.contains(want),
+                "missing {want:?} (left-aligned):\n{text}"
+            );
+        }
+    }
+
+    press(&mut app, KeyCode::Char('n'));
+    let text = screen(&mut app, 100, 30);
+    assert!(
+        text.contains("added to its prompt when the run starts"),
+        "{text}"
+    );
+    assert!(text.contains("alt+enter or ctrl+j: new line"), "{text}");
 }

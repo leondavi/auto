@@ -91,6 +91,18 @@ impl CreateState {
         self.editing && matches!(self.phase, Phase::Describe | Phase::Revise { .. })
     }
 
+    /// Pasted text goes into the box being typed in (as one line).
+    pub fn paste(&mut self, text: &str) {
+        if !self.typing() {
+            return;
+        }
+        match &mut self.phase {
+            Phase::Revise { feedback, .. } => feedback.insert(text),
+            _ => self.input.insert(text),
+        }
+        self.error = None;
+    }
+
     /// Collect a finished draft (called every frame).
     pub fn poll(&mut self, ws: &Workspace) {
         let Phase::Drafting { rx, .. } = &self.phase else {

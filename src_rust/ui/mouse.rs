@@ -12,6 +12,7 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Position, Rect};
 
 use super::app::{App, Mode, Tab};
+use super::run_dialog::Focus;
 
 /// Clickable regions recorded during the last draw.
 #[derive(Debug, Default, Clone)]
@@ -116,9 +117,11 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
         }
         // Right-click marks a file in the Run browser without opening it.
         MouseEventKind::Down(MouseButton::Right) => {
-            if let (Some(idx), Mode::LaunchFlow(b)) =
+            if let (Some(idx), Mode::LaunchFlow(d)) =
                 (find(&hits.browser_items, pos), &mut app.mode)
             {
+                d.focus = Focus::Files;
+                let b = &mut d.browser;
                 b.select(idx);
                 if let Some(e) = b
                     .selected()
@@ -138,7 +141,9 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
 /// Click on a dialog row: select it, or activate it when already selected.
 fn click_row(app: &mut App, idx: usize) {
     match &mut app.mode {
-        Mode::LaunchFlow(b) => {
+        Mode::LaunchFlow(d) => {
+            d.focus = Focus::Files;
+            let b = &mut d.browser;
             if b.state.selected() == Some(idx) {
                 b.activate();
             } else {
@@ -157,7 +162,7 @@ fn click_row(app: &mut App, idx: usize) {
 /// Wheel over a dialog list.
 fn scroll_rows(app: &mut App, delta: isize) {
     match &mut app.mode {
-        Mode::LaunchFlow(b) => b.move_by(delta),
+        Mode::LaunchFlow(d) => d.browser.move_by(delta),
         Mode::EditDirs(e) => match e.picker.as_mut() {
             Some(p) => p.move_by(delta),
             None => e.move_by(delta),

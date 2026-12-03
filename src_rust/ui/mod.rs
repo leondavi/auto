@@ -13,10 +13,15 @@
 //!   continue a run)
 //! - `create.rs`  — the Create tab: describe → agent drafts → approve
 //! - `browser.rs` — the file / folder browser
+//! - `run_dialog.rs` — the Run dialog's focus (files or buttons)
+//! - `preflight.rs` — the check before a run: can it start, and if not, why
+//! - `note.rs`    — the multi-line note editor (`--note`)
 //! - `dirs.rs`    — the folder-list manager
 //! - `mouse.rs`   — click regions and mouse handling
 //! - `text.rs`    — text input and `key=value` parsing
+//! - `wrap.rs`    — word wrapping (with hanging indents)
 //! - `theme.rs`   — colours and reusable styles
+//! - `app/run.rs` — the Run dialog's choices and keys, and launching
 //! - `app/resume.rs` — run history, and continuing a failed run
 
 mod app;
@@ -25,15 +30,21 @@ mod create;
 mod dialogs;
 mod dirs;
 mod mouse;
+mod note;
 mod panes;
+mod preflight;
 mod render;
+mod run_dialog;
 mod text;
 mod theme;
+mod wrap;
 
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
 mod resume_tests;
+#[cfg(test)]
+mod run_tests;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -42,7 +53,8 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::DefaultTerminal;
@@ -76,6 +88,50 @@ pub struct ContinueRun {
     pub continue_conversation: bool,
 }
 
+impl Launch {
+    /// The line printed before the run, once the UI has stepped aside:
+    /// "running <flow> on <targets> · ctrl+c stops it".
+    pub fn headline(&self) -> String {
+        if let Some(c) = &self.continue_run {
+            let how = if c.recheck {
+                "rechecking"
+            } else {
+                "continuing"
+            };
+            return format!("{how} {} (run {}) · ctrl+c stops it", self.flow, c.id);
+        }
+        let on = match self.args.paths.as_slice() {
+            [] => String::new(),
+            [one] => format!(" on {}", short_path(one)),
+            [first, rest @ ..] => format!(" on {} and {} more", short_path(first), rest.len()),
+        };
+        let then = if self.args.then.is_empty() {
+            String::new()
+        } else {
+            format!(" then {}", self.args.then.join(", then "))
+        };
+        if self.args.dry_run {
+            format!(
+                "dry run of {}{then}{on} · nothing runs, auto shows what would",
+                self.flow
+            )
+        } else {
+            format!("running {}{then}{on} · ctrl+c stops it", self.flow)
+        }
+    }
+}
+
+/// A target as the headline names it: relative to here, else `~/…`.
+fn short_path(p: &str) -> String {
+    let path = Path::new(p);
+    let here = std::env::current_dir().ok();
+    match here.as_deref().map(|h| (h, path.strip_prefix(h))) {
+        Some((_, Ok(rel))) if rel.as_os_str().is_empty() => "this folder".to_string(),
+        Some((_, Ok(rel))) => rel.display().to_string(),
+        _ => browser::pretty_path(path),
+    }
+}
+
 /// Opaque UI state carried across a run (settings baseline, Create tab,
 /// Run dialog choices, selection).
 pub struct Resume(app::Carry);
@@ -97,16 +153,20 @@ pub fn run(ws: Workspace, resume: Option<Resume>) -> Result<Option<Launch>> {
         None => app.welcome_if_needed(),
     }
     let mut terminal = ratatui::init();
-    // ratatui's hook restores the screen on panic; also release the mouse,
-    // or the shell would keep receiving mouse escape codes afterwards.
+    // Pasted text arrives whole (`Event::Paste`), so a multi-line paste
+    // can't press enter in a text box.
+    set_paste(true);
+    // ratatui's hook restores the screen on panic; also release the mouse
+    // and paste mode, or the shell would keep receiving their escape codes.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
         previous(info);
     }));
 
     let result = event_loop(&mut terminal, &mut app);
     set_mouse(false);
+    set_paste(false);
     ratatui::restore();
     result?;
     let mut launch = app.launch.take();
@@ -126,6 +186,17 @@ fn set_mouse(on: bool) {
     let _ = out.flush();
 }
 
+/// Bracketed paste on or off (a terminal without it ignores the request).
+fn set_paste(on: bool) {
+    let mut out = io::stdout();
+    let _ = if on {
+        execute!(out, EnableBracketedPaste)
+    } else {
+        execute!(out, DisableBracketedPaste)
+    };
+    let _ = out.flush();
+}
+
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<()> {
     let mut mouse_on = false;
     while !app.quit {
@@ -141,6 +212,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<()> 
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
                 Event::Mouse(ev) if mouse_on => mouse::on_mouse(app, ev),
+                Event::Paste(text) => app.on_paste(&text),
                 _ => {}
             }
         }
@@ -198,9 +270,11 @@ fn split_editor(e: &str) -> Vec<String> {
 /// Suspend the UI, open `path` in the editor, resume — even if it fails.
 fn open_in_editor(terminal: &mut DefaultTerminal, path: &Path) -> Result<()> {
     let cmd = editor_command();
+    set_paste(false);
     ratatui::restore();
     let status = Command::new(&cmd[0]).args(&cmd[1..]).arg(path).status();
     *terminal = ratatui::init();
+    set_paste(true);
     terminal.clear()?;
     let status = status?;
     if !status.success() {
@@ -323,6 +397,7 @@ mod tests {
         app.on_key(ctrl('j')); // 4 at a time
         assert!(app.run_choices.each);
         assert_eq!(app.run_choices.jobs, 4);
+        press(&mut app, KeyCode::Char('.')); // this folder as the target
         app.on_key(ctrl('d')); // dry run
         let launch = app.launch.take().expect("a launch");
         assert!(launch.args.dry_run && launch.args.each);

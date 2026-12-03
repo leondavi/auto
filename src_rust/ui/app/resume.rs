@@ -20,11 +20,12 @@ use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::{App, Input, Mode, ToastKind};
+use super::{App, Mode, ToastKind};
 use crate::catalog::Catalog;
 use crate::exec::report::UnitReport;
 use crate::history::{self, RunRecord, Status};
 use crate::ui::mouse::key;
+use crate::ui::note::{NoteEditor, NoteOutcome};
 use crate::ui::{ContinueRun, Launch};
 
 /// History older than this is read again when the Flows tab is shown.
@@ -42,6 +43,8 @@ pub struct RunSummary {
     pub started_at: u64,
     pub status: Status,
     pub chain: bool,
+    /// A run per file (`--each`): its units are files.
+    pub each: bool,
     /// Units (links, for a chain) that succeeded, of all of them.
     pub ok: usize,
     pub total: usize,
@@ -82,6 +85,7 @@ impl RunSummary {
             started_at: r.started_at,
             status,
             chain,
+            each: r.meta.each,
             ok: 0,
             total: 0,
             kept: 0,
@@ -169,25 +173,30 @@ impl RunSummary {
         }
     }
 
-    /// "units" or "links" (or the singular).
-    pub fn unit_word(&self, n: usize) -> &'static str {
-        match (self.chain, n) {
-            (true, 1) => "link",
-            (true, _) => "links",
-            (false, 1) => "unit",
-            (false, _) => "units",
+    /// The run's parts are separate files (`--each`, or several runs).
+    pub fn per_file(&self) -> bool {
+        !self.chain && (self.each || self.total > 1)
+    }
+
+    /// "links" or "files" (or the singular); `None` for a run that is one
+    /// run of the flow (it has no parts worth naming).
+    pub fn unit_word(&self, n: usize) -> Option<&'static str> {
+        match (self.chain, self.per_file(), n) {
+            (true, _, 1) => Some("link"),
+            (true, _, _) => Some("links"),
+            (false, true, 1) => Some("file"),
+            (false, true, _) => Some("files"),
+            (false, false, _) => None,
         }
     }
 
-    /// "<flow> failed: 2 of 5 ok — <first reason>".
+    /// "<flow> failed: 2 of 5 files ok — <first reason>", or for one run
+    /// "<flow> failed — <reason>".
     pub fn headline(&self) -> String {
-        let mut s = format!(
-            "{} {}: {} of {} ok",
-            self.flow,
-            self.status_word(),
-            self.ok,
-            self.total
-        );
+        let mut s = format!("{} {}", self.flow, self.status_word());
+        if let Some(word) = self.unit_word(self.total) {
+            s.push_str(&format!(": {} of {} {word} ok", self.ok, self.total));
+        }
         if let Some(why) = &self.reason {
             let why = first_line(why);
             s.push_str(" — ");
@@ -335,24 +344,24 @@ impl ResumeOffer {
         out
     }
 
-    /// "2 units kept · 3 to run again, each told why it stopped".
+    /// What a resume keeps and runs again: "2 files kept · 3 to run
+    /// again, each told why it stopped", or for one run "Runs it again;
+    /// the agent is told why it stopped."
     pub fn plan(&self) -> String {
         let r = &self.run;
-        if r.chain {
-            return format!(
-                "{} {} kept · resumes at link {} of {}",
+        match r.unit_word(r.kept) {
+            Some(word) if r.chain => format!(
+                "{} {word} kept · resumes at link {} of {}",
                 r.kept,
-                r.unit_word(r.kept),
                 r.kept + 1,
                 r.total
-            );
+            ),
+            Some(word) => format!(
+                "{} {word} kept · {} to run again, each told why it stopped",
+                r.kept, r.redo
+            ),
+            None => "Resuming runs it again; the agent is told why it stopped.".into(),
         }
-        format!(
-            "{} {} kept · {} to run again, each told why it stopped",
-            r.kept,
-            r.unit_word(r.kept),
-            r.redo
-        )
     }
 
     /// What the button with key `k` does, in one line.
@@ -363,11 +372,13 @@ impl ResumeOffer {
                 "Run the chain again from link {}; the links that worked are kept.",
                 r.kept + 1
             ),
-            (KeyCode::Char('r'), false) => format!(
-                "Run the {} {} that didn't finish again; the rest are kept.",
-                r.redo,
-                r.unit_word(r.redo)
-            ),
+            (KeyCode::Char('r'), false) => match r.unit_word(r.redo) {
+                Some(word) => format!(
+                    "Run the {} {word} that didn't finish again; the rest are kept.",
+                    r.redo
+                ),
+                None => "Run it again; the agent is told why it stopped.".into(),
+            },
             (KeyCode::Char('n'), _) => {
                 "Type an instruction first; it is added to the agent's prompt.".into()
             }
@@ -378,9 +389,13 @@ impl ResumeOffer {
             (KeyCode::Char('k'), false) => {
                 "You fixed the files by hand: check them again without running an agent.".into()
             }
-            (KeyCode::Char('c'), _) => {
-                "Reopen each failed unit's own agent conversation, so it keeps what it read.".into()
-            }
+            (KeyCode::Char('c'), _) => match r.unit_word(2) {
+                Some(word) => format!(
+                    "Reopen the agent conversation of each failed {}, so it keeps what it read.",
+                    word.trim_end_matches('s')
+                ),
+                None => "Reopen the agent's own conversation, so it keeps what it read.".into(),
+            },
             _ => "Keep it as it is; R on the Flows tab offers this again.".into(),
         }
     }
@@ -491,7 +506,7 @@ impl App {
     pub(super) fn on_resume_key(&mut self, offer: Box<ResumeOffer>, k: KeyEvent) -> Mode {
         match k.code {
             KeyCode::Char('r') => self.launch_resume(&offer, How::Resume, None),
-            KeyCode::Char('n') => return Mode::ResumeNote(offer, Input::default()),
+            KeyCode::Char('n') => return Mode::ResumeNote(offer, NoteEditor::default()),
             KeyCode::Char('k') if offer.can_recheck => {
                 self.launch_resume(&offer, How::Recheck, None)
             }
@@ -508,26 +523,23 @@ impl App {
     pub(super) fn on_resume_note_key(
         &mut self,
         offer: Box<ResumeOffer>,
-        mut input: Input,
+        mut note: NoteEditor,
         k: KeyEvent,
     ) -> Mode {
-        match k.code {
-            KeyCode::Esc => Mode::ResumeRun(offer),
-            KeyCode::Enter if input.value.trim().is_empty() => {
+        match note.on_key(k) {
+            NoteOutcome::Stay => Mode::ResumeNote(offer, note),
+            NoteOutcome::Back => Mode::ResumeRun(offer),
+            NoteOutcome::Confirm if note.text().trim().is_empty() => {
                 self.toast(
                     "type an instruction for the agent, or esc to go back",
                     ToastKind::Error,
                 );
-                Mode::ResumeNote(offer, input)
+                Mode::ResumeNote(offer, note)
             }
-            KeyCode::Enter => {
-                let note = input.value.trim().to_string();
-                self.launch_resume(&offer, How::Resume, Some(note));
+            NoteOutcome::Confirm => {
+                let text = note.text().trim().to_string();
+                self.launch_resume(&offer, How::Resume, Some(text));
                 Mode::Normal
-            }
-            _ => {
-                input.edit(k);
-                Mode::ResumeNote(offer, input)
             }
         }
     }

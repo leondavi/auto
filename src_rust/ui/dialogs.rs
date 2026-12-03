@@ -1,10 +1,12 @@
 //! Modal dialogs: text input, confirmation, help, the Run dialog with its
-//! file browser, the folder manager for the Directories settings, and
-//! continuing a failed run (`dialogs/resume.rs`).
+//! file browser (`dialogs/run.rs`), the folder manager for the Directories
+//! settings, and continuing a failed run (`dialogs/resume.rs`).
 //! Each records its area and buttons in [`Hits`] so the mouse works too.
 
 mod resume;
+mod run;
 pub use resume::resume;
+pub use run::{run, RunInfo};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -13,20 +15,25 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::app::{Input, RunChoices};
+use super::app::Input;
 use super::browser::{pretty_path, FileBrowser};
 use super::dirs::DirEditor;
 use super::mouse::{ctrl, key, Hits};
 use super::render::{centered, record_rows, shorten};
 use super::theme;
-use crate::catalog::Flow;
-use crate::config::{Autonomy, Workspace};
+use crate::config::Workspace;
 
 /// A clickable button: (label, key it replays, is primary).
 pub type Button<'a> = (&'a str, KeyEvent, bool);
 
 /// Open a dialog frame of the given size; returns its inner area.
-fn frame_dialog(frame: &mut Frame, hits: &mut Hits, title: &str, width: u16, height: u16) -> Rect {
+pub(super) fn frame_dialog(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    title: &str,
+    width: u16,
+    height: u16,
+) -> Rect {
     let area = centered(frame.area(), width, height);
     frame.render_widget(Clear, area);
     let block = theme::dialog(title);
@@ -38,13 +45,13 @@ fn frame_dialog(frame: &mut Frame, hits: &mut Hits, title: &str, width: u16, hei
 
 /// Total width of a button row (labels are padded by one space each side,
 /// buttons separated by one space).
-fn buttons_width(list: &[Button]) -> u16 {
+pub(super) fn buttons_width(list: &[Button]) -> u16 {
     let labels: usize = list.iter().map(|(l, _, _)| l.chars().count() + 2).sum();
     (labels + list.len().saturating_sub(1)) as u16
 }
 
 /// Right-aligned row of buttons; returns the width used.
-fn buttons(frame: &mut Frame, hits: &mut Hits, area: Rect, list: &[Button]) -> u16 {
+pub(super) fn buttons(frame: &mut Frame, hits: &mut Hits, area: Rect, list: &[Button]) -> u16 {
     let mut x = area.right();
     for (label, k, primary) in list.iter().rev() {
         let text = format!(" {label} ");
@@ -164,20 +171,32 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("R", "reset all settings to defaults"),
         ("", "  on the Flows tab: continue the flow's last run"),
         ("", ""),
-        ("Flows: enter", "run — pick targets in the file browser"),
+        ("Flows: enter", "open the Run dialog for the flow"),
         ("Flows: p / x", "composed-prompt preview / export to agents"),
         (
             "Continue: r n k c",
             "resume · with a note · recheck · conversations",
         ),
+        ("Run: space / enter", "mark a file / open a folder"),
+        ("Run: .", "use this folder (or its row at the top)"),
         (
-            "Run dialog: ctrl+b/e/j",
+            "Run: tab or ↓ at end",
+            "to the buttons; ←→ choose, enter presses",
+        ),
+        (
+            "Run: ctrl+r / ctrl+d",
+            "run / dry run (shows what would run)",
+        ),
+        ("Run: ctrl+n", "a note for the agent, added to every prompt"),
+        (
+            "Run: ctrl+b/e/j",
             "agent · one run per file · how many at a time",
         ),
         (
-            "Run dialog: ctrl+v/a/l/t",
-            "variables · autonomy · max cost · tag",
+            "Run: ctrl+v/a/l/t/o",
+            "variables · autonomy · max cost · tag · hidden",
         ),
+        ("Note box", "enter done · alt+enter or ctrl+j new line"),
         (
             "Create: type, then enter",
             "your agent drafts a flow; approve it",
@@ -200,7 +219,14 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("mouse", "click to select, click again to open"),
         ("q / esc", "quit"),
     ];
-    let inner = frame_dialog(frame, hits, "Keys", 66, rows.len() as u16 + 4);
+    // As wide as the longest row (2 + 24 for the key, the text, borders).
+    let widest = rows
+        .iter()
+        .map(|(_, v)| v.chars().count())
+        .max()
+        .unwrap_or(0);
+    let width = (widest + 26 + 3) as u16;
+    let inner = frame_dialog(frame, hits, "Keys", width, rows.len() as u16 + 4);
     let lines: Vec<Line> = std::iter::once(Line::from(""))
         .chain(rows.iter().map(|(k, v)| {
             Line::from(vec![
@@ -212,255 +238,15 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// What the Run dialog shows besides the flow and the file browser.
-pub struct RunInfo<'a> {
-    pub choices: &'a RunChoices,
-    pub default_brand: &'a str,
-    pub default_autonomy: Autonomy,
-    /// Required variables that still have no value.
-    pub missing: Vec<String>,
-}
-
-/// The Run dialog: targets summary, file browser, options, actions.
-pub fn run(
+/// The browser listing inside a panel titled with the current folder;
+/// `focused`: it has the keyboard (gold border and selection).
+fn browser_list(
     frame: &mut Frame,
     hits: &mut Hits,
-    flow: &Flow,
+    area: Rect,
     browser: &mut FileBrowser,
-    info: &RunInfo,
+    focused: bool,
 ) {
-    let area = frame.area();
-    let inner = frame_dialog(
-        frame,
-        hits,
-        &format!("Run · {}", flow.name),
-        area.width.saturating_sub(8).clamp(40, 110),
-        area.height.saturating_sub(4).clamp(12, 34),
-    );
-    // Options take as many rows (up to three) as their chips need.
-    let chips = run_chips(flow, info);
-    let (_, rows) = place_chips(&chips, inner.width, MAX_CHIP_ROWS);
-    let [targets, list_area, options, hint, row] = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Min(3),
-        Constraint::Length(rows),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
-
-    draw_chips(frame, hits, options, &chips);
-
-    // Targets line: what will be passed as --path.
-    let mut spans = vec![Span::styled(" Targets  ", theme::muted())];
-    if browser.marked.is_empty() {
-        let fallback = if flow.files.is_empty() {
-            "none yet — mark files with space or click".to_string()
-        } else {
-            format!("none marked — flow defaults: {}", flow.files.join(", "))
-        };
-        spans.push(Span::styled(fallback, theme::faint()));
-    } else {
-        let names: Vec<String> = browser.marked.iter().map(|p| browser.display(p)).collect();
-        spans.push(Span::styled(format!("{} ", names.len()), theme::gold()));
-        spans.push(Span::styled(names.join(", "), theme::champagne()));
-    }
-    frame.render_widget(
-        Paragraph::new(Line::from(spans)).wrap(Wrap { trim: true }),
-        targets,
-    );
-
-    browser_list(frame, hits, list_area, browser);
-
-    let tip = if let Some(err) = &browser.error {
-        Line::from(Span::styled(format!(" {err}"), theme::bad()))
-    } else {
-        Line::from(Span::styled(
-            " type to filter or a path · space mark · enter open · ⌫ up · tab hidden · ctrl+u clear",
-            theme::faint(),
-        ))
-    };
-    frame.render_widget(Paragraph::new(tip), hint);
-    // Short labels when the full ones wouldn't fit.
-    let actions: Vec<Button> = if row.width >= 52 {
-        vec![
-            ("▶ Run  ctrl+r", ctrl('r'), true),
-            ("Dry run  ctrl+d", ctrl('d'), false),
-            ("Cancel  esc", key(KeyCode::Esc), false),
-        ]
-    } else {
-        vec![
-            ("▶ Run", ctrl('r'), true),
-            ("Dry", ctrl('d'), false),
-            ("Esc", key(KeyCode::Esc), false),
-        ]
-    };
-    buttons(frame, hits, row, &actions);
-}
-
-/// Rows of option chips the Run dialog uses at most.
-const MAX_CHIP_ROWS: u16 = 3;
-
-/// One option of the Run dialog: a clickable chip that replays its key.
-struct Chip {
-    label: String,
-    key: KeyEvent,
-    shortcut: &'static str,
-    /// Drawn in amber: a missing variable, or full autonomy.
-    attention: bool,
-}
-
-impl Chip {
-    fn new(label: String, key: KeyEvent, shortcut: &'static str, attention: bool) -> Chip {
-        Chip {
-            label: format!(" {label} "),
-            key,
-            shortcut,
-            attention,
-        }
-    }
-
-    fn hint(&self) -> String {
-        format!(" {} ", self.shortcut)
-    }
-
-    /// Chip plus its shortcut hint.
-    fn width(&self) -> u16 {
-        (self.label.chars().count() + self.hint().chars().count()) as u16
-    }
-}
-
-/// The Run dialog's options: variables, agent, one-run-per-file,
-/// parallelism, autonomy, cost cap and tags. A value the flow sets is
-/// marked "(flow)"; one chosen here has no mark.
-fn run_chips(flow: &Flow, info: &RunInfo) -> Vec<Chip> {
-    let choices = info.choices;
-    let agent = match (&choices.brand, &flow.brand) {
-        (Some(b), _) => b.clone(),
-        (None, Some(b)) => format!("{b} (flow)"),
-        (None, None) => info.default_brand.to_string(),
-    };
-    let autonomy = match (choices.autonomy, flow.autonomy) {
-        (Some(a), _) => a.label().to_string(),
-        (None, Some(a)) => format!("{} (flow)", a.label()),
-        (None, None) => info.default_autonomy.label().to_string(),
-    };
-    let full = choices
-        .autonomy
-        .or(flow.autonomy)
-        .unwrap_or(info.default_autonomy)
-        == Autonomy::Full;
-    let cost = match (choices.max_cost, flow.max_cost) {
-        (Some(c), _) => format!("${c:.2}"),
-        (None, Some(c)) => format!("${c:.2} (flow)"),
-        (None, None) => "none".to_string(),
-    };
-    let tags = if choices.tags.is_empty() {
-        "none".to_string()
-    } else {
-        shorten_end(&choices.tags.join(","), 24)
-    };
-    let each = if choices.each {
-        "one run per file"
-    } else {
-        "one run for all"
-    };
-    let jobs = if choices.each {
-        format!("{} at a time", choices.jobs)
-    } else {
-        "—".into()
-    };
-    let mut chips = Vec::new();
-    // Variables: which required ones are still missing, or what's set.
-    if !info.missing.is_empty() {
-        let label = format!("needs: {}", shorten_end(&info.missing.join(", "), 40));
-        chips.push(Chip::new(label, ctrl('v'), "ctrl+v", true));
-    } else if !choices.vars.is_empty() {
-        let set: Vec<String> = choices
-            .vars
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
-        let label = format!("vars: {}", shorten_end(&set.join(" "), 40));
-        chips.push(Chip::new(label, ctrl('v'), "ctrl+v", false));
-    } else if !flow.vars.is_empty() || flow.is_chain() {
-        chips.push(Chip::new("vars".into(), ctrl('v'), "ctrl+v", false));
-    }
-    chips.extend([
-        Chip::new(format!("agent: {agent}"), ctrl('b'), "ctrl+b", false),
-        Chip::new(each.to_string(), ctrl('e'), "ctrl+e", false),
-        Chip::new(format!("parallel: {jobs}"), ctrl('j'), "ctrl+j", false),
-        Chip::new(format!("autonomy: {autonomy}"), ctrl('a'), "ctrl+a", full),
-        Chip::new(format!("max cost: {cost}"), ctrl('l'), "ctrl+l", false),
-        Chip::new(format!("tag: {tags}"), ctrl('t'), "ctrl+t", false),
-    ]);
-    chips
-}
-
-/// Where each chip goes in rows `width` wide (`None`: it doesn't fit),
-/// and how many rows that takes. Chips keep their order; one that doesn't
-/// fit on the current row starts the next.
-fn place_chips(chips: &[Chip], width: u16, max_rows: u16) -> (Vec<Option<(u16, u16)>>, u16) {
-    let usable = width.saturating_sub(1);
-    let (mut x, mut row) = (0u16, 0u16);
-    let mut places = Vec::new();
-    for chip in chips {
-        let w = chip.width();
-        if w > usable {
-            places.push(None);
-            continue;
-        }
-        if x + w > usable {
-            if row + 1 >= max_rows {
-                places.push(None);
-                continue;
-            }
-            (x, row) = (0, row + 1);
-        }
-        places.push(Some((x, row)));
-        x += w;
-    }
-    let rows = if places.iter().any(Option::is_some) {
-        row + 1
-    } else {
-        1
-    };
-    (places, rows)
-}
-
-/// Draw the option chips into `area` and make them clickable.
-fn draw_chips(frame: &mut Frame, hits: &mut Hits, area: Rect, chips: &[Chip]) {
-    let (places, _) = place_chips(chips, area.width, area.height);
-    for (chip, place) in chips.iter().zip(places) {
-        let Some((dx, row)) = place else { continue };
-        let (x, y) = (area.x + 1 + dx, area.y + row);
-        let w = chip.label.chars().count() as u16;
-        let rect = Rect::new(x, y, w, 1).intersection(area);
-        let style = if chip.attention {
-            theme::warn_button()
-        } else {
-            theme::button()
-        };
-        frame.render_widget(Paragraph::new(chip.label.as_str()).style(style), rect);
-        hits.buttons.push((rect, chip.key));
-        let hint = chip.hint();
-        let hint_rect = Rect::new(x + w, y, hint.chars().count() as u16, 1).intersection(area);
-        frame.render_widget(Paragraph::new(hint).style(theme::faint()), hint_rect);
-    }
-}
-
-/// Keep the head of a long string, ending with an ellipsis.
-fn shorten_end(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let head: String = s.chars().take(max.saturating_sub(1)).collect();
-        format!("{head}…")
-    }
-}
-
-/// The browser listing inside a panel titled with the current folder.
-fn browser_list(frame: &mut Frame, hits: &mut Hits, area: Rect, browser: &mut FileBrowser) {
     let mut title = shorten(
         &pretty_path(&browser.dir),
         area.width.saturating_sub(24) as usize,
@@ -483,6 +269,24 @@ fn browser_list(frame: &mut Frame, hits: &mut Hits, area: Rect, browser: &mut Fi
             } else {
                 check
             };
+            if e.is_here {
+                let name = e
+                    .path
+                    .file_name()
+                    .map(|n| format!("  ({}/)", n.to_string_lossy()))
+                    .unwrap_or_default();
+                let style = if marked {
+                    theme::gold()
+                } else {
+                    theme::champagne()
+                };
+                return ListItem::new(Line::from(vec![
+                    check,
+                    Span::styled("◇ ", theme::muted()),
+                    Span::styled("this folder", style),
+                    Span::styled(name, theme::faint()),
+                ]));
+            }
             let (icon, name, style) = if e.is_parent {
                 ("↰ ", "..".to_string(), theme::muted())
             } else if e.is_dir {
@@ -506,9 +310,14 @@ fn browser_list(frame: &mut Frame, hits: &mut Hits, area: Rect, browser: &mut Fi
         })
         .collect();
     let empty = items.is_empty();
+    let highlight = if focused {
+        theme::selected()
+    } else {
+        theme::muted()
+    };
     let list = List::new(items)
-        .block(theme::panel(&title, true))
-        .highlight_style(theme::selected())
+        .block(theme::panel(&title, focused))
+        .highlight_style(highlight)
         .highlight_symbol("▌");
     frame.render_stateful_widget(list, area, &mut browser.state);
     if empty {
@@ -554,7 +363,7 @@ pub fn dirs(frame: &mut Frame, hits: &mut Hits, ws: &Workspace, editor: &mut Dir
             ])),
             head,
         );
-        browser_list(frame, hits, list_area, picker);
+        browser_list(frame, hits, list_area, picker, true);
         frame.render_widget(
             Paragraph::new(" enter/→ open · ⌫/← up · type to filter or a path · tab hidden")
                 .style(theme::faint()),
