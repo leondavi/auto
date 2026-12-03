@@ -158,7 +158,13 @@ pub fn conclude(
     args: &FlowArgs,
 ) -> Result<()> {
     report.run_id = recorder.map(Recorder::id);
-    if !report.ok {
+    // Resuming helps only when some work was done: a run that failed before
+    // any agent started (a missing target or variable) is run again instead.
+    let worked = report
+        .units
+        .iter()
+        .any(|u| u.reused || u.attempts.iter().any(|a| !a.steps.is_empty() || a.rechecked));
+    if !report.ok && worked {
         report.resume = report.run_id.as_ref().map(|id| format!("auto resume {id}"));
     }
     if args.json {
@@ -167,6 +173,11 @@ pub fn conclude(
         report.print_summary();
         if let Some(cmd) = &report.resume {
             resume_hint(&report, cmd, flow, args.check.is_some());
+        } else if !report.ok {
+            eprintln!(
+                "\n  {}",
+                term::muted("no agent ran: fix the cause above, then run the flow again")
+            );
         }
     }
     if let Some(path) = &args.report {
