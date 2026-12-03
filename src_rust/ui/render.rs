@@ -8,9 +8,11 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::app::{App, Mode, Tab, ToastKind};
+use super::app::{missing_vars, run_vars, App, Mode, RunField, Tab, ToastKind};
+use super::browser::FileBrowser;
 use super::mouse::key;
 use super::{create, dialogs, panes, theme};
+use crate::catalog::Flow;
 
 /// Draw one full frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -55,57 +57,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             dialogs::input(frame, &mut app.hits, &title, &help, input);
         }
         Mode::LaunchFlow(browser) => {
-            if let Some(flow) = app.catalog.flows.get(app.selected()) {
-                dialogs::run(
-                    frame,
-                    &mut app.hits,
-                    flow,
-                    browser,
-                    &app.run_choices,
-                    &app.ws.config.default_brand,
-                );
-            }
+            run_dialog(frame, app, browser);
         }
-        Mode::RunVars(browser, input) => {
-            if let Some(flow) = app.catalog.flows.get(app.selected()) {
-                dialogs::run(
-                    frame,
-                    &mut app.hits,
-                    flow,
-                    browser,
-                    &app.run_choices,
-                    &app.ws.config.default_brand,
-                );
-                let declared: Vec<String> = flow
-                    .vars
-                    .iter()
-                    .map(|v| {
-                        let need = if v.required && v.default.is_none() {
-                            " (required)"
-                        } else {
-                            ""
-                        };
-                        let desc = if v.description.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {}", v.description)
-                        };
-                        format!("{}{need}{desc}", v.name)
-                    })
-                    .collect();
-                let help = if declared.is_empty() {
-                    "key=value pairs, space-separated; quote values with spaces".to_string()
-                } else {
-                    format!("{} — e.g. {}=…", declared.join(" · "), flow.vars[0].name)
-                };
+        Mode::RunInput(browser, field, input) => {
+            if let Some(flow) = run_dialog(frame, app, browser) {
+                let (title, help) = run_field_text(app, &flow, *field);
                 hits_reset_for_overlay(&mut app.hits);
-                dialogs::input(
-                    frame,
-                    &mut app.hits,
-                    &format!("Variables · {}", flow.name),
-                    &help,
-                    input,
-                );
+                dialogs::input(frame, &mut app.hits, &title, &help, input);
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
@@ -363,6 +321,61 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
     frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), area);
+}
+
+/// The Run dialog for the selected flow; returns that flow.
+fn run_dialog(frame: &mut Frame, app: &mut App, browser: &mut FileBrowser) -> Option<Flow> {
+    let flow = app.catalog.flows.get(app.selected())?.clone();
+    let info = dialogs::RunInfo {
+        choices: &app.run_choices,
+        default_brand: &app.ws.config.default_brand,
+        default_autonomy: app.ws.config.autonomy,
+        missing: missing_vars(&app.catalog, &flow, &app.run_choices),
+    };
+    dialogs::run(frame, &mut app.hits, &flow, browser, &info);
+    Some(flow)
+}
+
+/// Title and help of a Run dialog text field.
+fn run_field_text(app: &App, flow: &Flow, field: RunField) -> (String, String) {
+    match field {
+        RunField::Vars => {
+            let declared: Vec<String> = run_vars(&app.catalog, flow)
+                .iter()
+                .map(|(v, required)| {
+                    let need = if *required { " (required)" } else { "" };
+                    let desc = if v.description.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", v.description)
+                    };
+                    format!("{}{need}{desc}", v.name)
+                })
+                .collect();
+            let help = match run_vars(&app.catalog, flow).first() {
+                Some((first, _)) => format!("{} — e.g. {}=…", declared.join(" · "), first.name),
+                None => "key=value pairs, space-separated; quote values with spaces".to_string(),
+            };
+            (format!("Variables · {}", flow.name), help)
+        }
+        RunField::MaxCost => {
+            let otherwise = match flow.max_cost {
+                Some(c) => format!("the flow's own cap (${c:.2})"),
+                None => "no cap".to_string(),
+            };
+            let scope = if flow.is_chain() { "chain" } else { "run" };
+            (
+                format!("Max cost · {}", flow.name),
+                format!(
+                    "Stop before the next agent step once this {scope} has spent this many US dollars, as the agent reports it (auto offers to raise the cap). Empty: {otherwise}."
+                ),
+            )
+        }
+        RunField::Tags => (
+            format!("Tag · {}", flow.name),
+            "Labels for this run, comma-separated (letters, digits, - _ . / : @ +). The dashboard can filter by them.".to_string(),
+        ),
+    }
 }
 
 /// A dialog drawn on top of another: only the top one is clickable.
