@@ -36,7 +36,8 @@
 - **attempts** lists every try in order — retries of the same agent, then fallback agents. A missing agent shows up as an attempt with `"error": "'codex' is not installed"`.
 - **steps** are the prompts of a `sequential` flow (one step for `combined`).
 - **usage** appears when the agent CLI reports it: Claude Code reports tokens and cost; Gemini CLI and Codex report tokens; Copilot CLI reports neither. Fields that are unknown are omitted, never guessed.
-- **output** is the agent's final message; **error** holds the end of stderr when a step fails.
+- **output** is the agent's final message. When a step fails, **error** says why: the agent's own `AUTO_FAILED:` reason, "timed out", or the exit code with the end of stderr.
+- **reason** appears on a failed unit: one short line saying why it failed (the last attempt's error, a failing check's last line, or the failed step's error), so you don't have to dig through the attempts.
 
 `auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.
 

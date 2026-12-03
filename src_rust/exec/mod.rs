@@ -750,14 +750,18 @@ fn finish(
         .iter()
         .flat_map(|a| a.steps.iter())
         .fold(Usage::default(), |acc, s| acc.add(s.usage));
-    let unit = UnitReport {
+    let mut unit = UnitReport {
         targets,
         ok: attempts.last().is_some_and(|a| a.ok),
         brand,
         duration_ms: ms(started.elapsed()),
         usage,
+        reason: None,
         attempts,
     };
+    // Keep the reason with the unit: the run record, the JSON report and the
+    // dashboard all read it from here.
+    unit.reason = (!unit.ok).then(|| unit.failure());
     // Captured output is printed whole, one unit at a time.
     if ctx.output == Output::Capture && !ctx.quiet {
         let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());

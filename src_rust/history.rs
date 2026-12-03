@@ -45,6 +45,9 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 const WRITE_EVERY: Duration = Duration::from_secs(1);
 /// A running record silent for this long is considered interrupted.
 pub const STALE_AFTER_MS: u64 = 30_000;
+/// Why a run that went silent is interrupted (it can't say so itself).
+pub const STOPPED_REPORTING: &str =
+    "auto stopped reporting before the run finished (Ctrl+C, a closed terminal or a crash)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -243,10 +246,14 @@ impl RunRecord {
     /// Effective status: a silent "running" record is "interrupted".
     /// Apply [`Self::effective_status`]. A run that stopped reporting ends
     /// at its last heartbeat, so its duration doesn't keep growing.
+    /// Such a run gets a stated reason too: the process can't leave one.
     pub fn settle(&mut self, now: u64) {
         let status = self.effective_status(now);
-        if status == Status::Interrupted && self.finished_at.is_none() {
-            self.finished_at = Some(self.updated_at);
+        if status == Status::Interrupted {
+            if self.finished_at.is_none() {
+                self.finished_at = Some(self.updated_at);
+            }
+            self.error.get_or_insert_with(|| STOPPED_REPORTING.into());
         }
         self.status = Some(status);
     }
@@ -476,12 +483,8 @@ impl Recorder {
                     .map(|(i, u)| with_fields(u, &[("index", Value::from(i))]))
                     .collect();
             }
-            if !report.ok {
-                r.error = Some(format!(
-                    "{} of {} runs failed",
-                    report.totals.failed, report.totals.units
-                ));
-            }
+            // The count *and* why: the summary is all most readers see.
+            r.error = report.failure_summary();
         });
     }
 

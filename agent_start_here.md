@@ -69,15 +69,16 @@ ok                                   true when every unit succeeded
 totals.{units, ok, failed, usage}    usage = {input_tokens, output_tokens, cost_usd} when the agent reports it
 units[].targets                      the file(s) this unit worked on
 units[].ok, units[].brand            outcome and the agent that finished it
+units[].reason                       on a failed unit: why, in one line
 units[].attempts[]                   every try in order: brand, attempt number, ok, error
 units[].attempts[].steps[].output    the agent's final message (what it did)
 units[].attempts[].steps[].error     why it failed (end of stderr, "timed out", …)
 units[].attempts[].check             {command, ok, output} when a --check ran
 ```
 
-Summarise `units[].attempts[-1].steps[-1].output` for the user, and report any unit with `ok: false` together with its error.
+Summarise `units[].attempts[-1].steps[-1].output` for the user, and report any unit with `ok: false` together with its `reason`.
 
-Every run is also recorded as `<id>.json` (same shape, plus timing, and the `home` it used) in one per-user history folder: `~/Library/Application Support/auto/runs` on macOS, `~/.local/state/auto/runs` on Linux, or `%LOCALAPPDATA%\auto\runs` on Windows (`AUTO_HISTORY_DIR` overrides it). The user can watch runs live with `auto dashboard`, and you can read those files to see past runs.
+Every run is also recorded as `<id>.json` (same shape, plus timing, and the `home` it used) in one per-user history folder: `~/Library/Application Support/auto/runs` on macOS, `~/.local/state/auto/runs` on Linux, or `%LOCALAPPDATA%\auto\runs` on Windows (`AUTO_HISTORY_DIR` overrides it). The user can watch runs live with `auto dashboard`, and you can read those files to see past runs. A record's top-level `status` is `done`, `error` or `running` (a `running` record that hasn't been updated for 30 seconds was interrupted), and `error` says why a run failed.
 
 ## 3. Compose: most workflows are a chain of flows
 
