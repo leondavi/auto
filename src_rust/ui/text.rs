@@ -25,6 +25,22 @@ impl Input {
             .map_or(self.value.len(), |(i, _)| i)
     }
 
+    /// Insert pasted text at the cursor. The input is one line: line
+    /// breaks and tabs become spaces, other control characters are dropped.
+    pub fn insert(&mut self, text: &str) {
+        let text = text.trim_end_matches(['\r', '\n']).replace("\r\n", " ");
+        for c in text.chars() {
+            let c = match c {
+                '\n' | '\r' | '\t' => ' ',
+                c if c.is_control() => continue,
+                c => c,
+            };
+            let at = self.byte_at(self.cursor);
+            self.value.insert(at, c);
+            self.cursor += 1;
+        }
+    }
+
     /// Apply an editing key. Returns false if the key is not an edit key.
     pub fn edit(&mut self, key: KeyEvent) -> bool {
         let len = self.value.chars().count();
@@ -123,5 +139,14 @@ mod tests {
         input.edit(key(KeyCode::End));
         input.edit(key(KeyCode::Delete));
         assert_eq!(input.value, "ab");
+    }
+
+    #[test]
+    fn paste_is_one_line_at_the_cursor() {
+        let mut input = Input::new("ad");
+        input.edit(key(KeyCode::Left));
+        input.insert("b\r\nc\n");
+        assert_eq!(input.value, "ab cd");
+        assert_eq!(input.cursor, 4);
     }
 }

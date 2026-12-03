@@ -259,3 +259,18 @@ fn what_a_resume_refuses() {
         stderr(&out)
     );
 }
+
+#[test]
+fn a_run_where_no_agent_started_is_not_offered_a_resume() {
+    let f = Fixture::new("nothing-ran");
+    // The flow's prompt uses {{path}}, and no target is given.
+    let out = f.auto(&["fix", "--json"]);
+    assert!(!out.status.success());
+    let report = json(&out);
+    assert!(report.get("resume").is_none(), "{report}");
+    let out = f.auto(&["fix"]);
+    let err = stderr(&out);
+    assert!(err.contains("no agent ran"), "{err}");
+    assert!(!err.contains("auto resume"), "{err}");
+    assert!(f.prompts().is_empty());
+}

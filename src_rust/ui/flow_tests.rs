@@ -225,6 +225,10 @@ fn chain_run_dialog_asks_for_its_links_variables() {
     let out = root.join("work/out.md").display().to_string();
     type_text(&mut app, &format!("out={out}"));
     press(&mut app, KeyCode::Enter);
+    // Its first link works on {{path}}: it needs a target too.
+    ctrl(&mut app, 'r');
+    assert!(app.launch.is_none(), "must not start without a target");
+    press(&mut app, KeyCode::Char('.'));
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert_eq!(launch.flow, "b_chain");
@@ -261,6 +265,7 @@ fn run_dialog_autonomy_cost_and_tags_reach_the_launch() {
     let mut app = App::new(ws);
     select(&mut app, "c_edit");
     press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('.')); // its prompt needs a target
 
     ctrl(&mut app, 'a'); // plan
     ctrl(&mut app, 'l');
@@ -326,19 +331,19 @@ fn marked_files_survive_a_dry_run() {
     back.restore(app.carry());
     assert_eq!(back.tab, Tab::Flows);
     press(&mut back, KeyCode::Enter);
-    let Mode::LaunchFlow(browser) = &back.mode else {
+    let Mode::LaunchFlow(dialog) = &back.mode else {
         panic!("run dialog expected");
     };
-    assert_eq!(browser.marked, std::slice::from_ref(&notes));
+    assert_eq!(dialog.browser.marked, std::slice::from_ref(&notes));
 
     // Another flow starts with nothing marked.
     press(&mut back, KeyCode::Esc);
     select(&mut back, "a_draft");
     press(&mut back, KeyCode::Enter);
-    let Mode::LaunchFlow(browser) = &back.mode else {
+    let Mode::LaunchFlow(dialog) = &back.mode else {
         panic!("run dialog expected");
     };
-    assert!(browser.marked.is_empty());
+    assert!(dialog.browser.marked.is_empty());
 }
 
 /// A long description in the Create tab used to run past the box, taking

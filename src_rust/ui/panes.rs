@@ -88,9 +88,15 @@ fn render_detail(
     lines: Vec<Line<'static>>,
 ) {
     app.hits.detail = Some(area);
+    // Wrapped here rather than by the paragraph, so continued rows keep
+    // their line's indent.
+    let width = area.width.saturating_sub(2);
+    let lines: Vec<Line<'static>> = lines
+        .iter()
+        .flat_map(|l| super::wrap::hanging(l, width))
+        .collect();
     let para = Paragraph::new(lines)
         .block(theme::panel(title, false))
-        .wrap(Wrap { trim: false })
         .scroll((app.preview_scroll, 0));
     frame.render_widget(para, area);
 }
@@ -311,6 +317,14 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         Span::styled(" Command  ", theme::muted()),
         Span::styled(run_command(cat, flow), theme::gold()),
     ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(" c ", theme::key()),
+        Span::styled(
+            " start a chain with this flow: other flows run after it, on what it hands over",
+            theme::muted(),
+        ),
+    ]));
     lines
 }
 
@@ -418,6 +432,13 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         " enter runs the chain · auto checks each handover · auto resume continues a broken one",
         theme::muted(),
     )));
+    lines.push(Line::from(vec![
+        Span::styled(" c ", theme::key()),
+        Span::styled(
+            " edit this chain: add, remove or reorder links, set a link's agent or check",
+            theme::muted(),
+        ),
+    ]));
 }
 
 /// The variables a run takes, each saying whether it needs a value, has a

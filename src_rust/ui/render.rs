@@ -9,9 +9,9 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::app::{missing_vars, run_vars, App, Mode, RunField, Tab, ToastKind};
-use super::browser::FileBrowser;
 use super::mouse::key;
-use super::{create, dialogs, panes, theme};
+use super::run_dialog::RunDialog;
+use super::{create, dialogs, note, panes, theme};
 use crate::catalog::Flow;
 
 /// Draw one full frame.
@@ -56,39 +56,70 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             );
             dialogs::input(frame, &mut app.hits, &title, &help, input);
         }
-        Mode::LaunchFlow(browser) => {
-            run_dialog(frame, app, browser);
+        Mode::LaunchFlow(dialog) => {
+            run_dialog(frame, app, dialog);
         }
-        Mode::RunInput(browser, field, input) => {
-            if let Some(flow) = run_dialog(frame, app, browser) {
+        Mode::RunInput(dialog, field, input) => {
+            if let Some(flow) = run_dialog(frame, app, dialog) {
                 let (title, help) = run_field_text(app, &flow, *field);
                 hits_reset_for_overlay(&mut app.hits);
                 dialogs::input(frame, &mut app.hits, &title, &help, input);
             }
         }
+        Mode::RunNote(dialog, editor) => {
+            if let Some(flow) = run_dialog(frame, app, dialog) {
+                hits_reset_for_overlay(&mut app.hits);
+                let scope = if flow.is_chain() {
+                    "every link of this chain"
+                } else {
+                    "this run"
+                };
+                let help = format!(
+                    "An instruction for the agent, added to every prompt of {scope} (e.g. \"keep the public API as it is\"). Empty: no note."
+                );
+                note::draw(
+                    frame,
+                    &mut app.hits,
+                    &format!("Note · {}", flow.name),
+                    &help,
+                    editor,
+                    ("Done", "Back"),
+                );
+            }
+        }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
+        Mode::ChainBuilder(b) => dialogs::chain(
+            frame,
+            &mut app.hits,
+            &app.catalog,
+            &app.ws.config.default_brand,
+            b,
+        ),
         Mode::ResumeRun(_) => {
             app.mode = std::mem::replace(&mut mode, Mode::Normal);
             resume_dialog(frame, app);
             mode = std::mem::replace(&mut app.mode, Mode::Normal);
         }
-        Mode::ResumeNote(offer, input) => {
+        Mode::ResumeNote(offer, editor) => {
             // The dialog stays visible under the note box; only the box
             // takes clicks.
             app.mode = Mode::ResumeRun(offer.clone());
             resume_dialog(frame, app);
             app.mode = Mode::Normal;
             hits_reset_for_overlay(&mut app.hits);
+            let scope = match offer.run.unit_word(1) {
+                Some(word) => format!("of every {word} that runs again"),
+                None => "when the run starts again".to_string(),
+            };
             let help = format!(
-                "An instruction for the agent, added to the prompt of every {} that runs again (e.g. \"the tests live in tests/, not test/\").",
-                offer.run.unit_word(1)
+                "An instruction for the agent, added to its prompt {scope} (e.g. \"the tests live in tests/, not test/\")."
             );
-            dialogs::input_with(
+            note::draw(
                 frame,
                 &mut app.hits,
                 &format!("Note · {}", offer.run.flow),
                 &help,
-                input,
+                editor,
                 ("Resume", "Back"),
             );
         }
@@ -268,6 +299,7 @@ fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<K
         Tab::Flows if resumable => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
             ("R", "continue last run", k('R')),
+            ("c", "chain", k('c')),
             ("p", "preview", k('p')),
             ("x", "export", k('x')),
             ("e", "edit", k('e')),
@@ -276,6 +308,7 @@ fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<K
         ],
         Tab::Flows => vec![
             ("enter", "run", Some(key(KeyCode::Enter))),
+            ("c", "chain", k('c')),
             ("p", "preview", k('p')),
             ("x", "export", k('x')),
             ("w", "dashboard", k('w')),
@@ -388,15 +421,21 @@ fn resume_dialog(frame: &mut Frame, app: &mut App) {
 }
 
 /// The Run dialog for the selected flow; returns that flow.
-fn run_dialog(frame: &mut Frame, app: &mut App, browser: &mut FileBrowser) -> Option<Flow> {
+fn run_dialog(frame: &mut Frame, app: &mut App, dialog: &mut RunDialog) -> Option<Flow> {
     let flow = app.catalog.flows.get(app.selected())?.clone();
+    let refusal = app.run_refusal(&dialog.browser.marked);
     let info = dialogs::RunInfo {
         choices: &app.run_choices,
         default_brand: &app.ws.config.default_brand,
         default_autonomy: app.ws.config.autonomy,
         missing: missing_vars(&app.catalog, &flow, &app.run_choices),
+        refusal,
     };
-    dialogs::run(frame, &mut app.hits, &flow, browser, &info);
+    dialogs::run(frame, &mut app.hits, &flow, dialog, &info);
+    // A chain run without saving: say what runs after this flow.
+    if let Some((then, needs)) = app.chain_banner() {
+        dialogs::then_banner(frame, &app.hits, &then, &needs);
+    }
     Some(flow)
 }
 

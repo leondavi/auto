@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.3"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.2.3" src="https://img.shields.io/badge/version-0.2.3-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.4"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.2.4" src="https://img.shields.io/badge/version-0.2.4-debe80">
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=2b2b2b"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.3"><b>Download v0.2.3</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.4"><b>Download v0.2.4</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="#examples">Examples</a> ·
   <a href="docs/README.md">Docs</a> ·
@@ -37,7 +37,7 @@ auto polish_docs --path README.md
 | Point at files one by one, and babysit each run. | `auto polish_docs --each --jobs 4` works through them all. |
 | Hope it worked. | A clear pass or fail for every file, with the reason. |
 
-**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-023)
+**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-024)
 
 ## Quick start
 
@@ -54,7 +54,7 @@ You also need at least one agent CLI installed and signed in, such as Claude Cod
 | | |
 |---|---|
 | **Ask your agent** | Paste this into your agent:<br>*Read https://github.com/leondavi/auto/blob/main/agent_start_here.md (or run `auto guide`). Explain in a few lines what auto is and how it could help the way we work here. Then find the jobs I keep asking you for and turn them into auto flows.* |
-| **Open the app** | Run `auto ui`. Pick a flow, pick files, press Enter. Three starter flows are ready to try, and your agent can draft new ones in the **Create** tab. |
+| **Open the app** | Run `auto ui`. Pick a flow and press Enter, mark the files it should work on (or press `.` for this folder), then **Run**. Three starter flows are ready to try, your agent can draft new ones in the **Create** tab, and `c` chains flows together. |
 | **Use the command line** | Try a starter flow: `auto meeting_action_items --path notes.md --dry-run` shows exactly what would run, without running it. |
 
 The first time, auto offers to create a folder for your flows (`~/.auto` on macOS and Linux; on Windows you choose). Nothing is created until you say yes.
@@ -303,19 +303,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.2.3](https://github.com/leondavi/auto/releases/tag/v0.2.3):
+**Or download an installer** from [release v0.2.4](https://github.com/leondavi/auto/releases/tag/v0.2.4):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.2.3_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_aarch64.dmg) |
-| Mac, Intel | [auto_0.2.3_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_x64.dmg) |
-| Windows | [auto_0.2.3_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.2.3_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_amd64.deb) or [auto_0.2.3_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.3/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.3/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.2.4_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.4/auto_0.2.4_aarch64.dmg) |
+| Mac, Intel | [auto_0.2.4_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.4/auto_0.2.4_x64.dmg) |
+| Windows | [auto_0.2.4_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.4/auto_0.2.4_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.2.4_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.4/auto_0.2.4_amd64.deb) or [auto_0.2.4_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.4/auto_0.2.4_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.4/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.4/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.3/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.4/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Reference
 
@@ -326,9 +326,9 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Write a flow by hand | `auto new <name>` | [Flow format](docs/technical/flow-format.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.2.3` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.2.4` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Continue a failed run, keeping what worked | `auto resume`, `--note "…"`, `--recheck`, `--continue` | [Resuming a failed run](docs/guides/resuming.md) |
-| Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, `auto resume` | [Chains](docs/guides/chains.md) |
+| Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, or `c` in `auto ui`; `auto resume` | [Chains](docs/guides/chains.md) |
 | Give the agent an extra folder | `--dir ../logs`, or `"dirs"` in the flow | [Flow format](docs/technical/flow-format.md) |
 | Let it read a folder but never change it | `--read-dir ../data`, or `{"path": "../data", "read_only": true}` | [Read-only folders](docs/technical/flow-format.md) |
 | Cap what a run may spend | `--max-cost 2.00` | [Cost limits](docs/guides/chains.md#cost-limits) |
@@ -343,7 +343,19 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.2.3
+## What's new in 0.2.4
+
+- **Running from `auto ui` just works.** The Run dialog checks that a run can start before leaving the UI. If something is missing, it says so in the dialog with the key that fixes it (*mark a target, or press . to use this folder*; a variable: ctrl+v), instead of leaving the UI to fail. You can pick **this folder** as the target. A **Run** button is reachable with Tab and Enter (ctrl+r still works). After a run, one key takes you back: *enter: back to auto ui · q: quit*.
+- **Notes in the UI.** Add a note to any run (ctrl+n in the Run dialog) or to a resume. The note editor wraps, shows every line, takes several lines (alt+enter), and pasting multi-line text no longer submits it halfway.
+- **Chain flows from the UI.** Press `c` on a flow to build a chain: add, remove and reorder links, give a link its own agent, model, check or variables, and see what each link hands to the next as you build. Save it (you see the file before it's written) or run it once. `c` on a saved chain edits it, and keeps whatever the builder doesn't show.
+- **Fixed: `--var` values that only look like paths.** `--var base=origin/main` used to reach the prompt as `<your folder>/origin/main`, and `"path": false` was ignored. Now `"path": true` or `false` decides. Without either, a value is taken for a path only with evidence (`./a`, `~/a`, `out/report.md`, or a folder that exists), and auto says when it guessed.
+- **A run where no agent started isn't offered a resume.** It says "no agent ran: fix the cause above, then run the flow again".
+- **Smaller UI fixes:** the resume dialog is left-aligned and plainly worded, and wrapped lines in the details pane keep their indent.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.2.3
 
 - **Continue a failed run instead of starting over.** `auto resume` now works on flow runs, not only chains. The files that worked are kept (not run or paid for again), and each failed one runs again, told why it failed. Add `--note "…"` to say what to do differently, `--recheck` to accept a fix you made by hand without running an agent, or `--continue` to send each failed file back into its own agent conversation. A failed run ends by printing the command, and `--json` reports carry `run_id` and `resume`. See [Resuming a failed run](docs/guides/resuming.md).
 - **Interrupted runs resume straight away.** Runs record their units and their process, so after Ctrl+C `auto resume` knows which files were done, which were mid-way (and says so to the agent), and which never started. A run whose process is still alive is never resumed under it.
@@ -353,9 +365,6 @@ Agents use auto too. They find flows (`auto list --json`), preview and run them,
 - **In the dashboard:** a failed run shows *Continue this run* with every resume option, and resumed runs link to where they came from. Kept units aren't counted twice. The re-run command now keeps `--dir`, `--read-dir`, `--note` and the arguments after `--`.
 - **In `auto ui`:** when a run fails, the UI offers to continue it (Enter to resume, `n` for a note, `k` to recheck, `c` to continue the conversation), and `R` on the Flows tab brings the offer back. Flow files with errors are listed with the reason instead of disappearing. The details pane shows variables, checks, cost caps, folders and chain links. The Run dialog sets autonomy, a cost cap and tags, asks for a chain's required variables, and keeps your marked files after a dry run.
 - **Fixed:** `--note` on `auto resume` now adds to a chain's note instead of replacing it, and `auto resume -j 1` can lower a run's parallelism.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.2.2
 

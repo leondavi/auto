@@ -44,6 +44,41 @@ pub struct RunOptions {
     pub workdir: Option<PathBuf>,
 }
 
+/// A run that can't be composed for want of something the user gives.
+/// Typed (and worded for the command line), so the UI can name its own
+/// key that fixes it instead (`ui::preflight`).
+#[derive(Debug)]
+pub enum Missing {
+    /// The prompts use `{{path}}` or `{{files}}`, and there is no target.
+    Target { flow: String },
+    /// Variables without a value.
+    Vars { names: Vec<String>, message: String },
+}
+
+impl Missing {
+    fn var(name: &str, message: String) -> anyhow::Error {
+        Missing::Vars {
+            names: vec![name.to_string()],
+            message,
+        }
+        .into()
+    }
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Missing::Target { flow } => write!(
+                f,
+                "flow '{flow}' needs a target — pass one with `--path <file>` (or give the flow default `files`)"
+            ),
+            Missing::Vars { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Missing {}
+
 /// One agent invocation in a flow run.
 #[derive(Debug, Clone)]
 pub struct Step {
@@ -132,10 +167,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         bail!("flow '{}' has no prompts", flow.name);
     }
     if targets.is_empty() && prompts.iter().any(|(_, body)| needs_target(body)) {
-        bail!(
-            "flow '{}' needs a target — pass one with `--path <file>` (or give the flow default `files`)",
-            flow.name
-        );
+        return Err(Missing::Target {
+            flow: flow.name.clone(),
+        }
+        .into());
     }
 
     let skill_dirs: Vec<(String, String)> = skills
@@ -164,6 +199,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         &cwd,
         opts.workdir.as_deref(),
     );
+    warnings.extend(guessed_paths(flow, &opts.vars, &user_vars));
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
     vars.extend(skill_dirs);
     for (name, body) in &prompts {
@@ -228,10 +264,13 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     for raw in &flow.outputs {
         let rendered = render(raw, &vars);
         if let Some(missing) = unresolved(&rendered, &vars).first() {
-            bail!(
-                "flow '{}' output '{raw}' needs a value — pass --var {missing}=…",
-                flow.name
-            );
+            return Err(Missing::var(
+                missing,
+                format!(
+                    "flow '{}' output '{raw}' needs a value — pass --var {missing}=…",
+                    flow.name
+                ),
+            ));
         }
         outputs.push(absolutize(
             &workdir,
@@ -261,10 +300,13 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         let raw = &spec.path;
         let rendered = render(raw.trim(), &vars);
         if let Some(missing) = unresolved(&rendered, &vars).first() {
-            bail!(
-                "flow '{}' folder '{raw}' needs a value — pass --var {missing}=…",
-                flow.name
-            );
+            return Err(Missing::var(
+                missing,
+                format!(
+                    "flow '{}' folder '{raw}' needs a value — pass --var {missing}=…",
+                    flow.name
+                ),
+            ));
         }
         if rendered.is_empty() {
             continue;
@@ -674,16 +716,20 @@ pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String,
                 format!("  --var {}=…{desc}", d.name)
             })
             .collect();
-        bail!(
-            "flow '{}' needs {}:\n{}",
-            flow.name,
-            if missing.len() == 1 {
-                "a value"
-            } else {
-                "values"
-            },
-            lines.join("\n")
-        );
+        return Err(Missing::Vars {
+            names: missing.iter().map(|d| d.name.clone()).collect(),
+            message: format!(
+                "flow '{}' needs {}:\n{}",
+                flow.name,
+                if missing.len() == 1 {
+                    "a value"
+                } else {
+                    "values"
+                },
+                lines.join("\n")
+            ),
+        }
+        .into());
     }
     for (k, v) in given {
         if !out.iter().any(|(n, _)| n == k) {
@@ -699,6 +745,30 @@ enum Access {
     Target,
     Output,
     Var,
+}
+
+/// Is an undeclared variable's value a path? Only with evidence, because
+/// many values contain `/` without being paths (`origin/main`, `feature/x`,
+/// `owner/repo`): path syntax (`./a`, `../a`, `~/a`, `/a`, `C:\a`), a file
+/// name with an extension (`out/deck.html`), or a first folder that exists
+/// where auto runs (`reports/2026` when `reports/` exists).
+pub fn path_value(value: &str, cwd: &Path) -> bool {
+    let v = value.trim();
+    if !looks_like_path(v) {
+        return false;
+    }
+    let explicit = ["./", "../", "~", ".\\", "..\\"]
+        .iter()
+        .any(|p| v.starts_with(p))
+        || v.starts_with('/')
+        || Path::new(v).is_absolute();
+    // The last part is a file name: `deck.html`, `out/notes.md` (not `main`).
+    let last = v.rsplit(['/', '\\']).next().unwrap_or(v);
+    let file_name = last.contains('.') && looks_like_path(last);
+    // The first folder exists here: `reports/2026` with a `reports/` folder.
+    let first = v.split(['/', '\\']).next().unwrap_or(v);
+    let known_folder = !first.is_empty() && cwd.join(first).is_dir();
+    explicit || file_name || known_folder || cwd.join(v).exists()
 }
 
 /// Does a variable value look like a file path? (`out/deck.html`,
@@ -723,6 +793,32 @@ pub fn looks_like_path(value: &str) -> bool {
     }
 }
 
+/// Say when a `--var` value was taken for a path by guessing (the flow
+/// doesn't declare `"path"` for it), so a rewrite is never silent.
+fn guessed_paths(
+    flow: &Flow,
+    given: &[(String, String)],
+    resolved: &[(String, String)],
+) -> Vec<String> {
+    given
+        .iter()
+        .filter(|(name, _)| {
+            flow.vars
+                .iter()
+                .find(|d| &d.name == name)
+                .is_none_or(|d| d.path.is_none())
+        })
+        .filter_map(|(name, value)| {
+            let (_, now) = resolved.iter().find(|(n, _)| n == name)?;
+            (now != value).then(|| {
+                format!(
+                    "--var {name}={value} was taken as a path ({now}); if it isn't one, declare \"{name}\": {{\"path\": false}} in the flow's vars"
+                )
+            })
+        })
+        .collect()
+}
+
 /// Make path-valued variables absolute (relative to where auto was run,
 /// like `--path`): the agent works in another folder and would otherwise
 /// write to the wrong place. Returns the value and, for a path, the path.
@@ -737,8 +833,16 @@ fn resolve_path_var(
     cwd: &Path,
     isolated: Option<&Path>,
 ) -> (String, Option<PathBuf>) {
-    let declared = flow.vars.iter().any(|d| d.name == name && d.path);
-    if !(declared || looks_like_path(&value)) {
+    let declared = flow
+        .vars
+        .iter()
+        .find(|d| d.name == name)
+        .and_then(|d| d.path);
+    let is_path = match declared {
+        Some(path) => path,
+        None => path_value(&value, cwd),
+    };
+    if !is_path {
         return (value, None);
     }
     let mut p = absolutize(cwd, &crate::config::expand_tilde(value.trim()));
@@ -1075,6 +1179,70 @@ mod tests {
         for v in ["dark", "v1.2", "3.14", "https://x.io/a", "two words.md", ""] {
             assert!(!looks_like_path(v), "{v}");
         }
+    }
+
+    #[test]
+    fn only_values_with_evidence_are_taken_for_paths() {
+        let cwd = std::env::temp_dir().join(format!("auto-pathvals-{}", std::process::id()));
+        std::fs::create_dir_all(cwd.join("reports")).unwrap();
+        // Paths: path syntax, a file name, a folder that exists here.
+        for p in [
+            "./out",
+            "../b",
+            "~/x",
+            "out/deck.html",
+            "deck.html",
+            "reports/2026",
+        ] {
+            assert!(path_value(p, &cwd), "{p}");
+        }
+        // Not paths: git refs, repo names, plain words, versions, URLs.
+        for v in [
+            "origin/master",
+            "feature/x",
+            "leondavi/auto",
+            "dark",
+            "v1.2",
+            "https://x.io/a",
+        ] {
+            assert!(!path_value(v, &cwd), "{v}");
+        }
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn a_declared_path_setting_wins_over_the_guess() {
+        let cwd = std::env::temp_dir();
+        let flow = |path: Option<bool>| Flow {
+            vars: vec![VarDecl {
+                name: "base".into(),
+                path,
+                ..VarDecl::default()
+            }],
+            ..Flow::default()
+        };
+        let resolved = |f: &Flow, v: &str| resolve_path_var(f, "base", v.into(), &cwd, None).0;
+        // "path": false: never rewritten, even when it looks like a path.
+        assert_eq!(
+            resolved(&flow(Some(false)), "out/deck.html"),
+            "out/deck.html"
+        );
+        // "path": true: always a path, even a plain word.
+        assert_eq!(
+            resolved(&flow(Some(true)), "notes"),
+            cwd.join("notes").display().to_string()
+        );
+        // Unset: a git ref stays as written.
+        assert_eq!(resolved(&flow(None), "origin/master"), "origin/master");
+        // And a guessed rewrite is reported.
+        let given = vec![("base".to_string(), "out/deck.html".to_string())];
+        let now = vec![(
+            "base".to_string(),
+            cwd.join("out/deck.html").display().to_string(),
+        )];
+        let w = guessed_paths(&flow(None), &given, &now);
+        assert!(w[0].contains("\"path\": false"), "{w:?}");
+        assert!(guessed_paths(&flow(Some(true)), &given, &now).is_empty());
     }
 
     #[test]

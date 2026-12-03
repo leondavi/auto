@@ -367,6 +367,11 @@ fn open_ui(mut ws: Workspace) -> Result<()> {
         let Some(mut launch) = ui::run(ws, resume.take())? else {
             return Ok(());
         };
+        println!(
+            "\n{} {}\n",
+            term::gold("◆"),
+            term::silver(&launch.headline())
+        );
         let result = match launch.continue_run.take() {
             Some(c) => continue_run(&launch.ws, c),
             None => actions::run_flow(&launch.ws, &launch.flow, launch.args, history::Origin::Ui),
@@ -406,17 +411,60 @@ fn continue_run(ws: &Workspace, c: ui::ContinueRun) -> Result<()> {
     result
 }
 
-/// Ask whether to go back to the UI after a run (enter = yes, q = quit).
+/// After a run: back to the UI (enter) or quit (q)? One key press on a
+/// terminal; a typed line where keys can't be read one at a time.
 fn return_to_ui() -> Result<bool> {
-    use std::io::{BufRead, IsTerminal, Write};
+    use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         return Ok(false);
     }
     print!(
-        "\n{} press enter to return to auto, or q then enter to quit ",
-        term::gold("◆")
+        "\n{} {}  ",
+        term::gold("◆"),
+        term::gold("enter: back to auto ui · q: quit")
     );
     std::io::stdout().flush()?;
+    let back = match one_key() {
+        Ok(back) => back,
+        Err(_) => one_line()?,
+    };
+    println!();
+    Ok(back)
+}
+
+/// Read a single key in raw mode: enter → true; q, esc, ctrl+c → false.
+/// Keys pressed while the run was going are not an answer.
+fn one_key() -> Result<bool> {
+    use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use ratatui::crossterm::terminal;
+    terminal::enable_raw_mode()?;
+    let answer = (|| -> Result<bool> {
+        while event::poll(std::time::Duration::ZERO)? {
+            event::read()?;
+        }
+        loop {
+            let Event::Key(k) = event::read()? else {
+                continue;
+            };
+            if k.kind != KeyEventKind::Press {
+                continue;
+            }
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            match k.code {
+                KeyCode::Enter => return Ok(true),
+                KeyCode::Char('q' | 'Q') | KeyCode::Esc => return Ok(false),
+                KeyCode::Char('c' | 'd') if ctrl => return Ok(false),
+                _ => {}
+            }
+        }
+    })();
+    let _ = terminal::disable_raw_mode();
+    answer
+}
+
+/// The same answer as a typed line (q to quit, anything else goes back).
+fn one_line() -> Result<bool> {
+    use std::io::BufRead;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
     Ok(!matches!(answer.trim(), "q" | "Q" | "quit"))
