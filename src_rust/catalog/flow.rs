@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Autonomy;
+use crate::dirspec::DirSpec;
 
 /// How multiple prompts in one flow are executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -108,12 +109,13 @@ pub struct Flow {
     /// `--include-directories=`). `{{placeholders}}` allowed; a relative
     /// path is relative to the work folder. Never the filesystem root, a
     /// top-level folder, the home folder or a credentials folder (`~/.ssh`…).
+    /// An entry `{"path": "…", "read_only": true}` may only be read.
     #[serde(
         alias = "add_dirs",
         alias = "include_directories",
         skip_serializing_if = "Vec::is_empty"
     )]
-    pub dirs: Vec<String>,
+    pub dirs: Vec<DirSpec>,
     /// Files the flow must produce (paths with `{{placeholders}}`, relative
     /// to the work folder). After the agent runs, each must exist and have
     /// been written during the run, or the attempt fails.
@@ -185,7 +187,7 @@ pub struct LinkSpec {
         alias = "include_directories",
         skip_serializing_if = "Vec::is_empty"
     )]
-    pub dirs: Vec<String>,
+    pub dirs: Vec<DirSpec>,
 }
 
 impl LinkRef {

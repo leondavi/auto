@@ -71,6 +71,19 @@ impl Brand for Gemini {
         !dir.to_string_lossy().contains(',')
     }
 
+    /// Plan mode writes nowhere; otherwise a folder it can read, it can
+    /// write (its policy rules match the raw paths the model writes, which
+    /// a relative path or a link gets past).
+    fn read_only_gap(
+        &self,
+        _dir: &std::path::Path,
+        req: &AgentRequest,
+        _workdir: &std::path::Path,
+    ) -> Option<String> {
+        (req.autonomy != Autonomy::Plan)
+            .then(|| "Gemini CLI can't keep one folder read-only".to_string())
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string(), NUDGE.to_string()];
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -79,9 +92,15 @@ impl Brand for Gemini {
         }
         args.push("--approval-mode".into());
         args.push(approval_mode(req.autonomy).into());
-        if req.add_dirs.iter().any(|d| self.can_share(d)) {
-            let dirs: Vec<String> = req
-                .add_dirs
+        // Read-only folders too: Gemini can't read outside its workspace,
+        // and has no setting that keeps one folder read-only.
+        let shared: Vec<&std::path::PathBuf> = req
+            .add_dirs
+            .iter()
+            .chain(super::readable_only(req))
+            .collect();
+        if shared.iter().any(|d| self.can_share(d)) {
+            let dirs: Vec<String> = shared
                 .iter()
                 .map(|d| d.display().to_string())
                 .filter(|d| !d.contains(','))

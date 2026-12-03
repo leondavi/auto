@@ -247,12 +247,22 @@ pub(super) fn run_check(
 ) -> CheckReport {
     let cmd = &render_shell(cmd, plan);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
-        Ok(r) => CheckReport {
-            command: cmd.to_string(),
-            ok: r.success,
-            exit_code: r.exit_code,
-            output: process::tail(&format!("{}{}", r.stdout, r.stderr), 600),
-        },
+        Ok(r) => {
+            let mut output = process::tail(&format!("{}{}", r.stdout, r.stderr), 600);
+            // A killed check's output just stops: its last line must say why.
+            if r.timed_out {
+                let limit = timeout.map_or(String::new(), |t| format!(" after {}s", t.as_secs()));
+                output = format!("{output}\ntimed out{limit}")
+                    .trim_start()
+                    .to_string();
+            }
+            CheckReport {
+                command: cmd.to_string(),
+                ok: r.success,
+                exit_code: r.exit_code,
+                output,
+            }
+        }
         Err(e) => CheckReport {
             command: cmd.to_string(),
             ok: false,

@@ -42,9 +42,9 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted safely quoted, as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. |
 | `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
-| `dirs` | Extra folders for this link's agent, on top of the chain's. |
+| `dirs` | Extra folders for this link's agent, on top of the chain's. An entry `{"path": "…", "read_only": true}` may only be read. |
 
-The chain's own `dirs` (folders such as logs that every link may use) and `--dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
+The chain's own `dirs` (folders such as logs that every link may use), `--dir` and `--read-dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
 
 ## What gets handed over
 

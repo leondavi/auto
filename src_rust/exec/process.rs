@@ -32,6 +32,8 @@ pub struct ProcessResult {
     pub exit_code: Option<i32>,
     pub success: bool,
     pub timed_out: bool,
+    /// The signal that ended the process, if one did (Unix).
+    pub signal: Option<i32>,
     pub stdout: String,
     pub stderr: String,
     pub duration: Duration,
@@ -151,10 +153,42 @@ fn spawn_and_wait(
         exit_code: status.and_then(|s| s.code()),
         success: !timed_out && status.is_some_and(|s| s.success()),
         timed_out,
+        signal: status.and_then(signal_of),
         stdout: collect(out_reader),
         stderr: collect(err_reader),
         duration: started.elapsed(),
     })
+}
+
+/// The signal that ended a process (Unix only).
+fn signal_of(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Why a process ended by `signal` stopped, in words.
+pub fn signal_reason(signal: Option<i32>) -> String {
+    let name = match signal {
+        Some(1) => " (SIGHUP: the terminal closed)",
+        Some(2) => " (SIGINT: interrupted, e.g. Ctrl+C)",
+        Some(6) => " (SIGABRT: the program aborted)",
+        Some(9) => " (SIGKILL: killed, e.g. out of memory or by another program)",
+        Some(11) => " (SIGSEGV: the program crashed)",
+        Some(15) => " (SIGTERM: asked to stop)",
+        _ => "",
+    };
+    match signal {
+        Some(n) => format!("terminated by signal {n}{name}"),
+        None => "terminated by a signal".into(),
+    }
 }
 
 /// Reads a pipe on a thread into a shared buffer, so the output collected

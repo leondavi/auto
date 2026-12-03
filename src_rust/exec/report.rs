@@ -3,13 +3,14 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::term;
 use crate::usage::Usage;
 
 /// One agent invocation (one prompt step).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StepReport {
     pub label: String,
     pub ok: bool,
@@ -38,7 +39,8 @@ pub struct StepReport {
 }
 
 /// The `--check` command after a successful attempt.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CheckReport {
     pub command: String,
     pub ok: bool,
@@ -48,7 +50,8 @@ pub struct CheckReport {
 }
 
 /// One try of the whole flow with one brand.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Attempt {
     pub brand: String,
     pub attempt: u32,
@@ -61,8 +64,13 @@ pub struct Attempt {
     pub check: Option<CheckReport>,
 }
 
+/// What [`UnitReport::failure`] says when a failed unit's attempts hold no
+/// reason (possible only in records written by older versions).
+pub const UNKNOWN_FAILURE: &str = "failed";
+
 /// One unit of work: the flow over one target (`--each`) or all targets.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UnitReport {
     pub targets: Vec<String>,
     pub ok: bool,
@@ -117,10 +125,11 @@ impl UnitReport {
             .as_deref()
     }
 
-    /// Short reason for a failed unit.
+    /// Short reason for a failed unit. Falls back to [`UNKNOWN_FAILURE`]
+    /// only when the attempts hold no reason at all (old records).
     pub fn failure(&self) -> String {
         let Some(last) = self.attempts.last() else {
-            return "not run".into();
+            return "no agent was started".into();
         };
         if let Some(e) = &last.error {
             return e.clone();
@@ -142,7 +151,7 @@ impl UnitReport {
             .iter()
             .find(|s| !s.ok)
             .and_then(|s| s.error.clone())
-            .unwrap_or_else(|| "failed".into())
+            .unwrap_or_else(|| UNKNOWN_FAILURE.into())
     }
 }
 
@@ -205,7 +214,7 @@ impl Report {
             .units
             .iter()
             .filter(|u| !u.ok)
-            .map(|u| (u, u.failure()))
+            .map(|u| (u, u.reason.clone().unwrap_or_else(|| u.failure())))
             .collect();
         let first = failed
             .iter()

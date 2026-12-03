@@ -34,6 +34,19 @@ impl Brand for Copilot {
         Some(export::render(cmd))
     }
 
+    /// Plan autonomy allows no writes; otherwise a folder it may read, it
+    /// may write (its only per-folder protection is an opt-in sandbox set
+    /// up in the user's own settings).
+    fn read_only_gap(
+        &self,
+        _dir: &std::path::Path,
+        req: &AgentRequest,
+        _workdir: &std::path::Path,
+    ) -> Option<String> {
+        (req.autonomy != Autonomy::Plan)
+            .then(|| "GitHub Copilot CLI can't keep one folder read-only".to_string())
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = Vec::new();
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -45,7 +58,9 @@ impl Brand for Copilot {
             }
             Autonomy::Full => args.push("--allow-all".into()),
         }
-        for dir in &req.add_dirs {
+        // Read-only folders too: Copilot reads only folders it was given,
+        // and a given folder is writable.
+        for dir in req.add_dirs.iter().chain(super::readable_only(req)) {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
