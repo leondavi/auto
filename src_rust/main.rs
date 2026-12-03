@@ -230,6 +230,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 again,
                 continue_conversation,
                 overrides,
+                origin: None,
             },
         ),
         Some(Command::Dashboard {
@@ -395,6 +396,7 @@ fn continue_run(ws: &Workspace, c: ui::ContinueRun) -> Result<()> {
                 note: c.note,
                 ..Default::default()
             },
+            origin: Some(history::Origin::Ui),
             ..Default::default()
         },
     );

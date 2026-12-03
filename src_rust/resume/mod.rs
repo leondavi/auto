@@ -50,6 +50,8 @@ pub struct ResumeOptions {
     pub continue_conversation: bool,
     /// Overrides for the original run's options.
     pub overrides: FlowArgs,
+    /// Where the resume was started (`None`: the command line).
+    pub origin: Option<history::Origin>,
 }
 
 pub fn resume(ws: &Workspace, mut o: ResumeOptions) -> Result<()> {

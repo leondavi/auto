@@ -153,7 +153,8 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
             index + 1
         );
     }
-    let outcome = execute(&ws, &cat, &chain, &args, Origin::Cli, start)?;
+    let origin = o.origin.unwrap_or(Origin::Cli);
+    let outcome = execute(&ws, &cat, &chain, &args, origin, start)?;
     if let Some(new) = &outcome.id {
         history::annotate(&ws.home, &id, |r| r.resumed_by = Some(new.clone()));
     }

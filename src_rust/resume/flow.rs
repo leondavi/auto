@@ -100,9 +100,10 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
 
     let started = Instant::now();
     let tags = history::run_tags(&args.tags);
+    let origin = o.origin.unwrap_or(history::Origin::Cli);
     let recorder = Recorder::start(
         &ws.home,
-        new_record(record, flow, &work, &args, meta, &tags),
+        new_record(record, flow, &work, &args, meta, &tags, origin),
     );
     // Mark the old run now, so a resume that is itself stopped can't leave
     // the old run to be resumed a second time.
@@ -297,6 +298,7 @@ fn new_record(
     args: &FlowArgs,
     resume: ResumeMeta,
     tags: &[String],
+    origin: history::Origin,
 ) -> RunRecord {
     let mut meta = old.meta.clone();
     meta.brand = args.brand.clone();
@@ -319,7 +321,7 @@ fn new_record(
         kind: "flow".into(),
         flow: flow.name.clone(),
         description: flow.description.clone(),
-        source: history::source_label(history::Origin::Cli, |k| std::env::var(k).ok()).into(),
+        source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
         tags: tags.to_vec(),
         cwd: old.cwd.clone(),
         brand: work
