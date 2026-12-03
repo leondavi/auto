@@ -112,6 +112,9 @@ pub struct RunMeta {
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub passthrough: Vec<String>,
+    /// `--dir` folders (and a chain's own `dirs`), as given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dirs: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<String>,
     /// `--max-cost` / `--raise-cost`.
@@ -204,6 +207,9 @@ pub struct ChainLink {
     pub brand: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The link's own extra folders (from the chain definition).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dirs: Vec<String>,
     /// The files this link received (resolved), for resuming.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,

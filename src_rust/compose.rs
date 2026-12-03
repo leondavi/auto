@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+use crate::access::{holds_secrets, too_broad, unshareable};
 use crate::brands::AgentRequest;
 use crate::catalog::{self, Catalog, Flow, Mode, Skill};
 use crate::config::{Autonomy, Workspace};
@@ -34,6 +35,8 @@ pub struct RunOptions {
     pub note: Option<String>,
     /// Arguments after `--`, forwarded to the agent CLI.
     pub passthrough: Vec<String>,
+    /// Extra folders for the agent (`--dir`), relative to where auto runs.
+    pub dirs: Vec<String>,
     /// Run the agent in this folder instead of the flow's `workdir`
     /// (`auto compare` gives each agent its own copy).
     pub workdir: Option<PathBuf>,
@@ -222,6 +225,43 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // never the filesystem root or the user's home folder (or above): a
     // typo in a path must not open up the whole disk.
     let mut base = base;
+    // Folders asked for by name (the flow's `dirs`, `--dir`) come first, so
+    // targets inside them need nothing more. They are shared as given, but
+    // never one that is too broad or holds credentials: that stops the run,
+    // because it was asked for explicitly. A folder that doesn't exist (yet)
+    // is left out with a warning.
+    let named = flow
+        .dirs
+        .iter()
+        .map(|d| (d, workdir.as_path()))
+        .chain(opts.dirs.iter().map(|d| (d, cwd.as_path())));
+    for (raw, relative_to) in named {
+        let rendered = render(raw.trim(), &vars);
+        if let Some(missing) = unresolved(&rendered, &vars).first() {
+            bail!(
+                "flow '{}' folder '{raw}' needs a value — pass --var {missing}=…",
+                flow.name
+            );
+        }
+        if rendered.is_empty() {
+            continue;
+        }
+        let dir = absolutize(relative_to, &crate::config::expand_tilde(&rendered));
+        if let Some(why) = unshareable(&dir) {
+            bail!("won't give the agent access to {}: {why}", dir.display());
+        }
+        if !dir.is_dir() {
+            warnings.push(format!(
+                "folder {} doesn't exist — not shared with the agent",
+                dir.display()
+            ));
+            continue;
+        }
+        let covered = dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
+        if !covered {
+            base.add_dirs.push(dir);
+        }
+    }
     let mut create_dirs: Vec<PathBuf> = Vec::new();
     {
         let kinds = targets
@@ -252,6 +292,16 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 ));
                 continue;
             }
+            if holds_secrets(&dir) {
+                warnings.push(format!(
+                    "{} is outside the work folder {}, and its folder {} holds credentials \
+                     (such as ~/.ssh or ~/.aws) — not shared with the agent",
+                    path.display(),
+                    workdir.display(),
+                    dir.display()
+                ));
+                continue;
+            }
             if !dir.is_dir() {
                 if kind != Access::Output {
                     warnings.push(format!(
@@ -278,6 +328,21 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             ));
             base.add_dirs.push(dir);
         }
+    }
+
+    // Some agents can't take every folder name (Gemini: no commas).
+    if let Some(adapter) = crate::brands::find(&ws.config, &brand) {
+        base.add_dirs.retain(|d| {
+            let ok = adapter.can_share(d);
+            if !ok {
+                warnings.push(format!(
+                    "{} can't be given {} (its name has a comma) — not shared with the agent",
+                    adapter.display_name(),
+                    d.display()
+                ));
+            }
+            ok
+        });
     }
 
     let render_one = |body: &str| {
@@ -512,31 +577,6 @@ enum Access {
     Var,
 }
 
-/// Folders too broad to hand to an agent: the filesystem root, any
-/// top-level folder (`/etc`, `/Volumes`, `C:\Windows`) except the system
-/// temp folder, and the user's home folder or anything above it.
-fn too_broad(dir: &Path) -> bool {
-    use std::path::Component;
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let depth = |p: &Path| {
-        p.components()
-            .filter(|c| matches!(c, Component::Normal(_)))
-            .count()
-    };
-    let real = canon(dir);
-    // Judge the path as written and as resolved (macOS: /etc → /private/etc).
-    let top_level = depth(dir) <= 1 || depth(&real) <= 1;
-    let temp = [
-        std::env::temp_dir(),
-        PathBuf::from("/tmp"),
-        PathBuf::from("/var/tmp"),
-    ]
-    .iter()
-    .any(|t| canon(t) == real);
-    (top_level && !temp)
-        || crate::config::user_dir().is_some_and(|home| canon(&home).starts_with(&real))
-}
-
 /// Does a variable value look like a file path? (`out/deck.html`,
 /// `~/x`, `./a`, `deck.html` — but not `dark`, `v1.2` or URLs.)
 pub fn looks_like_path(value: &str) -> bool {
@@ -743,7 +783,7 @@ fn absolutize(base: &Path, p: &Path) -> PathBuf {
 
 /// Remove `.` and `..` without touching the disk, so `/w2/../w1` is seen as
 /// `/w1` (folder-access checks compare paths lexically).
-fn normalize(p: &Path) -> PathBuf {
+pub(crate) fn normalize(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in p.components() {

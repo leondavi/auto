@@ -37,8 +37,9 @@ Global option: `--home <DIR>` picks the auto home (also accepted after a flow na
 | `-b, --brand <BRAND>` | Agent for this run. |
 | `-m, --model <MODEL>` | Model for this run. |
 | `--autonomy plan\|edits\|full` | What the agent may do without asking. |
+| `--dir <DIR>` | An extra folder the agent may use, such as a log folder (repeatable, or comma-separated). Also accepted as `--add-dir` and `--include-directories`. Each agent gets its own flag for it, relative to where you run auto. In a chain it applies to every link, and `auto resume` keeps it. The root, top-level, home and credential folders are refused (see [Folder access](flow-format.md)). |
 | `-n, --note <TEXT>` | Extra instruction appended to the prompt. |
-| `--dry-run` | Print the exact prompt and command; run nothing. |
+| `--dry-run` | Print the exact prompt and command, and the folders the agent may use; run nothing. For a chain, every link's folders and command, then the first link's prompt. |
 | `--each` | One run per target instead of one for all. |
 | `-j, --jobs <N>` | Parallel runs (with `--each`). |
 | `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). |

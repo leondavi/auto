@@ -218,6 +218,7 @@ fn spec_of(l: &ChainLink) -> LinkSpec {
         vars: l.vars.clone(),
         brand: l.brand.clone(),
         model: l.model.clone(),
+        dirs: l.dirs.clone(),
     }
 }
 
@@ -251,6 +252,8 @@ fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         } else {
             o.passthrough
         },
+        // The original run's folders, plus any given to `auto resume`.
+        dirs: m.dirs.iter().chain(&o.dirs).cloned().collect(),
         then: m.then.clone(),
         // The original run's tags, plus any given to `auto resume`.
         tags: record.tags.iter().chain(&o.tags).cloned().collect(),

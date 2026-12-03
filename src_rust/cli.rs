@@ -503,6 +503,19 @@ pub struct FlowArgs {
     #[arg(long = "then", value_name = "FLOW", help_heading = "Automation")]
     pub then: Vec<String>,
 
+    /// Extra folder the agent may use (repeatable, or comma-separated),
+    /// e.g. a log folder. Each agent gets its own flag for it. Relative to
+    /// where you run auto. Also accepted as `--add-dir` and
+    /// `--include-directories`.
+    #[arg(
+        long = "dir",
+        visible_alias = "add-dir",
+        visible_alias = "include-directories",
+        value_name = "DIR",
+        value_delimiter = ','
+    )]
+    pub dirs: Vec<String>,
+
     /// Arguments after `--` are passed straight to the agent CLI.
     #[arg(last = true)]
     pub passthrough: Vec<String>,
@@ -531,6 +544,7 @@ impl Default for FlowArgs {
             raise_cost: None,
             then: vec![],
             tags: vec![],
+            dirs: vec![],
             passthrough: vec![],
         }
     }
