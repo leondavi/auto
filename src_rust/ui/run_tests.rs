@@ -33,7 +33,10 @@ pub(super) fn dump(text: &str) {
 pub(super) fn wizard(app: &App) -> &RunWizard {
     match &app.mode {
         Mode::RunWizard(w) => w,
-        other => panic!("the Run wizard isn't open: {other:?}"),
+        other => panic!(
+            "the Run wizard isn't open: {other:?} (last toast: {:?})",
+            app.toast.as_ref().map(|t| &t.0)
+        ),
     }
 }
 

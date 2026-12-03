@@ -33,12 +33,10 @@ fn home(name: &str) -> (PathBuf, Workspace) {
         r#"{"description": "Weekly summary", "prompts": ["q"]}"#,
     )
     .unwrap();
-    let notes = root.join("work/notes.md").display().to_string();
-    fs::write(
-        root.join("flows/f_files.json"),
-        format!(r#"{{"description": "Own files", "prompts": ["p"], "files": ["{notes}"]}}"#),
-    )
-    .unwrap();
+    // Through serde, so a Windows path's backslashes are escaped.
+    let notes = root.join("work").join("notes.md").display().to_string();
+    let flow = serde_json::json!({"description": "Own files", "prompts": ["p"], "files": [notes]});
+    fs::write(root.join("flows/f_files.json"), flow.to_string()).unwrap();
     (root, ws)
 }
 
@@ -329,7 +327,10 @@ fn ctrl_r_runs_from_any_step() {
     open(&mut app, "c_edit");
     focus(&mut app, &Row::Choice(Target::Files));
     press(&mut app, KeyCode::Enter);
-    type_text(&mut app, &root.join("work/notes.md").display().to_string());
+    type_text(
+        &mut app,
+        &root.join("work").join("notes.md").display().to_string(),
+    );
     press(&mut app, KeyCode::Enter);
     ctrl(&mut app, 'd');
     let launch = app.launch.take().expect("from the browser");
@@ -400,7 +401,10 @@ fn the_browser_marks_files() {
     assert_eq!(focused(&app), Row::Button(Button::Next));
     let text = screen(&mut app, 120, 36);
     assert!(
-        text.contains("Working on: work/notes.md"),
+        text.contains(&format!(
+            "Working on: {}",
+            std::path::Path::new("work").join("notes.md").display()
+        )),
         "relative to this folder: {text}"
     );
 }

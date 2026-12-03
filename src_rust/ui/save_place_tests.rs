@@ -59,7 +59,11 @@ fn choosing_a_place_changes_the_files_shown() {
         text.contains("This auto home") && text.contains("This project"),
         "{text}"
     );
-    let home_file = root.join("flows/notes_flow.json").display().to_string();
+    let home_file = root
+        .join("flows")
+        .join("notes_flow.json")
+        .display()
+        .to_string();
     assert!(text.contains(&home_file), "{text}");
 
     // → moves to "This project": its files, and the config that makes it
@@ -67,7 +71,13 @@ fn choosing_a_place_changes_the_files_shown() {
     press(&mut app, KeyCode::Right);
     assert_eq!(app.tab, Tab::Create, "arrows choose a place here");
     let text = wide(&mut app);
-    assert!(text.contains(&proj.join("flows/notes_flow.json").display().to_string()));
+    assert!(text.contains(
+        &proj
+            .join("flows")
+            .join("notes_flow.json")
+            .display()
+            .to_string()
+    ));
     assert!(
         text.contains(&proj.join(CONFIG_FILE).display().to_string()),
         "{text}"
@@ -89,7 +99,7 @@ fn saving_elsewhere_offers_to_add_the_folders_and_saves_only_that() {
     assert!(app.dirty());
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char('a'));
-    assert!(proj.join("flows/notes_flow.json").is_file());
+    assert!(proj.join("flows").join("notes_flow.json").is_file());
     assert_eq!(fs::read_to_string(proj.join(CONFIG_FILE)).unwrap(), "{}\n");
     assert!(matches!(app.mode, Mode::AddFolders(..)), "asks first");
     assert!(app.catalog.flow("notes_flow").is_none());
@@ -99,7 +109,12 @@ fn saving_elsewhere_offers_to_add_the_folders_and_saves_only_that() {
     press(&mut app, KeyCode::Char('y'));
     assert!(matches!(app.mode, Mode::Normal));
     let config = saved_config(&root);
-    assert!(config.contains(".proj/flows"), "{config}");
+    // Outside the home, so stored as an absolute path (in JSON, `\` is
+    // escaped on Windows).
+    assert!(
+        config.contains(".proj/flows") || config.contains(".proj\\\\flows"),
+        "{config}"
+    );
     assert!(
         !config.contains("gemini"),
         "only the folders were saved: {config}"
@@ -155,7 +170,13 @@ fn browse_picks_any_folder_and_is_remembered() {
     assert_eq!(chosen.flows, picked.join("flows"));
     let text = wide(&mut app);
     assert!(text.contains("Chosen folder"), "{text}");
-    assert!(text.contains(&picked.join("flows/notes_flow.json").display().to_string()));
+    assert!(text.contains(
+        &picked
+            .join("flows")
+            .join("notes_flow.json")
+            .display()
+            .to_string()
+    ));
 
     // The choice outlives the draft: the next proposal starts there.
     press(&mut app, KeyCode::Char('n'));
@@ -186,7 +207,7 @@ fn browse_picks_any_folder_and_is_remembered() {
 fn a_clash_in_the_chosen_place_is_shown_before_writing() {
     let (mut app, _root, proj) = reviewing("sp-clash");
     fs::create_dir_all(proj.join("flows")).unwrap();
-    fs::write(proj.join("flows/notes_flow.json"), "{}").unwrap();
+    fs::write(proj.join("flows").join("notes_flow.json"), "{}").unwrap();
     press(&mut app, KeyCode::Right);
     let Phase::Review { problems, .. } = &app.create.phase else {
         panic!("still reviewing");
