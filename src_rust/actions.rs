@@ -160,10 +160,12 @@ pub fn conclude(
     report.run_id = recorder.map(Recorder::id);
     // Resuming helps only when some work was done: a run that failed before
     // any agent started (a missing target or variable) is run again instead.
-    let worked = report
-        .units
-        .iter()
-        .any(|u| u.reused || u.attempts.iter().any(|a| !a.steps.is_empty() || a.rechecked));
+    let worked = report.units.iter().any(|u| {
+        u.reused
+            || u.attempts
+                .iter()
+                .any(|a| !a.steps.is_empty() || a.rechecked)
+    });
     if !report.ok && worked {
         report.resume = report.run_id.as_ref().map(|id| format!("auto resume {id}"));
     }

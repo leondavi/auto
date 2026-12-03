@@ -1141,11 +1141,25 @@ mod tests {
         let cwd = std::env::temp_dir().join(format!("auto-pathvals-{}", std::process::id()));
         std::fs::create_dir_all(cwd.join("reports")).unwrap();
         // Paths: path syntax, a file name, a folder that exists here.
-        for p in ["./out", "../b", "~/x", "out/deck.html", "deck.html", "reports/2026"] {
+        for p in [
+            "./out",
+            "../b",
+            "~/x",
+            "out/deck.html",
+            "deck.html",
+            "reports/2026",
+        ] {
             assert!(path_value(p, &cwd), "{p}");
         }
         // Not paths: git refs, repo names, plain words, versions, URLs.
-        for v in ["origin/master", "feature/x", "leondavi/auto", "dark", "v1.2", "https://x.io/a"] {
+        for v in [
+            "origin/master",
+            "feature/x",
+            "leondavi/auto",
+            "dark",
+            "v1.2",
+            "https://x.io/a",
+        ] {
             assert!(!path_value(v, &cwd), "{v}");
         }
         let _ = std::fs::remove_dir_all(&cwd);
@@ -1164,14 +1178,23 @@ mod tests {
         };
         let resolved = |f: &Flow, v: &str| resolve_path_var(f, "base", v.into(), &cwd, None).0;
         // "path": false: never rewritten, even when it looks like a path.
-        assert_eq!(resolved(&flow(Some(false)), "out/deck.html"), "out/deck.html");
+        assert_eq!(
+            resolved(&flow(Some(false)), "out/deck.html"),
+            "out/deck.html"
+        );
         // "path": true: always a path, even a plain word.
-        assert_eq!(resolved(&flow(Some(true)), "notes"), cwd.join("notes").display().to_string());
+        assert_eq!(
+            resolved(&flow(Some(true)), "notes"),
+            cwd.join("notes").display().to_string()
+        );
         // Unset: a git ref stays as written.
         assert_eq!(resolved(&flow(None), "origin/master"), "origin/master");
         // And a guessed rewrite is reported.
         let given = vec![("base".to_string(), "out/deck.html".to_string())];
-        let now = vec![("base".to_string(), cwd.join("out/deck.html").display().to_string())];
+        let now = vec![(
+            "base".to_string(),
+            cwd.join("out/deck.html").display().to_string(),
+        )];
         let w = guessed_paths(&flow(None), &given, &now);
         assert!(w[0].contains("\"path\": false"), "{w:?}");
         assert!(guessed_paths(&flow(Some(true)), &given, &now).is_empty());
