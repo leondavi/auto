@@ -356,16 +356,20 @@ fn dispatch(cli: Cli) -> Result<()> {
     }
 }
 
-/// Open the UI. When the user runs a flow from it, the UI steps aside so
-/// the agent's output streams to the normal terminal; afterwards the user
-/// can return to the UI (with that flow still selected) or quit.
+/// Open the UI. When the user runs a flow from it (or continues a failed
+/// run), the UI steps aside so the agent's output streams to the normal
+/// terminal; afterwards the user can return to the UI (with that flow
+/// still selected) or quit.
 fn open_ui(mut ws: Workspace) -> Result<()> {
     let mut resume: Option<ui::Resume> = None;
     loop {
         let Some(mut launch) = ui::run(ws, resume.take())? else {
             return Ok(());
         };
-        let result = actions::run_flow(&launch.ws, &launch.flow, launch.args, history::Origin::Ui);
+        let result = match launch.continue_run.take() {
+            Some(c) => continue_run(&launch.ws, c),
+            None => actions::run_flow(&launch.ws, &launch.flow, launch.args, history::Origin::Ui),
+        };
         if let Err(e) = &result {
             term::error(&format!("{e:#}"));
         }
@@ -375,6 +379,29 @@ fn open_ui(mut ws: Workspace) -> Result<()> {
         ws = launch.ws;
         resume = launch.resume.take();
     }
+}
+
+/// `auto resume <id>` chosen in the UI. The run continues in its own
+/// folder; the UI comes back in the one it was opened in.
+fn continue_run(ws: &Workspace, c: ui::ContinueRun) -> Result<()> {
+    let here = std::env::current_dir();
+    let result = resume::resume(
+        ws,
+        resume::ResumeOptions {
+            id: Some(c.id),
+            recheck: c.recheck,
+            continue_conversation: c.continue_conversation,
+            overrides: cli::FlowArgs {
+                note: c.note,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    if let Ok(dir) = here {
+        let _ = std::env::set_current_dir(dir);
+    }
+    result
 }
 
 /// Ask whether to go back to the UI after a run (enter = yes, q = quit).

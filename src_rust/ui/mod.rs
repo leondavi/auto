@@ -9,13 +9,15 @@
 //! - `app.rs`     — state and key handling
 //! - `render.rs`  — frame layout, tab bar, status bar
 //! - `panes.rs`   — per-tab content
-//! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help)
+//! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help,
+//!   continue a run)
 //! - `create.rs`  — the Create tab: describe → agent drafts → approve
 //! - `browser.rs` — the file / folder browser
 //! - `dirs.rs`    — the folder-list manager
 //! - `mouse.rs`   — click regions and mouse handling
 //! - `text.rs`    — text input and `key=value` parsing
 //! - `theme.rs`   — colours and reusable styles
+//! - `app/resume.rs` — run history, and continuing a failed run
 
 mod app;
 mod browser;
@@ -30,6 +32,8 @@ mod theme;
 
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod resume_tests;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -46,7 +50,7 @@ use ratatui::DefaultTerminal;
 use crate::cli::FlowArgs;
 use crate::config::Workspace;
 
-/// A flow the user chose to run from the UI.
+/// A flow the user chose to run from the UI, or a run to continue.
 pub struct Launch {
     /// Workspace including any unsaved settings, so the run uses what the
     /// user sees on screen.
@@ -55,6 +59,21 @@ pub struct Launch {
     pub args: FlowArgs,
     /// UI state to restore when the user comes back after the run.
     pub resume: Option<Resume>,
+    /// Set: continue this earlier run of `flow` (`auto resume`) instead of
+    /// starting a new one with `args`.
+    pub continue_run: Option<ContinueRun>,
+}
+
+/// `auto resume <id>` as chosen in the UI's "Continue a run" dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinueRun {
+    pub id: String,
+    /// `--note`: an instruction added to the prompt.
+    pub note: Option<String>,
+    /// `--recheck`: check hand-made fixes without an agent.
+    pub recheck: bool,
+    /// `--continue`: reopen each failed unit's agent conversation.
+    pub continue_conversation: bool,
 }
 
 /// Opaque UI state carried across a run (settings baseline, Create tab,
@@ -64,7 +83,8 @@ pub struct Resume(app::Carry);
 /// How often the UI redraws while idle (drives the scan animation and toasts).
 const TICK: Duration = Duration::from_millis(120);
 
-/// Run the UI until the user quits. Returns a flow to launch, if any.
+/// Run the UI until the user quits. Returns a flow to launch (or a run to
+/// continue), if any.
 /// `select` pre-selects a flow (used when coming back after a run).
 pub fn run(ws: Workspace, resume: Option<Resume>) -> Result<Option<Launch>> {
     if !io::stdout().is_terminal() {

@@ -13,22 +13,22 @@ use super::app::{App, Mode, Tab};
 use super::render;
 use crate::config::{Autonomy, Config, Workspace};
 
-fn press(app: &mut App, code: KeyCode) {
+pub(super) fn press(app: &mut App, code: KeyCode) {
     app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
-fn ctrl(app: &mut App, c: char) {
+pub(super) fn ctrl(app: &mut App, c: char) {
     app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
 }
 
-fn type_text(app: &mut App, text: &str) {
+pub(super) fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         press(app, KeyCode::Char(c));
     }
 }
 
 /// A private home per test (tests run in parallel).
-fn fixture(name: &str) -> (PathBuf, Workspace) {
+pub(super) fn fixture(name: &str) -> (PathBuf, Workspace) {
     let root = std::env::temp_dir().join(format!("auto-ui-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     for d in ["flows", "prompts", "skills", "work"] {
@@ -79,7 +79,7 @@ fn fixture(name: &str) -> (PathBuf, Workspace) {
 }
 
 /// Select a row of the Flows list by flow (or broken file) name.
-fn select(app: &mut App, name: &str) {
+pub(super) fn select(app: &mut App, name: &str) {
     let i = app
         .catalog
         .flows
@@ -97,7 +97,7 @@ fn select(app: &mut App, name: &str) {
 }
 
 /// The screen as text, one line per row.
-fn screen(app: &mut App, w: u16, h: u16) -> String {
+pub(super) fn screen(app: &mut App, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| render::draw(f, app)).unwrap();
     let buf = term.backend().buffer();

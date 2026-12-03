@@ -23,9 +23,11 @@ use crate::config::{Autonomy, Config, Workspace};
 
 mod confirm;
 mod dash;
+mod resume;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
+pub use resume::{ago, ResumeOffer, RunHistory};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
@@ -165,6 +167,10 @@ pub enum Mode {
     DashboardStart,
     /// A background dashboard is running: open it or stop it.
     DashboardRunning(crate::dashboard::background::Info),
+    /// A run failed or was interrupted: continue it (`auto resume`)?
+    ResumeRun(Box<ResumeOffer>),
+    /// Typing the note to resume that run with.
+    ResumeNote(Box<ResumeOffer>, Input),
     Help,
 }
 
@@ -183,6 +189,8 @@ pub struct Carry {
     browser_dir: Option<PathBuf>,
     tab: Tab,
     flow: Option<String>,
+    /// The run being launched, to look for in history afterwards.
+    launched: Option<resume::Launched>,
 }
 
 /// The whole UI state.
@@ -223,6 +231,12 @@ pub struct App {
     dashboard_checked: Instant,
     /// Selected button of the open confirm dialog (and which dialog).
     focus: (Option<std::mem::Discriminant<Mode>>, usize),
+    /// Recorded runs, read in the background (see `app/resume.rs`).
+    pub history: RunHistory,
+    /// The run just launched (carried across it)…
+    launched: Option<resume::Launched>,
+    /// …and, back in the UI, the one to look for once history is read.
+    after_run: Option<resume::Launched>,
 }
 
 impl App {
@@ -255,8 +269,12 @@ impl App {
             bg_dashboard: None,
             dashboard_checked: Instant::now(),
             focus: (None, 0),
+            history: RunHistory::default(),
+            launched: None,
+            after_run: None,
         };
         app.refresh_dashboard();
+        app.start_history_load();
         for list in &mut app.lists {
             list.select(Some(0));
         }
@@ -326,6 +344,7 @@ impl App {
     /// Called every frame: collect finished background work, expire toasts.
     pub fn tick(&mut self) {
         self.create.poll(&self.ws);
+        self.poll_history();
         if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
             self.refresh_dashboard();
         }
@@ -422,6 +441,8 @@ impl App {
                 self.on_run_input_key(browser, field, input, key)
             }
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
+            Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
+            Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
             Mode::DashboardStart => {
                 match key.code {
                     KeyCode::Char('b') => self.start_dashboard(true),
@@ -517,6 +538,8 @@ impl App {
             KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(10),
             KeyCode::PageUp => self.preview_scroll = self.preview_scroll.saturating_sub(10),
             KeyCode::Char('s') => self.save(),
+            // On the Flows tab, R continues the selected flow's last run.
+            KeyCode::Char('R') if self.tab == Tab::Flows => self.offer_selected_run(),
             KeyCode::Char('R') => self.mode = Mode::ConfirmReset,
             KeyCode::Char('e') => self.edit_selected_file(),
             _ => self.on_tab_key(key),
@@ -816,6 +839,9 @@ impl App {
     pub(super) fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.preview_scroll = 0;
+        if tab == Tab::Flows {
+            self.refresh_history_if_stale();
+        }
     }
 
     fn switch_tab(&mut self, step: usize) {
@@ -1043,6 +1069,7 @@ impl App {
             browser_dir: self.browser_dir.clone(),
             tab: self.tab,
             flow,
+            launched: self.launched.take(),
         }
     }
 
@@ -1058,6 +1085,8 @@ impl App {
         if let Some(name) = c.flow {
             self.select_flow(&name);
         }
+        // Once history is read: did that run fail? (see `app/resume.rs`)
+        self.after_run = c.launched;
     }
 
     /// Select a flow by name (used when returning to the UI after a run).
@@ -1103,11 +1132,18 @@ impl App {
             jobs: if choices.each { choices.jobs } else { 1 },
             ..FlowArgs::default()
         };
+        self.launched = (!dry_run).then(|| resume::Launched {
+            flow: flow.name.clone(),
+            // Runs from the UI run in the folder it was opened in.
+            cwd: self.start_dir.display().to_string(),
+            at: crate::history::now_ms(),
+        });
         self.launch = Some(Launch {
             ws: self.ws.clone(),
             flow: flow.name.clone(),
             args,
             resume: None,
+            continue_run: None,
         });
         self.quit = true;
         true
@@ -1130,7 +1166,7 @@ impl App {
             .and_then(|j| self.broken_flows().get(j).copied())
     }
 
-    fn toast_broken_flow(&mut self) {
+    pub(super) fn toast_broken_flow(&mut self) {
         self.toast(
             "this flow file has an error — press e to fix it",
             ToastKind::Error,
