@@ -1,6 +1,7 @@
 //! The file browser shown when running a flow from the UI: navigate
 //! folders, filter by typing, and mark any number of files or folders as
-//! targets — with the keyboard or the mouse.
+//! targets (the folder being browsed too, from its "this folder" row or
+//! with `.`) — with the keyboard or the mouse.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,15 @@ pub struct Entry {
     pub is_dir: bool,
     /// The synthetic `..` row.
     pub is_parent: bool,
+    /// The synthetic "this folder" row: marks the folder being browsed.
+    pub is_here: bool,
+}
+
+impl Entry {
+    /// A real file or folder of the listing (not `..` or "this folder").
+    pub fn is_real(&self) -> bool {
+        !self.is_parent && !self.is_here
+    }
 }
 
 /// What the dialog should do after a key or click.
@@ -77,12 +87,22 @@ impl FileBrowser {
     pub fn refresh(&mut self) {
         self.error = None;
         self.all.clear();
+        if !self.pick_dir {
+            self.all.push(Entry {
+                name: "this folder".into(),
+                path: self.dir.clone(),
+                is_dir: true,
+                is_parent: false,
+                is_here: true,
+            });
+        }
         if let Some(parent) = self.dir.parent() {
             self.all.push(Entry {
                 name: "..".into(),
                 path: parent.to_path_buf(),
                 is_dir: true,
                 is_parent: true,
+                is_here: false,
             });
         }
         match fs::read_dir(&self.dir) {
@@ -97,6 +117,7 @@ impl FileBrowser {
                             is_dir: path.is_dir(),
                             path,
                             is_parent: false,
+                            is_here: false,
                         }
                     })
                     .filter(|e| self.show_hidden || !e.name.starts_with('.'))
@@ -122,16 +143,15 @@ impl FileBrowser {
             .iter()
             .filter(|e| {
                 needle.is_empty()
-                    || path_like
-                    || (!e.is_parent && e.name.to_lowercase().contains(&needle))
+                    || (path_like && !e.is_here)
+                    || (e.is_real() && e.name.to_lowercase().contains(&needle))
             })
             .cloned()
             .collect();
-        // Start on the first real entry rather than `..`.
-        let first = usize::from(self.visible.len() > 1 && self.visible[0].is_parent);
-        // `then` (lazy), not `then_some`: `len - 1` must not run when empty.
-        let len = self.visible.len();
-        self.state.select((len > 0).then(|| first.min(len - 1)));
+        // Start on the first real entry rather than "this folder" or `..`.
+        let first = self.visible.iter().position(Entry::is_real).unwrap_or(0);
+        self.state
+            .select((!self.visible.is_empty()).then_some(first));
     }
 
     /// A filter that looks like a path is a "go to" request, not a search.
@@ -187,7 +207,22 @@ impl FileBrowser {
         }
     }
 
-    /// Enter on the selected row: open folders, toggle files.
+    /// Mark (or unmark) the folder being browsed.
+    pub fn toggle_here(&mut self) {
+        let dir = self.dir.clone();
+        self.toggle_mark(&dir);
+    }
+
+    /// Text pasted into the browser goes to the filter (its first line).
+    pub fn paste(&mut self, text: &str) {
+        let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        self.filter.push_str(line.trim());
+        self.error = None;
+        self.apply_filter();
+    }
+
+    /// Enter on the selected row: open folders, toggle files and "this
+    /// folder".
     pub fn activate(&mut self) {
         if self.filter_is_path() {
             self.go_to_typed_path();
@@ -196,7 +231,9 @@ impl FileBrowser {
         let Some(entry) = self.selected().cloned() else {
             return;
         };
-        if entry.is_dir {
+        if entry.is_here {
+            self.toggle_here();
+        } else if entry.is_dir {
             self.open_dir(entry.path);
         } else if !self.pick_dir {
             self.toggle_mark(&entry.path);
@@ -225,14 +262,26 @@ impl FileBrowser {
     }
 
     /// Short display form of a marked path: relative to the start folder,
-    /// or `~`-relative, or absolute.
+    /// or `~`-relative, or absolute. Folders end with a slash; the start
+    /// folder itself is "this folder".
     pub fn display(&self, path: &Path) -> String {
-        if let Ok(rel) = path.strip_prefix(&self.base) {
-            if !rel.as_os_str().is_empty() {
-                return rel.display().to_string();
-            }
+        let slash = if path.is_dir() { "/" } else { "" };
+        if path == self.base {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            return match name {
+                Some(n) => format!("this folder ({n}/)"),
+                None => "this folder".to_string(),
+            };
         }
-        pretty_path(path)
+        if let Ok(rel) = path.strip_prefix(&self.base) {
+            return format!("{}{slash}", rel.display());
+        }
+        format!("{}{slash}", pretty_path(path))
+    }
+
+    fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        self.refresh();
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Outcome {
@@ -254,15 +303,17 @@ impl FileBrowser {
             KeyCode::End => self.select(self.visible.len().saturating_sub(1)),
             KeyCode::Enter => self.activate(),
             KeyCode::Right => {
-                if let Some(e) = self.selected().filter(|e| e.is_dir).cloned() {
+                if let Some(e) = self.selected().filter(|e| e.is_dir && !e.is_here).cloned() {
                     self.open_dir(e.path);
                 }
             }
             KeyCode::Left if self.filter.is_empty() => self.go_up(),
-            KeyCode::Tab => {
-                self.show_hidden = !self.show_hidden;
-                self.refresh();
-            }
+            // Hidden files: tab in the folder picker; ctrl+o everywhere
+            // (in the Run dialog tab moves to the buttons).
+            KeyCode::Tab => self.toggle_hidden(),
+            KeyCode::Char('o') if ctrl => self.toggle_hidden(),
+            // `.` with nothing typed yet: this folder.
+            KeyCode::Char('.') if self.filter.is_empty() && !self.pick_dir => self.toggle_here(),
             KeyCode::Char(' ') if !self.filter_is_path() && !self.pick_dir => {
                 if let Some(e) = self.selected().filter(|e| !e.is_parent).cloned() {
                     self.toggle_mark(&e.path);
@@ -320,7 +371,37 @@ mod tests {
     fn lists_dirs_first_and_hides_dotfiles() {
         let (_root, b) = fixture("list");
         let names: Vec<&str> = b.visible.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["..", "decks", "notes.md"]);
+        assert_eq!(names, ["this folder", "..", "decks", "notes.md"]);
+        assert_eq!(
+            b.selected().unwrap().name,
+            "decks",
+            "starts on a real entry"
+        );
+    }
+
+    /// "this folder" (its row, or `.` before typing) marks the folder
+    /// being browsed; `.` after typing is part of the filter.
+    #[test]
+    fn this_folder_can_be_marked() {
+        let (root, mut b) = fixture("here");
+        b.on_key(key(KeyCode::Char('.')));
+        assert_eq!(b.marked, std::slice::from_ref(&root));
+        assert!(b.display(&root).starts_with("this folder ("));
+        b.select(0);
+        b.on_key(key(KeyCode::Enter));
+        assert!(b.marked.is_empty(), "enter on the row unmarks it");
+        for c in "notes.md".chars() {
+            b.on_key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(b.filter, "notes.md");
+        assert!(b.marked.is_empty());
+        assert_eq!(b.visible.len(), 1, "the row hides while filtering");
+        b.on_key(key(KeyCode::Esc));
+        b.on_key(key(KeyCode::Char('d')));
+        b.on_key(key(KeyCode::Enter));
+        b.on_key(key(KeyCode::Char('.')));
+        assert_eq!(b.marked, [root.join("decks")]);
+        assert_eq!(b.display(&root.join("decks")), "decks/");
     }
 
     #[test]

@@ -88,9 +88,15 @@ fn render_detail(
     lines: Vec<Line<'static>>,
 ) {
     app.hits.detail = Some(area);
+    // Wrapped here rather than by the paragraph, so continued rows keep
+    // their line's indent.
+    let width = area.width.saturating_sub(2);
+    let lines: Vec<Line<'static>> = lines
+        .iter()
+        .flat_map(|l| super::wrap::hanging(l, width))
+        .collect();
     let para = Paragraph::new(lines)
         .block(theme::panel(title, false))
-        .wrap(Wrap { trim: false })
         .scroll((app.preview_scroll, 0));
     frame.render_widget(para, area);
 }

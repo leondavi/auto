@@ -161,7 +161,15 @@ pub fn run(
     mut args: FlowArgs,
     origin: Origin,
 ) -> Result<()> {
-    // A saved chain's own `files`, `vars`, `dirs` and `max_cost` are its defaults.
+    saved_defaults(cat, &chain, &mut args)?;
+    let outcome = execute(ws, cat, &chain, &args, origin, Start::default())?;
+    outcome.result()
+}
+
+/// A saved chain's own `files`, `vars`, `dirs` and `max_cost` are the
+/// defaults of a run of it (used by [`run`], and by the UI's check before
+/// a run).
+pub fn saved_defaults(cat: &Catalog, chain: &Chain, args: &mut FlowArgs) -> Result<()> {
     if let Some(saved) = chain
         .saved
         .as_deref()
@@ -195,8 +203,7 @@ pub fn run(
             }
         }
     }
-    let outcome = execute(ws, cat, &chain, &args, origin, Start::default())?;
-    outcome.result()
+    Ok(())
 }
 
 /// Can `chain` run from link `index` with `input`? Checked before a resume
@@ -221,6 +228,15 @@ pub fn preflight(
         &input,
         !input.is_empty(),
     )?;
+    Ok(())
+}
+
+/// What a new run of `chain` checks before any link runs (every link
+/// exists and composes against the input it will receive): nothing runs,
+/// nothing is written. The UI asks before it steps aside for the run.
+pub fn check_new_run(ws: &Workspace, cat: &Catalog, chain: &Chain, args: &FlowArgs) -> Result<()> {
+    let flows = check::flows(cat, chain)?;
+    check::plan_ahead(ws, cat, chain, &flows, args, 0, &args.paths, false)?;
     Ok(())
 }
 

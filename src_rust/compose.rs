@@ -44,6 +44,41 @@ pub struct RunOptions {
     pub workdir: Option<PathBuf>,
 }
 
+/// A run that can't be composed for want of something the user gives.
+/// Typed (and worded for the command line), so the UI can name its own
+/// key that fixes it instead (`ui::preflight`).
+#[derive(Debug)]
+pub enum Missing {
+    /// The prompts use `{{path}}` or `{{files}}`, and there is no target.
+    Target { flow: String },
+    /// Variables without a value.
+    Vars { names: Vec<String>, message: String },
+}
+
+impl Missing {
+    fn var(name: &str, message: String) -> anyhow::Error {
+        Missing::Vars {
+            names: vec![name.to_string()],
+            message,
+        }
+        .into()
+    }
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Missing::Target { flow } => write!(
+                f,
+                "flow '{flow}' needs a target — pass one with `--path <file>` (or give the flow default `files`)"
+            ),
+            Missing::Vars { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Missing {}
+
 /// One agent invocation in a flow run.
 #[derive(Debug, Clone)]
 pub struct Step {
@@ -132,10 +167,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         bail!("flow '{}' has no prompts", flow.name);
     }
     if targets.is_empty() && prompts.iter().any(|(_, body)| needs_target(body)) {
-        bail!(
-            "flow '{}' needs a target — pass one with `--path <file>` (or give the flow default `files`)",
-            flow.name
-        );
+        return Err(Missing::Target {
+            flow: flow.name.clone(),
+        }
+        .into());
     }
 
     let skill_dirs: Vec<(String, String)> = skills
@@ -229,10 +264,13 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     for raw in &flow.outputs {
         let rendered = render(raw, &vars);
         if let Some(missing) = unresolved(&rendered, &vars).first() {
-            bail!(
-                "flow '{}' output '{raw}' needs a value — pass --var {missing}=…",
-                flow.name
-            );
+            return Err(Missing::var(
+                missing,
+                format!(
+                    "flow '{}' output '{raw}' needs a value — pass --var {missing}=…",
+                    flow.name
+                ),
+            ));
         }
         outputs.push(absolutize(
             &workdir,
@@ -262,10 +300,13 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         let raw = &spec.path;
         let rendered = render(raw.trim(), &vars);
         if let Some(missing) = unresolved(&rendered, &vars).first() {
-            bail!(
-                "flow '{}' folder '{raw}' needs a value — pass --var {missing}=…",
-                flow.name
-            );
+            return Err(Missing::var(
+                missing,
+                format!(
+                    "flow '{}' folder '{raw}' needs a value — pass --var {missing}=…",
+                    flow.name
+                ),
+            ));
         }
         if rendered.is_empty() {
             continue;
@@ -675,16 +716,20 @@ pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String,
                 format!("  --var {}=…{desc}", d.name)
             })
             .collect();
-        bail!(
-            "flow '{}' needs {}:\n{}",
-            flow.name,
-            if missing.len() == 1 {
-                "a value"
-            } else {
-                "values"
-            },
-            lines.join("\n")
-        );
+        return Err(Missing::Vars {
+            names: missing.iter().map(|d| d.name.clone()).collect(),
+            message: format!(
+                "flow '{}' needs {}:\n{}",
+                flow.name,
+                if missing.len() == 1 {
+                    "a value"
+                } else {
+                    "values"
+                },
+                lines.join("\n")
+            ),
+        }
+        .into());
     }
     for (k, v) in given {
         if !out.iter().any(|(n, _)| n == k) {

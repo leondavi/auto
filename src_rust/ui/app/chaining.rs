@@ -4,10 +4,9 @@
 //! opens the normal Run dialog for the first link with the others to run
 //! after it, as `--then` would.
 //!
-//! The one-off chain rides along with the Run dialog as [`PendingChain`]:
-//! when the dialog launches the first flow, [`App::attach_chain_run`] adds
-//! the other links to that launch; when the dialog closes without one,
-//! the chain is forgotten.
+//! The one-off chain rides along in the Run dialog's choices
+//! (`run_choices.then`): its check covers every link before anything
+//! runs, and it is used once (a launch or closing the dialog clears it).
 
 use ratatui::crossterm::event::KeyEvent;
 
@@ -15,30 +14,14 @@ use super::{App, Mode, Tab, ToastKind};
 use crate::catalog::{Flow, LinkRef};
 use crate::ui::chain_builder::{short_path, ChainBuilder, Ctx, Outcome, RunRequest};
 
-/// A chain to run once (not saved): the Run dialog is open for `first`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingChain {
-    pub first: String,
-    pub then: Vec<String>,
-}
-
-impl PendingChain {
-    /// The chain as a flow, for the checks a saved chain gets.
-    fn as_flow(&self) -> Flow {
-        let mut links = vec![LinkRef::Named(self.first.clone())];
-        links.extend(self.then.iter().cloned().map(LinkRef::Named));
-        Flow {
-            name: self.name(),
-            chain: links,
-            ..Flow::default()
-        }
-    }
-
-    /// `a → b → c`, the name a chain run is recorded under.
-    pub fn name(&self) -> String {
-        crate::chain::arrow(
-            std::iter::once(self.first.as_str()).chain(self.then.iter().map(String::as_str)),
-        )
+/// A chain made on the spot, as a flow, for the checks a saved chain gets.
+fn one_off(first: &str, then: &[String]) -> Flow {
+    let mut links = vec![LinkRef::Named(first.to_string())];
+    links.extend(then.iter().cloned().map(LinkRef::Named));
+    Flow {
+        name: crate::chain::arrow(std::iter::once(first).chain(then.iter().map(String::as_str))),
+        chain: links,
+        ..Flow::default()
     }
 }
 
@@ -136,15 +119,11 @@ impl App {
     /// Open the Run dialog for the chain; `None` (with a toast) if its
     /// first flow can't be selected.
     fn run_chain(&mut self, req: RunRequest) -> Option<Mode> {
-        let (first, pending) = match req {
-            RunRequest::Saved(name) => (name, None),
+        let (first, then) = match req {
+            RunRequest::Saved(name) => (name, Vec::new()),
             RunRequest::OneOff(names) => {
                 let (first, then) = names.split_first()?;
-                let pending = PendingChain {
-                    first: first.clone(),
-                    then: then.to_vec(),
-                };
-                (first.clone(), Some(pending))
+                (first.clone(), then.to_vec())
             }
         };
         let Some(i) = self.catalog.flows.iter().position(|f| f.name == first) else {
@@ -157,71 +136,24 @@ impl App {
         self.set_tab(Tab::Flows);
         self.lists[Tab::Flows.index()].select(Some(i));
         self.open_run_dialog();
-        self.chain_run = pending;
+        self.run_choices.then = then;
         Some(std::mem::replace(&mut self.mode, Mode::Normal))
-    }
-
-    /// After every key: a launch of the one-off chain's first flow gets
-    /// the other links (`--then`); once the Run dialog is gone without a
-    /// launch, the chain is forgotten.
-    pub(super) fn attach_chain_run(&mut self) {
-        let Some(pending) = self.chain_run.take() else {
-            return;
-        };
-        let launching = self
-            .launch
-            .as_ref()
-            .is_some_and(|l| l.flow == pending.first && l.continue_run.is_none());
-        if !launching {
-            if matches!(self.mode, Mode::LaunchFlow(_) | Mode::RunInput(..)) {
-                self.chain_run = Some(pending);
-            }
-            return;
-        }
-        let given: Vec<String> = self
-            .launch
-            .as_ref()
-            .map(|l| l.args.vars.iter().map(|(k, _)| k.clone()).collect())
-            .unwrap_or_default();
-        let missing: Vec<String> = crate::chain::required_vars(&pending.as_flow(), &self.catalog)
-            .into_iter()
-            .filter(|v| !given.contains(v))
-            .collect();
-        if !missing.is_empty() {
-            // Not yet: back to the dialog, with the same files marked.
-            self.launch = None;
-            self.launched = None;
-            self.quit = false;
-            self.open_run_dialog();
-            self.toast(
-                format!(
-                    "the chain needs {} — press ctrl+v to set it",
-                    missing.join(", ")
-                ),
-                ToastKind::Error,
-            );
-            self.chain_run = Some(pending);
-            return;
-        }
-        if let Some(l) = self.launch.as_mut() {
-            l.args.then = pending.then.clone();
-        }
-        // The run is recorded under the chain's name: look for that after.
-        if let Some(l) = self.launched.as_mut() {
-            l.flow = pending.name();
-        }
     }
 
     /// For the Run dialog: the links that run after its flow, and the
     /// variables they need that aren't set yet.
     pub fn chain_banner(&self) -> Option<(Vec<String>, Vec<String>)> {
-        let pending = self.chain_run.as_ref()?;
+        let then = &self.run_choices.then;
+        if then.is_empty() {
+            return None;
+        }
+        let first = self.catalog.flows.get(self.selected())?.name.clone();
         let given = &self.run_choices.vars;
-        let missing = crate::chain::required_vars(&pending.as_flow(), &self.catalog)
+        let missing = crate::chain::required_vars(&one_off(&first, then), &self.catalog)
             .into_iter()
             .filter(|v| !given.iter().any(|(k, _)| k == v))
             .collect();
-        Some((pending.then.clone(), missing))
+        Some((then.clone(), missing))
     }
 
     /// Agents a link can be given: the installed ones once the scan is

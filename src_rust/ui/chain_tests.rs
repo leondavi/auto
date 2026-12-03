@@ -396,6 +396,7 @@ fn run_now_launches_the_first_flow_then_the_others() {
     assert!(text.contains("needs out"), "{text}");
 
     // Link 2 needs `out`: not launched yet, the dialog stays.
+    press(&mut app, KeyCode::Char('.')); // this folder as the target
     ctrl(&mut app, 'r');
     assert!(app.launch.is_none());
     assert!(matches!(app.mode, Mode::LaunchFlow(_)));
@@ -425,6 +426,7 @@ fn run_now_without_a_chain_is_an_ordinary_run() {
     assert!(matches!(app.mode, Mode::Normal));
     assert!(app.chain_banner().is_none());
     press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('.')); // this folder as the target
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert!(launch.args.then.is_empty());

@@ -83,6 +83,11 @@ pub fn button() -> Style {
     Style::new().fg(SILVER).bg(Color::Rgb(44, 48, 60))
 }
 
+/// A button that can't be used yet (e.g. Run while a target is missing).
+pub fn disabled_button() -> Style {
+    Style::new().fg(FAINT).bg(Color::Rgb(34, 37, 46))
+}
+
 /// Emphasised panel (the Directories section): gold double border.
 pub fn feature_panel(title: &str) -> Block<'static> {
     Block::new()
