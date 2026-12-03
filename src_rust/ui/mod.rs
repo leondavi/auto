@@ -28,6 +28,9 @@ mod render;
 mod text;
 mod theme;
 
+#[cfg(test)]
+mod flow_tests;
+
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::Command;
@@ -135,6 +138,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<()> 
                 app.reload_config();
             } else {
                 app.reload();
+                app.select_flow_file(&path);
             }
         }
     }

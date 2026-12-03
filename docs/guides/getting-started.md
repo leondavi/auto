@@ -35,7 +35,7 @@ The first time, auto offers to create a folder for your flows, with three starte
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. In the run dialog, `ctrl+b` picks the agent, `ctrl+e` runs once per file and `ctrl+j` sets how many run at a time. Press `x` to export a flow into your agents. |
+| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. In the run dialog, `ctrl+b` picks the agent, `ctrl+e` runs once per file and `ctrl+j` sets how many run at a time; `ctrl+v` sets variables, `ctrl+a` the autonomy, `ctrl+l` a cost cap and `ctrl+t` a tag, and `ctrl+d` is a dry run. Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. |
