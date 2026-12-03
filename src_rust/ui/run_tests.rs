@@ -284,8 +284,9 @@ fn details_keep_their_indent_when_wrapped() {
         "a row starts at the border: {flush:?}\n{text}"
     );
     assert!(text.contains("│ wx: supervised processes"), "{text}");
-    // A long path continues under its value, from the row it starts on.
-    assert!(text.contains("source    …"), "{text}");
+    // The source row keeps its column (a long path is shortened with `…`
+    // where the temporary folder's path is long, as on macOS).
+    assert!(text.lines().any(|l| l.contains("source    ")), "{text}");
 }
 
 /// The Run dialog in every state, the note editors and the resume dialog
