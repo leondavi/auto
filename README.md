@@ -207,7 +207,7 @@ The same flow works for any file-by-file job: JavaScript to TypeScript, one logg
     "issue": { "required": true, "description": "the bug report, in words" },
     "out": { "default": "fixes/latest", "path": true, "description": "folder for the diagnosis, notes and PR text" }
   },
-  "dirs": ["../logs"],
+  "dirs": [{ "path": "../logs", "read_only": true }],
   "max_cost": 5.00
 }
 ```
@@ -220,7 +220,7 @@ The three links are ordinary flows that you can also run on their own:
 | `implement_fix` | Make the fix described in `{{path}}` (the approved diagnosis), add a regression test, run `python -m pytest -q`, and summarize the change in `{{out}}/changes.md`. | `"check": "python -m pytest -q"`: the whole suite must pass (`"allow_commands": ["python -m pytest *"]` lets the agent run it too). `"outputs": ["{{out}}/changes.md"]`. |
 | `write_pr` | Turn `{{path}}` (the change summary) into a pull request title and description in `{{out}}/PR.md`. | `"outputs": ["{{out}}/PR.md"]`. |
 
-Each link works on what the previous one produced: `implement_fix` gets the diagnosis, and `write_pr` gets the change summary.
+Each link works on what the previous one produced: `implement_fix` gets the diagnosis, and `write_pr` gets the change summary. Every link can read `../logs`, and none can change it: the folder is read-only (enforced with Claude Code and Codex).
 
 ```bash
 auto fix_issue --var issue='Refunds over $1,000 are rounded to the nearest dollar' --var out=fixes/issue-812
@@ -268,7 +268,7 @@ auto compare review_rust -b claude,codex,gemini --judge claude
 ## Safe by default
 
 - **Preview first.** `--dry-run` prints the exact prompt and agent command without running anything.
-- **Only the folders it needs.** An agent can reach its work folder, the folders of the files you point it at, and the folders you list in `dirs`. Never the filesystem root, your home folder, or credential folders such as `~/.ssh` and `~/.aws`.
+- **Only the folders it needs.** An agent can reach its work folder, the folders of the files you point it at, and the folders you list in `dirs`. Mark a folder read-only and the agent can read it but not change it. Never the filesystem root, your home folder, or credential folders such as `~/.ssh` and `~/.aws`.
 - **Limits you set.** `--max-cost` caps the spend, `--timeout` stops a stuck agent, and agents can't start agents endlessly.
 - **Headless means no surprises.** Without a person to approve them, commands outside `allow_commands` are refused, and auto tells you which entry would allow each one.
 - **Nothing behind your back.** auto asks before creating its folder, and never changes your settings or flows unless you ask.
@@ -313,6 +313,7 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Run in GitHub Actions | `uses: leondavi/auto@v0.2.2` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, `auto resume` | [Chains](docs/guides/chains.md) |
 | Give the agent an extra folder | `--dir ../logs`, or `"dirs"` in the flow | [Flow format](docs/technical/flow-format.md) |
+| Let it read a folder but never change it | `--read-dir ../data`, or `{"path": "../data", "read_only": true}` | [Read-only folders](docs/technical/flow-format.md) |
 | Cap what a run may spend | `--max-cost 2.00` | [Cost limits](docs/guides/chains.md#cost-limits) |
 | Find the best agent for a job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
 | Use flows inside your agent | `auto export --to claude`, then `/meeting_action_items notes.md` | [Flows inside your agents](docs/guides/flows-inside-agents.md) |
@@ -325,7 +326,70 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-WHATS_NEW_PLACEHOLDER
+## What's new in 0.2.2
+
+- **Read-only folders.** Give an agent a folder it may read but not change: `"dirs": [{"path": "../data", "read_only": true}]` in a flow or chain, or `--read-dir ../data` for one run. Claude Code and Codex enforce it. Gemini and Copilot can't keep a single folder read-only, so auto tells the agent and warns you. `--dry-run` shows which applies, and `auto resume` keeps it.
+- **Contradictions caught before you pay.** A read-only folder that contains the work folder, a declared output or a target the flow must edit stops the run before any agent starts.
+- **Old failed runs say why too.** Runs recorded before 0.2.0 now show a reason in the dashboard and the run list, worked out from their attempts, or "no reason recorded" when there is nothing to go on. A check stopped by `--timeout` now says "timed out after Ns", and an agent killed by a signal names it.
+- **Safer checks.** A `{{placeholder}}` inside `$( … )` or backticks within double quotes is now quoted as one argument, so an unusual file name can never run as a command.
+- **Private run history.** Run records hold prompts, variables and agent replies, so they are now readable by you only (`0600`, in a `0700` folder). The agent's temporary skills folder is new and private every time, so another user on a shared machine can't tamper with it.
+- **`plan` is truly read-only.** In a `--autonomy plan` run, the flow's `allow_commands` are no longer given to the agent, because an allowed script could still change files. auto warns when it leaves them out.
+- **Narrower Copilot permissions.** An allowed `git status*` now becomes Copilot's `shell(git status)` instead of `shell(git)`, so `git push` stays refused. The same applies to `gh`, `npm`, `cargo` and the other tools Copilot matches by subcommand.
+- **A friendlier README,** with three complete examples: a first flow in two minutes, a test-suite migration across 60 files, and a bug-to-fix chain with an approval gate.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.2.1
+
+- **`dirs`: give the agent the folders a job needs.** Log folders, shared data, anything outside the work folder: declare them once in a flow or chain (`"dirs": ["../logs"]`), or add them for one run with `--dir` (also `--add-dir` / `--include-directories`). Each agent gets its own flag, so the same flow works with Claude Code, Codex, Copilot and Gemini, in every link of a chain, and `auto resume` keeps them.
+- **Credential folders are never shared.** `~/.ssh`, `~/.aws`, `~/.gnupg` and other credential stores (and folders that contain them) are refused, like the root and home folders already were. A folder you name explicitly stops the run instead of being skipped quietly.
+- **Clearer refusals.** When a headless agent is refused a command joined with `&&`, `;` or `|`, auto explains that every part needs allowing and names the exact `allow_commands` entries to add. A refused file outside the work folder points you to `dirs`, with the folder to add.
+- **A chain's `--dry-run` shows every link:** its folders and its agent command, not just the first link's.
+- **Fixed:** a folder whose name contains a comma could be split in two when handed to Gemini.
+
+### 0.2.0
+
+- **Every failed run says why.** A failed run's error used to say only how many units failed ("1 of 1 runs failed"). The reason was in the record, but three levels down. Now the summary carries it: `2 of 5 runs failed; notes.md: no target file was changed`. The dashboard's *Needs attention* list, the run search and anyone reading the run files see it straight away.
+- **A `reason` on every failed unit,** in the JSON report (`--json`, `--report`, the GitHub Action) and in the run history. It's the same one-line reason the terminal prints.
+- **Comparisons name each agent's failure** (`failed: codex: exit code 1: …; gemini: timed out`), not just the agents' names.
+- **Interrupted runs get a reason too.** A run stopped by Ctrl+C, a closed terminal or a crash can't record anything itself, so its record now says that.
+
+### 0.1.9
+
+- **Agents learn to compose.** The agent guide (`auto guide`) and the `auto-flows` skill show how flows, chains, checks and `auto resume --recheck` combine into setup steps, validators, schema checks, approval gates, blind grading and spot checks. Agents build these from what's there instead of scripting around auto. The guide also lists what isn't built in yet.
+- **Safer checks.** A placeholder inside a quoted string in a check (`test -s "{{out}}/index.json"`) now works. Before, it broke the path, and a folder name containing `$( )` could run as a command.
+- **Variable defaults can use placeholders.** `"out": {"default": "{{path}}.review.md"}` and defaults that refer to other variables now work. Before, the placeholder stayed literal.
+- **No crash on a closed pipe.** `auto … | head` stops quietly instead of panicking.
+- **Cleaner test suite.** Tests no longer read your own `~/.auto` or start the agent CLIs installed on your computer.
+
+### 0.1.7
+
+- **Blocked commands are reported.** In `edits` mode an agent can't get approval for a shell command that isn't in `allow_commands`, because nobody is there to approve it in a headless run. auto now warns about every refused call, suggests the `allow_commands` entry that fixes it, and lists the calls under `denied` in the JSON report and the Markdown summary.
+- **Clearer chain error.** A one-link chain is still refused, and the error now says how to gate a single flow: give it a `check`.
+
+### 0.1.6
+
+- **Agent handover.** Hand work from one agent session to another, same brand or across Claude, Codex, Gemini and Copilot, with every step checked against the repository and the running processes. See [Agent handover](docs/guides/agent-handover.md).
+- **Never lose the resume line.** Every agent run prints its conversation (`conversation: cd ~/proj && claude --resume <id>`), and the dashboard shows it with a copy button.
+- **Handovers on the dashboard,** and exported commands pre-approve their tools in Claude Code.
+
+### 0.1.5
+
+- **Run tags.** Label runs with `--tag weekly` (or `AUTO_TAGS=ci` in CI), then find and filter them on the dashboard.
+- **A richer dashboard,** and fixes from a full code review.
+
+### 0.1.4 (since 0.1.1)
+
+- **First launch asks first,** and agents only get the folders of the files they work on.
+- **Retries learn from failures,** and results are honest (`must_edit`, failing checks shown).
+- **Chains** with checked handovers and `auto resume`, and **cost limits** with `--max-cost`.
+- **The dashboard in the background,** with accurate numbers per agent.
+
+All releases: [releases page](https://github.com/leondavi/auto/releases).
+
+</details>
+
 
 ## Contributing
 

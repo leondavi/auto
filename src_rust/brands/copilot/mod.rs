@@ -64,10 +64,9 @@ impl Brand for Copilot {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
-        // Copilot allows shell commands by program: shell(python3).
         for pattern in &req.allow_commands {
             args.push("--allow-tool".into());
-            args.push(format!("shell({})", super::command_head(pattern)));
+            args.push(shell_rule(pattern));
         }
         super::session::apply("copilot", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
@@ -78,9 +77,57 @@ impl Brand for Copilot {
     }
 }
 
+/// Tools Copilot matches together with their first subcommand
+/// (`shell(git status)`), per `copilot help permissions`.
+const SUBCOMMAND_TOOLS: &[&str] = &[
+    "git", "gh", "npm", "pnpm", "yarn", "cargo", "go", "pip", "mvn", "gradle", "dotnet",
+];
+
+/// The Copilot rule for an `allow_commands` pattern. Copilot matches most
+/// commands by program only (`python3 -I *` → `shell(python3)`). For tools
+/// it matches with their subcommand, a fixed subcommand is kept, so
+/// `git status*` allows `git status` and not `git push`. A pattern with no
+/// fixed subcommand (`git *`) still allows the whole tool. A pair Copilot
+/// doesn't recognise is refused, never widened.
+fn shell_rule(pattern: &str) -> String {
+    let mut words = pattern.split_whitespace();
+    let head = words.next().unwrap_or(pattern);
+    let sub = words
+        .next()
+        .map(|w| w.trim_end_matches('*'))
+        .filter(|w| !w.is_empty() && !w.starts_with('-'))
+        .filter(|w| {
+            w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        });
+    match sub {
+        Some(sub) if SUBCOMMAND_TOOLS.contains(&head) => format!("shell({head} {sub})"),
+        _ => format!("shell({head})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_commands_keep_a_fixed_subcommand() {
+        assert_eq!(shell_rule("git status*"), "shell(git status)");
+        assert_eq!(shell_rule("git diff *"), "shell(git diff)");
+        assert_eq!(shell_rule("npm test"), "shell(npm test)");
+        assert_eq!(shell_rule("git *"), "shell(git)");
+        assert_eq!(shell_rule("git -C *"), "shell(git)");
+        assert_eq!(shell_rule("python3 -I *check.py *"), "shell(python3)");
+        assert_eq!(shell_rule("auto handover *"), "shell(auto)");
+        let req = AgentRequest {
+            allow_commands: vec!["git status*".into()],
+            autonomy: Autonomy::Edits,
+            ..Default::default()
+        };
+        let args = Copilot.build(&req).args;
+        assert!(args.contains(&"shell(git status)".to_string()), "{args:?}");
+        assert!(!args.contains(&"shell(git)".to_string()));
+    }
 
     #[test]
     fn full_prompt_on_stdin() {
