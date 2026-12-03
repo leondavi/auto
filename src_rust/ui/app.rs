@@ -16,15 +16,18 @@ use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
 pub use super::text::{parse_vars, Input};
 use super::Launch;
-use crate::catalog::Catalog;
+use crate::catalog::flow::VarDecl;
+use crate::catalog::{Catalog, Flow, LinkRef, LoadIssue};
 use crate::cli::FlowArgs;
-use crate::config::{Config, Workspace};
+use crate::config::{Autonomy, Config, Workspace};
 
 mod confirm;
 mod dash;
+mod resume;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
+pub use resume::{ago, ResumeOffer, RunHistory};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
@@ -75,10 +78,20 @@ pub struct RunChoices {
     pub each: bool,
     /// Parallel runs when `each` is on.
     pub jobs: usize,
-    /// `--var` values, and the flow they were entered for (cleared when the
-    /// dialog opens for another flow).
+    /// `--tag` labels (kept from flow to flow, like the agent).
+    pub tags: Vec<String>,
+    /// The flow the choices below were made for: they are cleared when
+    /// the dialog opens for another flow.
+    pub flow: String,
+    /// `--var` values.
     pub vars: Vec<(String, String)>,
-    pub vars_flow: String,
+    /// `--autonomy` (`None` = the flow's / configured autonomy).
+    pub autonomy: Option<Autonomy>,
+    /// `--max-cost` in US dollars (`None` = the flow's cap, if any).
+    pub max_cost: Option<f64>,
+    /// Files marked last time, marked again when the dialog reopens (so a
+    /// dry run can be followed by the real run on the same files).
+    pub targets: Vec<PathBuf>,
 }
 
 impl Default for RunChoices {
@@ -87,10 +100,43 @@ impl Default for RunChoices {
             brand: None,
             each: false,
             jobs: 1,
+            tags: Vec::new(),
+            flow: String::new(),
             vars: Vec::new(),
-            vars_flow: String::new(),
+            autonomy: None,
+            max_cost: None,
+            targets: Vec::new(),
         }
     }
+}
+
+impl RunChoices {
+    /// The variables as the Variables box shows them: `key=value`, quoted
+    /// when the value is empty or has spaces, so they read back the same.
+    pub fn vars_text(&self) -> String {
+        self.vars
+            .iter()
+            .map(|(k, v)| {
+                if v.is_empty() || v.contains(char::is_whitespace) {
+                    format!("{k}=\"{v}\"")
+                } else {
+                    format!("{k}={v}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// A text field of the Run dialog, edited in a box on top of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunField {
+    /// `key=value …` (ctrl+v)
+    Vars,
+    /// A spending cap in US dollars (ctrl+l)
+    MaxCost,
+    /// Labels for the dashboard (ctrl+t)
+    Tags,
 }
 
 /// Parallelism levels offered by ctrl+j in the Run dialog.
@@ -104,8 +150,8 @@ pub enum Mode {
     EditSetting(Input),
     /// Picking target files in the browser before running the selected flow.
     LaunchFlow(Box<FileBrowser>),
-    /// Editing the Run dialog's variables (`key=value …`) on top of it.
-    RunVars(Box<FileBrowser>, Input),
+    /// Editing one of the Run dialog's text fields on top of it.
+    RunInput(Box<FileBrowser>, RunField, Input),
     /// Managing the folder list of a Directories setting.
     EditDirs(Box<DirEditor>),
     ConfirmReset,
@@ -121,6 +167,10 @@ pub enum Mode {
     DashboardStart,
     /// A background dashboard is running: open it or stop it.
     DashboardRunning(crate::dashboard::background::Info),
+    /// A run failed or was interrupted: continue it (`auto resume`)?
+    ResumeRun(Box<ResumeOffer>),
+    /// Typing the note to resume that run with.
+    ResumeNote(Box<ResumeOffer>, Input),
     Help,
 }
 
@@ -139,6 +189,8 @@ pub struct Carry {
     browser_dir: Option<PathBuf>,
     tab: Tab,
     flow: Option<String>,
+    /// The run being launched, to look for in history afterwards.
+    launched: Option<resume::Launched>,
 }
 
 /// The whole UI state.
@@ -179,6 +231,12 @@ pub struct App {
     dashboard_checked: Instant,
     /// Selected button of the open confirm dialog (and which dialog).
     focus: (Option<std::mem::Discriminant<Mode>>, usize),
+    /// Recorded runs, read in the background (see `app/resume.rs`).
+    pub history: RunHistory,
+    /// The run just launched (carried across it)…
+    launched: Option<resume::Launched>,
+    /// …and, back in the UI, the one to look for once history is read.
+    after_run: Option<resume::Launched>,
 }
 
 impl App {
@@ -211,8 +269,12 @@ impl App {
             bg_dashboard: None,
             dashboard_checked: Instant::now(),
             focus: (None, 0),
+            history: RunHistory::default(),
+            launched: None,
+            after_run: None,
         };
         app.refresh_dashboard();
+        app.start_history_load();
         for list in &mut app.lists {
             list.select(Some(0));
         }
@@ -239,8 +301,13 @@ impl App {
     }
 
     fn len(&self) -> usize {
-        match self.tab {
-            Tab::Flows => self.catalog.flows.len(),
+        self.len_of(self.tab)
+    }
+
+    /// Rows in a tab's list (the Flows tab also lists broken flow files).
+    fn len_of(&self, tab: Tab) -> usize {
+        match tab {
+            Tab::Flows => self.catalog.flows.len() + self.broken_flows().len(),
             Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
             Tab::Skills => self.catalog.skills.len(),
@@ -277,6 +344,7 @@ impl App {
     /// Called every frame: collect finished background work, expire toasts.
     pub fn tick(&mut self) {
         self.create.poll(&self.ws);
+        self.poll_history();
         if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
             self.refresh_dashboard();
         }
@@ -327,14 +395,7 @@ impl App {
 
     fn clamp_selection(&mut self) {
         for tab in Tab::ALL {
-            let len = match tab {
-                Tab::Flows => self.catalog.flows.len(),
-                Tab::Create => 0,
-                Tab::Prompts => self.catalog.prompts.len(),
-                Tab::Skills => self.catalog.skills.len(),
-                Tab::Brands => self.scan.as_ref().map_or(0, Vec::len),
-                Tab::Settings => self.settings.len(),
-            };
+            let len = self.len_of(tab);
             let list = &mut self.lists[tab.index()];
             let sel = list.selected().unwrap_or(0);
             list.select(Some(sel.min(len.saturating_sub(1))));
@@ -376,18 +437,12 @@ impl App {
             }
             Mode::EditSetting(input) => self.on_edit_key(input, key),
             Mode::LaunchFlow(browser) => self.on_launch_key(browser, key),
-            Mode::RunVars(browser, mut input) => match key.code {
-                KeyCode::Esc => Mode::LaunchFlow(browser),
-                KeyCode::Enter => {
-                    self.run_choices.vars = parse_vars(&input.value);
-                    Mode::LaunchFlow(browser)
-                }
-                _ => {
-                    input.edit(key);
-                    Mode::RunVars(browser, input)
-                }
-            },
+            Mode::RunInput(browser, field, input) => {
+                self.on_run_input_key(browser, field, input, key)
+            }
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
+            Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
+            Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
             Mode::DashboardStart => {
                 match key.code {
                     KeyCode::Char('b') => self.start_dashboard(true),
@@ -483,6 +538,8 @@ impl App {
             KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(10),
             KeyCode::PageUp => self.preview_scroll = self.preview_scroll.saturating_sub(10),
             KeyCode::Char('s') => self.save(),
+            // On the Flows tab, R continues the selected flow's last run.
+            KeyCode::Char('R') if self.tab == Tab::Flows => self.offer_selected_run(),
             KeyCode::Char('R') => self.mode = Mode::ConfirmReset,
             KeyCode::Char('e') => self.edit_selected_file(),
             _ => self.on_tab_key(key),
@@ -492,29 +549,24 @@ impl App {
     /// Keys whose meaning depends on the active tab.
     fn on_tab_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
-            (Tab::Flows, KeyCode::Enter) if !self.catalog.flows.is_empty() => {
-                // Variables belong to one flow; start fresh for another.
-                if let Some(flow) = self.catalog.flows.get(self.selected()) {
-                    if self.run_choices.vars_flow != flow.name {
-                        self.run_choices.vars.clear();
-                        self.run_choices.vars_flow = flow.name.clone();
-                    }
-                }
-                let dir = self
-                    .browser_dir
-                    .clone()
-                    .unwrap_or_else(|| self.start_dir.clone());
-                let dir = if dir.is_dir() {
-                    dir
-                } else {
-                    self.start_dir.clone()
-                };
-                self.mode =
-                    Mode::LaunchFlow(Box::new(FileBrowser::new(dir, self.start_dir.clone())));
-            }
+            (Tab::Flows, KeyCode::Enter) => self.open_run_dialog(),
             (Tab::Flows, KeyCode::Char('x')) => {
                 if let Some(flow) = self.catalog.flows.get(self.selected()) {
-                    self.mode = Mode::ConfirmExport(flow.name.clone());
+                    if flow.is_chain() {
+                        // Agents can't run chains natively; say so now
+                        // rather than after a confirmation.
+                        self.toast(
+                            format!(
+                                "{} is a chain: agents can't run it natively — run it here (enter)",
+                                flow.name
+                            ),
+                            ToastKind::Info,
+                        );
+                    } else {
+                        self.mode = Mode::ConfirmExport(flow.name.clone());
+                    }
+                } else if self.selected_broken_flow().is_some() {
+                    self.toast_broken_flow();
                 }
             }
             (Tab::Flows, KeyCode::Char('p')) => {
@@ -552,9 +604,123 @@ impl App {
         }
     }
 
+    /// Open the Run dialog for the selected flow.
+    fn open_run_dialog(&mut self) {
+        let Some(flow) = self.catalog.flows.get(self.selected()) else {
+            if self.selected_broken_flow().is_some() {
+                self.toast_broken_flow();
+            }
+            return;
+        };
+        // Variables, autonomy, cost cap and targets belong to one flow;
+        // start fresh for another.
+        if self.run_choices.flow != flow.name {
+            let c = &mut self.run_choices;
+            c.flow = flow.name.clone();
+            c.vars.clear();
+            c.autonomy = None;
+            c.max_cost = None;
+            c.targets.clear();
+        }
+        let dir = self
+            .browser_dir
+            .clone()
+            .unwrap_or_else(|| self.start_dir.clone());
+        let dir = if dir.is_dir() {
+            dir
+        } else {
+            self.start_dir.clone()
+        };
+        let mut browser = FileBrowser::new(dir, self.start_dir.clone());
+        // Files marked last time (e.g. before a dry run), if still there.
+        browser.marked = self
+            .run_choices
+            .targets
+            .iter()
+            .filter(|p| p.exists())
+            .cloned()
+            .collect();
+        self.mode = Mode::LaunchFlow(Box::new(browser));
+    }
+
+    /// The Run dialog's text fields (variables, cost cap, tags).
+    fn on_run_input_key(
+        &mut self,
+        browser: Box<FileBrowser>,
+        field: RunField,
+        mut input: Input,
+        key: KeyEvent,
+    ) -> Mode {
+        match key.code {
+            KeyCode::Esc => Mode::LaunchFlow(browser),
+            KeyCode::Enter => match self.apply_run_field(field, &input.value) {
+                Ok(()) => Mode::LaunchFlow(browser),
+                Err(e) => {
+                    self.toast(e, ToastKind::Error);
+                    Mode::RunInput(browser, field, input)
+                }
+            },
+            _ => {
+                input.edit(key);
+                Mode::RunInput(browser, field, input)
+            }
+        }
+    }
+
+    fn apply_run_field(&mut self, field: RunField, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        match field {
+            RunField::Vars => self.run_choices.vars = parse_vars(text),
+            RunField::MaxCost if text.is_empty() => self.run_choices.max_cost = None,
+            RunField::MaxCost => {
+                let usd = text
+                    .trim_start_matches('$')
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| *v > 0.0 && v.is_finite())
+                    .ok_or(
+                        "expected an amount in US dollars, e.g. 2.50 (empty: no cap of your own)",
+                    )?;
+                self.run_choices.max_cost = Some(usd);
+            }
+            RunField::Tags => {
+                let tags: Vec<String> = text
+                    .split([',', ' '])
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if let Some(bad) = tags.iter().find(|t| !crate::history::valid_tag(t)) {
+                    return Err(format!(
+                        "'{bad}' can't be a tag: 1–40 letters, digits or - _ . / : @ +"
+                    ));
+                }
+                self.run_choices.tags = tags;
+            }
+        }
+        Ok(())
+    }
+
     fn on_launch_key(&mut self, mut browser: Box<FileBrowser>, key: KeyEvent) -> Mode {
-        // Run options first: ctrl+b agent, ctrl+e one-per-file, ctrl+j jobs.
+        // Run options first: ctrl+b agent, ctrl+e one-per-file, ctrl+j jobs,
+        // ctrl+a autonomy; ctrl+v / ctrl+l / ctrl+t open a text field.
         if key.modifiers.contains(KeyModifiers::CONTROL) {
+            let field = match key.code {
+                KeyCode::Char('v') => Some((RunField::Vars, self.run_choices.vars_text())),
+                KeyCode::Char('l') => Some((
+                    RunField::MaxCost,
+                    self.run_choices
+                        .max_cost
+                        .map(|c| format!("{c:.2}"))
+                        .unwrap_or_default(),
+                )),
+                KeyCode::Char('t') => Some((RunField::Tags, self.run_choices.tags.join(", "))),
+                _ => None,
+            };
+            if let Some((field, text)) = field {
+                return Mode::RunInput(browser, field, Input::new(&text));
+            }
             let handled = match key.code {
                 KeyCode::Char('b') => {
                     self.cycle_run_brand();
@@ -564,15 +730,15 @@ impl App {
                     self.run_choices.each = !self.run_choices.each;
                     true
                 }
-                KeyCode::Char('v') => {
-                    let text = self
-                        .run_choices
-                        .vars
-                        .iter()
-                        .map(|(k, v)| format!("{k}={v}"))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    return Mode::RunVars(browser, Input::new(&text));
+                KeyCode::Char('a') => {
+                    // flow default → plan → edits → full → flow default
+                    self.run_choices.autonomy = match self.run_choices.autonomy {
+                        None => Some(Autonomy::Plan),
+                        Some(Autonomy::Plan) => Some(Autonomy::Edits),
+                        Some(Autonomy::Edits) => Some(Autonomy::Full),
+                        Some(Autonomy::Full) => None,
+                    };
+                    true
                 }
                 KeyCode::Char('j') => {
                     let i = JOB_STEPS
@@ -593,10 +759,12 @@ impl App {
             Outcome::Stay => Mode::LaunchFlow(browser),
             Outcome::Cancel => {
                 self.browser_dir = Some(browser.dir.clone());
+                self.run_choices.targets = browser.marked.clone();
                 Mode::Normal
             }
             Outcome::Run { dry_run } => {
                 self.browser_dir = Some(browser.dir.clone());
+                self.run_choices.targets = browser.marked.clone();
                 let paths = browser
                     .marked
                     .iter()
@@ -671,6 +839,9 @@ impl App {
     pub(super) fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.preview_scroll = 0;
+        if tab == Tab::Flows {
+            self.refresh_history_if_stale();
+        }
     }
 
     fn switch_tab(&mut self, step: usize) {
@@ -811,7 +982,12 @@ impl App {
     fn edit_selected_file(&mut self) {
         let idx = self.selected();
         self.pending_edit = match self.tab {
-            Tab::Flows => self.catalog.flows.get(idx).map(|f| f.source.clone()),
+            Tab::Flows => self
+                .catalog
+                .flows
+                .get(idx)
+                .map(|f| f.source.clone())
+                .or_else(|| self.selected_broken_flow().map(|i| i.path.clone())),
             Tab::Prompts => self.catalog.prompts.get(idx).map(|p| p.path.clone()),
             Tab::Skills => self.catalog.skills.get(idx).map(|s| s.path.clone()),
             Tab::Brands | Tab::Settings => Some(self.ws.config_path()),
@@ -893,6 +1069,7 @@ impl App {
             browser_dir: self.browser_dir.clone(),
             tab: self.tab,
             flow,
+            launched: self.launched.take(),
         }
     }
 
@@ -908,11 +1085,23 @@ impl App {
         if let Some(name) = c.flow {
             self.select_flow(&name);
         }
+        // Once history is read: did that run fail? (see `app/resume.rs`)
+        self.after_run = c.launched;
     }
 
     /// Select a flow by name (used when returning to the UI after a run).
     pub fn select_flow(&mut self, name: &str) {
         if let Some(i) = self.catalog.flows.iter().position(|f| f.name == name) {
+            self.lists[Tab::Flows.index()].select(Some(i));
+        }
+    }
+
+    /// Keep the flow file just edited selected: fixing a broken flow moves
+    /// it from the end of the list to its place among the flows.
+    pub fn select_flow_file(&mut self, path: &std::path::Path) {
+        let flows = self.catalog.flows.iter().map(|f| f.source.as_path());
+        let broken = self.broken_flows().into_iter().map(|i| i.path.as_path());
+        if let Some(i) = flows.chain(broken).position(|p| p == path) {
             self.lists[Tab::Flows.index()].select(Some(i));
         }
     }
@@ -923,14 +1112,7 @@ impl App {
             return false;
         };
         let choices = self.run_choices.clone();
-        let missing: Vec<&str> = flow
-            .vars
-            .iter()
-            .filter(|v| {
-                v.required && v.default.is_none() && !choices.vars.iter().any(|(k, _)| *k == v.name)
-            })
-            .map(|v| v.name.as_str())
-            .collect();
+        let missing = missing_vars(&self.catalog, flow, &choices);
         if !missing.is_empty() {
             self.toast(
                 format!("set {} first — press ctrl+v", missing.join(", ")),
@@ -943,17 +1125,84 @@ impl App {
             dry_run,
             vars: choices.vars,
             brand: choices.brand,
+            autonomy: choices.autonomy,
+            max_cost: choices.max_cost,
+            tags: choices.tags,
             each: choices.each,
-            jobs: if choices.each { choices.jobs } else { 1 },
+            jobs: Some(if choices.each { choices.jobs } else { 1 }),
             ..FlowArgs::default()
         };
+        self.launched = (!dry_run).then(|| resume::Launched {
+            flow: flow.name.clone(),
+            // Runs from the UI run in the folder it was opened in.
+            cwd: self.start_dir.display().to_string(),
+            at: crate::history::now_ms(),
+        });
         self.launch = Some(Launch {
             ws: self.ws.clone(),
             flow: flow.name.clone(),
             args,
             resume: None,
+            continue_run: None,
         });
         self.quit = true;
         true
     }
+
+    /// Flow files that could not be loaded. The Flows tab lists them after
+    /// the flows, so a typo doesn't make a flow silently disappear.
+    pub fn broken_flows(&self) -> Vec<&LoadIssue> {
+        self.catalog
+            .issues
+            .iter()
+            .filter(|i| i.path.extension().is_some_and(|e| e == "json"))
+            .collect()
+    }
+
+    /// The broken flow file selected on the Flows tab, if that's what it is.
+    pub fn selected_broken_flow(&self) -> Option<&LoadIssue> {
+        let i = self.lists[Tab::Flows.index()].selected().unwrap_or(0);
+        i.checked_sub(self.catalog.flows.len())
+            .and_then(|j| self.broken_flows().get(j).copied())
+    }
+
+    pub(super) fn toast_broken_flow(&mut self) {
+        self.toast(
+            "this flow file has an error — press e to fix it",
+            ToastKind::Error,
+        );
+    }
+}
+
+/// The variables a run of `flow` takes, each with whether it needs a
+/// value: the flow's own and, for a chain, its links' (except those a
+/// link sets itself).
+pub fn run_vars(cat: &Catalog, flow: &Flow) -> Vec<(VarDecl, bool)> {
+    let required = crate::chain::required_vars(flow, cat);
+    let mut vars: Vec<VarDecl> = flow.vars.clone();
+    for spec in flow.chain.iter().map(LinkRef::spec) {
+        let Some(link) = cat.flow(&spec.flow) else {
+            continue;
+        };
+        for v in &link.vars {
+            if !spec.vars.contains_key(&v.name) && !vars.iter().any(|o| o.name == v.name) {
+                vars.push(v.clone());
+            }
+        }
+    }
+    vars.into_iter()
+        .map(|v| {
+            let needed = required.contains(&v.name);
+            (v, needed)
+        })
+        .collect()
+}
+
+/// Required variables of `flow` (of a chain: also its links' ones) that
+/// have no value yet.
+pub fn missing_vars(cat: &Catalog, flow: &Flow, choices: &RunChoices) -> Vec<String> {
+    crate::chain::required_vars(flow, cat)
+        .into_iter()
+        .filter(|name| !choices.vars.iter().any(|(k, _)| k == name))
+        .collect()
 }

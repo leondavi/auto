@@ -176,11 +176,13 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a broken or interrupted chain from the link that broke,
-    /// reusing the links that already succeeded. Without an id: the newest
-    /// unfinished chain started in this folder.
+    /// Continue a failed or interrupted run, keeping the work that already
+    /// succeeded: a flow run's failed units run again, told why they failed
+    /// (add --note to say what to do differently); a chain continues from
+    /// the link that broke. Without an id: the newest unfinished run started
+    /// in this folder.
     Resume {
-        /// The chain run's id (or a unique start or end of it).
+        /// The run's id (or a unique start or end of it).
         id: Option<String>,
         /// Start again from link N (1-based) instead of the broken one.
         #[arg(long, value_name = "N")]
@@ -189,10 +191,14 @@ pub enum Command {
         /// versions the broken link received).
         #[arg(long)]
         as_is: bool,
-        /// You fixed the files by hand: re-check the broken handover
-        /// without running its agent again, then continue.
+        /// You fixed the files by hand: check them again without running
+        /// an agent (a flow's failed units, or a chain's broken handover).
         #[arg(long, conflicts_with = "from")]
         recheck: bool,
+        /// Flow runs: reopen each failed unit's own agent conversation
+        /// (Claude: a copy of it), so the agent keeps what it already read.
+        #[arg(long = "continue", conflicts_with_all = ["recheck", "from"])]
+        continue_conversation: bool,
         /// Resume a run that was already resumed once.
         #[arg(long)]
         again: bool,
@@ -403,7 +409,7 @@ pub struct HandoverDrive {
 }
 
 /// Options accepted by every flow run.
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, Args)]
 pub struct FlowArgs {
     /// Target file, directory or glob (repeatable). Replaces the flow's default files.
     #[arg(short, long = "path", value_name = "PATH")]
@@ -437,15 +443,9 @@ pub struct FlowArgs {
     #[arg(long, help_heading = "Automation")]
     pub each: bool,
 
-    /// Run up to N units in parallel (with --each).
-    #[arg(
-        short = 'j',
-        long,
-        value_name = "N",
-        default_value_t = 1,
-        help_heading = "Automation"
-    )]
-    pub jobs: usize,
+    /// Run up to N units in parallel (with --each; default 1).
+    #[arg(short = 'j', long, value_name = "N", help_heading = "Automation")]
+    pub jobs: Option<usize>,
 
     /// Retry a failed run N times (exponential back-off).
     #[arg(long, value_name = "N", help_heading = "Automation")]
@@ -527,33 +527,12 @@ pub struct FlowArgs {
     pub passthrough: Vec<String>,
 }
 
-impl Default for FlowArgs {
-    fn default() -> Self {
-        FlowArgs {
-            paths: vec![],
-            vars: vec![],
-            brand: None,
-            model: None,
-            autonomy: None,
-            note: None,
-            dry_run: false,
-            each: false,
-            jobs: 1,
-            retries: None,
-            fallback: vec![],
-            timeout: None,
-            check: None,
-            json: false,
-            report: None,
-            markdown: None,
-            max_cost: None,
-            raise_cost: None,
-            then: vec![],
-            tags: vec![],
-            dirs: vec![],
-            read_dirs: vec![],
-            passthrough: vec![],
-        }
+impl FlowArgs {
+    /// Units to run in parallel: `--jobs`, else one at a time. (`jobs` is
+    /// `None` when not given, so `auto resume -j 1` can override a run
+    /// started with `-j 4`.)
+    pub fn jobs(&self) -> usize {
+        self.jobs.unwrap_or(1).max(1)
     }
 }
 

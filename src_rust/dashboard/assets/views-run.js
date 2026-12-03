@@ -6,19 +6,27 @@ import {
   h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
   plural, basename, tagChips, copy,
 } from "./ui.js";
-import { chainView, chainRail, chainState, resumeCommand, capGauge, capCallout } from "./views-chain.js";
+import {
+  chainView, chainRail, chainState, resumeCommand, flowResumeCommand, runLink, capGauge, capCallout,
+} from "./views-chain.js";
+
+/** Agents whose conversation `auto resume --continue` can reopen. */
+const CONVERSATION_BRANDS = ["claude", "gemini", "copilot", "codex"];
 
 /** Shell-quote one argument for the re-run command. */
 function q(arg) {
   return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${String(arg).replace(/'/g, "'\\''")}'`;
 }
 
-/** Rebuild the command that started this run (template vars aren't recorded). */
-export function rerunCommand(run) {
+/** Rebuild the command that started this run (template vars aren't recorded).
+ *  With `{ split: true }`: [the command without --max-cost, its "-- …" tail],
+ *  so a new cap can go before the arguments for the agent. */
+export function rerunCommand(run, opts = {}) {
   const m = run.meta || {};
   if (run.kind === "compare") {
     const brands = (run.compare && run.compare.entries || []).map((e) => e.brand).join(",");
-    return ["auto", "compare", run.flow, "-b", brands, ...(m.paths || []).flatMap((p) => ["-p", q(p)])].join(" ");
+    const cmd = ["auto", "compare", run.flow, "-b", brands, ...(m.paths || []).flatMap((p) => ["-p", q(p)])].join(" ");
+    return opts.split ? [cmd, ""] : cmd;
   }
   // A one-off chain (`a --then b`) is re-run the same way; a saved chain by name.
   const oneOff = run.kind === "chain" && (m.then || []).length && run.chain && run.chain.length;
@@ -26,7 +34,7 @@ export function rerunCommand(run) {
   for (const p of m.paths || []) parts.push("-p", q(p));
   for (const [k, v] of m.vars || []) parts.push("--var", q(`${k}=${v}`));
   if (oneOff) for (const t of m.then) parts.push("--then", q(t));
-  if (m.max_cost != null) parts.push("--max-cost", String(m.max_cost));
+  if (m.max_cost != null && !opts.split) parts.push("--max-cost", String(m.max_cost));
   if (m.brand) parts.push("--brand", m.brand);
   if (m.model) parts.push("--model", q(m.model));
   if (m.autonomy) parts.push("--autonomy", m.autonomy);
@@ -36,7 +44,88 @@ export function rerunCommand(run) {
   if (m.fallback && m.fallback.length) parts.push("--fallback", m.fallback.join(","));
   if (m.timeout) parts.push("--timeout", String(m.timeout));
   if (m.check) parts.push("--check", q(m.check));
-  return parts.join(" ");
+  // Extra folders: "path", or { path, read_only } for one the agent only reads.
+  for (const d of m.dirs || []) {
+    const dir = typeof d === "string" ? { path: d } : d || {};
+    if (dir.path) parts.push(dir.read_only ? "--read-dir" : "--dir", q(dir.path));
+  }
+  if (m.note) parts.push("--note", q(m.note));
+  // Arguments for the agent CLI come last, after `--`.
+  const tail = (m.passthrough || []).length ? ` -- ${m.passthrough.map(q).join(" ")}` : "";
+  return opts.split ? [parts.join(" "), tail] : parts.join(" ") + tail;
+}
+
+/** Units this run did itself: not kept from the run it resumed, not only
+ *  rechecked (no agent ran). The same rule as the server's per-agent totals. */
+function workedUnits(units) {
+  return units.filter((u) => !u.reused && !((u.attempts || []).length && u.attempts.every((a) => a.rechecked)));
+}
+
+/** What `auto resume` would do with a failed run: keep the units that
+ *  succeeded, run the rest again (failed, interrupted or never started). */
+function resumePlan(run) {
+  const units = run.units || [];
+  const kept = units.filter((u) => u.ok).length;
+  const total = Math.max((run.planned || []).length || run.units_total || 0, units.length);
+  return { kept, redo: Math.max(0, total - kept), known: total > 0 };
+}
+
+/** Whether a failed unit recorded an agent conversation `--continue` can
+ *  reopen (the first step of an attempt, with an agent that can). */
+function canContinue(run) {
+  return (run.units || []).some((u) => !u.ok && (u.attempts || []).some((a) =>
+    CONVERSATION_BRANDS.includes(a.brand) && a.steps && a.steps[0] && a.steps[0].session));
+}
+
+/** "Continue this run": `auto resume <id>` and its variants, for a failed
+ *  or interrupted flow run nobody resumed yet. */
+function resumePanel(run) {
+  const cmd = flowResumeCommand(run);
+  if (!cmd) return null;
+  const { kept, redo, known } = resumePlan(run);
+  const what = !known ? "Runs it again, told what went wrong last time."
+    : kept ? `Keeps the ${plural(kept, "unit")} that succeeded and runs ${redo === 1 ? "the other one" : `the other ${redo}`} again, each told what went wrong.`
+      : `Runs ${redo === 1 ? "its unit" : `all ${redo} units`} again, each told what went wrong.`;
+  const variants = [
+    ["--note \"what to do differently\"", "adds an instruction for every unit that runs again"],
+    ["--recheck", "you fixed the files by hand: checks them again without running an agent"],
+    canContinue(run) ? ["--continue", "reopens each failed unit's own agent conversation, so the agent keeps what it already read"] : null,
+  ].filter(Boolean);
+  return h("div", { class: "resume flow-resume", role: "region", "aria-label": "Continue this run" },
+    h("p", {}, h("strong", {}, "Continue this run"), h("span", { class: "muted" }, ` — ${what}`)),
+    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, cmd), copyButton(cmd, "Copy")),
+    h("ul", { class: "resume-variants" }, variants.map(([flag, why]) => {
+      const full = `${cmd} ${flag}`;
+      const note = flag.startsWith("--note");
+      return h("li", {},
+        h("code", {}, flag),
+        h("span", { class: "muted" }, why),
+        h("button", {
+          class: "btn small ghost", type: "button", "aria-label": `Copy ${full}`, title: full,
+          onClick: () => copy(full, note ? "Copied — write your note in the quotes, then run it" : "Copied"),
+        }, "Copy"));
+    })));
+}
+
+/** A run made by `auto resume`: where it came from, how, and what it kept;
+ *  and, on a run that was resumed, where it went. Ids no longer in history
+ *  show as plain text. */
+function resumeLinks(ctx, run) {
+  const runs = ctx.data.runs;
+  const r = (run.meta || {}).resume;
+  const how = r && r.recheck ? "rechecked (no agent)" : r && r.continue ? "continued in their conversations" : "run again";
+  return [
+    run.resumed_from ? h("div", { class: "alert info resumed" },
+      h("div", { class: "alert-body" },
+        h("div", {}, h("strong", {}, "Resumed"), " from run ", runLink(runs, run.resumed_from),
+          r ? ` — ${r.kept} kept, ${r.redone} ${how}` : "",
+          run.root && run.root !== run.resumed_from ? [" · first run ", runLink(runs, run.root)] : null),
+        r && r.note ? h("p", { class: "resumed-note" }, h("span", { class: "label" }, "Note"), h("span", {}, r.note)) : null,
+        (r ? r.kept : (run.units || []).some((u) => u.reused))
+          ? h("p", { class: "resumed-sub" }, "Kept units weren't run (or paid for) again: their time and cost count on the run they came from.") : null)) : null,
+    run.resumed_by ? h("div", { class: "alert info" },
+      h("span", {}, "This run was resumed: ", runLink(runs, run.resumed_by, "see how it went →"))) : null,
+  ];
 }
 
 export function runView(ctx, run) {
@@ -58,14 +147,20 @@ export function runView(ctx, run) {
   const duration = (run.finished_at || now) - run.started_at;
   const meta = run.meta || {};
   const units = run.units || [];
-  const retries = units.reduce((n, u) => n + (u.attempts || []).filter((a) => a.attempt > 1).length, 0);
-  const fallbacks = units.filter((u) => u.ok && u.attempts && u.attempts[0] && u.brand !== u.attempts[0].brand).length;
+  // Units kept from the run this one resumed, and attempts that only
+  // rechecked the files, aren't this run's agent work: not counted here.
+  const worked = workedUnits(units);
+  const retries = worked.reduce((n, u) => n + (u.attempts || []).filter((a) => a.attempt > 1 && !a.rechecked).length, 0);
+  const fallbacks = worked.filter((u) => u.ok && u.attempts && u.attempts[0] && u.brand !== u.attempts[0].brand).length;
+  const ran = units.filter((u) => !u.reused);
+  const kept = units.length - ran.length;
   const tab = ctx.route.params.tab || "units";
+  const rerun = rerunCommand(run);
 
   const hero = h("section", { class: "card hero" },
     h("div", { class: "hero-top" },
       h("div", {},
-        h("span", { class: "eyebrow" }, run.kind === "compare" ? "Compare run" : "Run"),
+        h("span", { class: "eyebrow" }, run.kind === "compare" ? "Compare run" : run.resumed_from ? "Resumed run" : "Run"),
         h("h1", {}, run.flow || "—", pill(status, true), run.kind === "compare" ? badge("compare", "info") : null),
         run.description ? h("p", { class: "desc" }, run.description) : null,
         tagChips(run.tags, { large: true })),
@@ -85,19 +180,23 @@ export function runView(ctx, run) {
       fact("Folder", run.cwd ? h("span", { class: "chips" }, h("span", { class: "mono", title: run.cwd }, shortPath(run.cwd)), copyButton(run.cwd, "Copy")) : "—"),
       run.home ? fact("auto home", h("span", { class: "mono", title: run.home }, shortPath(run.home))) : null),
     chipsFromMeta(meta),
-    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerunCommand(run)), copyButton(rerunCommand(run), "Copy")),
+    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerun), copyButton(rerun, "Copy")),
+    resumeLinks(ctx, run),
     run.error ? errorAlert(run, units) : null,
-    capCallout(run, rerunCommand(run), run.parent ? ctx.data.runs.find((r) => r.id === run.parent) : null),
+    capCallout(run, rerunCommand(run, { split: true }), run.parent ? ctx.data.runs.find((r) => r.id === run.parent) : null),
     status === "interrupted" ? h("div", { class: "alert warn" },
-      "The process stopped reporting before the run finished (closed terminal, crash or Ctrl+C).") : null);
+      "The process stopped reporting before the run finished (closed terminal, crash or Ctrl+C).") : null,
+    resumePanel(run));
 
+  // Tokens and cost: the record's own totals, which leave kept units out.
   const totals = h("div", { class: "totals" },
     total("Units ok", `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`),
+    kept ? total("Kept from earlier", String(kept)) : null,
     total("Retries", String(retries)),
     total("Fallbacks", String(fallbacks)),
     total("Tokens in / out", fmtTokens(run.usage)),
     total("Cost", fmtCost(run.usage)),
-    total("Avg per unit", units.length ? fmtDuration(units.reduce((n, u) => n + (u.duration_ms || 0), 0) / Math.max(1, units.length)) : "—"));
+    total("Avg per unit", ran.length ? fmtDuration(ran.reduce((n, u) => n + (u.duration_ms || 0), 0) / ran.length) : "—"));
 
   const entrants = run.kind === "compare" && !units.length && run.compare ? (run.compare.entries || []).length : null;
   const tabs = [["units", entrants != null ? `Results (${entrants})` : `Units (${units.length}${(run.current || []).length ? ` + ${run.current.length} running` : ""})`], ["timeline", "Timeline"], ["raw", "Raw JSON"]];
@@ -204,30 +303,38 @@ function liveUnit(c) {
 function unitCard(ctx, run, u, i) {
   const key = `${run.id}:${u.index ?? i}`;
   const open = ctx.state.expanded.has(key) || (!u.ok && !ctx.state.collapsed.has(key));
-  const details = h("details", { class: "card unit", open: open || null });
+  const details = h("details", { class: `card unit${u.reused ? " is-kept" : ""}`, open: open || null });
   details.addEventListener("toggle", () => {
     if (details.open) { ctx.state.expanded.add(key); ctx.state.collapsed.delete(key); } else { ctx.state.expanded.delete(key); ctx.state.collapsed.add(key); }
   });
   const label = (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow;
   const first = u.attempts && u.attempts[0];
   const rescued = u.ok && first && u.brand !== first.brand;
+  const rechecked = (u.attempts || []).some((a) => a.rechecked);
+  // A kept unit's time and cost belong to the run it came from.
+  const from = run.resumed_from || "an earlier run";
   details.append(
     h("summary", {},
       pill(u.ok ? "done" : "error"),
       h("div", { class: "u-title" }, h("strong", { title: (u.targets || []).join("\n") }, label),
-        h("span", { class: "chips" }, u.brand ? badge(u.brand) : null, rescued ? badge(`rescued by ${u.brand}`, "warn") : null,
+        h("span", { class: "chips" },
+          u.reused ? badge(`kept from ${from}`, "kept", "It succeeded in the run this one resumed: not run (or paid for) again") : null,
+          rechecked ? badge("rechecked, no agent", "info", "auto resume --recheck: its files were checked as they were, no agent ran") : null,
+          u.brand ? badge(u.brand) : null, rescued ? badge(`rescued by ${u.brand}`, "warn") : null,
           (u.attempts || []).length > 1 ? badge(plural(u.attempts.length, "attempt")) : null)),
-      h("div", { class: "u-meta" }, h("span", {}, fmtDuration(u.duration_ms)), h("span", {}, fmtTokens(u.usage)), h("span", {}, fmtCost(u.usage)))),
+      u.reused ? h("div", { class: "u-meta" }, h("span", { title: `${fmtDuration(u.duration_ms)} · ${fmtCost(u.usage)} in ${from}` }, "counted in the earlier run"))
+        : h("div", { class: "u-meta" }, h("span", {}, fmtDuration(u.duration_ms)), h("span", {}, fmtTokens(u.usage)), h("span", {}, fmtCost(u.usage)))),
     h("div", { class: "unit-body" }, (u.attempts || []).length ? u.attempts.map((a, j) => attempt(a, run, `${key}:${j}`))
       : h("p", { class: "faint" }, "No attempts recorded.")));
   return details;
 }
 
 function attempt(a, run, key) {
-  const kind = a.attempt > 1 ? badge(`retry ${a.attempt - 1}`, "warn") : null;
+  const kind = a.rechecked ? badge("rechecked, no agent", "info", "auto resume --recheck: the files were checked as they were")
+    : a.attempt > 1 ? badge(`retry ${a.attempt - 1}`, "warn") : null;
   return h("div", { class: `attempt ${a.ok ? "ok" : "fail"}` },
     h("div", { class: "attempt-head" },
-      h("strong", {}, a.brand), badge(`attempt ${a.attempt}`), kind,
+      a.rechecked ? h("strong", {}, "recheck") : [h("strong", {}, a.brand), badge(`attempt ${a.attempt}`)], kind,
       a.ok ? badge("ok", "ok") : badge("failed", "err"),
       h("span", { class: "muted num" }, fmtDuration(a.duration_ms))),
     a.error ? code(a.error, { error: true, wrap: true, key: `${key}:err` }) : null,
@@ -266,7 +373,8 @@ function timeline(run, now) {
   const span = Math.max(1, end - start);
   const pct = (t) => `${Math.max(0, Math.min(100, ((t - start) / span) * 100))}%`;
   const rows = [
-    ...(run.units || []).filter((u) => u.started_at).map((u) => ({
+    // Kept units ran in the earlier run, outside this run's time span.
+    ...(run.units || []).filter((u) => u.started_at && !u.reused).map((u) => ({
       label: (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow,
       from: u.started_at, to: u.finished_at || u.started_at + (u.duration_ms || 0),
       ok: u.ok, attempts: u.attempts || [], running: false,

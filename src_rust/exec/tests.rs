@@ -103,8 +103,11 @@ fn retries_then_falls_back() {
 #[derive(Default)]
 struct Events(Mutex<Vec<String>>);
 impl Observer for Events {
-    fn planned(&self, units: usize) {
-        self.0.lock().unwrap().push(format!("planned {units}"));
+    fn planned(&self, units: &[Vec<String>]) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("planned {}", units.len()));
     }
     fn attempt_started(&self, index: usize, brand: &str, attempt: u32) {
         self.0

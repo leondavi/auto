@@ -145,6 +145,27 @@ pub struct RunMeta {
     pub max_cost: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raise_cost: Option<f64>,
+    /// How `auto resume` continued an earlier flow run (on the new run).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<ResumeMeta>,
+}
+
+/// What a flow run made by `auto resume` did differently.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResumeMeta {
+    /// `--recheck`: the files were checked again, no agent ran.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recheck: bool,
+    /// `--continue`: failed units went back into their own conversations.
+    #[serde(skip_serializing_if = "std::ops::Not::not", rename = "continue")]
+    pub continue_conversation: bool,
+    /// `--note`: the correction every redone unit was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Units kept from the earlier run, and units run again.
+    pub kept: usize,
+    pub redone: usize,
 }
 
 /// A unit that is running right now.
@@ -182,6 +203,10 @@ pub struct RunRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brand: Option<String>,
     pub cwd: String,
+    /// The process running it, so `auto resume` can tell a run that was
+    /// stopped from one that is still going (e.g. suspended with Ctrl+Z).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
     /// The auto home the run used (its flows, prompts and skills).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub home: String,
@@ -189,6 +214,10 @@ pub struct RunRecord {
     pub units_total: usize,
     pub units_done: usize,
     pub units_ok: usize,
+    /// Each unit's targets as given, in order (flow runs since 0.2.3), so
+    /// `auto resume` knows the units a run never got to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub planned: Vec<Vec<String>>,
     pub current: Vec<Live>,
     pub usage: Usage,
     /// Finished units: `UnitReport` JSON plus `index`, `started_at`, `finished_at`.
@@ -207,7 +236,7 @@ pub struct RunRecord {
     /// …and its position in the chain (0-based).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<usize>,
-    /// A chain run resumed from an earlier (broken) chain run…
+    /// A run (chain or flow) resumed from an earlier one…
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resumed_from: Option<String>,
     /// …the first run of that line of resumes…
@@ -330,6 +359,13 @@ impl RunRecord {
         });
     }
 
+    /// Whether the process that ran it is still alive (on this computer).
+    pub fn process_alive(&self) -> bool {
+        self.pid.is_some_and(|pid| {
+            pid != std::process::id() && crate::dashboard::background::alive(pid)
+        })
+    }
+
     pub fn effective_status(&self, now: u64) -> Status {
         match self.status.unwrap_or(Status::Running) {
             Status::Running if now.saturating_sub(self.updated_at) > STALE_AFTER_MS => {
@@ -443,6 +479,7 @@ impl Recorder {
         record.started_at = now;
         record.updated_at = now;
         record.status = Some(Status::Running);
+        record.pid = Some(std::process::id());
         if record.kind.is_empty() {
             record.kind = "flow".into();
         }
@@ -598,8 +635,11 @@ impl Recorder {
 }
 
 impl Observer for Recorder {
-    fn planned(&self, units: usize) {
-        self.update(|r| r.units_total = units);
+    fn planned(&self, units: &[Vec<String>]) {
+        self.update(|r| {
+            r.units_total = units.len();
+            r.planned = units.to_vec();
+        });
     }
 
     fn unit_started(&self, index: usize, label: &str) {
@@ -889,14 +929,21 @@ impl FileStamp {
     }
 }
 
-/// Every chain run in the history, newest first.
-pub fn chain_runs(home: &Path) -> Vec<RunRecord> {
+/// Runs `auto resume` can continue: chains, and flow runs of their own
+/// (not a chain's link, not a comparison), newest first.
+pub fn resumable_runs(home: &Path) -> Vec<RunRecord> {
+    runs_where(home, |r| {
+        r.kind == "chain" || (r.kind == "flow" && r.parent.is_none())
+    })
+}
+
+fn runs_where(home: &Path, keep: impl Fn(&RunRecord) -> bool) -> Vec<RunRecord> {
     let mut out: Vec<RunRecord> = read_dirs(home)
         .iter()
         .flat_map(|d| record_files(d))
         .filter_map(|p| fs::read_to_string(p).ok())
         .filter_map(|t| parse_record(&t))
-        .filter(|r| r.kind == "chain")
+        .filter(|r| keep(r))
         .map(|mut r| {
             r.settle(now_ms());
             r
@@ -945,6 +992,8 @@ struct UnitLite {
     duration_ms: u64,
     usage: Usage,
     attempts: Vec<AttemptLite>,
+    /// Kept from the run `auto resume` continued: counted there, not here.
+    reused: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -956,6 +1005,8 @@ struct AttemptLite {
     duration_ms: u64,
     error: Option<String>,
     steps: Vec<StepLite>,
+    /// `auto resume --recheck`: files checked, no agent ran.
+    rechecked: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -978,6 +1029,8 @@ fn summarize(mut record: RunRecord) -> Summary {
             .collect();
         record.compare = serde_json::json!({ "best": record.compare["best"], "entries": light });
     }
+    // Listings don't need every unit's targets.
+    record.planned = Vec::new();
     let (mut retries, mut fallbacks) = (0, 0);
     let mut cost_limit: Option<String> = None;
     let mut by_brand: BTreeMap<String, BrandAgg> = BTreeMap::new();
@@ -985,6 +1038,11 @@ fn summarize(mut record: RunRecord) -> Summary {
         let Ok(u) = serde_json::from_value::<UnitLite>(v) else {
             continue;
         };
+        // Kept from an earlier run (counted there), or fixed by hand and
+        // rechecked (no agent did the work): not this run's agent work.
+        if u.reused || (!u.attempts.is_empty() && u.attempts.iter().all(|a| a.rechecked)) {
+            continue;
+        }
         retries += u.attempts.iter().filter(|a| a.attempt > 1).count();
         let first = u.attempts.first().map(|a| a.brand.as_str());
         if u.ok && u.brand.as_deref() != first {
@@ -1005,7 +1063,7 @@ fn summarize(mut record: RunRecord) -> Summary {
                 agg.usage = agg.usage.add(u.usage);
             }
         }
-        for a in u.attempts {
+        for a in u.attempts.into_iter().filter(|a| !a.rechecked) {
             if let Some(e) = a
                 .error
                 .as_deref()

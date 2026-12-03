@@ -416,18 +416,23 @@ fn text_box(
                 .wrap(Wrap { trim: true }),
             inner,
         );
+    }
+    // Scroll a long text so the cursor's line stays in the box.
+    let (row, col) = (input.cursor / width, input.cursor % width);
+    let scroll = if focused {
+        (row as u16).saturating_sub(inner.height.saturating_sub(1))
     } else {
+        0
+    };
+    if !input.value.is_empty() {
         let lines: Vec<Line> = wrap_chars(&input.value, width)
             .into_iter()
             .map(|l| Line::styled(l, theme::champagne()))
             .collect();
-        frame.render_widget(Paragraph::new(lines), inner);
+        frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
     }
-    if focused {
-        let (row, col) = (input.cursor / width, input.cursor % width);
-        if (row as u16) < inner.height {
-            frame.set_cursor_position((inner.x + col as u16, inner.y + row as u16));
-        }
+    if focused && inner.height > 0 && inner.width > 0 {
+        frame.set_cursor_position((inner.x + col as u16, inner.y + row as u16 - scroll));
     }
 }
 
@@ -606,10 +611,14 @@ fn draw_right(frame: &mut Frame, app: &mut App, area: Rect) {
             for p in paths {
                 l.push(Line::styled(format!("   {}", p.display()), theme::text()));
             }
+            let command = app.catalog.flow(name).map_or_else(
+                || format!("auto {name} --path <file>"),
+                |f| super::panes::run_command(&app.catalog, f),
+            );
             l.push(Line::from(""));
             l.push(Line::from(vec![
                 Span::styled(" Run it: ", theme::muted()),
-                Span::styled(format!("auto {name} --path <file>"), theme::gold()),
+                Span::styled(command, theme::gold()),
             ]));
             l.push(Line::styled(
                 " or open it in the Flows tab and press enter.",

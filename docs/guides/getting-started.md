@@ -35,13 +35,15 @@ The first time, auto offers to create a folder for your flows, with three starte
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. In the run dialog, `ctrl+b` picks the agent, `ctrl+e` runs once per file and `ctrl+j` sets how many run at a time. Press `x` to export a flow into your agents. |
+| **Flows** | Pick a flow, press `enter`, choose files in the browser, run. In the run dialog, `ctrl+b` picks the agent, `ctrl+e` runs once per file and `ctrl+j` sets how many run at a time; `ctrl+v` sets variables, `ctrl+a` the autonomy, `ctrl+l` a cost cap and `ctrl+t` a tag, and `ctrl+d` is a dry run. Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went; if it failed, press `R` to continue it (see below). |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. |
 | **Settings** | Choose folders, defaults, and anything else. |
 
 Everything works with the mouse as well as the keyboard. Press `?` for all keys. When a run finishes, press enter to come back to the UI.
+
+If that run failed or was interrupted, the UI offers to continue it (the same as `auto resume`): the parts that worked are kept and only the failed ones run again, each told why it failed. Press `enter` (or `r`) to resume, `n` to add an instruction for the agent first, `k` to recheck files you fixed by hand without running an agent (when the flow has a `check`, `outputs` or `must_edit`), `c` to reopen each failed part's own agent conversation (Claude, Gemini, Copilot or Codex), or `esc` to leave it. `R` on the Flows tab brings the offer back later.
 
 ## 3. Run your first flow
 

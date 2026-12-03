@@ -20,6 +20,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
             cost_usd: Some(0.01),
         },
         reason: None,
+        reused: false,
         attempts: attempts
             .iter()
             .map(|(b, n)| crate::exec::report::Attempt {
@@ -30,6 +31,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
                 error: None,
                 steps: vec![],
                 check: None,
+                rechecked: false,
             })
             .collect(),
     }
@@ -87,6 +89,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             denied: vec![],
         }],
         check: None,
+        rechecked: false,
     };
     let claude = Usage {
         input_tokens: Some(300),
@@ -105,6 +108,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
         duration_ms: 31_000,
         usage: claude.add(claude).add(codex),
         reason: None,
+        reused: false,
         attempts: vec![
             attempt("claude", 1, false, claude),
             attempt("claude", 2, false, claude),
@@ -129,6 +133,60 @@ fn each_agent_is_credited_with_its_own_attempts() {
         (Some(500), None)
     );
     assert_eq!((cl.duration_ms, cx.duration_ms), (20_000, 10_000));
+}
+
+#[test]
+fn a_resumed_run_is_listed_with_its_links_and_only_its_own_work() {
+    // The dashboard lists a resume with where it came from and how, and
+    // credits its agents only with what they did in it: a unit kept from
+    // the earlier run, or one only rechecked, is no agent's work here.
+    let mut kept = unit(true, "claude", &[("claude", 1), ("claude", 2)]);
+    kept.reused = true;
+    let mut rechecked = unit(true, "claude", &[("claude", 1)]);
+    rechecked.attempts[0].rechecked = true;
+    let redone = unit(false, "codex", &[("codex", 1), ("codex", 2)]);
+    let record = RunRecord {
+        resumed_from: Some("old".into()),
+        root: Some("first".into()),
+        planned: vec![vec!["a.md".into()]; 3],
+        meta: RunMeta {
+            resume: Some(ResumeMeta {
+                recheck: false,
+                continue_conversation: true,
+                note: Some("use the new API".into()),
+                kept: 1,
+                redone: 2,
+            }),
+            ..Default::default()
+        },
+        units: [kept, rechecked, redone]
+            .iter()
+            .map(|u| serde_json::to_value(u).unwrap())
+            .collect(),
+        ..Default::default()
+    };
+    let s = summarize(record);
+    assert_eq!(s.by_brand.keys().collect::<Vec<_>>(), vec!["codex"]);
+    assert_eq!((s.by_brand["codex"].attempts, s.retries), (2, 1));
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        (v["resumed_from"].as_str(), v["root"].as_str()),
+        (Some("old"), Some("first"))
+    );
+    assert_eq!(v["meta"]["resume"]["continue"], true);
+    assert_eq!(v["meta"]["resume"]["note"], "use the new API");
+    assert_eq!(
+        (
+            v["meta"]["resume"]["kept"].as_u64(),
+            v["meta"]["resume"]["redone"].as_u64()
+        ),
+        (Some(1), Some(2))
+    );
+    assert!(v["meta"]["resume"].get("recheck").is_none());
+    assert!(
+        v.get("planned").is_none(),
+        "listings leave out every unit's targets"
+    );
 }
 
 #[test]
@@ -194,7 +252,7 @@ fn lifecycle_index_and_summary() {
         },
     )
     .unwrap();
-    rec.planned(2);
+    rec.planned(&[vec!["a.md".into()], vec!["b.md".into()]]);
     rec.unit_started(0, "a.md");
     rec.attempt_started(0, "claude", 1);
     let mut index = Index::default();
