@@ -70,7 +70,7 @@ While you build, each link says what it gets from the one before ("gets link 1's
 
 Saving writes `<name>.json` to your flows folder only after you approve the file it shows. Editing a chain changes only its `description` and `chain`, and keeps everything else in the file as it is (`files`, `vars`, `dirs`, `max_cost`, …).
 
-**Run now** opens the normal Run dialog for the first link, with the others listed as "then …" on its border: pick the files, set the variables, and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list.
+**Run now** opens the normal Run wizard for the first link, with the whole chain shown in its title, its step bar and its review: pick what it works on, fill in the variables (every link's), and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list.
 
 ## What gets handed over
 

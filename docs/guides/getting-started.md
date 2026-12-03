@@ -35,7 +35,7 @@ The first time, auto offers to create a folder for your flows, with three starte
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow and press `enter` to open its run dialog (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went; if it failed, press `R` to continue it (see below). |
+| **Flows** | Pick a flow and press `enter` to run it, step by step (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went; if it failed, press `R` to continue it (see below). |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. |
@@ -43,13 +43,15 @@ The first time, auto offers to create a folder for your flows, with three starte
 
 Everything works with the mouse as well as the keyboard. Press `?` for all keys.
 
-**Running a flow.** The run dialog lists the folder you opened the UI in:
+**Running a flow.** `enter` on a flow opens the Run wizard: three steps, shown at the top as **1 What to work on › 2 Settings › 3 Review**. `→` or `enter` on **Next** goes forward, `←` or `esc` goes back, and nothing you chose is lost on the way. You can also click a step you have already reached.
 
-- **Choose what it works on.** `space` marks a file or folder (`enter` opens a folder). To work on the folder you are looking at, press `.` or choose **this folder** at the top of the list. What you marked shows under **Targets**. A flow with its own `files` uses them when you mark nothing.
-- **Run it.** Press `tab`, or `↓` past the last file, to reach the buttons. `←`/`→` choose one and `enter` presses it. `ctrl+r` runs and `ctrl+d` is a dry run (it shows what would be sent and runs nothing).
-- **If it can't run yet,** the dialog says why above the buttons and names the key that fixes it: a target to mark, a variable to set with `ctrl+v`, or an agent to pick with `ctrl+b`. The **Run** button stays dimmed until then, and the UI stays open.
-- **Options.** `ctrl+n` writes a note for the agent, which is added to every prompt (the same as `--note`). `ctrl+b` picks the agent, `ctrl+e` runs once per file, and `ctrl+j` sets how many run at a time. `ctrl+v` sets variables, `ctrl+a` the autonomy, `ctrl+l` a cost cap, and `ctrl+t` a tag. `ctrl+o` shows hidden files.
-- **Notes.** The note box wraps and shows every line. `enter` keeps the note, `esc` goes back, and `alt+enter` or `ctrl+j` starts a new line. Pasted text goes in as it is, with all its lines.
+1. **What to work on.** Pick **This folder** (the folder you opened the UI in, also `.`), or **Choose files or folders…**, which opens a file browser: `space` marks a file or folder, `enter` opens a folder, typing filters, and `esc` brings you back with your marks kept. A flow that needs no files offers **No files**, and a flow with its own `files` offers **The flow's own files**. The line at the top always says what the run will work on. With several files you can also switch to **one run per file**.
+2. **Settings.** One field per variable the flow (or chain) needs, with its description and its default; required ones are marked `*`. Then the note for the agent (added to every prompt, like `--note`), the agent, the autonomy, parallel runs (with one run per file), a cost cap and tags. Defaults are shown as they are, so change only what you need: `↑`/`↓` move, `enter` edits or switches a value.
+3. **Review.** What will happen: the flow (or the chain and its links), what it works on, the agent and model, the autonomy, the folders it may use (read-only ones marked), its outputs and checks, your note, any warnings, and the same run as a command line. Press **▶ Run**, or **Dry run** to see what would be sent without running anything.
+
+If a step is missing something, **Next** stays dimmed and the wizard says what and how to fix it (for example "this flow needs something to work on: pick This folder or choose files", or "out is required"). `ctrl+r` runs and `ctrl+d` dry-runs from any step when nothing is missing; otherwise they take you to the step that needs attention. The UI stays open until the run can start. After a dry run, `enter` on the same flow opens the wizard with everything you chose.
+
+The note box wraps and shows every line: `enter` keeps the note, `esc` goes back, and `alt+enter` or `ctrl+j` starts a new line. Pasted text goes in as it is.
 
 The UI steps aside while the flow runs, so its output streams to your terminal. It starts with a line saying what runs on what. When the run finishes, press `enter` to go back to the UI or `q` to quit.
 

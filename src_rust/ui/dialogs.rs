@@ -1,15 +1,15 @@
-//! Modal dialogs: text input, confirmation, help, the Run dialog with its
-//! file browser (`dialogs/run.rs`), the folder manager for the Directories
-//! settings, continuing a failed run (`dialogs/resume.rs`), and the chain
-//! builder (`dialogs/chain.rs`).
+//! Modal dialogs: text input, confirmation, help, the Run wizard with its
+//! file browser (`dialogs/wizard.rs`), the folder manager for the
+//! Directories settings, continuing a failed run (`dialogs/resume.rs`), and
+//! the chain builder (`dialogs/chain.rs`).
 //! Each records its area and buttons in [`Hits`] so the mouse works too.
 
 mod chain;
 mod resume;
-mod run;
-pub use chain::{chain, then_banner};
+mod wizard;
+pub use chain::chain;
 pub use resume::resume;
-pub use run::{run, RunInfo};
+pub use wizard::{wizard, WizardView};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -174,7 +174,7 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
         ("R", "reset all settings to defaults"),
         ("", "  on the Flows tab: continue the flow's last run"),
         ("", ""),
-        ("Flows: enter", "open the Run dialog for the flow"),
+        ("Flows: enter", "run the flow: a wizard in three steps"),
         ("Flows: p / x", "composed-prompt preview / export to agents"),
         (
             "Flows: c",
@@ -192,24 +192,26 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
             "Continue: r n k c",
             "resume · with a note · recheck · conversations",
         ),
-        ("Run: space / enter", "mark a file / open a folder"),
-        ("Run: .", "use this folder (or its row at the top)"),
         (
-            "Run: tab or ↓ at end",
-            "to the buttons; ←→ choose, enter presses",
+            "Run: → / enter · ← / esc",
+            "next step · back (esc on step 1 cancels)",
+        ),
+        (
+            "Run: ↑ ↓, enter",
+            "move · choose a target or change a setting",
+        ),
+        ("Run: .", "step 1: work on this folder"),
+        (
+            "Run: files browser",
+            "space mark · enter open · ctrl+o hidden · esc done",
         ),
         (
             "Run: ctrl+r / ctrl+d",
-            "run / dry run (shows what would run)",
-        ),
-        ("Run: ctrl+n", "a note for the agent, added to every prompt"),
-        (
-            "Run: ctrl+b/e/j",
-            "agent · one run per file · how many at a time",
+            "run / dry run from any step (or go to what's missing)",
         ),
         (
-            "Run: ctrl+v/a/l/t/o",
-            "variables · autonomy · max cost · tag · hidden",
+            "Run: alt+1/2/3",
+            "jump to a step already reached (or click it)",
         ),
         ("Note box", "enter done · alt+enter or ctrl+j new line"),
         (

@@ -1,8 +1,9 @@
-//! The check before a run from the UI. The Run dialog composes the run
+//! The check before a run from the UI. The Run wizard composes the run
 //! with its choices exactly as the run will (`compose::plan` for a flow,
-//! `chain::check_new_run` for a chain) and, if it can't start, says why in the
-//! UI's own words, naming the key that fixes it. The UI then stays open
-//! instead of stepping aside for a run that fails at once.
+//! `chain::check_new_run` for a chain) and, if it can't start, says why in
+//! the wizard's own words: what is missing and where to fix it (which
+//! step). The UI then stays open instead of stepping aside for a run that
+//! fails at once.
 //!
 //! Nothing runs and nothing is written: composing is read-only.
 
@@ -12,44 +13,69 @@ use crate::cli::FlowArgs;
 use crate::compose::{self, Missing};
 use crate::config::Workspace;
 
-/// What the Run dialog says when the run needs a target and has none.
+/// What the wizard says when the run needs a target and has none.
 pub const NEEDS_TARGET: &str =
-    "it needs a target. Mark a file or folder with space, or press . to use this folder.";
+    "this flow needs something to work on: pick This folder or choose files";
 
-/// Why a run can't start, worded for the Run dialog.
+/// What the wizard says when a chain is set to one run per file.
+pub const CHAIN_EACH: &str =
+    "a chain runs once for all its files: switch to One run for all the files";
+
+/// Where in the wizard a refusal is fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixAt {
+    /// Step 1: what the run works on (and one run per file).
+    Targets,
+    /// Step 2: variables, agent and the other settings.
+    Settings,
+    /// Nothing the wizard can change (a flow file to fix, say).
+    Elsewhere,
+}
+
+/// Why a run can't start, worded for the wizard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub reason: String,
-    /// The flow needs a target and none is marked.
-    pub needs_target: bool,
+    pub fix: FixAt,
 }
 
 impl Refusal {
-    fn new(reason: impl Into<String>) -> Refusal {
+    fn new(reason: impl Into<String>, fix: FixAt) -> Refusal {
         Refusal {
             reason: reason.into(),
-            needs_target: false,
-        }
-    }
-
-    fn target() -> Refusal {
-        Refusal {
-            reason: NEEDS_TARGET.into(),
-            needs_target: true,
+            fix,
         }
     }
 }
 
-/// Can `flow` start with `args` (as the Run dialog would launch it)?
-pub fn check(ws: &Workspace, cat: &Catalog, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal> {
+/// Can `flow` start with `args` (as the wizard would launch it)? If it
+/// can, the warnings composing it gave (targets that don't exist yet…).
+pub fn check(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    args: &FlowArgs,
+) -> Result<Vec<String>, Refusal> {
     variables(cat, flow, args)?;
     agent(ws, flow, args)?;
     match Chain::from_run(flow, &args.then) {
-        Some(chain) => chain_check(ws, cat, &chain, args),
+        Some(chain) => chain_check(ws, cat, &chain, args).map(|()| Vec::new()),
         None => compose::plan(ws, cat, flow, &crate::actions::run_options(args))
-            .map(|_| ())
+            .map(|plan| plan.warnings)
             .map_err(|e| worded(&e)),
     }
+}
+
+/// Do the prompts of `flow` (of a chain: its first link) work on a target
+/// (`{{path}}` or `{{files}}`)? Then a run needs files or a folder.
+pub fn needs_target(cat: &Catalog, flow: &Flow) -> bool {
+    let first = match flow.chain.first() {
+        Some(link) => cat.flow(link.flow()),
+        None => Some(flow),
+    };
+    first
+        .and_then(|f| crate::catalog::resolve_prompts(cat, f).ok())
+        .is_some_and(|prompts| prompts.iter().any(|(_, body)| compose::needs_target(body)))
 }
 
 /// Required variables (a chain's links' too) without a value.
@@ -61,19 +87,21 @@ fn variables(cat: &Catalog, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal>
     if missing.is_empty() {
         return Ok(());
     }
-    Err(Refusal::new(set_first(&missing)))
+    Err(Refusal::new(needs_values(&missing), FixAt::Settings))
 }
 
-fn set_first(names: &[String]) -> String {
-    let (what, it) = if names.len() == 1 {
-        ("a value", "it")
-    } else {
-        ("values", "them")
+/// "out is required: give it a value in Settings".
+pub fn needs_values(names: &[String]) -> String {
+    let (list, verb, what) = match names {
+        [] => return String::new(),
+        [one] => (one.clone(), "is", "it a value"),
+        [rest @ .., last] => (
+            format!("{} and {last}", rest.join(", ")),
+            "are",
+            "them values",
+        ),
     };
-    format!(
-        "it needs {what} for {}. Press ctrl+v to set {it}.",
-        names.join(", ")
-    )
+    format!("{list} {verb} required: give {what} in Settings")
 }
 
 /// The agent the run starts with must be one auto knows.
@@ -86,9 +114,10 @@ fn agent(ws: &Workspace, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal> {
     if crate::brands::find(&ws.config, &id).is_some() {
         return Ok(());
     }
-    Err(Refusal::new(format!(
-        "auto doesn't know the agent '{id}'. Press ctrl+b to choose another."
-    )))
+    Err(Refusal::new(
+        format!("auto doesn't know the agent '{id}': choose another in Settings"),
+        FixAt::Settings,
+    ))
 }
 
 /// A chain: its own defaults, then every link composed against what it
@@ -100,9 +129,7 @@ fn chain_check(
     args: &FlowArgs,
 ) -> Result<(), Refusal> {
     if args.each {
-        return Err(Refusal::new(
-            "a chain runs once for all its files. Press ctrl+e for one run for all.",
-        ));
+        return Err(Refusal::new(CHAIN_EACH, FixAt::Targets));
     }
     let mut args = args.clone();
     chain::saved_defaults(cat, chain, &mut args)
@@ -110,16 +137,18 @@ fn chain_check(
         .map_err(|e| worded(&e))
 }
 
-/// An error from composing, in the UI's words.
+/// An error from composing, in the wizard's words.
 fn worded(e: &anyhow::Error) -> Refusal {
     for cause in e.chain() {
         match cause.downcast_ref::<Missing>() {
-            Some(Missing::Target { .. }) => return Refusal::target(),
-            Some(Missing::Vars { names, .. }) => return Refusal::new(set_first(names)),
+            Some(Missing::Target { .. }) => return Refusal::new(NEEDS_TARGET, FixAt::Targets),
+            Some(Missing::Vars { names, .. }) => {
+                return Refusal::new(needs_values(names), FixAt::Settings)
+            }
             None => {}
         }
     }
     let text = format!("{e:#}");
     let first = text.lines().next().unwrap_or("").trim();
-    Refusal::new(first.to_string())
+    Refusal::new(first.to_string(), FixAt::Elsewhere)
 }

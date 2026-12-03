@@ -1,8 +1,8 @@
 //! Running a flow from the UI, as a newcomer would: a flow whose prompts
 //! use `{{path}}` and has no `files` (it used to leave the UI and fail at
-//! once), "this folder" as the target, the Run button reached with the
-//! arrows and enter, the note (`--note`) in its multi-line editor, pasting,
-//! and every one of these screens at any size.
+//! once), "this folder" as the target, the whole wizard walked with the
+//! arrows and enter, the note (`--note`) in its multi-line editor,
+//! pasting, and every one of these screens at any size.
 
 use std::fs;
 
@@ -13,23 +13,66 @@ use ratatui::Terminal;
 
 use super::app::{App, Mode};
 use super::flow_tests::{ctrl, fixture, press, screen, select, type_text};
+use super::preflight::{FixAt, CHAIN_EACH, NEEDS_TARGET};
 use super::render;
-use super::run_dialog::Focus;
 use super::theme;
+use super::wizard::{Field, Row, RunWizard, Step, Target};
 
 fn alt_enter(app: &mut App) {
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
 }
 
 /// Print a screen when AUTO_UI_DUMP is set (for eyeballing layouts).
-fn dump(text: &str) {
+pub(super) fn dump(text: &str) {
     if std::env::var_os("AUTO_UI_DUMP").is_some() {
         println!("{text}\n");
     }
 }
 
+/// The open wizard (panics when it isn't open).
+pub(super) fn wizard(app: &App) -> &RunWizard {
+    match &app.mode {
+        Mode::RunWizard(w) => w,
+        other => panic!("the Run wizard isn't open: {other:?}"),
+    }
+}
+
+/// Select `name` on the Flows tab and open its wizard.
+pub(super) fn open(app: &mut App, name: &str) {
+    select(app, name);
+    press(app, KeyCode::Enter);
+    assert_eq!(wizard(app).step, Step::What);
+}
+
+/// The focused row of the wizard.
+pub(super) fn focused(app: &App) -> Row {
+    let ctx = app.wizard_ctx().expect("a flow");
+    let w = wizard(app);
+    w.rows(&ctx, &app.run_choices)[w.cursor()].clone()
+}
+
+/// Move the focus (↓, wrapping with tab) to `row` on the current step.
+pub(super) fn focus(app: &mut App, row: &Row) {
+    for _ in 0..30 {
+        if focused(app) == *row {
+            return;
+        }
+        press(app, KeyCode::Tab);
+    }
+    panic!("no row {row:?} on this step");
+}
+
+/// Edit a text setting: focus it, enter, clear, type, enter.
+pub(super) fn set_field(app: &mut App, field: Field, text: &str) {
+    focus(app, &Row::Field(field));
+    press(app, KeyCode::Enter);
+    ctrl(app, 'u');
+    type_text(app, text);
+    press(app, KeyCode::Enter);
+}
+
 /// The foreground colour of the first cell of `needle` on screen.
-fn fg_of(app: &mut App, w: u16, h: u16, needle: &str) -> Option<Color> {
+pub(super) fn fg_of(app: &mut App, w: u16, h: u16, needle: &str) -> Option<Color> {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| render::draw(f, app)).unwrap();
     let buf = term.backend().buffer();
@@ -45,44 +88,47 @@ fn fg_of(app: &mut App, w: u16, h: u16, needle: &str) -> Option<Color> {
 }
 
 /// The user's case: c_edit's prompt works on {{path}} and the flow has no
-/// `files`. With nothing marked, the dialog says why it can't run and the
-/// Run button looks unavailable; ctrl+r stays in the UI. `.` marks this
-/// folder, and the run starts on it.
+/// `files`. The wizard opens on "What to work on" with nothing chosen,
+/// says what is missing, and Next looks unavailable; ctrl+r stays in the
+/// UI. This folder is the first choice, and the run starts on it.
 #[test]
-fn a_run_that_cant_start_stays_in_the_dialog() {
+fn a_run_that_cant_start_stays_in_the_wizard() {
     let (_root, ws) = fixture("run-target");
     let mut app = App::new(ws);
-    select(&mut app, "c_edit");
-    press(&mut app, KeyCode::Enter);
+    open(&mut app, "c_edit");
     let text = screen(&mut app, 120, 36);
     dump(&text);
     for want in [
-        "Targets  none yet: this flow needs one",
-        "Can't run yet: it needs a target. Mark a file or folder with space, or press . to use this folder.",
-        "this folder",
+        "1 What to work on  ›  2 Settings  ›  3 Review",
+        "Working on: nothing yet",
+        "This folder",
+        "Choose files or folders…",
+        NEEDS_TARGET,
     ] {
         assert!(text.contains(want), "missing {want:?} in\n{text}");
     }
+    assert!(!text.contains("No files"), "it needs a target: {text}");
     assert_eq!(
-        fg_of(&mut app, 120, 36, "▶ Run"),
+        fg_of(&mut app, 120, 36, "Next ▶"),
         Some(theme::FAINT),
-        "Run looks unavailable"
+        "Next looks unavailable"
     );
 
     ctrl(&mut app, 'r');
     assert!(app.launch.is_none() && !app.quit, "the UI stays");
-    let Mode::LaunchFlow(dialog) = &app.mode else {
-        panic!("still in the Run dialog");
-    };
-    assert!(dialog.tried);
+    assert!(wizard(&app).tried);
+    assert_eq!(wizard(&app).step, Step::What);
+    let text = screen(&mut app, 120, 36);
+    assert!(text.contains("Can't go on yet: this flow needs"), "{text}");
     ctrl(&mut app, 'd');
     assert!(app.launch.is_none(), "a dry run can't start either");
 
-    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Home);
+    press(&mut app, KeyCode::Enter); // This folder
     let text = screen(&mut app, 120, 36);
     dump(&text);
-    assert!(!text.contains("Can't run yet"), "{text}");
-    assert!(text.contains("Targets  1 this folder ("), "{text}");
+    assert!(!text.contains("Can't go on yet"), "{text}");
+    assert!(text.contains("Working on: this folder ("), "{text}");
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert_eq!(launch.args.paths, [app.start_dir.display().to_string()]);
@@ -91,121 +137,113 @@ fn a_run_that_cant_start_stays_in_the_dialog() {
         .starts_with("running c_edit on this folder"));
 }
 
-/// Each refusal names the key that fixes it: a missing variable (ctrl+v),
-/// an agent auto doesn't know (ctrl+b), one run per file for a chain
-/// (ctrl+e); a chain's first link needs a target like a flow does.
+/// Each refusal says what is missing and where it is fixed: a missing
+/// variable or an unknown agent in Settings, a target or one run for all
+/// (a chain) in step 1; a chain's first link needs a target like a flow.
 #[test]
-fn refusals_name_the_key_that_fixes_them() {
+fn refusals_say_where_to_fix_them() {
     let (_root, ws) = fixture("run-refusals");
     let mut app = App::new(ws);
-    let reason = |app: &mut App| {
-        let marked = match &app.mode {
-            Mode::LaunchFlow(d) => d.browser.marked.clone(),
-            _ => panic!("Run dialog expected"),
-        };
-        app.run_refusal(&marked)
-            .map(|r| r.reason)
-            .unwrap_or_default()
-    };
+    let here = [app.start_dir.clone()];
+    let refusal = |app: &mut App, targets: &[std::path::PathBuf]| app.run_refusal(targets);
 
-    select(&mut app, "a_draft");
-    press(&mut app, KeyCode::Enter);
-    press(&mut app, KeyCode::Char('.'));
-    assert_eq!(
-        reason(&mut app),
-        "it needs a value for out. Press ctrl+v to set it."
-    );
+    open(&mut app, "a_draft");
+    let r = refusal(&mut app, &here).expect("refused");
+    assert_eq!(r.reason, "out is required: give it a value in Settings");
+    assert_eq!(r.fix, FixAt::Settings);
     app.run_choices.vars = vec![("out".into(), "out.md".into())];
-    assert_eq!(reason(&mut app), "");
+    assert!(refusal(&mut app, &here).is_none());
     app.run_choices.brand = Some("nope".into());
+    let r = refusal(&mut app, &here).expect("refused");
     assert_eq!(
-        reason(&mut app),
-        "auto doesn't know the agent 'nope'. Press ctrl+b to choose another."
+        r.reason,
+        "auto doesn't know the agent 'nope': choose another in Settings"
     );
+    assert_eq!(r.fix, FixAt::Settings);
     app.run_choices.brand = None;
     press(&mut app, KeyCode::Esc);
 
-    select(&mut app, "b_chain");
-    press(&mut app, KeyCode::Enter);
+    open(&mut app, "b_chain");
     app.run_choices.vars = vec![("out".into(), "out.md".into())];
-    assert!(
-        reason(&mut app).starts_with("it needs a target."),
-        "{}",
-        reason(&mut app)
-    );
-    press(&mut app, KeyCode::Char('.'));
-    assert_eq!(reason(&mut app), "");
-    ctrl(&mut app, 'e');
-    assert!(
-        reason(&mut app).contains("Press ctrl+e"),
-        "{}",
-        reason(&mut app)
-    );
+    let r = refusal(&mut app, &[]).expect("refused");
+    assert_eq!((r.reason.as_str(), r.fix), (NEEDS_TARGET, FixAt::Targets));
+    assert!(refusal(&mut app, &here).is_none());
+    app.run_choices.each = true;
+    let r = refusal(&mut app, &here).expect("refused");
+    assert_eq!((r.reason.as_str(), r.fix), (CHAIN_EACH, FixAt::Targets));
 }
 
-/// With the arrows and enter alone: enter on the "this folder" row at the
-/// top marks it; ↓ past the last file reaches the Run button; ←/→ move
-/// between the buttons; enter presses one. Tab jumps to Run too.
+/// With the arrows and enter alone: enter on This folder chooses it and
+/// moves to Next; enter goes on; on the buttons ←/→ walk along them and
+/// past the first one back a step; esc goes back, and on step 1 cancels.
+/// Reopened, the choices are still there.
 #[test]
 fn run_with_arrows_and_enter_alone() {
     let (_root, ws) = fixture("run-keys");
     let mut app = App::new(ws);
-    select(&mut app, "c_edit");
+    open(&mut app, "c_edit");
+    assert_eq!(focused(&app), Row::Choice(Target::Here));
     press(&mut app, KeyCode::Enter);
-    // The "this folder" row is at the top of the list.
-    press(&mut app, KeyCode::Home);
+    assert_eq!(app.run_choices.target, Target::Here);
+    assert_eq!(focused(&app), Row::Button(super::wizard::Button::Next));
     press(&mut app, KeyCode::Enter);
+    assert_eq!(wizard(&app).step, Step::Settings);
     press(&mut app, KeyCode::End);
-    press(&mut app, KeyCode::Down);
-    let Mode::LaunchFlow(dialog) = &app.mode else {
-        panic!("Run dialog expected");
-    };
-    assert_eq!(dialog.focus, Focus::Run);
-    assert_eq!(dialog.browser.marked, [app.start_dir.clone()]);
+    press(&mut app, KeyCode::Enter); // Next
+    assert_eq!(wizard(&app).step, Step::Review);
     let text = screen(&mut app, 120, 36);
-    assert!(text.contains("←→ choose · enter press"), "{text}");
+    assert!(text.contains("←→ choose a button · enter press"), "{text}");
     assert_eq!(
         fg_of(&mut app, 120, 36, "▶ Run"),
         Some(theme::BG),
         "Run has the focus"
     );
 
+    press(&mut app, KeyCode::Left); // Dry run
+    press(&mut app, KeyCode::Left); // ◀ Back
+    press(&mut app, KeyCode::Left); // past the first button: back a step
+    assert_eq!(wizard(&app).step, Step::Settings);
     press(&mut app, KeyCode::Right);
-    press(&mut app, KeyCode::Right);
-    press(&mut app, KeyCode::Enter); // Cancel
+    assert_eq!(wizard(&app).step, Step::Review);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(wizard(&app).step, Step::What);
+    press(&mut app, KeyCode::Esc);
     assert!(matches!(app.mode, Mode::Normal) && app.launch.is_none());
 
-    press(&mut app, KeyCode::Enter); // the dialog again, folder still marked
-    press(&mut app, KeyCode::Tab);
+    // Again: the folder is still chosen, and Next has the focus.
     press(&mut app, KeyCode::Enter);
+    assert_eq!(app.run_choices.target, Target::Here);
+    assert_eq!(wizard(&app).reached, Step::Review);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Right);
+    press(&mut app, KeyCode::Enter); // ▶ Run
     let launch = app.launch.take().expect("Run pressed with enter");
     assert!(!launch.args.dry_run);
     assert_eq!(launch.args.paths, [app.start_dir.display().to_string()]);
 }
 
-/// ctrl+n writes the run's note in the multi-line editor: alt+enter starts
-/// a line, a paste keeps its lines (and never confirms), every line shows,
-/// enter keeps it, the chip shows it, and it reaches FlowArgs.note.
+/// The note is a setting: enter opens the multi-line editor; alt+enter
+/// starts a line, a paste keeps its lines (and never confirms), every line
+/// shows, enter keeps it, the form shows it, and it reaches FlowArgs.note.
 #[test]
 fn the_note_reaches_the_run() {
     let (_root, ws) = fixture("run-note");
     let mut app = App::new(ws);
-    select(&mut app, "c_edit");
-    press(&mut app, KeyCode::Enter);
+    open(&mut app, "c_edit");
     press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
     let text = screen(&mut app, 120, 36);
-    assert!(text.contains("note: none"), "{text}");
+    assert!(text.contains("Note      none"), "{text}");
 
-    ctrl(&mut app, 'n');
-    assert!(matches!(app.mode, Mode::RunNote(..)));
+    focus(&mut app, &Row::Field(Field::Note));
+    press(&mut app, KeyCode::Enter);
+    assert!(wizard(&app).note.is_some());
     type_text(&mut app, "keep the public API");
     alt_enter(&mut app);
     type_text(&mut app, "and the tests");
     app.on_paste("\r\nthe tests live in tests/\nnot test/");
-    assert!(
-        matches!(app.mode, Mode::RunNote(..)),
-        "a paste never confirms"
-    );
+    assert!(wizard(&app).note.is_some(), "a paste never confirms");
     let text = screen(&mut app, 100, 30);
     dump(&text);
     for want in [
@@ -219,14 +257,20 @@ fn the_note_reaches_the_run() {
         assert!(text.contains(want), "missing {want:?} in\n{text}");
     }
     press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    assert!(wizard(&app).note.is_none());
     let text = screen(&mut app, 140, 36);
-    assert!(text.contains("note: keep the public API and the"), "{text}");
+    assert!(
+        text.contains("Note      keep the public API and the"),
+        "{text}"
+    );
 
     // esc in the editor leaves the note as it was.
-    ctrl(&mut app, 'n');
+    press(&mut app, KeyCode::Enter);
     ctrl(&mut app, 'u');
     press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Right);
+    let text = screen(&mut app, 140, 36);
+    assert!(text.contains("Note      keep the public API"), "{text}");
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert_eq!(
@@ -235,27 +279,28 @@ fn the_note_reaches_the_run() {
     );
 }
 
-/// Pasting goes into the box that has the keyboard, never as keys: one
-/// line in a single-line box, the first line into the browser's filter.
+/// Pasting goes into what has the keyboard, never as keys: the first line
+/// into the browser's filter, one line into a setting being edited.
 #[test]
 fn paste_goes_into_the_box() {
     let (_root, ws) = fixture("run-paste");
     let mut app = App::new(ws);
-    select(&mut app, "a_draft");
+    open(&mut app, "a_draft");
+    focus(&mut app, &Row::Choice(Target::Files));
     press(&mut app, KeyCode::Enter);
+    assert!(wizard(&app).browsing);
     app.on_paste("work\nignored");
-    let Mode::LaunchFlow(dialog) = &app.mode else {
-        panic!("Run dialog expected");
-    };
-    assert_eq!(dialog.browser.filter, "work");
+    assert_eq!(wizard(&app).browser.filter, "work");
     press(&mut app, KeyCode::Esc); // clears the filter
+    press(&mut app, KeyCode::Esc); // done
+    assert!(!wizard(&app).browsing);
 
-    ctrl(&mut app, 'v');
-    app.on_paste("out=deck.html\n");
-    assert!(
-        matches!(app.mode, Mode::RunInput(..)),
-        "a paste never confirms"
-    );
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
+    assert_eq!(focused(&app), Row::Field(Field::Var("out".into())));
+    press(&mut app, KeyCode::Enter);
+    app.on_paste("deck.html\n");
+    assert!(wizard(&app).editing.is_some(), "a paste never confirms");
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.run_choices.vars, [("out".into(), "deck.html".into())]);
 }
@@ -289,8 +334,8 @@ fn details_keep_their_indent_when_wrapped() {
     assert!(text.lines().any(|l| l.contains("source    ")), "{text}");
 }
 
-/// The Run dialog in every state, the note editors and the resume dialog
-/// from 1x1 to 140x40: no panic.
+/// Every step of the wizard in every state, the browser, a setting being
+/// edited and the note editor, from 1x1 to 140x40: no panic.
 #[test]
 fn renders_at_any_size() {
     let (_root, ws) = fixture("run-sizes");
@@ -301,21 +346,28 @@ fn renders_at_any_size() {
         (40, 12),
         (60, 20),
         (80, 24),
+        (120, 36),
         (140, 40),
     ] {
         let mut app = App::new(ws.clone());
         for name in ["a_draft", "b_chain", "c_edit"] {
-            select(&mut app, name);
-            press(&mut app, KeyCode::Enter);
+            open(&mut app, name);
             screen(&mut app, w, h);
             ctrl(&mut app, 'r'); // refused: shown as an error
             screen(&mut app, w, h);
-            press(&mut app, KeyCode::Tab);
-            screen(&mut app, w, h);
+            focus(&mut app, &Row::Choice(Target::Files));
+            press(&mut app, KeyCode::Enter);
+            screen(&mut app, w, h); // the browser
+            press(&mut app, KeyCode::Esc);
+            press(&mut app, KeyCode::Char('.'));
             press(&mut app, KeyCode::Right);
-            screen(&mut app, w, h);
-            press(&mut app, KeyCode::Up);
-            ctrl(&mut app, 'n');
+            screen(&mut app, w, h); // settings
+            press(&mut app, KeyCode::Enter);
+            type_text(&mut app, &"a long value ".repeat(10));
+            screen(&mut app, w, h); // a setting being edited
+            press(&mut app, KeyCode::Esc);
+            focus(&mut app, &Row::Field(Field::Note));
+            press(&mut app, KeyCode::Enter);
             type_text(&mut app, &"a long note ".repeat(30));
             app.on_paste("\nline\nline\nline\nline\nline\nline\nline");
             screen(&mut app, w, h);
@@ -324,7 +376,11 @@ fn renders_at_any_size() {
                 screen(&mut app, w, h);
             }
             press(&mut app, KeyCode::Enter);
-            screen(&mut app, w, h);
+            app.run_choices.vars = vec![("out".into(), "o.md".into())];
+            press(&mut app, KeyCode::Right);
+            screen(&mut app, w, h); // review
+            press(&mut app, KeyCode::Esc);
+            press(&mut app, KeyCode::Esc);
             press(&mut app, KeyCode::Esc);
             assert!(matches!(app.mode, Mode::Normal), "{name} at {w}x{h}");
         }

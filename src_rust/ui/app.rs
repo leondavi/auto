@@ -15,8 +15,8 @@ use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
 use super::note::NoteEditor;
 use super::preflight::Refusal;
-use super::run_dialog::RunDialog;
 pub use super::text::Input;
+use super::wizard::RunWizard;
 use super::Launch;
 use crate::catalog::{Catalog, LoadIssue};
 use crate::config::{Config, Workspace};
@@ -30,7 +30,7 @@ mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
 pub use resume::{ago, ResumeOffer, RunHistory};
-pub use run::{missing_vars, run_vars, RunChoices, RunField};
+pub use run::{run_vars, RunChoices};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
@@ -78,12 +78,9 @@ pub enum Mode {
     Normal,
     /// Editing the text value of the selected setting.
     EditSetting(Input),
-    /// The Run dialog: pick targets and options, then run the selected flow.
-    LaunchFlow(Box<RunDialog>),
-    /// Editing one of the Run dialog's text fields on top of it.
-    RunInput(Box<RunDialog>, RunField, Input),
-    /// Writing the run's note (`--note`) on top of the Run dialog.
-    RunNote(Box<RunDialog>, NoteEditor),
+    /// The Run wizard: what to work on, settings, review, then run the
+    /// selected flow (`ui/wizard`).
+    RunWizard(Box<RunWizard>),
     /// Managing the folder list of a Directories setting.
     EditDirs(Box<DirEditor>),
     ConfirmReset,
@@ -156,10 +153,10 @@ pub struct App {
     pub create: CreateState,
     /// Folder the UI was started in; the file browser starts here.
     pub start_dir: PathBuf,
-    /// Run dialog options (agent, one-per-file, parallelism).
+    /// The Run wizard's choices (targets, variables, agent…).
     pub run_choices: RunChoices,
     /// The last check before a run: what it was for, and its answer.
-    run_check: Option<(String, Result<(), Refusal>)>,
+    run_check: Option<(String, Result<Vec<String>, Refusal>)>,
     /// Last folder the file browser showed, reused on the next run.
     browser_dir: Option<PathBuf>,
     /// This home's background dashboard, as last seen (refreshed on tick).
@@ -355,11 +352,9 @@ impl App {
     /// the keyboard, never taken as keys (a newline would confirm it).
     pub fn on_paste(&mut self, text: &str) {
         match &mut self.mode {
-            Mode::RunNote(_, note) | Mode::ResumeNote(_, note) => note.insert(text),
-            Mode::EditSetting(input) | Mode::ChooseHome(input) | Mode::RunInput(_, _, input) => {
-                input.insert(text)
-            }
-            Mode::LaunchFlow(dialog) => dialog.browser.paste(text),
+            Mode::ResumeNote(_, note) => note.insert(text),
+            Mode::EditSetting(input) | Mode::ChooseHome(input) => input.insert(text),
+            Mode::RunWizard(wizard) => wizard.paste(text),
             Mode::EditDirs(editor) => {
                 if let Some(picker) = editor.picker.as_mut() {
                     picker.paste(text);
@@ -393,11 +388,7 @@ impl App {
                 return;
             }
             Mode::EditSetting(input) => self.on_edit_key(input, key),
-            Mode::LaunchFlow(dialog) => self.on_launch_key(dialog, key),
-            Mode::RunInput(dialog, field, input) => {
-                self.on_run_input_key(dialog, field, input, key)
-            }
-            Mode::RunNote(dialog, note) => self.on_run_note_key(dialog, note, key),
+            Mode::RunWizard(wizard) => self.on_wizard_key(wizard, key),
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
             Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
@@ -508,7 +499,7 @@ impl App {
     /// Keys whose meaning depends on the active tab.
     fn on_tab_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
-            (Tab::Flows, KeyCode::Enter) => self.open_run_dialog(),
+            (Tab::Flows, KeyCode::Enter) => self.open_run_wizard(),
             (Tab::Flows, KeyCode::Char('c')) => self.open_chain_builder(),
             (Tab::Flows, KeyCode::Char('x')) => {
                 if let Some(flow) = self.catalog.flows.get(self.selected()) {

@@ -73,11 +73,6 @@ pub fn selected() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// A chip that needs attention (e.g. missing variables).
-pub fn warn_button() -> Style {
-    Style::new().fg(BG).bg(AMBER).add_modifier(Modifier::BOLD)
-}
-
 /// Secondary buttons in dialogs.
 pub fn button() -> Style {
     Style::new().fg(SILVER).bg(Color::Rgb(44, 48, 60))
