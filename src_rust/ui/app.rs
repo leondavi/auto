@@ -1129,7 +1129,7 @@ impl App {
             max_cost: choices.max_cost,
             tags: choices.tags,
             each: choices.each,
-            jobs: if choices.each { choices.jobs } else { 1 },
+            jobs: Some(if choices.each { choices.jobs } else { 1 }),
             ..FlowArgs::default()
         };
         self.launched = (!dry_run).then(|| resume::Launched {

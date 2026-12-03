@@ -93,20 +93,6 @@ fn check_process(record: &mut RunRecord) -> Result<()> {
     Ok(())
 }
 
-/// Whether `--jobs` was given to `auto resume` on the command line: its
-/// default (1) can't tell `-j 1` from no option at all.
-fn jobs_given() -> bool {
-    use clap::{parser::ValueSource, CommandFactory};
-    crate::cli::Cli::command()
-        .try_get_matches_from(std::env::args_os())
-        .ok()
-        .and_then(|m| {
-            let resume = m.subcommand_matches("resume")?;
-            Some(resume.value_source("jobs") == Some(ValueSource::CommandLine))
-        })
-        .unwrap_or(false)
-}
-
 /// Make relative report files and folders given to `auto resume` absolute.
 fn anchor(o: &mut FlowArgs, here: &Path) {
     let abs = |p: &String| {

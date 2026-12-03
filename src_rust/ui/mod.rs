@@ -326,7 +326,7 @@ mod tests {
         app.on_key(ctrl('d')); // dry run
         let launch = app.launch.take().expect("a launch");
         assert!(launch.args.dry_run && launch.args.each);
-        assert_eq!(launch.args.jobs, 4);
+        assert_eq!(launch.args.jobs, Some(4));
     }
 
     /// Clicking a tab, a row, and a status-bar key behaves like the keys.

@@ -409,7 +409,7 @@ pub struct HandoverDrive {
 }
 
 /// Options accepted by every flow run.
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, Args)]
 pub struct FlowArgs {
     /// Target file, directory or glob (repeatable). Replaces the flow's default files.
     #[arg(short, long = "path", value_name = "PATH")]
@@ -443,15 +443,9 @@ pub struct FlowArgs {
     #[arg(long, help_heading = "Automation")]
     pub each: bool,
 
-    /// Run up to N units in parallel (with --each).
-    #[arg(
-        short = 'j',
-        long,
-        value_name = "N",
-        default_value_t = 1,
-        help_heading = "Automation"
-    )]
-    pub jobs: usize,
+    /// Run up to N units in parallel (with --each; default 1).
+    #[arg(short = 'j', long, value_name = "N", help_heading = "Automation")]
+    pub jobs: Option<usize>,
 
     /// Retry a failed run N times (exponential back-off).
     #[arg(long, value_name = "N", help_heading = "Automation")]
@@ -533,33 +527,12 @@ pub struct FlowArgs {
     pub passthrough: Vec<String>,
 }
 
-impl Default for FlowArgs {
-    fn default() -> Self {
-        FlowArgs {
-            paths: vec![],
-            vars: vec![],
-            brand: None,
-            model: None,
-            autonomy: None,
-            note: None,
-            dry_run: false,
-            each: false,
-            jobs: 1,
-            retries: None,
-            fallback: vec![],
-            timeout: None,
-            check: None,
-            json: false,
-            report: None,
-            markdown: None,
-            max_cost: None,
-            raise_cost: None,
-            then: vec![],
-            tags: vec![],
-            dirs: vec![],
-            read_dirs: vec![],
-            passthrough: vec![],
-        }
+impl FlowArgs {
+    /// Units to run in parallel: `--jobs`, else one at a time. (`jobs` is
+    /// `None` when not given, so `auto resume -j 1` can override a run
+    /// started with `-j 4`.)
+    pub fn jobs(&self) -> usize {
+        self.jobs.unwrap_or(1).max(1)
     }
 }
 

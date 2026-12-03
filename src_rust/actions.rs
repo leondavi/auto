@@ -33,12 +33,13 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     if let Some(chain) = crate::chain::Chain::from_run(flow, &args.then) {
         return crate::chain::run(ws, &cat, chain, args, origin);
     }
+    let jobs = args.jobs();
     let meta = RunMeta {
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy.map(|a| a.label().to_string()),
         each: args.each,
-        jobs: args.jobs,
+        jobs,
         retries: args.retries,
         fallback: args.fallback.clone(),
         timeout: args.timeout,
@@ -84,13 +85,13 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     };
     let x = ExecOptions {
         each: args.each,
-        jobs: args.jobs,
+        jobs,
         retries: args.retries,
         fallback: args.fallback,
         timeout: args.timeout.map(Duration::from_secs),
         check: args.check,
         // Reports need the agents' output and usage, so capture it.
-        capture: wants_report || args.jobs > 1,
+        capture: wants_report || jobs > 1,
         quiet: args.json,
         budget: exec::budget::from_options(
             args.max_cost,

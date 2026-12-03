@@ -24,7 +24,7 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     let correction = o.overrides.note.clone().filter(|n| !n.trim().is_empty());
     // `-j 1` must win over the original run's `-j 4` (fewer at once is the
     // fix for an agent's rate limit), so a given --jobs always counts.
-    let jobs = (o.overrides.jobs > 1 || super::jobs_given()).then_some(o.overrides.jobs);
+    let jobs = o.overrides.jobs;
     let _lock = Lock::take(&ws.home, &id, "run")?;
 
     // Run where, and with the auto home, it ran before.
@@ -49,7 +49,7 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     }
     let mut args = crate::chain::resume::options(record, o.overrides);
     args.each = record.meta.each;
-    args.jobs = jobs.unwrap_or(record.meta.jobs).max(1);
+    args.jobs = Some(jobs.unwrap_or(record.meta.jobs).max(1));
 
     let mut work = units::work_out(record, flow)?;
     if work.redo.is_empty() {
@@ -75,11 +75,14 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     for r in &mut work.redo {
         r.spec.previous = units::context(&id, &r.before);
     }
+    // The agent the resume starts with, by its canonical id (`--brand
+    // Claude` is `claude`), to match the agents recorded on the units.
     let first = args
         .brand
         .clone()
         .or_else(|| flow.brand.clone())
         .unwrap_or_else(|| ws.config.default_brand.clone());
+    let first = crate::brands::find(&ws.config, &first).map_or(first, |b| b.id().to_string());
     if o.continue_conversation {
         for w in units::conversations(&ws, &cat, flow, &base, &first, &mut work.redo) {
             if !args.json {
@@ -188,12 +191,12 @@ fn rerun(
     observer: &dyn exec::Observer,
 ) -> Result<Vec<(usize, UnitReport)>> {
     let x = ExecOptions {
-        jobs: args.jobs,
+        jobs: args.jobs(),
         retries: args.retries,
         fallback: args.fallback.clone(),
         timeout: args.timeout.map(Duration::from_secs),
         check: args.check.clone(),
-        capture: args.json || args.report.is_some() || args.markdown.is_some() || args.jobs > 1,
+        capture: args.json || args.report.is_some() || args.markdown.is_some() || args.jobs() > 1,
         quiet: args.json,
         budget,
         units: Some(Planned {
@@ -305,7 +308,7 @@ fn new_record(
     meta.brand = args.brand.clone();
     meta.model = args.model.clone();
     meta.autonomy = args.autonomy.map(|a| a.label().to_string());
-    meta.jobs = args.jobs;
+    meta.jobs = args.jobs();
     meta.retries = args.retries;
     meta.fallback = args.fallback.clone();
     meta.timeout = args.timeout;

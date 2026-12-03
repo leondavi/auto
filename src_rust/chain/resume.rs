@@ -52,7 +52,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
     // Options that would change *what* is resumed aren't taken.
     if !overrides.paths.is_empty()
         || overrides.each
-        || overrides.jobs > 1
+        || overrides.jobs.is_some_and(|j| j > 1)
         || !overrides.then.is_empty()
     {
         bail!("auto resume continues the recorded chain: --path, --each, --jobs and --then can't be changed (run the chain again instead)");

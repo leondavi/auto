@@ -870,7 +870,7 @@ struct Extras<'a> {
 /// The `allow_commands` warning for a flow with read-only folders.
 pub(crate) fn commands_reach_read_only(allowed: &[String]) -> String {
     format!(
-        "read-only folders are protected from the agent's file edits, not from the commands the flow allows ({}):          one of those could still change them — keep allow_commands to read-only commands, or narrow them",
+        "read-only folders are protected from the agent's file edits, not from the commands the flow allows ({}): one of those could still change them — keep allow_commands to read-only commands, or narrow them",
         allowed.join(", ")
     )
 }
