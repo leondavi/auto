@@ -75,11 +75,24 @@ pub fn runs(state: &State) -> Value {
 
 /// `GET /api/runs/<id>`: one run in full, with huge outputs capped.
 pub fn run(state: &State, id: &str) -> Option<Value> {
-    let record = history::get(&state.home, id)?;
+    let mut record = history::get(&state.home, id)?;
+    if record.live_notes.is_empty() {
+        record.live_notes = notes_so_far(&state.home, &record);
+    }
     let mut v = serde_json::to_value(&record).ok()?;
     cap_outputs(&mut v);
     v["now"] = json!(history::now_ms());
     Some(v)
+}
+
+/// The live notes of a run that hasn't settled them yet (it is running, or
+/// stopped without finishing): from its notes file, or its chain's.
+fn notes_so_far(home: &Path, record: &history::RunRecord) -> Vec<crate::notes::Note> {
+    let key = record.parent.as_deref().unwrap_or(&record.id);
+    crate::notes::store::Store::new(&history::runs_dir(home), key)
+        .and_then(|s| s.read())
+        .map(|f| f.notes)
+        .unwrap_or_default()
 }
 
 /// Cut every `output` string longer than [`OUTPUT_CAP`], anywhere in `v`,

@@ -1,5 +1,6 @@
 //! The note editor: a multi-line text box for an instruction to the agent
-//! (`--note`), used by the Run dialog (ctrl+n) and when continuing a run.
+//! (`--note`), used by the Run wizard (its Note setting) and when
+//! continuing a run.
 //!
 //! - Text wraps at word boundaries and every line shows: the box grows to
 //!   [`MAX_ROWS`] lines, then scrolls with the cursor.

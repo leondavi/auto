@@ -69,6 +69,17 @@ auto resume <id> --continue                         # back into each failed unit
 
 Options such as `--brand`, `--var`, `--retries` or `--max-cost` override the original run's. A run is resumed once; resume the newest run of the line (its report's `run_id`), or pass `--again`.
 
+**Steer a run in progress; don't restart it.** While a run is going, a person (or you) can add a note the working agent gets while it works:
+
+```bash
+auto note "the fixture lives in tests/data"            # soft: after the agent's next tool call
+auto note <id> --now "don't edit the migrations"       # its next tool call is refused, with the note
+auto note <id> --hard --yes "stop the full test run"   # stop it, continue the same conversation with the note
+auto note --list <id> --json                           # each note's status, and where and how it was delivered
+```
+
+Use a soft note by default. Use `--now` when the agent is about to do the wrong thing. Use `--hard` only for an agent stuck in one long step (a long build or test run): it re-sends the conversation so far, so it costs about one more step. Claude Code gets notes between tool calls; other agents get them at the next natural pause (the next file, step, link or retry), and `auto note` says which applies. A finished or failed run takes no notes: use `auto resume <id> --note "…"`. A flow can refuse notes with `"live_notes": false`. As an agent you may add soft and `--now` notes (up to 10 per run), but never `--hard` on the run you are part of. Details: [docs/guides/live-notes.md](docs/guides/live-notes.md).
+
 **Chains.** `auto <flow> --then <flow2>`, or a flow file with `"chain": [...]`, runs flows in order. Each link works on the previous one's `outputs` (else the same files), and auto checks every handover. A broken chain exits non-zero; its `--json` has `broken_at`, `reason` and `resume`. Prefer `auto resume <id>` over re-running from scratch, so the links that worked aren't paid for twice. `--recheck` re-verifies a handover you fixed by hand without running the agent. Details: [docs/guides/chains.md](docs/guides/chains.md).
 
 **Cost.** `--max-cost 2` caps a run's spend (in a terminal auto asks whether to raise it; for you, without a terminal, it stops). Use it for chains and big `--each` runs.
@@ -167,7 +178,7 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 - `dirs: ["../logs"]` gives the agent folders outside its work folder (log folders, shared data), for every agent and every link of a chain. Declare the folders a job always needs here, so nobody has to remember to pass them; `--dir` adds more for one run. Root, top-level, home and credential folders (`~/.ssh`, `~/.aws`…) are refused. `{"path": "../data", "read_only": true}` is a folder the agent may only read: Claude Code blocks file edits there and Codex's sandbox keeps it read-only; for Gemini and Copilot auto warns and the agent is only told. Commands in `allow_commands` aren't checked against it (an allowed `git -C *` could still reset it), and auto warns when that applies. `--dry-run` says which.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
-- `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.
+- `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional. `"live_notes": false` refuses live notes (`auto note`) for the flow's runs; they are allowed by default.
 - For a multi-step job, compose existing flows into a chain (`"chain": ["a", {"flow": "b", "check": "…"}]`) instead of writing one giant flow. Give the producing links `outputs`, and add a link `check` where a bad handover is likely. Validate with `auto show <chain>` and `--dry-run`. Section 3 has recipes for gates, setup and cleanup steps, scoring and blind grading.
 
 **Prompt** — `prompts/<name>.md`:

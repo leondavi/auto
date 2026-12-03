@@ -10,6 +10,7 @@
 | watch running, finished and failed runs in your browser | [Dashboard](guides/dashboard.md) |
 | run flows one after another with checked handovers, resume, cost limits | [Chains](guides/chains.md) |
 | continue a failed run, keeping what worked: with a note, a recheck of your own fix, or the agent's own conversation | [Resuming a failed run](guides/resuming.md) |
+| steer a run while it runs: add a note the agent gets between tool calls, or stop it and continue with the note | [Live notes](guides/live-notes.md) |
 | hand work from one agent session to another (any brand), checked step by step | [Agent handover](guides/agent-handover.md) |
 | understand how auto is built | [Architecture overview](architecture/overview.md) |
 | add support for another agent CLI | [Adding an agent](architecture/adding-an-agent.md) |

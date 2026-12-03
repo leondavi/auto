@@ -290,7 +290,7 @@ impl Workspace {
         self.dirs_layered(kind, user.as_deref())
     }
 
-    fn dirs_layered(&self, kind: DirKind, user: Option<&Path>) -> Vec<PathBuf> {
+    pub(crate) fn dirs_layered(&self, kind: DirKind, user: Option<&Path>) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = self
             .config
             .dirs(kind)
@@ -479,7 +479,7 @@ pub fn resolve_home(explicit: Option<&Path>) -> PathBuf {
     user_home().unwrap_or(cwd)
 }
 
-fn find_marked_ancestor(start: &Path) -> Option<PathBuf> {
+pub(crate) fn find_marked_ancestor(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| dir.join(CONFIG_FILE).is_file())

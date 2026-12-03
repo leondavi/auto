@@ -245,6 +245,10 @@ pub struct RunRecord {
     /// …and, on the earlier run, the run that resumed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resumed_by: Option<String>,
+    /// Notes added while it ran (`auto note`), copied from the notes file
+    /// when the run ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live_notes: Vec<crate::notes::Note>,
 }
 
 /// One link of a recorded chain run.
@@ -560,6 +564,15 @@ impl Recorder {
             return;
         }
         f(&mut s.record);
+        // Notes added while it ran: kept with the record, settled.
+        if let Some(store) = self
+            .path
+            .parent()
+            .and_then(|dir| crate::notes::store::Store::new(dir, &s.record.id))
+            .filter(|store| store.exists())
+        {
+            s.record.live_notes = store.finish();
+        }
         let now = now_ms();
         s.record.updated_at = now;
         s.record.finished_at = Some(now);
@@ -569,6 +582,11 @@ impl Recorder {
             .sort_by_key(|u| u.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX));
         s.closed = true;
         write_atomic(&self.path, &s.record);
+    }
+
+    /// The live notes the finished run kept (empty while it runs).
+    pub fn live_notes(&self) -> Vec<crate::notes::Note> {
+        lock(&self.shared).record.live_notes.clone()
     }
 
     /// Final state of a flow run.
@@ -635,6 +653,18 @@ impl Recorder {
 }
 
 impl Observer for Recorder {
+    fn run_ids(&self) -> Option<crate::notes::deliver::RunIds> {
+        let s = lock(&self.shared);
+        Some(crate::notes::deliver::RunIds {
+            id: s.record.id.clone(),
+            parent: s.record.parent.clone(),
+            link: s.record.link,
+            runs_dir: self.path.parent()?.to_path_buf(),
+            kind: s.record.kind.clone(),
+            tags: s.record.tags.clone(),
+        })
+    }
+
     fn planned(&self, units: &[Vec<String>]) {
         self.update(|r| {
             r.units_total = units.len();
@@ -757,7 +787,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// Create the history folder. Records hold prompts, `--var` values, agent
 /// replies and check output, so on Unix a folder auto creates is readable
 /// by this user only (`0700`), as is any parent it has to create.
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -769,8 +799,8 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// On Windows the rename can fail while a reader has the file open, so it
 /// is retried a few times. On Unix the file is readable by this user only
 /// (`0600`), whatever folder it is in.
-fn write_atomic(path: &Path, record: &RunRecord) -> bool {
-    let Ok(json) = serde_json::to_string(record) else {
+pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> bool {
+    let Ok(json) = serde_json::to_string(value) else {
         return false;
     };
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
@@ -822,6 +852,7 @@ fn prune(dir: &Path) {
             let _ = fs::remove_file(old);
         }
     }
+    crate::notes::store::prune(dir);
     // Handover snapshots (`<id>.handover/`) go with their chain record.
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -935,6 +966,11 @@ pub fn resumable_runs(home: &Path) -> Vec<RunRecord> {
     runs_where(home, |r| {
         r.kind == "chain" || (r.kind == "flow" && r.parent.is_none())
     })
+}
+
+/// Every recorded run, newest first, with its effective status.
+pub fn all_runs(home: &Path) -> Vec<RunRecord> {
+    runs_where(home, |_| true)
 }
 
 fn runs_where(home: &Path, keep: impl Fn(&RunRecord) -> bool) -> Vec<RunRecord> {

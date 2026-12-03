@@ -11,14 +11,16 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto list [flows\|prompts\|skills] [--json]` | List what you have (also `auto --list`); `--json` for agents and scripts. |
 | `auto guide` | Print the guide for AI agents ([agent_start_here.md](../../agent_start_here.md)). |
 | `auto show <flow> [--json]` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces; `--json` includes the prompt and skill texts. |
-| `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`. |
-| `auto new <name>` | Blank flow + prompt to fill in by hand. |
+| `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`, `--to DIR` (save into `DIR/flows`, `DIR/prompts`, `DIR/skills` instead of the auto home). |
+| `auto new <name> [--to DIR]` | Blank flow + prompt to fill in by hand, in the auto home or in `DIR`. |
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
 | `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--link` (symlink skills), `--check` (fail if exports are out of date), `--json`. |
 | `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
 | `auto takeover [NAME] [--json]` | The receiving side of a handover: take over the only one waiting here (or the named one), or list them to choose from. See [Agent handover](../guides/agent-handover.md). |
 | `auto handover --to BRAND [--source BRAND:ID\|BRAND:last] [--since SHA] [--writer BRAND] [--task TEXT]` | Hand the work in this repo to another agent session, checked step by step (release → accept). Subcommands: `new`, `next`, `check`, `status`, `detach`, `cancel`. See [Agent handover](../guides/agent-handover.md). |
 | `auto resume [ID] [--note TEXT] [--recheck] [--continue] [--from N] [--as-is] [--again] [options]` | Continue a failed or interrupted run, keeping the work that succeeded. **A flow run:** units that succeeded are kept (not run or paid for again); failed units run again, told why they failed; units an interrupted run never finished run too. **A chain:** continues from the link that broke. `--note` adds an instruction to the run's own note. `--recheck`: you fixed the files by hand, so check them again without running an agent. `--continue` (flow runs): reopen each failed unit's own agent conversation (Claude Code: a copy of it). `--from` and `--as-is` are for chains. Options such as `--brand`, `--var`, `--jobs` or `--max-cost` override the original run's; `--max-cost` covers what the resume spends. Without an id: the newest unfinished run started in this folder. See [Resuming a failed run](../guides/resuming.md). |
+| `auto note [RUN] "TEXT" [--now\|--hard [--yes]] [--file PATH] [--json]` | Add a note to a run in progress: guidance the agent gets while it works. Soft (the default): after its next tool call, or before it finishes (Claude Code), or at the next natural pause (other agents: the next step, file, link or retry). `--now`: its next tool call is refused with the note as the reason (Claude Code). `--hard`: auto stops the agent and continues the same conversation with the note; it shows the cost first and asks, or needs `--yes` without a terminal. `--file`: only the unit of an `--each` run working on that file. Without an id: the run in progress started in this folder. See [Live notes](../guides/live-notes.md). |
+| `auto note --list [RUN] [--json]` | A run's notes: level, status (waiting · delivered · not delivered), and where and how each was delivered. |
 | `auto dashboard [--port N] [--no-open]` | Web dashboard of every run, live (also `auto web`, or `w` in the UI). In a terminal it asks whether to run in the background; scripts get the foreground server. |
 | `auto dashboard --background` / `--foreground` | Skip the question. A background dashboard keeps serving for up to 4 hours, even after the terminal closes. |
 | `auto dashboard --status` / `--stop` | Where the background dashboard is and how long it has left / stop it now. |
@@ -27,6 +29,15 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto init` | Write the starter flows into your folders. |
 
 Global option: `--home <DIR>` picks the auto home (also accepted after a flow name).
+
+### Saving somewhere else: `--to DIR`
+
+`auto create … --to DIR` and `auto new <name> --to DIR` write into `DIR/flows`, `DIR/prompts` and `DIR/skills` (when `DIR` is an auto home, the folders its `auto.config.json` names). A flow finds its prompts and skills by name, so they are always saved together. Nothing is overwritten: a name that already exists there is refused.
+
+When auto won't find the new flow from the current home, it says how it will:
+
+- `DIR` has an `auto.config.json`: run auto in that folder (`cd DIR && auto <flow> …`).
+- otherwise: the `auto config set flows_dirs "…"` (and `prompts_dirs`, `skills_dirs`) commands that add it to this home's folders, or run it once with `auto --home DIR <flow> …`.
 
 ## Flow run options
 

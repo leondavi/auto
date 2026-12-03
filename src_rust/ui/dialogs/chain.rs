@@ -1,7 +1,6 @@
 //! Drawing the chain builder (`ui/chain_builder.rs`): the links with what
 //! each one gets from the link before, the selected link's options, the
-//! flow picker, the save steps and the file shown for approval. Also the
-//! "then …" note on the Run dialog for a chain run without saving.
+//! flow picker, the save steps and the file shown for approval.
 
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -656,32 +655,6 @@ fn review(frame: &mut Frame, hits: &mut Hits, r: &Review) {
             ("Back  esc", key(KeyCode::Esc), false),
         ],
     );
-}
-
-/// On the Run dialog's top border: the links that run after its flow, and
-/// variables they still need.
-pub fn then_banner(frame: &mut Frame, hits: &Hits, then: &[String], needs: &[String]) {
-    let Some(area) = hits.dialog else {
-        return;
-    };
-    let mut text = format!(" then {} ", then.join(" → "));
-    if !needs.is_empty() {
-        text.push_str(&format!("· needs {} ", needs.join(", ")));
-    }
-    // Leave the dialog's own title room on the left.
-    let room = area.width.saturating_sub(28) as usize;
-    if room < 12 || area.height == 0 {
-        return;
-    }
-    let text = fit(&text, room);
-    let w = text.chars().count() as u16;
-    let rect = Rect::new(area.right().saturating_sub(w + 2), area.y, w, 1).intersection(area);
-    let style = if needs.is_empty() {
-        theme::gold()
-    } else {
-        theme::warn_button()
-    };
-    frame.render_widget(Paragraph::new(text).style(style), rect);
 }
 
 /// Keep the head of `s` within `max` chars, ending with an ellipsis.

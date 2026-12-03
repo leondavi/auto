@@ -86,6 +86,15 @@ impl App {
                 buttons: vec![("Create  y", k('y')), ("Not now  n", k('n'))],
                 default: 0,
             },
+            Mode::AddFolders(place, _) => Confirm {
+                title: "Add to auto's folders",
+                question: format!(
+                    "Add {} to auto's folders so its flows show here? Only the folders are saved, in this home's auto.config.json.",
+                    crate::ui::render::shorten(&crate::ui::browser::pretty_path(&place.base), 60),
+                ),
+                buttons: vec![("Add  y", k('y')), ("Not now  n", k('n'))],
+                default: 0,
+            },
             Mode::ResumeRun(offer) => Confirm {
                 title: "Continue a run",
                 question: offer.run.headline(),

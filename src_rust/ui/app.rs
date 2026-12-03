@@ -15,8 +15,8 @@ use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
 use super::note::NoteEditor;
 use super::preflight::Refusal;
-use super::run_dialog::RunDialog;
 pub use super::text::Input;
+use super::wizard::RunWizard;
 use super::Launch;
 use crate::catalog::{Catalog, LoadIssue};
 use crate::config::{Config, Workspace};
@@ -26,11 +26,12 @@ mod confirm;
 mod dash;
 mod resume;
 mod run;
+mod save_place;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
 pub use resume::{ago, ResumeOffer, RunHistory};
-pub use run::{missing_vars, run_vars, RunChoices, RunField};
+pub use run::{run_vars, RunChoices};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
@@ -78,12 +79,9 @@ pub enum Mode {
     Normal,
     /// Editing the text value of the selected setting.
     EditSetting(Input),
-    /// The Run dialog: pick targets and options, then run the selected flow.
-    LaunchFlow(Box<RunDialog>),
-    /// Editing one of the Run dialog's text fields on top of it.
-    RunInput(Box<RunDialog>, RunField, Input),
-    /// Writing the run's note (`--note`) on top of the Run dialog.
-    RunNote(Box<RunDialog>, NoteEditor),
+    /// The Run wizard: what to work on, settings, review, then run the
+    /// selected flow (`ui/wizard`).
+    RunWizard(Box<RunWizard>),
     /// Managing the folder list of a Directories setting.
     EditDirs(Box<DirEditor>),
     ConfirmReset,
@@ -105,6 +103,11 @@ pub enum Mode {
     ResumeNote(Box<ResumeOffer>, NoteEditor),
     /// Building or editing a chain (`c` on the Flows tab).
     ChainBuilder(Box<super::chain_builder::ChainBuilder>),
+    /// Create tab, Browse…: picking a folder to save the new flow in.
+    SaveFolder(Box<super::browser::FileBrowser>),
+    /// The flow (named) was saved where auto doesn't look from this home:
+    /// add that place's folders to the config?
+    AddFolders(Box<crate::authoring::Place>, String),
     Help,
 }
 
@@ -156,10 +159,10 @@ pub struct App {
     pub create: CreateState,
     /// Folder the UI was started in; the file browser starts here.
     pub start_dir: PathBuf,
-    /// Run dialog options (agent, one-per-file, parallelism).
+    /// The Run wizard's choices (targets, variables, agent…).
     pub run_choices: RunChoices,
     /// The last check before a run: what it was for, and its answer.
-    run_check: Option<(String, Result<(), Refusal>)>,
+    run_check: Option<(String, Result<Vec<String>, Refusal>)>,
     /// Last folder the file browser showed, reused on the next run.
     browser_dir: Option<PathBuf>,
     /// This home's background dashboard, as last seen (refreshed on tick).
@@ -180,6 +183,7 @@ impl App {
         let catalog = Catalog::load(&ws);
         let settings = settings::all(&ws.config);
         let ws_default_brand = ws.config.default_brand.clone();
+        let start_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut app = App {
             saved: ws.config.clone(),
             ws,
@@ -198,10 +202,10 @@ impl App {
             launch: None,
             quit: false,
             hits: Hits::default(),
-            create: CreateState::new(ws_default_brand),
+            create: CreateState::new(ws_default_brand, start_dir.clone()),
             run_choices: RunChoices::default(),
             run_check: None,
-            start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            start_dir,
             browser_dir: None,
             bg_dashboard: None,
             dashboard_checked: Instant::now(),
@@ -210,6 +214,7 @@ impl App {
             launched: None,
             after_run: None,
         };
+        app.create.recheck(&app.ws);
         app.refresh_dashboard();
         app.start_history_load();
         for list in &mut app.lists {
@@ -328,6 +333,7 @@ impl App {
         self.run_check = None;
         self.catalog = Catalog::load(&self.ws);
         self.settings = settings::all(&self.ws.config);
+        self.create.recheck(&self.ws);
         self.clamp_selection();
     }
 
@@ -355,11 +361,10 @@ impl App {
     /// the keyboard, never taken as keys (a newline would confirm it).
     pub fn on_paste(&mut self, text: &str) {
         match &mut self.mode {
-            Mode::RunNote(_, note) | Mode::ResumeNote(_, note) => note.insert(text),
-            Mode::EditSetting(input) | Mode::ChooseHome(input) | Mode::RunInput(_, _, input) => {
-                input.insert(text)
-            }
-            Mode::LaunchFlow(dialog) => dialog.browser.paste(text),
+            Mode::ResumeNote(_, note) => note.insert(text),
+            Mode::EditSetting(input) | Mode::ChooseHome(input) => input.insert(text),
+            Mode::RunWizard(wizard) => wizard.paste(text),
+            Mode::SaveFolder(picker) => picker.paste(text),
             Mode::EditDirs(editor) => {
                 if let Some(picker) = editor.picker.as_mut() {
                     picker.paste(text);
@@ -393,15 +398,16 @@ impl App {
                 return;
             }
             Mode::EditSetting(input) => self.on_edit_key(input, key),
-            Mode::LaunchFlow(dialog) => self.on_launch_key(dialog, key),
-            Mode::RunInput(dialog, field, input) => {
-                self.on_run_input_key(dialog, field, input, key)
-            }
-            Mode::RunNote(dialog, note) => self.on_run_note_key(dialog, note, key),
+            Mode::RunWizard(wizard) => self.on_wizard_key(wizard, key),
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
             Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
             Mode::ChainBuilder(b) => self.on_chain_key(b, key),
+            Mode::SaveFolder(picker) => self.on_save_folder_key(picker, key),
+            Mode::AddFolders(place, name) => {
+                self.on_add_folders_key(&place, &name, key);
+                Mode::Normal
+            }
             Mode::DashboardStart => {
                 match key.code {
                     KeyCode::Char('b') => self.start_dashboard(true),
@@ -508,7 +514,7 @@ impl App {
     /// Keys whose meaning depends on the active tab.
     fn on_tab_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
-            (Tab::Flows, KeyCode::Enter) => self.open_run_dialog(),
+            (Tab::Flows, KeyCode::Enter) => self.open_run_wizard(),
             (Tab::Flows, KeyCode::Char('c')) => self.open_chain_builder(),
             (Tab::Flows, KeyCode::Char('x')) => {
                 if let Some(flow) = self.catalog.flows.get(self.selected()) {
@@ -597,8 +603,11 @@ impl App {
                 typing && !(key.code == KeyCode::Esc && self.create.input.value.is_empty())
             }
             create::Outcome::Saved(name) => {
-                self.reload();
-                self.toast(format!("flow {name} saved"), ToastKind::Success);
+                self.after_flow_saved(name);
+                true
+            }
+            create::Outcome::Browse => {
+                self.open_save_folder();
                 true
             }
             create::Outcome::OpenFlow(name) => {
@@ -827,7 +836,7 @@ impl App {
             saved: self.saved.clone(),
             create: std::mem::replace(
                 &mut self.create,
-                CreateState::new(self.ws.config.default_brand.clone()),
+                CreateState::new(self.ws.config.default_brand.clone(), self.start_dir.clone()),
             ),
             run_choices: self.run_choices.clone(),
             browser_dir: self.browser_dir.clone(),

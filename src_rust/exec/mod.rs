@@ -12,6 +12,7 @@
 
 pub mod budget;
 mod denied;
+mod live;
 pub mod process;
 mod recheck;
 pub mod report;
@@ -142,6 +143,10 @@ pub trait Observer: Sync {
     fn unit_started(&self, _index: usize, _label: &str) {}
     fn attempt_started(&self, _index: usize, _brand: &str, _attempt: u32) {}
     fn unit_finished(&self, _index: usize, _label: &str, _unit: &UnitReport) {}
+    /// Which recorded run this is, so it can take live notes (`auto note`).
+    fn run_ids(&self) -> Option<crate::notes::deliver::RunIds> {
+        None
+    }
 }
 
 /// How many auto runs are nested around this process: an agent started by
@@ -197,6 +202,22 @@ struct Ctx<'a> {
     budget: Option<std::sync::Arc<budget::Budget>>,
     /// Warnings already printed (each once per run, not once per unit).
     warned: Mutex<Vec<String>>,
+    /// Live notes (`auto note`) for this run, when it takes them.
+    notes: Option<crate::notes::deliver::Channel>,
+}
+
+/// One attempt of one unit: what [`run_attempt`] needs besides the plan.
+struct Try<'a> {
+    /// The unit's position (0-based) and label.
+    unit: usize,
+    label: &'a str,
+    attempt: u32,
+    /// What went wrong before (a retry, or a resumed unit's last run).
+    previous: Option<&'a str>,
+    /// Continue this conversation on the first step.
+    conversation: Option<brands::session::Session>,
+    /// The agent gets notes between tool calls (Claude Code's hooks).
+    hooks: bool,
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -242,6 +263,9 @@ pub fn run_observed(
         }
     };
     let jobs = x.jobs.max(1).min(units.len().max(1));
+    let notes = observer
+        .run_ids()
+        .and_then(|ids| crate::notes::deliver::Channel::open(&ids, flow));
     // A cost cap needs each step's cost, which agents report only in their
     // JSON output: capture it (output is shown when each step finishes).
     let stream = !x.capture && x.budget.is_none() && jobs == 1 && units.len() == 1;
@@ -273,6 +297,7 @@ pub fn run_observed(
         observer,
         budget: x.budget.clone(),
         warned: Mutex::new(Vec::new()),
+        notes,
     };
 
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();
@@ -285,6 +310,9 @@ pub fn run_observed(
                 let label = unit_label(flow, &spec.paths);
                 observer.unit_started(spec.index, &label);
                 let report = run_unit(&ctx, spec, total);
+                if let Some(n) = &ctx.notes {
+                    n.unit_finished(spec.index);
+                }
                 observer.unit_finished(spec.index, &label, &report);
                 *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
             });
@@ -410,19 +438,24 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             .collect();
         // A streamed run shows the plan's warnings in its header; a captured
         // one must still say which read-only folders aren't enforced.
-        if ctx.output != Output::Tee && !ctx.quiet {
+        if ctx.output != Output::Tee {
             if let Some(w) = unenforced_warning(&plan) {
-                let mut warned = ctx.warned.lock().unwrap_or_else(|e| e.into_inner());
-                if !warned.contains(&w) {
-                    let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
-                    term::warn(&w);
-                    warned.push(w);
-                }
+                warn_once(ctx, w);
+            }
+        }
+        let hooks = live::gets_hooks(brand.as_ref(), &plan, ctx.notes.as_ref());
+        if let Some(n) = ctx.notes.as_ref().filter(|n| n.allowed()) {
+            n.unit_started(spec.index, &label, &plan.targets);
+            if brand.id() == "claude" && live::own_settings(&plan) {
+                warn_once(ctx, live::OWN_SETTINGS.to_string());
             }
         }
 
         for attempt in 1..=ctx.retries + 1 {
             ctx.observer.attempt_started(index - 1, brand_id, attempt);
+            if let Some(n) = &ctx.notes {
+                n.attempt_started(spec.index, brand_id, hooks);
+            }
             if total > 1 || attempt > 1 || brand_id != &ctx.chain[0] {
                 progress(ctx, index, total, &label, brand_id, attempt);
             } else if ctx.output == Output::Tee {
@@ -452,9 +485,14 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 brand.as_ref(),
                 &executable,
                 &plan,
-                attempt,
-                previous.as_deref(),
-                conversation,
+                &Try {
+                    unit: spec.index,
+                    label: &label,
+                    attempt,
+                    previous: previous.as_deref(),
+                    conversation,
+                    hooks,
+                },
             );
             let ok = result.ok;
             attempts.push(result);
@@ -489,16 +527,17 @@ fn run_attempt(
     brand: &dyn Brand,
     executable: &std::path::Path,
     plan: &Plan,
-    attempt: u32,
-    previous: Option<&str>,
-    conversation: Option<brands::session::Session>,
+    t: &Try,
 ) -> Attempt {
+    let attempt = t.attempt;
     let started = Instant::now();
     let started_wall = std::time::SystemTime::now();
     let structured = ctx.output == Output::Capture && brand.supports_structured();
-    let settings = ctx.ws.config.brand(brand.id());
     let mut env = env_for(plan);
     env.extend(identity_env(brand.id()));
+    if let Some(n) = &ctx.notes {
+        env.extend(n.env());
+    }
     let scratch = match Scratch::new() {
         Ok(s) => s,
         Err(e) => return failed_attempt(brand.id(), attempt, format!("{e:#}")),
@@ -525,7 +564,7 @@ fn run_attempt(
             },
             None => None,
         };
-        let prompt = match previous {
+        let base_prompt = match t.previous {
             Some(feedback) => format!(
                 "{}\n\n# The previous attempt failed\n\n{feedback}\n\nThe files may already contain that attempt's changes. \
                  Inspect them and fix what failed rather than starting over.\n",
@@ -533,72 +572,64 @@ fn run_attempt(
             ),
             None => step.request.prompt.clone(),
         };
+        // A natural pause: notes added so far go with the prompt.
+        let mut prompt = base_prompt.clone();
+        if let Some(n) = &ctx.notes {
+            let how = live::pause_how(t.label, plan, i, &step.label, attempt);
+            let texts = n.at_pause(t.unit, &how, true);
+            if !texts.is_empty() {
+                prompt.push_str(&crate::notes::prompt_block(&texts));
+            }
+        }
         // auto chooses the conversation's id where the CLI lets it (a new
         // one, or a fork's copy), so the run can always print how to get back in.
-        let wanted = match (&conversation, i) {
+        let wanted = match (&t.conversation, i) {
             (Some(c), 0) => c.clone(),
             _ => step.request.session.clone(),
         };
-        let session = if brand.is_custom() {
-            wanted
-        } else {
-            brands::session::choose_id(brand.id(), &wanted)
-        };
-        let assigned = brands::session::known_id(&session);
-        let req = AgentRequest {
+        let mut req = AgentRequest {
             system_file,
             structured,
             prompt,
-            session,
+            session: pick_session(brand, &wanted),
             ..step.request.clone()
         };
+        if let Some(json) = ctx.notes.as_ref().filter(|_| t.hooks) {
+            if let Some(json) = json.hook_settings(t.unit) {
+                live::add_hooks(&mut req, json);
+                req.prompt.push_str(live::HOOKS_EXPLAINED);
+            }
+        }
         // A cost cap is checked before every paid step.
-        if let Some(b) = &ctx.budget {
-            if let Err(why) = b.admit(&ctx.print_lock) {
-                // Keep the steps that already ran: their cost is real.
+        if let Err(why) = admit(ctx) {
+            // Keep the steps that already ran: their cost is real.
+            return Attempt {
+                steps,
+                ..failed_attempt(brand.id(), attempt, why)
+            };
+        }
+        let agent = Agent {
+            brand,
+            executable,
+            env: &env,
+            workdir: &plan.workdir,
+        };
+        let mut report = run_step(ctx, &agent, &req, &step.label, t.unit);
+        // A hard note stopped the agent: continue the same step with it.
+        while report.stopped_for_note {
+            if let Some(b) = &ctx.budget {
+                b.add(&report.usage, brand.id());
+            }
+            req = continue_after_stop(ctx, brand, &req, &base_prompt, &report, t.unit);
+            steps.push(report);
+            if let Err(why) = admit(ctx) {
                 return Attempt {
                     steps,
                     ..failed_attempt(brand.id(), attempt, why)
                 };
             }
+            report = run_step(ctx, &agent, &req, &step.label, t.unit);
         }
-        let inv = brand.invocation(&req, &settings);
-        let report = match process::run(
-            executable,
-            &inv,
-            &plan.workdir,
-            &env,
-            ctx.output,
-            ctx.timeout,
-        ) {
-            Ok(r) => {
-                let mut rep = step_report(brand, &step.label, r, ctx.output);
-                // Reported id first (a fork gets a new one), else the one we chose.
-                let id = rep.session.take().or(assigned.clone());
-                rep.resume = id.as_ref().and_then(|id| {
-                    brands::session::resume_line(
-                        brand.id(),
-                        id,
-                        &plan.workdir.display().to_string(),
-                    )
-                });
-                rep.session = id;
-                rep
-            }
-            Err(e) => StepReport {
-                label: step.label.clone(),
-                ok: false,
-                exit_code: None,
-                timed_out: false,
-                duration_ms: 0,
-                usage: Usage::default(),
-                output: None,
-                error: Some(format!("{e:#}")),
-                session: None,
-                resume: None,
-                denied: Vec::new(),
-            },
-        };
         // A headless agent can't ask for approval: say what it was refused,
         // even when it worked around it and the step looks fine.
         if !report.denied.is_empty() && !ctx.quiet {
@@ -617,7 +648,8 @@ fn run_attempt(
             break;
         }
     }
-    let steps_ok = steps.iter().all(|s| s.ok);
+    // A step stopped for a note was continued, not failed.
+    let steps_ok = steps.iter().filter(|s| !s.stopped_for_note).all(|s| s.ok);
     // Declared outputs must exist and have been written during this attempt:
     // "ok, but nothing produced" is a failure.
     let missing: Vec<String> = if steps_ok {
@@ -673,11 +705,142 @@ fn run_attempt(
     }
 }
 
+/// The agent of an attempt, and where and how it runs.
+struct Agent<'a> {
+    brand: &'a dyn Brand,
+    executable: &'a std::path::Path,
+    env: &'a [(String, String)],
+    workdir: &'a std::path::Path,
+}
+
+/// The conversation a step runs in: as wanted, with the id auto chooses
+/// where the CLI lets it (custom agents have no conversations to manage).
+fn pick_session(brand: &dyn Brand, wanted: &brands::session::Session) -> brands::session::Session {
+    if brand.is_custom() {
+        wanted.clone()
+    } else {
+        brands::session::choose_id(brand.id(), wanted)
+    }
+}
+
+/// The cost cap's word before a paid step.
+fn admit(ctx: &Ctx) -> std::result::Result<(), String> {
+    match &ctx.budget {
+        Some(b) => b.admit(&ctx.print_lock),
+        None => Ok(()),
+    }
+}
+
+/// Run one agent step and report it: its output, usage and conversation.
+/// A hard note can stop it (`stopped_for_note`).
+fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) -> StepReport {
+    let settings = ctx.ws.config.brand(a.brand.id());
+    let assigned = brands::session::known_id(&req.session);
+    let inv = a.brand.invocation(req, &settings);
+    let stop = ctx
+        .notes
+        .as_ref()
+        .filter(|n| n.allowed())
+        .map(|n| move || n.stop_requested(unit));
+    let stop: Option<process::StopCheck> = stop.as_ref().map(|f| f as process::StopCheck);
+    let result = process::run_stoppable(
+        a.executable,
+        &inv,
+        a.workdir,
+        a.env,
+        ctx.output,
+        ctx.timeout,
+        stop,
+    );
+    match result {
+        Ok(r) => {
+            let mut rep = step_report(a.brand, label, r, ctx.output);
+            // Reported id first (a fork gets a new one), else the one we chose.
+            let id = rep.session.take().or(assigned);
+            rep.resume = id.as_ref().and_then(|id| {
+                brands::session::resume_line(a.brand.id(), id, &a.workdir.display().to_string())
+            });
+            rep.session = id;
+            rep
+        }
+        Err(e) => StepReport {
+            label: label.to_string(),
+            error: Some(format!("{e:#}")),
+            ..StepReport::default()
+        },
+    }
+}
+
+/// A hard note stopped the step: the request that continues it, with the
+/// note. The same conversation where the agent can reopen it; otherwise a
+/// fresh start, told it was stopped partway.
+fn continue_after_stop(
+    ctx: &Ctx,
+    brand: &dyn Brand,
+    req: &AgentRequest,
+    base_prompt: &str,
+    stopped: &StepReport,
+    unit: usize,
+) -> AgentRequest {
+    let reopen = live::reopen(brand, stopped);
+    let how = if reopen.is_some() {
+        "stopped the agent and continued its conversation"
+    } else {
+        "stopped the agent and started the step again"
+    };
+    let texts = ctx
+        .notes
+        .as_ref()
+        .map(|n| n.at_pause(unit, how, reopen.is_none()))
+        .unwrap_or_default();
+    if !ctx.quiet {
+        let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
+        eprintln!(
+            "{} {}",
+            term::gold("◆"),
+            term::muted(&format!("{} stopped for a note: {how}", brand.id()))
+        );
+    }
+    match reopen {
+        Some(session) => AgentRequest {
+            prompt: live::resumed_prompt(&texts),
+            session: pick_session(brand, &session),
+            ..req.clone()
+        },
+        None => AgentRequest {
+            prompt: {
+                let mut p = live::fresh_prompt(base_prompt, &texts);
+                if req.prompt.contains(live::HOOKS_EXPLAINED) {
+                    p.push_str(live::HOOKS_EXPLAINED);
+                }
+                p
+            },
+            session: pick_session(brand, &brands::session::Session::New),
+            ..req.clone()
+        },
+    }
+}
+
+/// Print a warning once per run (not once per unit).
+fn warn_once(ctx: &Ctx, w: String) {
+    if ctx.quiet {
+        return;
+    }
+    let mut warned = ctx.warned.lock().unwrap_or_else(|e| e.into_inner());
+    if !warned.contains(&w) {
+        let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
+        term::warn(&w);
+        warned.push(w);
+    }
+}
+
 fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
     let parsed = (output != Output::Stream).then(|| brand.parse_output(&r.stdout));
     // The agent can fail a step itself: "AUTO_FAILED: <reason>".
     let declared = parsed.as_ref().and_then(|p| declared_failure(&p.text));
-    let error = if let (true, Some(reason)) = (r.success, &declared) {
+    let error = if r.stopped {
+        None
+    } else if let (true, Some(reason)) = (r.success, &declared) {
         Some(format!("agent reported failure: {reason}"))
     } else if r.success {
         None
@@ -698,6 +861,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
     StepReport {
         label: label.to_string(),
         ok: r.success && declared.is_none(),
+        stopped_for_note: r.stopped,
         exit_code: r.exit_code,
         timed_out: r.timed_out,
         duration_ms: ms(r.duration),
@@ -708,7 +872,8 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
             .as_ref()
             .map(|p| p.denied.clone())
             .unwrap_or_default(),
-        output: parsed.map(|p| p.text),
+        // A stopped agent has no final message (only partial output).
+        output: parsed.filter(|_| !r.stopped).map(|p| p.text),
         error,
     }
 }
@@ -902,6 +1067,8 @@ fn short(paths: &[String]) -> String {
 /// Print what would run without running it.
 pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
     let commands = command_lines(ws, plan)?;
+    let brand = brands::find(&ws.config, &plan.brand)
+        .with_context(|| format!("unknown brand '{}'", plan.brand))?;
     term::plan_header(plan);
     if let Some(line) = folders_line(plan) {
         term::dim(&line);
@@ -912,7 +1079,8 @@ pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
         if let Some(system) = &step.request.system {
             term::section("system / skills", system);
         }
-        term::section("prompt", &step.request.prompt);
+        let req = live::dry_run_request(brand.as_ref(), plan, &step.request);
+        term::section("prompt", &req.prompt);
     }
     Ok(())
 }
@@ -925,7 +1093,10 @@ pub fn command_lines(ws: &Workspace, plan: &Plan) -> Result<Vec<String>> {
     Ok(plan
         .steps
         .iter()
-        .map(|s| brand.invocation(&s.request, &settings).display(48))
+        .map(|s| {
+            let req = live::dry_run_request(brand.as_ref(), plan, &s.request);
+            brand.invocation(&req, &settings).display(48)
+        })
         .collect())
 }
 

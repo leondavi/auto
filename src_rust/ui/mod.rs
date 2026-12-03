@@ -2,19 +2,20 @@
 //!
 //! Browse flows, prompts and skills, see which agent CLIs are installed,
 //! pick the default brand, manage the content folders, and edit or reset
-//! every setting — with the keyboard or the mouse. Running a flow opens a
-//! file browser to pick targets, then closes the UI and hands the run back
-//! to the normal CLI path, so output streams to a regular terminal.
+//! every setting — with the keyboard or the mouse. Running a flow opens the
+//! Run wizard (what to work on, settings, review), then closes the UI and
+//! hands the run back to the normal CLI path, so output streams to a
+//! regular terminal.
 //!
 //! - `app.rs`     — state and key handling
 //! - `render.rs`  — frame layout, tab bar, status bar
 //! - `panes.rs`   — per-tab content
-//! - `dialogs.rs` — modal dialogs (run, folders, input, confirm, help,
-//!   continue a run)
+//! - `dialogs.rs` — modal dialogs (the Run wizard, folders, input,
+//!   confirm, help, continue a run)
 //! - `create.rs`  — the Create tab: describe → agent drafts → approve
 //! - `chain_builder.rs` — build or edit a chain of flows (`c` on Flows)
 //! - `browser.rs` — the file / folder browser
-//! - `run_dialog.rs` — the Run dialog's focus (files or buttons)
+//! - `wizard/`    — the Run wizard's steps, state and keys
 //! - `preflight.rs` — the check before a run: can it start, and if not, why
 //! - `note.rs`    — the multi-line note editor (`--note`)
 //! - `dirs.rs`    — the folder-list manager
@@ -22,7 +23,8 @@
 //! - `text.rs`    — text input and `key=value` parsing
 //! - `wrap.rs`    — word wrapping (with hanging indents)
 //! - `theme.rs`   — colours and reusable styles
-//! - `app/run.rs` — the Run dialog's choices and keys, and launching
+//! - `app/run.rs` — the Run wizard's choices, the check before a run, and
+//!   launching
 //! - `app/resume.rs` — run history, and continuing a failed run
 
 mod app;
@@ -36,9 +38,9 @@ mod note;
 mod panes;
 mod preflight;
 mod render;
-mod run_dialog;
 mod text;
 mod theme;
+mod wizard;
 mod wrap;
 
 #[cfg(test)]
@@ -49,6 +51,10 @@ mod flow_tests;
 mod resume_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+mod save_place_tests;
+#[cfg(test)]
+mod wizard_tests;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -137,7 +143,7 @@ fn short_path(p: &str) -> String {
 }
 
 /// Opaque UI state carried across a run (settings baseline, Create tab,
-/// Run dialog choices, selection).
+/// Run wizard choices, selection).
 pub struct Resume(app::Carry);
 
 /// How often the UI redraws while idle (drives the scan animation and toasts).
@@ -290,6 +296,8 @@ fn open_in_editor(terminal: &mut DefaultTerminal, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::app::{App, Mode, Tab};
+    use super::run_tests::focus;
+    use super::wizard::{Field, Row, Target};
     use super::{mouse, render};
     use crate::config::Workspace;
     use ratatui::backend::TestBackend;
@@ -343,12 +351,12 @@ mod tests {
             term.draw(|f| render::draw(f, &mut app)).unwrap();
             press(&mut app, KeyCode::Esc);
 
-            // Run dialog with the file browser.
+            // The Run wizard.
             press(&mut app, KeyCode::Enter);
-            assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+            assert!(matches!(app.mode, Mode::RunWizard(_)));
             term.draw(|f| render::draw(f, &mut app)).unwrap();
             if w > 100 {
-                dump(&term, "run dialog");
+                dump(&term, "run wizard");
             }
             press(&mut app, KeyCode::Esc);
 
@@ -390,18 +398,26 @@ mod tests {
         assert_eq!(app.tab, Tab::Brands);
     }
 
-    /// Run-dialog options (ctrl+e / ctrl+j) reach the launched flow.
+    /// One run per file (step 1) and parallel runs (step 2) reach the
+    /// launched flow.
     #[test]
-    fn run_dialog_options_reach_the_launch() {
+    fn run_wizard_options_reach_the_launch() {
         let mut app = App::new(workspace());
         press(&mut app, KeyCode::Enter);
-        assert!(matches!(app.mode, Mode::LaunchFlow(_)));
-        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        app.on_key(ctrl('j')); // 2 at a time (turns per-file on)
-        app.on_key(ctrl('j')); // 4 at a time
+        assert!(matches!(app.mode, Mode::RunWizard(_)));
+        focus(&mut app, &Row::Choice(Target::Files));
+        press(&mut app, KeyCode::Enter); // the browser
+        press(&mut app, KeyCode::Char('.')); // mark this folder
+        press(&mut app, KeyCode::Esc); // done
+        focus(&mut app, &Row::Each);
+        press(&mut app, KeyCode::Enter); // one run per file
         assert!(app.run_choices.each);
+        press(&mut app, KeyCode::Right); // Settings
+        focus(&mut app, &Row::Field(Field::Jobs));
+        press(&mut app, KeyCode::Enter); // 2 at a time
+        press(&mut app, KeyCode::Enter); // 4 at a time
         assert_eq!(app.run_choices.jobs, 4);
-        press(&mut app, KeyCode::Char('.')); // this folder as the target
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
         app.on_key(ctrl('d')); // dry run
         let launch = app.launch.take().expect("a launch");
         assert!(launch.args.dry_run && launch.args.each);
@@ -436,13 +452,13 @@ mod tests {
         click(&mut app, row.x + 2, row.y);
         assert_eq!(app.selected(), idx);
 
-        // Back to Flows; clicking the selected flow opens the Run dialog.
+        // Back to Flows; clicking the selected flow opens the Run wizard.
         let first_tab = app.hits.tabs[0].0;
         click(&mut app, first_tab.x + 1, first_tab.y);
         term.draw(|f| render::draw(f, &mut app)).unwrap();
         let (row, _) = app.hits.items[0];
         click(&mut app, row.x + 2, row.y);
-        assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+        assert!(matches!(app.mode, Mode::RunWizard(_)));
 
         // A click outside the dialog dismisses it.
         term.draw(|f| render::draw(f, &mut app)).unwrap();

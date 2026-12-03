@@ -1,12 +1,13 @@
 //! The chain builder's place in the app: `c` on the Flows tab opens it
 //! (a new chain starting with the selected flow, or the selected saved
 //! chain to edit), saving reloads and selects the chain, and "run now"
-//! opens the normal Run dialog for the first link with the others to run
+//! opens the normal Run wizard for the first link with the others to run
 //! after it, as `--then` would.
 //!
-//! The one-off chain rides along in the Run dialog's choices
-//! (`run_choices.then`): its check covers every link before anything
-//! runs, and it is used once (a launch or closing the dialog clears it).
+//! The one-off chain rides along in the wizard's choices
+//! (`run_choices.then`): the wizard shows its links, its check covers
+//! every link before anything runs, and it is used once (a launch or
+//! closing the wizard clears it).
 
 use ratatui::crossterm::event::KeyEvent;
 
@@ -15,7 +16,7 @@ use crate::catalog::{Flow, LinkRef};
 use crate::ui::chain_builder::{short_path, ChainBuilder, Ctx, Outcome, RunRequest};
 
 /// A chain made on the spot, as a flow, for the checks a saved chain gets.
-fn one_off(first: &str, then: &[String]) -> Flow {
+pub(super) fn one_off(first: &str, then: &[String]) -> Flow {
     let mut links = vec![LinkRef::Named(first.to_string())];
     links.extend(then.iter().cloned().map(LinkRef::Named));
     Flow {
@@ -116,7 +117,7 @@ impl App {
         }
     }
 
-    /// Open the Run dialog for the chain; `None` (with a toast) if its
+    /// Open the Run wizard for the chain; `None` (with a toast) if its
     /// first flow can't be selected.
     fn run_chain(&mut self, req: RunRequest) -> Option<Mode> {
         let (first, then) = match req {
@@ -135,30 +136,14 @@ impl App {
         };
         self.set_tab(Tab::Flows);
         self.lists[Tab::Flows.index()].select(Some(i));
-        self.open_run_dialog();
+        self.open_run_wizard();
         self.run_choices.then = then;
         Some(std::mem::replace(&mut self.mode, Mode::Normal))
     }
 
-    /// For the Run dialog: the links that run after its flow, and the
-    /// variables they need that aren't set yet.
-    pub fn chain_banner(&self) -> Option<(Vec<String>, Vec<String>)> {
-        let then = &self.run_choices.then;
-        if then.is_empty() {
-            return None;
-        }
-        let first = self.catalog.flows.get(self.selected())?.name.clone();
-        let given = &self.run_choices.vars;
-        let missing = crate::chain::required_vars(&one_off(&first, then), &self.catalog)
-            .into_iter()
-            .filter(|v| !given.iter().any(|(k, _)| k == v))
-            .collect();
-        Some((then.clone(), missing))
-    }
-
     /// Agents a link can be given: the installed ones once the scan is
     /// done, else every agent auto knows.
-    fn chain_agents(&self) -> Vec<String> {
+    pub(super) fn chain_agents(&self) -> Vec<String> {
         match &self.scan {
             Some(scan) => scan
                 .iter()

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
-use crate::authoring::{self, Proposal};
+use crate::authoring::{self, Place, Proposal};
 use crate::catalog::Catalog;
 use crate::cli::FlowArgs;
 use crate::compare::{self, CompareOptions};
@@ -20,6 +20,8 @@ use crate::exec::{self, ExecOptions};
 use crate::export::{self, ExportOptions};
 use crate::history::{self, Origin, Recorder, RunMeta, RunRecord};
 use crate::term;
+
+mod place;
 
 /// What composing one run of a flow takes from its options (shared with
 /// the UI's check before a run, `ui::preflight`).
@@ -164,6 +166,7 @@ pub fn conclude(
     args: &FlowArgs,
 ) -> Result<()> {
     report.run_id = recorder.map(Recorder::id);
+    report.live_notes = recorder.map(Recorder::live_notes).unwrap_or_default();
     // Resuming helps only when some work was done: a run that failed before
     // any agent started (a missing target or variable) is run again instead.
     let worked = report.units.iter().any(|u| {
@@ -365,27 +368,36 @@ pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
     Ok(())
 }
 
-/// `auto new <name>`.
-pub fn new_flow(ws: &Workspace, name: &str) -> Result<()> {
-    for path in authoring::new_template(ws, name)? {
+/// `auto new <name> [--to <dir>]`.
+pub fn new_flow(ws: &Workspace, name: &str, to: Option<&Path>) -> Result<()> {
+    let place = place::from_arg(ws, to)?;
+    for path in authoring::new_template_to(ws, name, &place)? {
         term::success(&format!("created {}", path.display()));
     }
-    println!(
-        "\n  Fill in the prompt, then try {}",
-        term::gold(&format!("auto {name} --path <file> --dry-run"))
-    );
+    if place.searched(ws) {
+        println!(
+            "\n  Fill in the prompt, then try {}",
+            term::gold(&format!("auto {name} --path <file> --dry-run"))
+        );
+    } else {
+        println!("\n  Fill in the prompt, then try it.");
+        place::print_how_to_run(ws, &place, name);
+    }
     Ok(())
 }
 
-/// `auto create "<description>"`: the agent drafts, the user approves.
+/// `auto create "<description>"`: the agent drafts, the user approves;
+/// `to` saves into another folder (see `actions/place.rs`).
 pub fn create(
     ws: &Workspace,
     description: &str,
     name: Option<&str>,
     brand: Option<&str>,
     yes: bool,
+    to: Option<&Path>,
 ) -> Result<()> {
     exec::check_depth()?;
+    let place = place::from_arg(ws, to)?;
     let brand = brand.map_or_else(|| ws.config.default_brand.clone(), str::to_string);
     crate::commands::check_brand(ws, Some(&brand))?;
     let interactive = io::stdin().is_terminal();
@@ -404,8 +416,13 @@ pub fn create(
             name,
             previous.as_ref().zip(feedback.as_deref()),
         )?;
-        show_proposal(ws, &proposal);
-        let issues = authoring::problems(ws, &proposal);
+        show_proposal(&place, &proposal);
+        for note in authoring::reused_elsewhere(ws, &proposal, &place) {
+            term::dim(&format!(
+                "{note}: auto must find that folder too, wherever the flow runs"
+            ));
+        }
+        let issues = authoring::problems_at(ws, &proposal, &place);
         for i in &issues {
             term::warn(i);
         }
@@ -413,7 +430,7 @@ pub fn create(
             if !issues.is_empty() {
                 bail!("the proposal has problems; run without --yes to revise it");
             }
-            return save(ws, &proposal);
+            return save(ws, &proposal, &place);
         }
         if !interactive {
             bail!("approval needed — run in a terminal, or pass --yes to save without asking");
@@ -424,7 +441,7 @@ pub fn create(
             "[r]evise · [n]o"
         })?;
         match choice.as_str() {
-            "y" | "yes" if issues.is_empty() => return save(ws, &proposal),
+            "y" | "yes" if issues.is_empty() => return save(ws, &proposal, &place),
             "r" | "revise" => {
                 feedback = Some(ask("What should change?")?);
                 previous = Some(proposal);
@@ -437,23 +454,17 @@ pub fn create(
     }
 }
 
-fn save(ws: &Workspace, proposal: &Proposal) -> Result<()> {
-    for path in authoring::save(ws, proposal)? {
+fn save(ws: &Workspace, proposal: &Proposal, to: &Place) -> Result<()> {
+    for path in authoring::save_to(ws, proposal, to)? {
         term::success(&format!("created {}", path.display()));
     }
-    println!(
-        "\n  Run it: {}   ·   preview: {}",
-        term::gold(&format!("auto {} --path <file>", proposal.flow.name)),
-        term::gold(&format!(
-            "auto {} --dry-run --path <file>",
-            proposal.flow.name
-        ))
-    );
+    place::print_how_to_run(ws, to, &proposal.flow.name);
     Ok(())
 }
 
-/// Print a proposal the way the user reviews it.
-fn show_proposal(ws: &Workspace, p: &Proposal) {
+/// Print a proposal the way the user reviews it: every file it would
+/// write into `place`.
+fn show_proposal(place: &Place, p: &Proposal) {
     println!(
         "\n{} {}  {}",
         term::gold("◆"),
@@ -463,7 +474,7 @@ fn show_proposal(ws: &Workspace, p: &Proposal) {
     if !p.notes.trim().is_empty() {
         println!("\n  {}", p.notes.trim());
     }
-    for (path, content) in authoring::preview(ws, p) {
+    for (path, content) in authoring::preview_to(place, p) {
         term::section(
             &format!("new file · {}", path.display()),
             content.trim_end(),

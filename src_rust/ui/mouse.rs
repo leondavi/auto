@@ -12,7 +12,6 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Position, Rect};
 
 use super::app::{App, Mode, Tab};
-use super::run_dialog::Focus;
 
 /// Clickable regions recorded during the last draw.
 #[derive(Debug, Default, Clone)]
@@ -24,13 +23,16 @@ pub struct Hits {
     pub items: Vec<(Rect, usize)>,
     pub list: Option<Rect>,
     pub detail: Option<Rect>,
-    /// The open dialog, its buttons, and (for Run) the file rows.
+    /// The open dialog, its buttons, and its rows (the Run wizard's
+    /// choices, settings or files).
     pub dialog: Option<Rect>,
     pub buttons: Vec<(Rect, KeyEvent)>,
     pub browser: Option<Rect>,
     pub browser_items: Vec<(Rect, usize)>,
     /// The header's dashboard chip (acts directly, never as a typed key).
     pub dashboard_chip: Option<Rect>,
+    /// Create tab: the Save to places → index of the place.
+    pub places: Vec<(Rect, usize)>,
 }
 
 impl Hits {
@@ -78,6 +80,8 @@ fn on_mouse_normal(app: &mut App, kind: MouseEventKind, pos: Position) {
                 app.open_dashboard();
             } else if let Some(tab) = find(&hits.tabs, pos) {
                 app.set_tab(tab);
+            } else if let Some(i) = find(&hits.places, pos) {
+                app.choose_place(i);
             } else if let Some(k) = find(&hits.status, pos) {
                 app.on_key(k);
             } else if let Some(idx) = find(&hits.items, pos) {
@@ -117,11 +121,12 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
         }
         // Right-click marks a file in the Run browser without opening it.
         MouseEventKind::Down(MouseButton::Right) => {
-            if let (Some(idx), Mode::LaunchFlow(d)) =
-                (find(&hits.browser_items, pos), &mut app.mode)
+            if let (Some(idx), Mode::RunWizard(w)) = (find(&hits.browser_items, pos), &mut app.mode)
             {
-                d.focus = Focus::Files;
-                let b = &mut d.browser;
+                if !w.browsing {
+                    return;
+                }
+                let b = &mut w.browser;
                 b.select(idx);
                 if let Some(e) = b
                     .selected()
@@ -141,21 +146,15 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
 /// Click on a dialog row: select it, or activate it when already selected.
 fn click_row(app: &mut App, idx: usize) {
     match &mut app.mode {
-        Mode::LaunchFlow(d) => {
-            d.focus = Focus::Files;
-            let b = &mut d.browser;
-            if b.state.selected() == Some(idx) {
-                b.activate();
-            } else {
-                b.select(idx);
-            }
-        }
+        Mode::RunWizard(_) => app.on_wizard_click(idx),
         Mode::EditDirs(e) => match e.picker.as_mut() {
             Some(p) if p.state.selected() == Some(idx) => p.activate(),
             Some(p) => p.select(idx),
             None => e.select(idx),
         },
         Mode::ChainBuilder(_) => app.on_chain_click(idx),
+        Mode::SaveFolder(p) if p.state.selected() == Some(idx) => p.activate(),
+        Mode::SaveFolder(p) => p.select(idx),
         _ => {}
     }
 }
@@ -163,11 +162,12 @@ fn click_row(app: &mut App, idx: usize) {
 /// Wheel over a dialog list.
 fn scroll_rows(app: &mut App, delta: isize) {
     match &mut app.mode {
-        Mode::LaunchFlow(d) => d.browser.move_by(delta),
+        Mode::RunWizard(w) => w.scroll(delta),
         Mode::EditDirs(e) => match e.picker.as_mut() {
             Some(p) => p.move_by(delta),
             None => e.move_by(delta),
         },
+        Mode::SaveFolder(p) => p.move_by(delta),
         _ => {}
     }
 }

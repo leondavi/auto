@@ -40,6 +40,7 @@ mod export;
 mod handover;
 mod history;
 mod ids;
+mod notes;
 mod resume;
 mod scaffold;
 mod scan;
@@ -58,6 +59,10 @@ use config::Workspace;
 use export::ExportOptions;
 
 fn main() -> ExitCode {
+    // Claude Code's live-note hook: answered before anything else is loaded.
+    if let Some(code) = notes::hook::intercept() {
+        return code;
+    }
     quiet_on_closed_output();
     let cli = Cli::parse();
     match dispatch(cli) {
@@ -233,6 +238,18 @@ fn dispatch(cli: Cli) -> Result<()> {
                 origin: None,
             },
         ),
+        Some(Command::Note {
+            args,
+            now,
+            hard,
+            file,
+            yes,
+            list,
+            json,
+        }) => notes::command::note(
+            &ws,
+            cli::note_options(args, now, hard, file, yes, list, json)?,
+        ),
         Some(Command::Dashboard {
             port,
             no_open,
@@ -262,14 +279,16 @@ fn dispatch(cli: Cli) -> Result<()> {
             name,
             brand,
             yes,
+            to,
         }) => actions::create(
             &ws,
             &description.join(" "),
             name.as_deref(),
             brand.as_deref(),
             yes,
+            to.as_deref(),
         ),
-        Some(Command::New { name }) => actions::new_flow(&ws, &name),
+        Some(Command::New { name, to }) => actions::new_flow(&ws, &name, to.as_deref()),
         Some(Command::Guide) => {
             print!("{}", include_str!("../agent_start_here.md"));
             Ok(())

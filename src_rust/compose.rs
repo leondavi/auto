@@ -118,6 +118,9 @@ pub struct Plan {
     /// Read-only folders the agent's CLI keeps from file edits, but not
     /// from the shell commands the flow allows (Claude Code).
     pub commands_unchecked: bool,
+    /// The flow takes live notes (`auto note`); `false` when it sets
+    /// `"live_notes": false`.
+    pub live_notes: bool,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -525,6 +528,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         create_dirs,
         unenforced,
         commands_unchecked,
+        live_notes: flow.live_notes != Some(false),
     })
 }
 
@@ -629,7 +633,7 @@ pub fn resolve_targets(
 }
 
 /// Whether a prompt template refers to its targets.
-fn needs_target(body: &str) -> bool {
+pub fn needs_target(body: &str) -> bool {
     let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     compact.contains("{{path}}") || compact.contains("{{files}}")
 }
