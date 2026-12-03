@@ -1,0 +1,616 @@
+//! `auto note [RUN] "text"` and `auto note --list [RUN]`.
+//!
+//! Which run: a full id, or a unique start or end of one; without one, the
+//! running run started in this folder. A chain's link means its chain:
+//! notes on a chain apply to its running and later links.
+//!
+//! Refused: a run that isn't running (finished, or its process is gone), a
+//! flow with `"live_notes": false`, comparisons and agent handovers. An
+//! agent (`AUTO_DEPTH > 0`) may add soft and `now` notes, up to
+//! [`AGENT_CAP`] per run, but may not stop a run it is itself part of.
+
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+
+use super::deliver::RUNS_ENV;
+use super::store::Store;
+use super::{Level, Note, NotesFile, Status, UnitKey, UnitState, AGENT_CAP, MAX_TEXT};
+use crate::config::Workspace;
+use crate::history::{self, RunRecord};
+use crate::term;
+use crate::usage::Usage;
+
+/// What `auto note` was asked to do.
+#[derive(Debug, Default)]
+pub struct NoteOptions {
+    pub run: Option<String>,
+    pub text: Option<String>,
+    pub level: Level,
+    pub file: Option<String>,
+    pub yes: bool,
+    pub list: bool,
+    pub json: bool,
+}
+
+pub fn note(ws: &Workspace, o: NoteOptions) -> Result<()> {
+    let runs = history::all_runs(&ws.home);
+    let record = find(&runs, o.run.as_deref(), o.list)?;
+    let target = chain_of(&runs, record);
+    let store =
+        Store::new(&history::runs_dir(&ws.home), &target.id).context("this run has no valid id")?;
+    if o.list {
+        return list(target, &store, o.json);
+    }
+    let text = o.text.as_deref().map(str::trim).unwrap_or_default();
+    check_text(text)?;
+    refuse_unless_open(target)?;
+    let file = store.read().with_context(|| {
+        format!(
+            "run {} doesn't take live notes (it was started by an auto without them, or without run history)",
+            target.id
+        )
+    })?;
+    if let Some(why) = &file.refused {
+        bail!("run {} doesn't take live notes: {why}", target.id);
+    }
+    let from_agent = crate::exec::depth() > 0;
+    if from_agent {
+        agent_rules(target, record, &file, o.level)?;
+    }
+    let path = o
+        .file
+        .as_deref()
+        .map(|f| unit_file(f, target, &file))
+        .transpose()?;
+    let units = targets(&file, o.level, path.as_deref())?;
+    if o.level == Level::Hard {
+        confirm_hard(&runs, target, o.yes)?;
+    }
+    let mut new = Note {
+        level: o.level,
+        text: text.to_string(),
+        file: path,
+        added_at: history::now_ms(),
+        units,
+        from_agent,
+        ..Note::default()
+    };
+    let file = store.update(std::time::Duration::from_secs(3), |f| {
+        new.id = f.next_id();
+        f.notes.push(new.clone());
+        f.clone()
+    })?;
+    if record.id != target.id && !o.json {
+        term::dim(&format!(
+            "run {} is link {} of chain run {}: the note goes to the chain (its running and later links)",
+            record.id,
+            record.link.map_or(0, |l| l + 1),
+            target.id
+        ));
+    }
+    report_added(target, &new, &file, o.json)
+}
+
+/// A note is text only, not empty and at most [`MAX_TEXT`] bytes.
+pub fn check_text(text: &str) -> Result<()> {
+    if text.is_empty() {
+        bail!("say what the note is: auto note [RUN] \"text\"");
+    }
+    if text.len() > MAX_TEXT {
+        bail!(
+            "a note is at most {} KB (this one is {} bytes): put the details in a file and point the note at it",
+            MAX_TEXT / 1024,
+            text.len()
+        );
+    }
+    Ok(())
+}
+
+/// The run `query` names (any run, a link too), or the one running in
+/// this folder.
+fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r RunRecord> {
+    let Some(q) = query else {
+        let here = std::env::current_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        let running: Vec<&RunRecord> = runs
+            .iter()
+            .filter(|r| r.parent.is_none() && r.cwd == here && is_live(r))
+            .filter(|r| r.kind == "flow" || r.kind == "chain")
+            .collect();
+        return match running.as_slice() {
+            [one] => Ok(one),
+            [] if any => runs
+                .iter()
+                .find(|r| r.parent.is_none() && r.cwd == here)
+                .context("no run was started in this folder (pass a run id)"),
+            [] => bail!(
+                "no run is running in this folder — pass a run id (see `auto dashboard`); to continue a run that stopped, use `auto resume ID --note \"…\"`"
+            ),
+            many => bail!(
+                "{} runs are running in this folder: {} — pass one's id",
+                many.len(),
+                many.iter()
+                    .map(|r| format!("{} ({})", r.id, r.flow))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+    };
+    if let Some(r) = runs.iter().find(|r| r.id == q) {
+        return Ok(r);
+    }
+    let matches: Vec<&RunRecord> = runs
+        .iter()
+        .filter(|r| r.id.starts_with(q) || r.id.ends_with(q))
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => bail!("no run matches '{q}' (see `auto dashboard` for run ids)"),
+        many => bail!(
+            "'{q}' matches {} runs: {} — give more of the id",
+            many.len(),
+            many.iter()
+                .take(4)
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// Running, and its process still there.
+fn is_live(r: &RunRecord) -> bool {
+    r.status == Some(history::Status::Running) && (r.pid.is_none() || r.process_alive())
+}
+
+/// A chain's link stands for its chain (when the chain is in history).
+fn chain_of<'r>(runs: &'r [RunRecord], r: &'r RunRecord) -> &'r RunRecord {
+    r.parent
+        .as_ref()
+        .and_then(|p| runs.iter().find(|c| &c.id == p))
+        .unwrap_or(r)
+}
+
+/// Refuse runs that can't take a note now, saying what to do instead.
+pub fn refuse_unless_open(r: &RunRecord) -> Result<()> {
+    if r.kind == "compare" {
+        bail!("run {} is a comparison: it doesn't take live notes", r.id);
+    }
+    if r.tags.iter().any(|t| t.starts_with("handover:")) {
+        bail!(
+            "run {} is part of an agent handover: it doesn't take live notes (use the handover's brief)",
+            r.id
+        );
+    }
+    match r.status {
+        Some(history::Status::Running) if r.pid.is_some() && !r.process_alive() => bail!(
+            "run {}'s process ({}) is gone, so it isn't running any more — continue it with a note: auto resume {} --note \"…\"",
+            r.id,
+            r.pid.unwrap_or_default(),
+            r.id
+        ),
+        Some(history::Status::Running) => Ok(()),
+        Some(history::Status::Done) => bail!(
+            "run {} isn't running: it finished. Notes are for runs in progress; run the flow again with --note \"…\"",
+            r.id
+        ),
+        _ => bail!(
+            "run {} isn't running — to continue it with a note: auto resume {} --note \"…\"",
+            r.id,
+            r.id
+        ),
+    }
+}
+
+/// What agents may not do: stop a run they are part of, or add more than
+/// [`AGENT_CAP`] notes to one run.
+fn agent_rules(
+    target: &RunRecord,
+    record: &RunRecord,
+    file: &NotesFile,
+    level: Level,
+) -> Result<()> {
+    let inside = std::env::var(RUNS_ENV).unwrap_or_default();
+    let mine = inside
+        .split(',')
+        .any(|id| id == target.id || id == record.id);
+    if level == Level::Hard && mine {
+        bail!(
+            "you are an agent inside run {}: --hard would stop the run you are part of. Use a soft note or --now",
+            target.id
+        );
+    }
+    let added = file.notes.iter().filter(|n| n.from_agent).count();
+    if added >= AGENT_CAP {
+        bail!(
+            "agents have already added {added} notes to run {} (the most allowed): leave the rest to the person running it",
+            target.id
+        );
+    }
+    Ok(())
+}
+
+/// `--file`: the absolute path of one unit's target, which must be one of
+/// the run's units.
+fn unit_file(given: &str, r: &RunRecord, file: &NotesFile) -> Result<String> {
+    let here = std::env::current_dir().context("reading current directory")?;
+    let path = here.join(crate::config::expand_tilde(given));
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let shown = path.display().to_string();
+    let known = file
+        .units
+        .iter()
+        .flat_map(|u| &u.targets)
+        .cloned()
+        .chain(
+            r.planned
+                .iter()
+                .flatten()
+                .map(|p| Path::new(&r.cwd).join(p).display().to_string()),
+        )
+        .any(|t| super::same_file(&t, &shown));
+    if !known {
+        bail!(
+            "{given} isn't one of run {}'s files (--file picks one unit of an --each run)",
+            r.id
+        );
+    }
+    Ok(shown)
+}
+
+/// The units a `now` or `hard` note is for: those running now (on `file`,
+/// when given). Soft notes wait for every unit not finished.
+fn targets(file: &NotesFile, level: Level, path: Option<&str>) -> Result<Vec<UnitKey>> {
+    if level == Level::Soft {
+        return Ok(Vec::new());
+    }
+    let running: Vec<&UnitState> = file
+        .units
+        .iter()
+        .filter(|u| u.running && u.refused.is_none())
+        .filter(|u| path.is_none_or(|p| u.targets.iter().any(|t| super::same_file(t, p))))
+        .collect();
+    if running.is_empty() {
+        bail!(
+            "no agent is working on {} right now — a soft note (without --{}) reaches the next one",
+            path.unwrap_or("this run"),
+            level.label()
+        );
+    }
+    if level == Level::Now && !running.iter().any(|u| u.hooks) {
+        let brands = brands_of(&running);
+        bail!(
+            "--now refuses the agent's next tool call, which needs Claude Code's hooks; {brands} gets notes only at natural pauses (the next file, step, link or retry). \
+             Add a soft note, or use --hard to stop it now"
+        );
+    }
+    Ok(running.iter().map(|u| u.key()).collect())
+}
+
+fn brands_of(units: &[&UnitState]) -> String {
+    let mut out: Vec<&str> = units
+        .iter()
+        .map(|u| u.brand.as_deref().unwrap_or("the agent"))
+        .collect();
+    out.dedup();
+    out.join(", ")
+}
+
+/// `--hard` re-sends the conversation: say what that costs and ask.
+fn confirm_hard(runs: &[RunRecord], target: &RunRecord, yes: bool) -> Result<()> {
+    eprintln!("{}", term::muted(&hard_cost(last_step_usage(runs, target))));
+    if yes {
+        return Ok(());
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        bail!("--hard stops the agent: pass --yes to confirm without a terminal");
+    }
+    if !crate::commands::confirm("Stop the agent and continue with this note?")? {
+        bail!("nothing was added");
+    }
+    Ok(())
+}
+
+/// What a hard note costs, in words, from the run's last recorded step.
+pub fn hard_cost(last: Option<Usage>) -> String {
+    let base = "--hard stops the agent and continues its conversation with your note, so the conversation so far is sent again.";
+    let cache = "It is cheaper within about 5 minutes of the agent's last activity, thanks to prompt caching.";
+    match last {
+        Some(u) if u.input_tokens.is_some() || u.cost_usd.is_some() => {
+            let tokens = u
+                .input_tokens
+                .map(|t| format!("{t} input tokens"))
+                .unwrap_or_else(|| "its input".into());
+            let cost = u
+                .cost_usd
+                .map(|c| format!(" (${c:.4})"))
+                .unwrap_or_default();
+            format!("{base} Estimate: about as much as the run's last recorded step, {tokens}{cost}. {cache}")
+        }
+        _ => format!(
+            "{base} No step of this run has finished yet, so there is no estimate: expect about the size of the conversation so far. {cache}"
+        ),
+    }
+}
+
+/// The usage of the last step the run (or its chain's links) recorded.
+fn last_step_usage(runs: &[RunRecord], r: &RunRecord) -> Option<Usage> {
+    let mut records: Vec<&RunRecord> = vec![r];
+    records.extend(runs.iter().filter(|x| x.parent.as_deref() == Some(&r.id)));
+    records
+        .iter()
+        .flat_map(|rec| &rec.units)
+        .filter_map(|u| serde_json::from_value::<crate::exec::report::UnitReport>(u.clone()).ok())
+        .flat_map(|u| u.attempts.into_iter().flat_map(|a| a.steps))
+        .filter(|s| !s.usage.is_empty())
+        .map(|s| s.usage)
+        .next_back()
+}
+
+/// Say the note was added, and how it reaches each agent.
+fn report_added(r: &RunRecord, note: &Note, file: &NotesFile, json_out: bool) -> Result<()> {
+    let how = delivery(note, file);
+    if json_out {
+        let v = json!({ "run": r.id, "note": note, "delivery": how });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+    term::success(&format!(
+        "note {} added to run {} ({}, {})",
+        note.id,
+        r.id,
+        r.flow,
+        note.level.label()
+    ));
+    for line in &how {
+        println!("  {}", term::muted(line));
+    }
+    println!(
+        "  {}",
+        term::muted(&format!("see where it went: auto note --list {}", r.id))
+    );
+    Ok(())
+}
+
+/// How `note` reaches the agents of the run, one line per kind of agent.
+pub fn delivery(note: &Note, file: &NotesFile) -> Vec<String> {
+    let units: Vec<&UnitState> = file
+        .units
+        .iter()
+        .filter(|u| u.running && u.refused.is_none() && note.applies_to(u))
+        .collect();
+    let mut lines: Vec<String> = Vec::new();
+    for u in &units {
+        let brand = u.brand.as_deref().unwrap_or("the agent");
+        let line = match (note.level, u.hooks) {
+            (Level::Soft, true) => format!("{brand}: delivered after its next tool call (or before it finishes)"),
+            (Level::Soft, false) => format!(
+                "{brand}: delivered at the next natural pause (when the next file, step, link or retry starts)"
+            ),
+            (Level::Now, true) => format!("{brand}: its next tool call is refused, with your note as the reason"),
+            (Level::Now, false) => format!("{brand}: delivered at the next natural pause (it can't take notes between tool calls)"),
+            (Level::Hard, _) if resumable(brand) => format!(
+                "{brand}: auto stops it within about a second and continues the same conversation with your note"
+            ),
+            (Level::Hard, _) => format!(
+                "{brand}: auto stops it and starts the step again with your note (it can't reopen its conversation)"
+            ),
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    if file.units.iter().any(|u| u.running && u.refused.is_some()) {
+        lines.push("the running link's flow doesn't take live notes: later links get it".into());
+    }
+    if lines.is_empty() {
+        lines.push("delivered when the next agent starts".into());
+    }
+    lines
+}
+
+/// Whether auto can reopen `brand`'s conversation after stopping it.
+fn resumable(brand: &str) -> bool {
+    crate::brands::session::caps(brand).resume
+}
+
+/// `auto note --list`: the run's notes, their status, and where and how
+/// each was delivered.
+fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
+    let (notes, units) = match store.read() {
+        Some(f) => (f.notes, f.units),
+        None => (r.live_notes.clone(), Vec::new()),
+    };
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "run": r.id, "notes": notes }))?
+        );
+        return Ok(());
+    }
+    if notes.is_empty() {
+        term::dim(&format!("run {} ({}) has no live notes", r.id, r.flow));
+        return Ok(());
+    }
+    println!("{} {} {}", term::gold("◆"), r.flow, term::muted(&r.id));
+    let now = history::now_ms();
+    for n in &notes {
+        println!(
+            "\n  {} {} {}  {}",
+            term::gold(&format!("#{}", n.id)),
+            n.level.label(),
+            status_mark(n.status),
+            term::muted(&ago(n.added_at, now))
+        );
+        for line in n.text.lines() {
+            println!("    {line}");
+        }
+        for d in &n.deliveries {
+            println!(
+                "    {} {} · {} · {}",
+                term::muted("→"),
+                unit_name(&units, d.link, d.unit),
+                d.how,
+                term::muted(&ago(d.at, now))
+            );
+        }
+    }
+    Ok(())
+}
+
+fn status_mark(s: Status) -> String {
+    match s {
+        Status::Delivered => term::green(s.label()),
+        Status::Waiting => term::gold(s.label()),
+        Status::NotDelivered => term::red(s.label()),
+    }
+}
+
+/// A unit as people know it: its file, else its position.
+fn unit_name(units: &[UnitState], link: Option<usize>, unit: usize) -> String {
+    let label = units
+        .iter()
+        .find(|u| u.link == link && u.unit == unit)
+        .map(|u| u.label.clone());
+    match (label, link) {
+        (Some(l), Some(i)) => format!("link {} ({l})", i + 1),
+        (Some(l), None) => l,
+        (None, Some(i)) => format!("link {}", i + 1),
+        (None, None) => format!("unit {}", unit + 1),
+    }
+}
+
+fn ago(then: u64, now: u64) -> String {
+    let s = now.saturating_sub(then) / 1000;
+    match s {
+        0..=59 => format!("{s}s ago"),
+        60..=3599 => format!("{}m ago", s / 60),
+        _ => format!("{}h ago", s / 3600),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running(id: &str) -> RunRecord {
+        RunRecord {
+            id: id.into(),
+            kind: "flow".into(),
+            status: Some(history::Status::Running),
+            ..RunRecord::default()
+        }
+    }
+
+    #[test]
+    fn refuses_runs_that_cant_take_notes() {
+        assert!(refuse_unless_open(&running("r1")).is_ok());
+        let done = RunRecord {
+            status: Some(history::Status::Done),
+            ..running("r2")
+        };
+        assert!(format!("{}", refuse_unless_open(&done).unwrap_err()).contains("finished"));
+        let failed = RunRecord {
+            status: Some(history::Status::Error),
+            ..running("r3")
+        };
+        assert!(format!("{}", refuse_unless_open(&failed).unwrap_err())
+            .contains("auto resume r3 --note"));
+        let handover = RunRecord {
+            tags: vec!["handover:amber-otter".into()],
+            ..running("r4")
+        };
+        assert!(format!("{}", refuse_unless_open(&handover).unwrap_err()).contains("handover"));
+        let compare = RunRecord {
+            kind: "compare".into(),
+            ..running("r5")
+        };
+        assert!(refuse_unless_open(&compare).is_err());
+        // A pid that can't be alive: the process is gone.
+        let gone = RunRecord {
+            pid: Some(u32::MAX - 1),
+            ..running("r6")
+        };
+        assert!(format!("{}", refuse_unless_open(&gone).unwrap_err()).contains("is gone"));
+    }
+
+    #[test]
+    fn text_is_capped() {
+        assert!(check_text("").is_err());
+        assert!(check_text("use tabs").is_ok());
+        assert!(check_text(&"x".repeat(MAX_TEXT + 1)).is_err());
+    }
+
+    #[test]
+    fn now_needs_a_running_agent_with_hooks() {
+        let mut file = NotesFile::default();
+        assert!(targets(&file, Level::Now, None).is_err(), "nothing running");
+        file.upsert(UnitState {
+            unit: 0,
+            brand: Some("copilot".into()),
+            running: true,
+            ..UnitState::default()
+        });
+        let err = targets(&file, Level::Now, None).unwrap_err().to_string();
+        assert!(
+            err.contains("copilot gets notes only at natural pauses"),
+            "{err}"
+        );
+        assert_eq!(targets(&file, Level::Hard, None).unwrap().len(), 1);
+        assert!(targets(&file, Level::Soft, None).unwrap().is_empty());
+        file.upsert(UnitState {
+            unit: 1,
+            brand: Some("claude".into()),
+            hooks: true,
+            running: true,
+            ..UnitState::default()
+        });
+        assert_eq!(targets(&file, Level::Now, None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn delivery_says_how_per_agent() {
+        let mut file = NotesFile::default();
+        file.upsert(UnitState {
+            unit: 0,
+            brand: Some("claude".into()),
+            hooks: true,
+            running: true,
+            ..UnitState::default()
+        });
+        file.upsert(UnitState {
+            unit: 1,
+            brand: Some("fake".into()),
+            running: true,
+            ..UnitState::default()
+        });
+        let soft = delivery(&Note::default(), &file);
+        assert_eq!(soft.len(), 2);
+        assert!(soft[0].starts_with("claude: delivered after its next tool call"));
+        assert!(soft[1].contains("next natural pause"));
+        let hard = delivery(
+            &Note {
+                level: Level::Hard,
+                ..Note::default()
+            },
+            &file,
+        );
+        assert!(hard[0].contains("continues the same conversation"));
+        assert!(hard[1].contains("starts the step again"));
+    }
+
+    #[test]
+    fn hard_cost_uses_the_last_step() {
+        let with = hard_cost(Some(Usage {
+            input_tokens: Some(12000),
+            output_tokens: None,
+            cost_usd: Some(0.0123),
+        }));
+        assert!(with.contains("12000 input tokens ($0.0123)"), "{with}");
+        assert!(with.contains("5 minutes"));
+        assert!(hard_cost(None).contains("no estimate"));
+    }
+}

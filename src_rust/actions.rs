@@ -166,6 +166,7 @@ pub fn conclude(
     args: &FlowArgs,
 ) -> Result<()> {
     report.run_id = recorder.map(Recorder::id);
+    report.live_notes = recorder.map(Recorder::live_notes).unwrap_or_default();
     // Resuming helps only when some work was done: a run that failed before
     // any agent started (a missing target or variable) is run again instead.
     let worked = report.units.iter().any(|u| {

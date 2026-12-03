@@ -80,6 +80,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             ok,
             exit_code: Some(0),
             timed_out: false,
+            stopped_for_note: false,
             duration_ms: 10_000,
             usage,
             output: None,

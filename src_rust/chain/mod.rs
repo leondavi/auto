@@ -351,6 +351,15 @@ pub fn execute(
         },
     );
     let chain_id = recorder.as_ref().map(Recorder::id);
+    // The chain takes live notes for its links (unless its flow says no).
+    if let Some(id) = &chain_id {
+        let refused = chain
+            .saved
+            .as_deref()
+            .and_then(|n| cat.flow(n))
+            .and_then(crate::notes::deliver::refusal);
+        crate::notes::deliver::open_run(&history::runs_dir(&ws.home), id, refused);
+    }
     // Mark the earlier run as resumed right away: if this one is killed, the
     // earlier run must not look unfinished (and be resumed twice).
     if let (Some(from), Some(id)) = (&start.resumed_from, &chain_id) {
@@ -472,7 +481,7 @@ pub fn execute(
         rec.complete(ok, error.clone(), None);
     }
     let tags = history::run_tags(&args.tags);
-    let report = output::report(
+    let mut report = output::report(
         chain,
         chain_id.clone(),
         &start,
@@ -483,6 +492,10 @@ pub fn execute(
         usage,
         &tags,
     );
+    report.live_notes = recorder
+        .as_ref()
+        .map(Recorder::live_notes)
+        .unwrap_or_default();
     out.finish(&report, args)?;
     Ok(Outcome {
         id: chain_id,
