@@ -343,7 +343,21 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.2.2
+## What's new in 0.2.3
+
+- **Continue a failed run instead of starting over.** `auto resume` now works on flow runs, not only chains. The files that worked are kept (not run or paid for again), and each failed one runs again, told why it failed. Add `--note "…"` to say what to do differently, `--recheck` to accept a fix you made by hand without running an agent, or `--continue` to send each failed file back into its own agent conversation. A failed run ends by printing the command, and `--json` reports carry `run_id` and `resume`. See [Resuming a failed run](docs/guides/resuming.md).
+- **Interrupted runs resume straight away.** Runs record their units and their process, so after Ctrl+C `auto resume` knows which files were done, which were mid-way (and says so to the agent), and which never started. A run whose process is still alive is never resumed under it.
+- **Agents know which commands they may run.** Under `edits`, the prompt lists the flow's `allow_commands`, so a Claude Code, Copilot or Gemini agent doesn't spend its calls on refusals.
+- **Safer advice for refused commands.** The suggestion keeps the subcommand (`git -C * log *`, `gh run list *`) and never offers a bare `git *` or `gh *` that would also allow a push. It skips shell keywords such as `for` or `cd`, and points out entries that can change or delete things.
+- **Honest read-only folders.** Claude Code blocks file edits in a read-only folder, but not the commands a flow allows. auto now warns when an allowed command could still change one, and `--dry-run` says *file edits blocked; allowed commands aren't checked*.
+- **In the dashboard:** a failed run shows *Continue this run* with every resume option, and resumed runs link to where they came from. Kept units aren't counted twice. The re-run command now keeps `--dir`, `--read-dir`, `--note` and the arguments after `--`.
+- **In `auto ui`:** when a run fails, the UI offers to continue it (Enter to resume, `n` for a note, `k` to recheck, `c` to continue the conversation), and `R` on the Flows tab brings the offer back. Flow files with errors are listed with the reason instead of disappearing. The details pane shows variables, checks, cost caps, folders and chain links. The Run dialog sets autonomy, a cost cap and tags, asks for a chain's required variables, and keeps your marked files after a dry run.
+- **Fixed:** `--note` on `auto resume` now adds to a chain's note instead of replacing it, and `auto resume -j 1` can lower a run's parallelism.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.2.2
 
 - **Read-only folders.** Give an agent a folder it may read but not change: `"dirs": [{"path": "../data", "read_only": true}]` in a flow or chain, or `--read-dir ../data` for one run. Claude Code and Codex enforce it. Gemini and Copilot can't keep a single folder read-only, so auto tells the agent and warns you. `--dry-run` shows which applies, and `auto resume` keeps it.
 - **Contradictions caught before you pay.** A read-only folder that contains the work folder, a declared output or a target the flow must edit stops the run before any agent starts.
@@ -353,9 +367,6 @@ Agents use auto too. They find flows (`auto list --json`), preview and run them,
 - **`plan` is truly read-only.** In a `--autonomy plan` run, the flow's `allow_commands` are no longer given to the agent, because an allowed script could still change files. auto warns when it leaves them out.
 - **Narrower Copilot permissions.** An allowed `git status*` now becomes Copilot's `shell(git status)` instead of `shell(git)`, so `git push` stays refused. The same applies to `gh`, `npm`, `cargo` and the other tools Copilot matches by subcommand.
 - **A friendlier README,** with three complete examples: a first flow in two minutes, a test-suite migration across 60 files, and a bug-to-fix chain with an approval gate.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.2.1
 
