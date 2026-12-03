@@ -12,6 +12,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::app::{App, Mode};
 use super::chain_builder::{check_name, ChainBuilder, Step};
 use super::flow_tests::{ctrl, fixture, press, screen, select, type_text};
+use super::run_tests::{set_field, wizard};
+use super::wizard::{Field, Step as WizardStep};
 use crate::catalog::{Catalog, LinkRef};
 use crate::chain::preview::Gets;
 
@@ -388,22 +390,30 @@ fn run_now_launches_the_first_flow_then_the_others() {
     let mut app = App::new(ws);
     build(&mut app, "c_edit", &["a_draft"]);
     ctrl(&mut app, 'r');
-    // The normal Run dialog, for the first link, saying what runs after.
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    // The normal Run wizard, for the first link, showing the chain.
+    assert_eq!(wizard(&app).step, WizardStep::What);
     assert_eq!(app.catalog.flows[app.selected()].name, "c_edit");
     let text = screen(&mut app, 140, 40);
-    assert!(text.contains("then a_draft"), "{text}");
-    assert!(text.contains("needs out"), "{text}");
+    assert!(text.contains("Run · c_edit → a_draft"), "{text}");
+    assert!(text.contains("chain: c_edit → a_draft"), "{text}");
 
-    // Link 2 needs `out`: not launched yet, the dialog stays.
+    // Link 2 needs `out`: not launched yet; the wizard goes to Settings,
+    // where it is a field of its own.
     press(&mut app, KeyCode::Char('.')); // this folder as the target
     ctrl(&mut app, 'r');
     assert!(app.launch.is_none());
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    assert_eq!(wizard(&app).step, WizardStep::Settings);
     assert!(!app.quit);
-    ctrl(&mut app, 'v');
-    type_text(&mut app, "out=report.md");
-    press(&mut app, KeyCode::Enter);
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("out *"), "{text}");
+    set_field(&mut app, Field::Var("out".into()), "report.md");
+    press(&mut app, KeyCode::Right);
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("Chain     c_edit → a_draft"), "{text}");
+    assert!(
+        text.contains("auto c_edit --path . --var out=report.md --then a_draft"),
+        "{text}"
+    );
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert_eq!(launch.flow, "c_edit");
@@ -412,19 +422,19 @@ fn run_now_launches_the_first_flow_then_the_others() {
         .args
         .vars
         .contains(&("out".to_string(), "report.md".to_string())));
-    assert!(app.chain_banner().is_none(), "used once");
+    assert!(app.run_choices.then.is_empty(), "used once");
 }
 
 #[test]
 fn run_now_without_a_chain_is_an_ordinary_run() {
     let (_root, ws) = fixture("chain-run-plain");
     let mut app = App::new(ws);
-    // Closing the Run dialog forgets the chain: the next run is plain.
+    // Closing the Run wizard forgets the chain: the next run is plain.
     build(&mut app, "c_edit", &["a_draft"]);
     ctrl(&mut app, 'r');
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.mode, Mode::Normal));
-    assert!(app.chain_banner().is_none());
+    assert!(app.run_choices.then.is_empty());
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('.')); // this folder as the target
     ctrl(&mut app, 'r');
@@ -449,13 +459,13 @@ fn run_now_without_a_chain_is_an_ordinary_run() {
     select(&mut app, "b_chain");
     press(&mut app, KeyCode::Char('c'));
     ctrl(&mut app, 'r');
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    assert_eq!(wizard(&app).step, WizardStep::What);
     assert_eq!(app.catalog.flows[app.selected()].name, "b_chain");
-    assert!(app.chain_banner().is_none());
+    assert!(app.run_choices.then.is_empty());
 }
 
-/// Every step of the builder, and the Run dialog with its "then" note,
-/// at sizes from 1x1 up: nothing panics.
+/// Every step of the builder, and the Run wizard with its chain, at
+/// sizes from 1x1 up: nothing panics.
 #[test]
 fn builder_renders_at_every_size() {
     let (_root, ws) = fixture("chain-sizes");
@@ -506,8 +516,14 @@ fn builder_renders_at_every_size() {
     shot(&mut app); // discard?
     press(&mut app, KeyCode::Esc);
     ctrl(&mut app, 'r');
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
-    shot(&mut app); // Run dialog with "then"
+    assert_eq!(wizard(&app).step, WizardStep::What);
+    shot(&mut app); // the Run wizard with its chain
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
+    shot(&mut app); // its settings
+    app.run_choices.vars = vec![("out".into(), "o.md".into())];
+    press(&mut app, KeyCode::Right);
+    shot(&mut app); // its review
     if std::env::var_os("AUTO_UI_DUMP").is_some() {
         println!("{}", screen(&mut app, 140, 40));
     }

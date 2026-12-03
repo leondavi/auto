@@ -629,7 +629,7 @@ pub fn resolve_targets(
 }
 
 /// Whether a prompt template refers to its targets.
-fn needs_target(body: &str) -> bool {
+pub fn needs_target(body: &str) -> bool {
     let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     compact.contains("{{path}}") || compact.contains("{{files}}")
 }

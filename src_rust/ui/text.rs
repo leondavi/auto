@@ -1,5 +1,5 @@
 //! Text entry for the UI: a single-line input with a cursor, and parsing
-//! of `key=value` variable lists typed in the Run dialog.
+//! of `key=value` variable lists typed in the chain builder.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

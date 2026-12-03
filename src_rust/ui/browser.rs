@@ -190,13 +190,18 @@ impl FileBrowser {
         }
     }
 
-    /// Enter a folder (keeps the previous folder selected when going up).
+    /// Enter a folder (keeps the previous folder selected when going up;
+    /// going down starts on its first entry, not on `..`).
     pub fn open_dir(&mut self, dir: PathBuf) {
         let came_from = self.dir.clone();
         self.dir = dir;
         self.filter.clear();
         self.refresh();
-        if let Some(i) = self.visible.iter().position(|e| e.path == came_from) {
+        let back = self
+            .visible
+            .iter()
+            .position(|e| e.path == came_from && e.is_real());
+        if let Some(i) = back {
             self.state.select(Some(i));
         }
     }
@@ -308,8 +313,7 @@ impl FileBrowser {
                 }
             }
             KeyCode::Left if self.filter.is_empty() => self.go_up(),
-            // Hidden files: tab in the folder picker; ctrl+o everywhere
-            // (in the Run dialog tab moves to the buttons).
+            // Hidden files: tab or ctrl+o.
             KeyCode::Tab => self.toggle_hidden(),
             KeyCode::Char('o') if ctrl => self.toggle_hidden(),
             // `.` with nothing typed yet: this folder.

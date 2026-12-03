@@ -11,6 +11,8 @@ use ratatui::Terminal;
 
 use super::app::{App, Mode, Tab};
 use super::render;
+use super::run_tests::{focus, open, set_field, wizard};
+use super::wizard::{Field, Row, Step, Target};
 use crate::config::{Autonomy, Config, Workspace};
 
 pub(super) fn press(app: &mut App, code: KeyCode) {
@@ -205,30 +207,32 @@ fn composed_preview_fills_variables_and_walks_chains() {
 }
 
 /// A chain's links can need variables the chain itself doesn't declare.
-/// The Run dialog used to let it start without them (the run then failed
-/// outside the UI); now it asks first, like for a plain flow.
+/// The Run wizard used to let it start without them (the run then failed
+/// outside the UI); now it asks first, like for a plain flow: `out` is a
+/// field of its own, and ctrl+r goes to the step that needs attention.
 #[test]
-fn chain_run_dialog_asks_for_its_links_variables() {
+fn chain_run_wizard_asks_for_its_links_variables() {
     let (root, ws) = fixture("chainvars");
     let mut app = App::new(ws);
-    select(&mut app, "b_chain");
-    press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
-    let text = screen(&mut app, 120, 40);
-    assert!(text.contains("needs: out"), "{text}");
+    open(&mut app, "b_chain");
+    // Its first link works on {{path}}: it needs a target first.
+    ctrl(&mut app, 'r');
+    assert!(app.launch.is_none(), "must not start without a target");
+    assert_eq!(wizard(&app).step, Step::What);
+    press(&mut app, KeyCode::Char('.'));
 
     ctrl(&mut app, 'r');
     assert!(app.launch.is_none(), "must not start without `out`");
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    assert_eq!(wizard(&app).step, Step::Settings);
+    let text = screen(&mut app, 120, 40);
+    assert!(text.contains("out *"), "{text}");
+    assert!(
+        text.contains("Can't go on yet: out is required: press enter on it"),
+        "{text}"
+    );
 
-    ctrl(&mut app, 'v');
     let out = root.join("work/out.md").display().to_string();
-    type_text(&mut app, &format!("out={out}"));
-    press(&mut app, KeyCode::Enter);
-    // Its first link works on {{path}}: it needs a target too.
-    ctrl(&mut app, 'r');
-    assert!(app.launch.is_none(), "must not start without a target");
-    press(&mut app, KeyCode::Char('.'));
+    set_field(&mut app, Field::Var("out".into()), &out);
     ctrl(&mut app, 'r');
     let launch = app.launch.take().expect("a launch");
     assert_eq!(launch.flow, "b_chain");
@@ -236,17 +240,19 @@ fn chain_run_dialog_asks_for_its_links_variables() {
 }
 
 /// A value with spaces used to lose everything after the first space when
-/// the Variables box was opened a second time.
+/// the Variables box was opened a second time. Each variable is its own
+/// field now; its value reads back the same.
 #[test]
-fn variables_with_spaces_survive_reopening_the_box() {
+fn variables_with_spaces_survive_editing_again() {
     let (_root, ws) = fixture("quoted");
     let mut app = App::new(ws);
-    select(&mut app, "a_draft");
+    open(&mut app, "a_draft");
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
+    set_field(&mut app, Field::Var("out".into()), "x.md");
+    set_field(&mut app, Field::Var("theme".into()), "dark blue");
+    focus(&mut app, &Row::Field(Field::Var("theme".into())));
     press(&mut app, KeyCode::Enter);
-    ctrl(&mut app, 'v');
-    type_text(&mut app, r#"out=x.md theme="dark blue""#);
-    press(&mut app, KeyCode::Enter);
-    ctrl(&mut app, 'v');
     press(&mut app, KeyCode::Enter);
     assert_eq!(
         app.run_choices.vars,
@@ -257,40 +263,37 @@ fn variables_with_spaces_survive_reopening_the_box() {
     );
 }
 
-/// Autonomy (ctrl+a), a cost cap (ctrl+l) and a tag (ctrl+t) reach the
-/// run; a bad amount or tag keeps the box open and says why.
+/// Autonomy, a cost cap and a tag reach the run; a bad amount or tag
+/// keeps the field open and says why.
 #[test]
-fn run_dialog_autonomy_cost_and_tags_reach_the_launch() {
+fn wizard_autonomy_cost_and_tags_reach_the_launch() {
     let (_root, ws) = fixture("options");
     let mut app = App::new(ws);
-    select(&mut app, "c_edit");
-    press(&mut app, KeyCode::Enter);
+    open(&mut app, "c_edit");
     press(&mut app, KeyCode::Char('.')); // its prompt needs a target
+    press(&mut app, KeyCode::Right);
 
-    ctrl(&mut app, 'a'); // plan
-    ctrl(&mut app, 'l');
-    type_text(&mut app, "lots");
-    press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.mode, Mode::RunInput(..)), "stays open");
-    assert!(app
-        .toast
-        .as_ref()
-        .is_some_and(|t| t.0.contains("US dollars")));
+    focus(&mut app, &Row::Field(Field::Autonomy));
+    press(&mut app, KeyCode::Enter); // plan
+    set_field(&mut app, Field::MaxCost, "lots");
+    assert!(wizard(&app).editing.is_some(), "stays open");
+    let error = wizard(&app).error.clone().unwrap_or_default();
+    assert!(error.contains("US dollars"), "{error}");
+    let text = screen(&mut app, 120, 36);
+    assert!(text.contains("expected an amount in US dollars"), "{text}");
     ctrl(&mut app, 'u');
     type_text(&mut app, "$1.5");
     press(&mut app, KeyCode::Enter);
 
-    ctrl(&mut app, 't');
-    type_text(&mut app, "bad tag!");
-    press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.mode, Mode::RunInput(..)), "stays open");
+    set_field(&mut app, Field::Tags, "bad tag!");
+    assert!(wizard(&app).editing.is_some(), "stays open");
     ctrl(&mut app, 'u');
     type_text(&mut app, "weekly, ci");
     press(&mut app, KeyCode::Enter);
-    assert!(matches!(app.mode, Mode::LaunchFlow(_)));
+    assert!(wizard(&app).editing.is_none());
 
     let text = screen(&mut app, 140, 40);
-    for want in ["autonomy: plan", "max cost: $1.50", "tag: weekly,ci"] {
+    for want in ["Autonomy  plan", "Max cost  $1.50", "Tags      weekly, ci"] {
         assert!(text.contains(want), "missing {want:?} in\n{text}");
     }
 
@@ -303,47 +306,50 @@ fn run_dialog_autonomy_cost_and_tags_reach_the_launch() {
     // Autonomy and the cost cap belong to that flow; the tag stays.
     let mut app2 = App::new(app.ws.clone());
     app2.restore(app.carry());
-    select(&mut app2, "a_draft");
-    press(&mut app2, KeyCode::Enter);
+    open(&mut app2, "a_draft");
     assert_eq!(app2.run_choices.autonomy, None);
     assert_eq!(app2.run_choices.max_cost, None);
     assert_eq!(app2.run_choices.tags, ["weekly", "ci"]);
 }
 
 /// After a dry run, coming back to the UI used to forget the marked files,
-/// so the real run meant marking them all again.
+/// so the real run meant marking them all again. Now everything is kept:
+/// the files, the choice, and every step can be clicked at once.
 #[test]
 fn marked_files_survive_a_dry_run() {
     let (root, ws) = fixture("targets");
     let mut app = App::new(ws);
-    select(&mut app, "c_edit");
+    open(&mut app, "c_edit");
+    focus(&mut app, &Row::Choice(Target::Files));
     press(&mut app, KeyCode::Enter);
     let notes = root.join("work/notes.md");
     type_text(&mut app, &notes.display().to_string());
     press(&mut app, KeyCode::Enter); // a typed path marks the file
+    press(&mut app, KeyCode::Esc); // done: back to the choices
+    assert_eq!(app.run_choices.target, Target::Files);
+    let text = screen(&mut app, 120, 36);
+    assert!(text.contains("Working on: "), "{text}");
+    assert!(text.contains("notes.md"), "{text}");
     ctrl(&mut app, 'd');
     let launch = app.launch.take().expect("a launch");
     assert!(launch.args.dry_run);
     assert_eq!(launch.args.paths, [notes.display().to_string()]);
 
-    // Back from the run: the same flow's dialog has the file marked again.
+    // Back from the run: the same flow's wizard has the file marked again.
     let mut back = App::new(app.ws.clone());
     back.restore(app.carry());
     assert_eq!(back.tab, Tab::Flows);
     press(&mut back, KeyCode::Enter);
-    let Mode::LaunchFlow(dialog) = &back.mode else {
-        panic!("run dialog expected");
-    };
-    assert_eq!(dialog.browser.marked, std::slice::from_ref(&notes));
+    let w = wizard(&back);
+    assert_eq!(w.browser.marked, std::slice::from_ref(&notes));
+    assert_eq!(back.run_choices.target, Target::Files);
+    assert_eq!(w.reached, Step::Review);
 
-    // Another flow starts with nothing marked.
+    // Another flow starts with nothing marked and nothing chosen.
     press(&mut back, KeyCode::Esc);
-    select(&mut back, "a_draft");
-    press(&mut back, KeyCode::Enter);
-    let Mode::LaunchFlow(dialog) = &back.mode else {
-        panic!("run dialog expected");
-    };
-    assert!(dialog.browser.marked.is_empty());
+    open(&mut back, "a_draft");
+    assert!(wizard(&back).browser.marked.is_empty());
+    assert_eq!(back.run_choices.target, Target::Unset);
 }
 
 /// A long description in the Create tab used to run past the box, taking
@@ -361,10 +367,10 @@ fn create_box_scrolls_with_a_long_description() {
     assert!(text.contains("THE-END"), "{text}");
 }
 
-/// Every Flows view and Run dialog of this home at tiny to large sizes:
-/// no panic from zero-sized areas, long labels or wrapping chips.
+/// Every Flows view and Run wizard step of this home at tiny to large
+/// sizes: no panic from zero-sized areas, long labels or wrapping rows.
 #[test]
-fn renders_flows_and_run_dialogs_at_any_size() {
+fn renders_flows_and_run_wizards_at_any_size() {
     let (_root, ws) = fixture("sizes");
     for (w, h) in [(1, 1), (12, 6), (40, 12), (60, 20), (80, 24), (140, 40)] {
         let mut app = App::new(ws.clone());
@@ -376,14 +382,20 @@ fn renders_flows_and_run_dialogs_at_any_size() {
             press(&mut app, KeyCode::Char('p'));
         }
         for name in ["a_draft", "b_chain"] {
-            select(&mut app, name);
-            press(&mut app, KeyCode::Enter);
+            open(&mut app, name);
             screen(&mut app, w, h);
-            for c in ['v', 'l', 't'] {
-                ctrl(&mut app, c);
+            press(&mut app, KeyCode::Char('.'));
+            press(&mut app, KeyCode::Right);
+            screen(&mut app, w, h);
+            for field in [Field::Var("out".into()), Field::MaxCost, Field::Tags] {
+                focus(&mut app, &Row::Field(field));
+                press(&mut app, KeyCode::Enter);
                 screen(&mut app, w, h);
                 press(&mut app, KeyCode::Esc);
             }
+            press(&mut app, KeyCode::Right); // refused: `out` is missing
+            screen(&mut app, w, h);
+            press(&mut app, KeyCode::Esc);
             press(&mut app, KeyCode::Esc);
             assert!(matches!(app.mode, Mode::Normal));
         }

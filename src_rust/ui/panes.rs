@@ -241,7 +241,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         .clone()
         .unwrap_or_else(|| format!("{} (default)", app.ws.config.default_brand));
     let files = if flow.files.is_empty() {
-        "pick in the browser (enter)".to_string()
+        "choose when you run it (enter)".to_string()
     } else {
         flow.files.join(", ")
     };
