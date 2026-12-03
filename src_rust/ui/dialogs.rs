@@ -216,6 +216,10 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
             "Create: type, then enter",
             "your agent drafts a flow; approve it",
         ),
+        (
+            "Create: ←→ / b",
+            "choose where to save it / browse for a folder",
+        ),
         ("Brands: enter / r", "make default / rescan"),
         (
             "Settings: enter, space",
@@ -350,6 +354,61 @@ fn browser_list(
     record_rows(&mut hits.browser_items, area, browser.state.offset(), &rows);
 }
 
+/// A folder picker dialog: `head` says what the chosen folder is for;
+/// ctrl+r (or its button) uses the folder shown.
+fn folder_picker(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    title: &str,
+    head: Line,
+    picker: &mut FileBrowser,
+) {
+    let area = frame.area();
+    let width = area.width.saturating_sub(8).clamp(40, 100);
+    let height = area.height.saturating_sub(4).clamp(12, 30);
+    let inner = frame_dialog(frame, hits, title, width, height);
+    let [head_area, list_area, hint, row] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(4),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    frame.render_widget(Paragraph::new(head), head_area);
+    browser_list(frame, hits, list_area, picker, true);
+    frame.render_widget(
+        Paragraph::new(" enter/→ open · ⌫/← up · type to filter or a path · tab hidden")
+            .style(theme::faint()),
+        hint,
+    );
+    buttons(
+        frame,
+        hits,
+        row,
+        &[
+            ("✓ Use this folder  ctrl+r", ctrl('r'), true),
+            ("Back  esc", key(KeyCode::Esc), false),
+        ],
+    );
+}
+
+/// Create tab, Browse…: the folder a new flow is saved in.
+pub fn save_folder(frame: &mut Frame, hits: &mut Hits, picker: &mut FileBrowser) {
+    let place = crate::authoring::Place::folder(&picker.dir);
+    let kinds = [&place.flows, &place.prompts, &place.skills]
+        .map(|d| {
+            d.file_name()
+                .map_or_else(String::new, |n| format!("{}/", n.to_string_lossy()))
+        })
+        .join(" ");
+    let head = Line::from(vec![
+        Span::styled(" Will save into  ", theme::muted()),
+        Span::styled(shorten(&pretty_path(&picker.dir), 50), theme::gold()),
+        Span::styled(format!("  ({kinds})"), theme::faint()),
+    ]);
+    folder_picker(frame, hits, "Save the flow in", head, picker);
+}
+
 /// The folder manager for one of the Directories settings.
 pub fn dirs(frame: &mut Frame, hits: &mut Hits, ws: &Workspace, editor: &mut DirEditor) {
     let area = frame.area();
@@ -357,42 +416,12 @@ pub fn dirs(frame: &mut Frame, hits: &mut Hits, ws: &Workspace, editor: &mut Dir
     let width = area.width.saturating_sub(8).clamp(40, 100);
 
     if let Some(picker) = editor.picker.as_mut() {
-        let inner = frame_dialog(
-            frame,
-            hits,
-            &format!("Add a {} folder", editor.kind.title().to_lowercase()),
-            width,
-            area.height.saturating_sub(4).clamp(12, 30),
-        );
-        let [head, list_area, hint, row] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(4),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .areas(inner);
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(" Will add  ", theme::muted()),
-                Span::styled(ws.storable(&picker.dir), theme::gold()),
-            ])),
-            head,
-        );
-        browser_list(frame, hits, list_area, picker, true);
-        frame.render_widget(
-            Paragraph::new(" enter/→ open · ⌫/← up · type to filter or a path · tab hidden")
-                .style(theme::faint()),
-            hint,
-        );
-        buttons(
-            frame,
-            hits,
-            row,
-            &[
-                ("✓ Use this folder  ctrl+r", ctrl('r'), true),
-                ("Back  esc", key(KeyCode::Esc), false),
-            ],
-        );
+        let head = Line::from(vec![
+            Span::styled(" Will add  ", theme::muted()),
+            Span::styled(ws.storable(&picker.dir), theme::gold()),
+        ]);
+        let title = format!("Add a {} folder", editor.kind.title().to_lowercase());
+        folder_picker(frame, hits, &title, head, picker);
         return;
     }
 

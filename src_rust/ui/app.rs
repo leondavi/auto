@@ -26,6 +26,7 @@ mod confirm;
 mod dash;
 mod resume;
 mod run;
+mod save_place;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
@@ -105,6 +106,11 @@ pub enum Mode {
     ResumeNote(Box<ResumeOffer>, NoteEditor),
     /// Building or editing a chain (`c` on the Flows tab).
     ChainBuilder(Box<super::chain_builder::ChainBuilder>),
+    /// Create tab, Browse…: picking a folder to save the new flow in.
+    SaveFolder(Box<super::browser::FileBrowser>),
+    /// The flow (named) was saved where auto doesn't look from this home:
+    /// add that place's folders to the config?
+    AddFolders(Box<crate::authoring::Place>, String),
     Help,
 }
 
@@ -180,6 +186,7 @@ impl App {
         let catalog = Catalog::load(&ws);
         let settings = settings::all(&ws.config);
         let ws_default_brand = ws.config.default_brand.clone();
+        let start_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut app = App {
             saved: ws.config.clone(),
             ws,
@@ -198,10 +205,10 @@ impl App {
             launch: None,
             quit: false,
             hits: Hits::default(),
-            create: CreateState::new(ws_default_brand),
+            create: CreateState::new(ws_default_brand, start_dir.clone()),
             run_choices: RunChoices::default(),
             run_check: None,
-            start_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            start_dir,
             browser_dir: None,
             bg_dashboard: None,
             dashboard_checked: Instant::now(),
@@ -210,6 +217,7 @@ impl App {
             launched: None,
             after_run: None,
         };
+        app.create.recheck(&app.ws);
         app.refresh_dashboard();
         app.start_history_load();
         for list in &mut app.lists {
@@ -328,6 +336,7 @@ impl App {
         self.run_check = None;
         self.catalog = Catalog::load(&self.ws);
         self.settings = settings::all(&self.ws.config);
+        self.create.recheck(&self.ws);
         self.clamp_selection();
     }
 
@@ -360,6 +369,7 @@ impl App {
                 input.insert(text)
             }
             Mode::LaunchFlow(dialog) => dialog.browser.paste(text),
+            Mode::SaveFolder(picker) => picker.paste(text),
             Mode::EditDirs(editor) => {
                 if let Some(picker) = editor.picker.as_mut() {
                     picker.paste(text);
@@ -402,6 +412,11 @@ impl App {
             Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
             Mode::ChainBuilder(b) => self.on_chain_key(b, key),
+            Mode::SaveFolder(picker) => self.on_save_folder_key(picker, key),
+            Mode::AddFolders(place, name) => {
+                self.on_add_folders_key(&place, &name, key);
+                Mode::Normal
+            }
             Mode::DashboardStart => {
                 match key.code {
                     KeyCode::Char('b') => self.start_dashboard(true),
@@ -597,8 +612,11 @@ impl App {
                 typing && !(key.code == KeyCode::Esc && self.create.input.value.is_empty())
             }
             create::Outcome::Saved(name) => {
-                self.reload();
-                self.toast(format!("flow {name} saved"), ToastKind::Success);
+                self.after_flow_saved(name);
+                true
+            }
+            create::Outcome::Browse => {
+                self.open_save_folder();
                 true
             }
             create::Outcome::OpenFlow(name) => {
@@ -827,7 +845,7 @@ impl App {
             saved: self.saved.clone(),
             create: std::mem::replace(
                 &mut self.create,
-                CreateState::new(self.ws.config.default_brand.clone()),
+                CreateState::new(self.ws.config.default_brand.clone(), self.start_dir.clone()),
             ),
             run_choices: self.run_choices.clone(),
             browser_dir: self.browser_dir.clone(),

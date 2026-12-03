@@ -11,8 +11,8 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto list [flows\|prompts\|skills] [--json]` | List what you have (also `auto --list`); `--json` for agents and scripts. |
 | `auto guide` | Print the guide for AI agents ([agent_start_here.md](../../agent_start_here.md)). |
 | `auto show <flow> [--json]` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces; `--json` includes the prompt and skill texts. |
-| `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`. |
-| `auto new <name>` | Blank flow + prompt to fill in by hand. |
+| `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`, `--to DIR` (save into `DIR/flows`, `DIR/prompts`, `DIR/skills` instead of the auto home). |
+| `auto new <name> [--to DIR]` | Blank flow + prompt to fill in by hand, in the auto home or in `DIR`. |
 | `auto teach [--user]` | Install the `auto-flows` skill into your agents, so they can write flows. |
 | `auto export [flows…]` | Write flows as native commands + skills. `--to claude,gemini`, `--user`, `--out DIR`, `--force`, `--dry-run`, `--link` (symlink skills), `--check` (fail if exports are out of date), `--json`. |
 | `auto compare <flow> -b a,b` | Same flow on several agents. `-p`, `--var`, `--check`, `--judge`, `--timeout`, `--keep DIR`, `--json`, `--report`, `--markdown`. |
@@ -27,6 +27,15 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto init` | Write the starter flows into your folders. |
 
 Global option: `--home <DIR>` picks the auto home (also accepted after a flow name).
+
+### Saving somewhere else: `--to DIR`
+
+`auto create … --to DIR` and `auto new <name> --to DIR` write into `DIR/flows`, `DIR/prompts` and `DIR/skills` (when `DIR` is an auto home, the folders its `auto.config.json` names). A flow finds its prompts and skills by name, so they are always saved together. Nothing is overwritten: a name that already exists there is refused.
+
+When auto won't find the new flow from the current home, it says how it will:
+
+- `DIR` has an `auto.config.json`: run auto in that folder (`cd DIR && auto <flow> …`).
+- otherwise: the `auto config set flows_dirs "…"` (and `prompts_dirs`, `skills_dirs`) commands that add it to this home's folders, or run it once with `auto --home DIR <flow> …`.
 
 ## Flow run options
 

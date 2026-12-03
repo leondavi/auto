@@ -3,9 +3,11 @@
 //!
 //! - [`draft`]: an agent proposes a flow (plus any new prompts and skills)
 //!   as JSON, read-only — nothing is written yet.
-//! - [`preview`] / [`problems`]: what the user reviews before approving.
-//! - [`save`]: writes an approved proposal into auto's folders.
-//! - [`new_template`]: a blank flow + prompt for people who like to type.
+//! - [`preview_to`] / [`problems_at`]: what the user reviews before
+//!   approving, for the [`Place`] they chose ([`place`]; this home unless
+//!   they pick another).
+//! - [`save_to`]: writes an approved proposal there.
+//! - [`new_template_to`]: a blank flow + prompt for people who like to type.
 //! - [`teach_skill`]: a skill that lets any agent CLI author flows directly.
 //!
 //! The CLI (`auto create`, `auto new`, `auto teach`) and the UI's Create tab
@@ -22,6 +24,9 @@ use crate::catalog::Catalog;
 use crate::config::{DirKind, Workspace};
 use crate::exec;
 use crate::usage::{find_json_object, Usage};
+
+pub mod place;
+pub use place::Place;
 
 /// How long an agent may take to draft a flow.
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -265,29 +270,67 @@ pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
     out
 }
 
-/// Human-readable preview: one entry per file that would be written.
-pub fn preview(ws: &Workspace, p: &Proposal) -> Vec<(PathBuf, String)> {
+/// Every file saving `p` into `place` would write, with its text: the
+/// flow, its new prompts and skills, and the place's `auto.config.json`
+/// when one is added.
+pub fn preview_to(place: &Place, p: &Proposal) -> Vec<(PathBuf, String)> {
     let mut files = vec![(
-        ws.primary_dir(DirKind::Flows)
-            .join(format!("{}.json", p.flow.name)),
+        place.flows.join(format!("{}.json", p.flow.name)),
         flow_json(p),
     )];
     for d in &p.prompts {
-        files.push((
-            ws.primary_dir(DirKind::Prompts)
-                .join(format!("{}.md", d.name)),
-            prompt_md(d),
-        ));
+        files.push((place.prompts.join(format!("{}.md", d.name)), prompt_md(d)));
     }
     for d in &p.skills {
         files.push((
-            ws.primary_dir(DirKind::Skills)
-                .join(&d.name)
-                .join("SKILL.md"),
+            place.skills.join(&d.name).join("SKILL.md"),
             crate::export::skill_markdown(&d.name, &d.description, &d.body),
         ));
     }
+    files.extend(place.config_file().map(|f| (f, "{}\n".to_string())));
     files
+}
+
+/// [`problems`], plus the files that already exist in `place`.
+pub fn problems_at(ws: &Workspace, p: &Proposal, place: &Place) -> Vec<String> {
+    let mut out = problems(ws, p);
+    out.extend(
+        preview_to(place, p)
+            .into_iter()
+            .filter(|(f, _)| f.exists())
+            .map(|(f, _)| format!("{} already exists", f.display())),
+    );
+    out
+}
+
+/// Existing prompts and skills the flow reuses that live outside `place`:
+/// a flow finds them by name, so auto must also see their folders wherever
+/// the flow runs. Empty when saving into this home (the default).
+pub fn reused_elsewhere(ws: &Workspace, p: &Proposal, place: &Place) -> Vec<String> {
+    if place.same_folders(&Place::home(ws)) {
+        return Vec::new();
+    }
+    let cat = Catalog::load(ws);
+    let is_new = |n: &str, docs: &[Doc]| docs.iter().any(|d| d.name == n);
+    let note = |kind: &str, name: &str, file: &std::path::Path| {
+        let dir = file.parent().unwrap_or(file);
+        format!("reuses {kind} '{name}' from {}", dir.display())
+    };
+    let prompts = p.flow.prompts.iter().filter(|n| !is_new(n, &p.prompts));
+    let skills = p.flow.skills.iter().filter(|n| !is_new(n, &p.skills));
+    let mut out: Vec<String> = prompts
+        .filter_map(|n| cat.prompt(n).map(|x| (n, &x.path)))
+        .filter(|(_, path)| !path.starts_with(&place.prompts))
+        .map(|(n, path)| note("prompt", n, path))
+        .collect();
+    // Built-in skills are found everywhere; only the user's own count.
+    out.extend(
+        skills
+            .filter_map(|n| cat.skills.iter().find(|s| &s.name == n))
+            .filter(|s| !s.path.starts_with(&place.skills))
+            .map(|s| note("skill", &s.name, s.dir.as_deref().unwrap_or(&s.path))),
+    );
+    out
 }
 
 fn flow_json(p: &Proposal) -> String {
@@ -308,13 +351,15 @@ fn prompt_md(d: &Doc) -> String {
     )
 }
 
-/// Write an approved proposal. Refuses to overwrite anything.
-pub fn save(ws: &Workspace, p: &Proposal) -> Result<Vec<PathBuf>> {
-    let issues = problems(ws, p);
+/// Write an approved proposal into `place` (`Place::home` is where auto
+/// always saved). Refuses to overwrite anything: names are checked against
+/// this home's catalog and the place's files.
+pub fn save_to(ws: &Workspace, p: &Proposal, place: &Place) -> Result<Vec<PathBuf>> {
+    let issues = problems_at(ws, p, place);
     if !issues.is_empty() {
         bail!("cannot save: {}", issues.join("; "));
     }
-    write_all(preview(ws, p))
+    write_all(preview_to(place, p))
 }
 
 fn write_all(files: Vec<(PathBuf, String)>) -> Result<Vec<PathBuf>> {
@@ -332,8 +377,9 @@ fn write_all(files: Vec<(PathBuf, String)>) -> Result<Vec<PathBuf>> {
     Ok(written)
 }
 
-/// `auto new <name>`: a blank flow and prompt to fill in by hand.
-pub fn new_template(ws: &Workspace, name: &str) -> Result<Vec<PathBuf>> {
+/// `auto new <name> [--to <dir>]`: a blank flow and prompt to fill in by
+/// hand, in `place` (this home unless `--to` names another folder).
+pub fn new_template_to(ws: &Workspace, name: &str, place: &Place) -> Result<Vec<PathBuf>> {
     if !valid_name(name) {
         bail!("use only a-z, 0-9, _ or - in flow names");
     }
@@ -344,16 +390,12 @@ pub fn new_template(ws: &Workspace, name: &str) -> Result<Vec<PathBuf>> {
         "{{\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": []\n}}\n"
     );
     let prompt = "---\ndescription: What this prompt asks for\n---\nDescribe the task for {{path}} here: what to change, what to keep,\nand how to report back.\n".to_string();
-    write_all(vec![
-        (
-            ws.primary_dir(DirKind::Flows).join(format!("{name}.json")),
-            flow,
-        ),
-        (
-            ws.primary_dir(DirKind::Prompts).join(format!("{name}.md")),
-            prompt,
-        ),
-    ])
+    let mut files = vec![
+        (place.flows.join(format!("{name}.json")), flow),
+        (place.prompts.join(format!("{name}.md")), prompt),
+    ];
+    files.extend(place.config_file().map(|f| (f, "{}\n".to_string())));
+    write_all(files)
 }
 
 /// The skill `auto teach` installs: lets an agent author flows in place.
@@ -430,13 +472,13 @@ mod tests {
         let p = parse_proposal(REPLY).unwrap();
         assert_eq!(p.flow.name, "notes_to_tasks");
         assert!(problems(&ws, &p).is_empty(), "{:?}", problems(&ws, &p));
-        let written = save(&ws, &p).unwrap();
+        let written = save_to(&ws, &p, &Place::home(&ws)).unwrap();
         assert_eq!(written.len(), 2);
         let flow = fs::read_to_string(root.join("flows/notes_to_tasks.json")).unwrap();
         assert!(flow.contains("\"extract_tasks\"") && !flow.contains("\"name\""));
         assert!(Catalog::load(&ws).flow("notes_to_tasks").is_some());
         // Saving again is refused: the flow now exists.
-        assert!(save(&ws, &p).is_err());
+        assert!(save_to(&ws, &p, &Place::home(&ws)).is_err());
     }
 
     #[test]
@@ -450,6 +492,62 @@ mod tests {
             issues.contains("Bad Name") && issues.contains("ghost"),
             "{issues}"
         );
+    }
+
+    #[test]
+    fn save_to_writes_into_the_chosen_place() {
+        let (ws, root) = ws("saveto");
+        let p = parse_proposal(REPLY).unwrap();
+        let elsewhere = Place::folder(&root.join("elsewhere"));
+        let written = save_to(&ws, &p, &elsewhere).unwrap();
+        assert_eq!(
+            written,
+            [
+                root.join("elsewhere/flows/notes_to_tasks.json"),
+                root.join("elsewhere/prompts/extract_tasks.md")
+            ]
+        );
+        assert!(!root.join("flows/notes_to_tasks.json").exists());
+        assert!(!root
+            .join("elsewhere")
+            .join(crate::config::CONFIG_FILE)
+            .exists());
+        // The same files again: refused, and named before writing.
+        let again = problems_at(&ws, &p, &elsewhere).join(" | ");
+        assert!(
+            again.contains("notes_to_tasks.json already exists"),
+            "{again}"
+        );
+        assert!(save_to(&ws, &p, &elsewhere).is_err());
+        // The flow reuses `existing`, which stays in this home's prompts.
+        let reused = reused_elsewhere(&ws, &p, &elsewhere);
+        assert_eq!(reused.len(), 1, "{reused:?}");
+        assert!(reused[0].starts_with("reuses prompt 'existing' from "));
+        assert!(reused_elsewhere(&ws, &p, &Place::home(&ws)).is_empty());
+    }
+
+    #[test]
+    fn a_project_place_gets_its_config_file() {
+        let (ws, root) = ws("project");
+        let p = parse_proposal(REPLY).unwrap();
+        let proj = root.with_extension("proj"); // next to the home, not inside
+        let _ = fs::remove_dir_all(&proj);
+        fs::create_dir_all(&proj).unwrap();
+        let place = place::places(&ws, &proj)
+            .into_iter()
+            .find(|pl| pl.marks_home)
+            .expect("a project choice outside the home");
+        let config = proj.join(crate::config::CONFIG_FILE);
+        assert!(preview_to(&place, &p)
+            .iter()
+            .any(|(f, t)| *f == config && t == "{}\n"));
+        save_to(&ws, &p, &place).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), "{}\n");
+        assert!(proj.join("flows/notes_to_tasks.json").exists());
+        // An existing config is kept, never rewritten.
+        assert!(place.config_file().is_none());
+        let written = new_template_to(&ws, "by_hand", &place).unwrap();
+        assert_eq!(written.len(), 2);
     }
 
     #[test]

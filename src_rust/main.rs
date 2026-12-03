@@ -262,14 +262,16 @@ fn dispatch(cli: Cli) -> Result<()> {
             name,
             brand,
             yes,
+            to,
         }) => actions::create(
             &ws,
             &description.join(" "),
             name.as_deref(),
             brand.as_deref(),
             yes,
+            to.as_deref(),
         ),
-        Some(Command::New { name }) => actions::new_flow(&ws, &name),
+        Some(Command::New { name, to }) => actions::new_flow(&ws, &name, to.as_deref()),
         Some(Command::Guide) => {
             print!("{}", include_str!("../agent_start_here.md"));
             Ok(())

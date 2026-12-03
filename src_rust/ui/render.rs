@@ -88,6 +88,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
         }
         Mode::EditDirs(editor) => dialogs::dirs(frame, &mut app.hits, &app.ws, editor),
+        Mode::SaveFolder(picker) => dialogs::save_folder(frame, &mut app.hits, picker),
         Mode::ChainBuilder(b) => dialogs::chain(
             frame,
             &mut app.hits,
@@ -128,6 +129,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         | Mode::DashboardStart
         | Mode::DashboardRunning(_)
         | Mode::ConfirmExport(_)
+        | Mode::AddFolders(..)
         | Mode::ConfirmCreateHome => {
             // `mode` is taken out of `app` while drawing: put it back to ask.
             app.mode = std::mem::replace(&mut mode, Mode::Normal);

@@ -103,6 +103,10 @@ pub enum Command {
         /// Save without asking for approval.
         #[arg(short, long)]
         yes: bool,
+        /// Save into this folder (its flows/, prompts/ and skills/)
+        /// instead of the auto home.
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
     },
     /// Print the guide for AI agents (agent_start_here.md): how an agent
     /// discovers, runs, checks and writes auto flows.
@@ -111,6 +115,10 @@ pub enum Command {
     New {
         /// Flow name, e.g. `summarize_pr`.
         name: String,
+        /// Save into this folder (its flows/ and prompts/) instead of the
+        /// auto home.
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
     },
     /// Write flows in each agent's own format (slash commands, prompt files,
     /// TOML commands) with their skills, so they also work inside the agents.

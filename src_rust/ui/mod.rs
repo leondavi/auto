@@ -49,6 +49,8 @@ mod flow_tests;
 mod resume_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+mod save_place_tests;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;

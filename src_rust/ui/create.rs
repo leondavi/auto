@@ -1,7 +1,11 @@
 //! The **Create** tab: describe a flow in plain words, an agent drafts it
-//! (read-only), you review exactly what would be written, then approve,
-//! ask for a revision, or discard. Drafting runs on a background thread so
-//! the UI stays responsive.
+//! (read-only), you review exactly what would be written, choose where it
+//! goes (`create/save_to.rs`), then approve, ask for a revision, or
+//! discard. Drafting runs on a background thread so the UI stays
+//! responsive.
+
+mod save_to;
+pub use save_to::SaveTo;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -18,7 +22,7 @@ use ratatui::Frame;
 use super::app::{App, Input};
 use super::mouse::{ctrl, key};
 use super::theme;
-use crate::authoring::{self, Proposal};
+use crate::authoring::{self, Place, Proposal};
 use crate::brands;
 use crate::config::Workspace;
 
@@ -44,8 +48,12 @@ pub enum Phase {
         problems: Vec<String>,
         feedback: Input,
     },
-    /// Saved; shows what was written.
-    Saved { name: String, paths: Vec<PathBuf> },
+    /// Saved; shows what was written, where, and how to run it.
+    Saved {
+        name: String,
+        paths: Vec<PathBuf>,
+        place: Box<Place>,
+    },
 }
 
 pub struct CreateState {
@@ -58,6 +66,8 @@ pub struct CreateState {
     /// starts typing deliberately (enter or a click), so arriving on the
     /// tab never swallows navigation keys.
     pub editing: bool,
+    /// Where an approved flow is saved (kept for the session).
+    pub save: SaveTo,
 }
 
 /// Replayed by a click on the description box: start editing.
@@ -72,16 +82,64 @@ pub enum Outcome {
     Saved(String),
     /// Show this flow in the Flows tab.
     OpenFlow(String),
+    /// Open the folder picker to choose where to save.
+    Browse,
 }
 
 impl CreateState {
-    pub fn new(brand: String) -> CreateState {
+    /// `cwd`: the folder the UI started in (offered as "this project").
+    pub fn new(brand: String, cwd: PathBuf) -> CreateState {
         CreateState {
             input: Input::default(),
             phase: Phase::Describe,
             brand,
             error: None,
             editing: false,
+            save: SaveTo::new(cwd),
+        }
+    }
+
+    /// What stops `p` from being saved in the chosen place.
+    fn problems(&self, ws: &Workspace, p: &Proposal) -> Vec<String> {
+        authoring::problems_at(ws, p, &self.save.place(ws))
+    }
+
+    /// List the places again and recheck the proposal against the chosen
+    /// one (after a config change or a new choice).
+    pub fn recheck(&mut self, ws: &Workspace) {
+        self.save.refresh(ws);
+        self.recheck_problems(ws);
+    }
+
+    fn recheck_problems(&mut self, ws: &Workspace) {
+        let fresh = match &self.phase {
+            Phase::Review { proposal, .. } | Phase::Revise { proposal, .. } => {
+                self.problems(ws, proposal)
+            }
+            _ => return,
+        };
+        if let Phase::Review { problems, .. } | Phase::Revise { problems, .. } = &mut self.phase {
+            *problems = fresh;
+        }
+    }
+
+    /// Choose the place at `idx` (a click on it).
+    pub fn choose(&mut self, ws: &Workspace, idx: usize) {
+        self.save.choose(idx);
+        self.recheck_problems(ws);
+    }
+
+    /// Save into a folder picked with Browse….
+    pub fn use_folder(&mut self, ws: &Workspace, dir: &std::path::Path) {
+        self.save.use_folder(ws, dir);
+        self.recheck_problems(ws);
+    }
+
+    /// Where the flow just saved went (on the Saved screen).
+    pub fn saved_place(&self) -> Option<&Place> {
+        match &self.phase {
+            Phase::Saved { place, .. } => Some(place),
+            _ => None,
         }
     }
 
@@ -113,9 +171,10 @@ impl CreateState {
         else {
             return;
         };
+        self.save.refresh(ws);
         self.phase = match result {
             Ok(p) => {
-                let problems = authoring::problems(ws, &p);
+                let problems = self.problems(ws, &p);
                 Phase::Review {
                     proposal: Box::new(p),
                     problems,
@@ -132,7 +191,7 @@ impl CreateState {
     fn restore(&self, ws: &Workspace, previous: Option<Box<Proposal>>) -> Phase {
         match previous {
             Some(proposal) => {
-                let problems = authoring::problems(ws, &proposal);
+                let problems = self.problems(ws, &proposal);
                 Phase::Review { proposal, problems }
             }
             None => Phase::Describe,
@@ -261,23 +320,16 @@ impl CreateState {
             }
             Phase::Review { proposal, problems } => match k.code {
                 KeyCode::Char('a') | KeyCode::Enter if problems.is_empty() => {
-                    match authoring::save(ws, &proposal) {
-                        Ok(paths) => {
-                            let name = proposal.flow.name.clone();
-                            (
-                                Phase::Saved {
-                                    name: name.clone(),
-                                    paths,
-                                },
-                                Outcome::Saved(name),
-                            )
-                        }
-                        Err(e) => {
-                            self.error = Some(format!("{e:#}"));
-                            (Phase::Review { proposal, problems }, Outcome::Handled)
-                        }
-                    }
+                    self.approve(ws, proposal, problems)
                 }
+                // Choose where to save; the preview follows.
+                KeyCode::Left | KeyCode::Up | KeyCode::Right | KeyCode::Down => {
+                    let back = matches!(k.code, KeyCode::Left | KeyCode::Up);
+                    self.save.step(if back { -1 } else { 1 });
+                    let problems = self.problems(ws, &proposal);
+                    (Phase::Review { proposal, problems }, Outcome::Handled)
+                }
+                KeyCode::Char('b') => (Phase::Review { proposal, problems }, Outcome::Browse),
                 KeyCode::Char('r') => {
                     self.editing = true;
                     (
@@ -350,11 +402,12 @@ impl CreateState {
                     )
                 }
             },
-            Phase::Saved { name, paths } => match k.code {
+            Phase::Saved { name, paths, place } => match k.code {
                 KeyCode::Char('o') => (
                     Phase::Saved {
                         name: name.clone(),
                         paths,
+                        place,
                     },
                     Outcome::OpenFlow(name),
                 ),
@@ -363,11 +416,36 @@ impl CreateState {
                     self.editing = true; // a deliberate "new flow": start typing
                     (Phase::Describe, Outcome::Handled)
                 }
-                _ => (Phase::Saved { name, paths }, Outcome::Ignored),
+                _ => (Phase::Saved { name, paths, place }, Outcome::Ignored),
             },
         };
         self.phase = next;
         outcome
+    }
+
+    /// Write the approved proposal into the chosen place.
+    fn approve(
+        &mut self,
+        ws: &Workspace,
+        proposal: Box<Proposal>,
+        problems: Vec<String>,
+    ) -> (Phase, Outcome) {
+        let place = self.save.place(ws);
+        match authoring::save_to(ws, &proposal, &place) {
+            Ok(paths) => {
+                let name = proposal.flow.name.clone();
+                let saved = Phase::Saved {
+                    name: name.clone(),
+                    paths,
+                    place: Box::new(place),
+                };
+                (saved, Outcome::Saved(name))
+            }
+            Err(e) => {
+                self.error = Some(format!("{e:#}"));
+                (Phase::Review { proposal, problems }, Outcome::Handled)
+            }
+        }
     }
 }
 
@@ -388,7 +466,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             .spacing(1)
             .areas(area)
     } else {
-        let top = (area.height / 2).clamp(9, 16).min(area.height);
+        // Reviewing: room for the Save to choices above the proposal.
+        let top = if matches!(app.create.phase, Phase::Review { .. }) {
+            (app.create.save.height() + 6)
+                .min(area.height * 2 / 3)
+                .max(9)
+        } else {
+            (area.height / 2).clamp(9, 16)
+        };
+        let top = top.min(area.height);
         Layout::vertical([Constraint::Length(top), Constraint::Min(0)]).areas(area)
     };
     draw_left(frame, app, left);
@@ -475,14 +561,26 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
     let editing = app.create.editing;
     let typing_description = editing && matches!(app.create.phase, Phase::Describe);
     let revising = matches!(app.create.phase, Phase::Revise { .. });
-    let [desc, feedback, agent, buttons, status] = Layout::vertical([
-        Constraint::Min(5),
+    let reviewing = matches!(app.create.phase, Phase::Review { .. });
+    let save_rows = if reviewing {
+        app.create.save.height()
+    } else {
+        0
+    };
+    // While reviewing, the Save to choices take the agent line's place
+    // (there `a` approves rather than changing the agent).
+    let [desc, feedback, agent, save_to_area, buttons, status] = Layout::vertical([
+        Constraint::Min(3),
         Constraint::Length(if revising { 5 } else { 0 }),
-        Constraint::Length(2),
+        Constraint::Length(if reviewing { 0 } else { 2 }),
+        Constraint::Length(save_rows),
         Constraint::Length(1),
-        Constraint::Length(3),
+        Constraint::Length(if reviewing { 2 } else { 3 }),
     ])
     .areas(area);
+    if reviewing {
+        save_to::draw(frame, &mut app.hits, &app.create.save, save_to_area);
+    }
 
     let (title, placeholder) = if typing_description {
         (
@@ -612,32 +710,12 @@ fn draw_right(frame: &mut Frame, app: &mut App, area: Rect) {
             proposal, problems, ..
         } => (
             format!("Proposal · {}", proposal.flow.name),
-            proposal_lines(&app.ws, proposal, problems),
+            proposal_lines(&app.ws, &app.create.save.place(&app.ws), proposal, problems),
         ),
-        Phase::Saved { name, paths } => {
-            let mut l = vec![
-                Line::from(""),
-                Line::styled(format!(" ✓ Saved flow {name}"), theme::ok()),
-            ];
-            l.push(Line::from(""));
-            for p in paths {
-                l.push(Line::styled(format!("   {}", p.display()), theme::text()));
-            }
-            let command = app.catalog.flow(name).map_or_else(
-                || format!("auto {name} --path <file>"),
-                |f| super::panes::run_command(&app.catalog, f),
-            );
-            l.push(Line::from(""));
-            l.push(Line::from(vec![
-                Span::styled(" Run it: ", theme::muted()),
-                Span::styled(command, theme::gold()),
-            ]));
-            l.push(Line::styled(
-                " or open it in the Flows tab and press enter.",
-                theme::muted(),
-            ));
-            ("Saved".into(), l)
-        }
+        Phase::Saved { name, paths, place } => (
+            "Saved".into(),
+            save_to::saved_lines(&app.ws, &app.catalog, name, place, paths),
+        ),
     };
     let para = Paragraph::new(lines)
         .block(theme::panel(&title, false))
@@ -681,7 +759,12 @@ fn intro() -> Vec<Line<'static>> {
     l
 }
 
-fn proposal_lines(ws: &Workspace, p: &Proposal, problems: &[String]) -> Vec<Line<'static>> {
+fn proposal_lines(
+    ws: &Workspace,
+    place: &Place,
+    p: &Proposal,
+    problems: &[String],
+) -> Vec<Line<'static>> {
     let mut l = vec![
         Line::from(""),
         Line::styled(format!(" {}", p.flow.description), theme::champagne()),
@@ -700,7 +783,9 @@ fn proposal_lines(ws: &Workspace, p: &Proposal, problems: &[String]) -> Vec<Line
             theme::muted(),
         ));
     }
-    for (path, content) in authoring::preview(ws, p) {
+    l.push(Line::from(""));
+    l.extend(save_to::proposal_note(ws, place, p));
+    for (path, content) in authoring::preview_to(place, p) {
         l.push(Line::from(""));
         l.push(Line::styled(
             format!(" ┌─ new file · {}", path.display()),
@@ -750,7 +835,7 @@ mod tests {
             home: root.clone(),
             config: Config::default(),
         };
-        let mut state = CreateState::new("claude".into());
+        let mut state = CreateState::new("claude".into(), root.clone());
 
         // Arriving on the tab doesn't capture keys: navigation still works.
         assert!(matches!(

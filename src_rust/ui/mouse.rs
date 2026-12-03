@@ -31,6 +31,8 @@ pub struct Hits {
     pub browser_items: Vec<(Rect, usize)>,
     /// The header's dashboard chip (acts directly, never as a typed key).
     pub dashboard_chip: Option<Rect>,
+    /// Create tab: the Save to places → index of the place.
+    pub places: Vec<(Rect, usize)>,
 }
 
 impl Hits {
@@ -78,6 +80,8 @@ fn on_mouse_normal(app: &mut App, kind: MouseEventKind, pos: Position) {
                 app.open_dashboard();
             } else if let Some(tab) = find(&hits.tabs, pos) {
                 app.set_tab(tab);
+            } else if let Some(i) = find(&hits.places, pos) {
+                app.choose_place(i);
             } else if let Some(k) = find(&hits.status, pos) {
                 app.on_key(k);
             } else if let Some(idx) = find(&hits.items, pos) {
@@ -156,6 +160,8 @@ fn click_row(app: &mut App, idx: usize) {
             None => e.select(idx),
         },
         Mode::ChainBuilder(_) => app.on_chain_click(idx),
+        Mode::SaveFolder(p) if p.state.selected() == Some(idx) => p.activate(),
+        Mode::SaveFolder(p) => p.select(idx),
         _ => {}
     }
 }
@@ -168,6 +174,7 @@ fn scroll_rows(app: &mut App, delta: isize) {
             Some(p) => p.move_by(delta),
             None => e.move_by(delta),
         },
+        Mode::SaveFolder(p) => p.move_by(delta),
         _ => {}
     }
 }
