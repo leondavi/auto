@@ -355,11 +355,26 @@ fn intro(record: &RunRecord, work: &Work, meta: &ResumeMeta) {
         work.kept.len(),
         work.redo.len()
     );
+    let here = Path::new(&record.cwd);
     for r in &work.redo {
+        let shown: Vec<String> = r
+            .spec
+            .paths
+            .iter()
+            .map(|p| {
+                Path::new(p)
+                    .strip_prefix(here)
+                    .map_or(p.clone(), |rel| rel.display().to_string())
+            })
+            .collect();
+        let shown = if shown.is_empty() {
+            "(the flow's files)".to_string()
+        } else {
+            shown.join(", ")
+        };
         eprintln!(
-            "  {} {}  {}",
+            "  {} {shown}  {}",
             term::muted("↻"),
-            r.spec.paths.join(", "),
             term::muted(&r.before.why())
         );
     }

@@ -265,7 +265,19 @@ impl Report {
                     short_targets(&u.targets)
                 };
                 let brand = u.brand.as_deref().unwrap_or("—");
-                if u.ok {
+                if u.reused {
+                    eprintln!(
+                        "  {} {what}  {}",
+                        term::green("✓"),
+                        term::muted("kept from the earlier run")
+                    );
+                } else if u.ok && u.attempts.iter().all(|a| a.rechecked) {
+                    eprintln!(
+                        "  {} {what}  {}",
+                        term::green("✓"),
+                        term::muted("rechecked, no agent")
+                    );
+                } else if u.ok {
                     eprintln!(
                         "  {} {what}  {}",
                         term::green("✓"),
@@ -277,10 +289,16 @@ impl Report {
             }
         }
         let usage = usage_text(&self.totals.usage);
+        let kept = self.units.iter().filter(|u| u.reused).count();
         let line = format!(
-            "{} of {} ok · {}{}",
+            "{} of {} ok{} · {}{}",
             self.totals.ok,
             self.totals.units,
+            if kept > 0 {
+                format!(" ({kept} kept)")
+            } else {
+                String::new()
+            },
             secs(self.duration_ms),
             if usage.is_empty() {
                 String::new()
