@@ -209,13 +209,17 @@ pub fn compare(
         }
     };
     if let Some(rec) = &recorder {
-        let failed: Vec<&str> = cmp
+        // Each agent that failed, and why.
+        let failed: Vec<String> = cmp
             .entries
             .iter()
             .filter(|e| !e.ok)
-            .map(|e| e.brand.as_str())
+            .map(|e| match &e.error {
+                Some(why) => format!("{}: {}", e.brand, exec::report::one_line(why, 160)),
+                None => e.brand.clone(),
+            })
             .collect();
-        let error = (!failed.is_empty()).then(|| format!("failed: {}", failed.join(", ")));
+        let error = (!failed.is_empty()).then(|| format!("failed: {}", failed.join("; ")));
         rec.complete(failed.is_empty(), error, serde_json::to_value(&cmp).ok());
     }
     if json {

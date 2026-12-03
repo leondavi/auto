@@ -124,6 +124,8 @@ export function runView(ctx, run) {
 /** The run's error, plus which units failed and why (their last attempt). */
 function errorAlert(run, units) {
   const why = (u) => {
+    if (u.reason) return String(u.reason).split("\n")[0];
+    // Records from before 0.2.0 have no reason: find it in the last attempt.
     const a = (u.attempts || [])[u.attempts.length - 1] || {};
     const step = (a.steps || []).find((st) => st.error || st.ok === false);
     const text = a.error || (step && step.error) || (a.check && !a.check.ok ? `check failed: ${a.check.command}` : "");
@@ -135,11 +137,18 @@ function errorAlert(run, units) {
   if (!failed.length && units.some((u) => !u.ok && capped.test(why(u)))) return null;
   return h("div", { class: "alert err", role: "alert" },
     h("div", { class: "alert-body" },
-      h("div", {}, h("strong", {}, "Error"), " ", h("span", {}, run.error)),
+      h("div", {}, h("strong", {}, "Error"), " ", h("span", {}, headline(run.error, failed.length))),
       failed.length ? h("ul", { class: "failed-units" }, failed.slice(0, 4).map((u) => h("li", {},
         h("span", { class: "mono" }, (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow),
         why(u) ? h("span", {}, ` — ${why(u)}`) : null)),
       failed.length > 4 ? h("li", { class: "faint" }, `and ${failed.length - 4} more below`) : null) : null));
+}
+
+/** The run's error, without the first unit's reason when the list below
+ *  already gives every failed unit's reason. */
+function headline(error, listed) {
+  const m = listed ? /^\d+ of \d+ runs? failed/.exec(String(error || "")) : null;
+  return m ? m[0] : error;
 }
 
 /** A chain's link: where it sits in its chain, and how to resume that. */

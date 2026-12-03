@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.9"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.1.9" src="https://img.shields.io/badge/version-0.1.9-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-debe80">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-2b2b2b?logo=linux">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.1.9"><b>Download v0.1.9</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.0"><b>Download v0.2.0</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="agent_start_here.md">For AI agents</a>
@@ -160,19 +160,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.1.9](https://github.com/leondavi/auto/releases/tag/v0.1.9):
+**Or download an installer** from [release v0.2.0](https://github.com/leondavi/auto/releases/tag/v0.2.0):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.1.9_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.9/auto_0.1.9_aarch64.dmg) |
-| Mac, Intel | [auto_0.1.9_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.1.9/auto_0.1.9_x64.dmg) |
-| Windows | [auto_0.1.9_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.1.9/auto_0.1.9_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.1.9_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.1.9/auto_0.1.9_amd64.deb) or [auto_0.1.9_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.1.9/auto_0.1.9_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.9/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.1.9/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.2.0_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.0/auto_0.2.0_aarch64.dmg) |
+| Mac, Intel | [auto_0.2.0_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.0/auto_0.2.0_x64.dmg) |
+| Windows | [auto_0.2.0_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.0/auto_0.2.0_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.2.0_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.0/auto_0.2.0_amd64.deb) or [auto_0.2.0_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.0/auto_0.2.0_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.0/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.0/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.1.9/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.0/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Everything you can do
 
@@ -182,7 +182,7 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Let your agent write a flow | `auto create "…"`, or the **Create** tab | [Creating flows](docs/guides/creating-flows.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.1.9` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.2.0` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, `auto resume` | [Chains](docs/guides/chains.md) |
 | Cap what a run may spend | `--max-cost 2.00` | [Cost limits](docs/guides/chains.md#cost-limits) |
 | Find the best agent for a job | `auto compare <flow> -b claude,codex,gemini --judge claude` | [Comparing agents](docs/guides/comparing-agents.md) |
@@ -196,16 +196,23 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.1.9
+## What's new in 0.2.0
+
+- **Every failed run says why.** A failed run's error used to say only how many units failed ("1 of 1 runs failed"). The reason was in the record, but three levels down. Now the summary carries it: `2 of 5 runs failed; notes.md: no target file was changed`. The dashboard's *Needs attention* list, the run search and anyone reading the run files see it straight away.
+- **A `reason` on every failed unit,** in the JSON report (`--json`, `--report`, the GitHub Action) and in the run history. It's the same one-line reason the terminal prints.
+- **Comparisons name each agent's failure** (`failed: codex: exit code 1: …; gemini: timed out`), not just the agents' names.
+- **Interrupted runs get a reason too.** A run stopped by Ctrl+C, a closed terminal or a crash can't record anything itself, so its record now says that.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.1.9
 
 - **Agents learn to compose.** The agent guide (`auto guide`) and the `auto-flows` skill show how flows, chains, checks and `auto resume --recheck` combine into setup steps, validators, schema checks, approval gates, blind grading and spot checks. Agents build these from what's there instead of scripting around auto. The guide also lists what isn't built in yet.
 - **Safer checks.** A placeholder inside a quoted string in a check (`test -s "{{out}}/index.json"`) now works. Before, it broke the path, and a folder name containing `$( )` could run as a command.
 - **Variable defaults can use placeholders.** `"out": {"default": "{{path}}.review.md"}` and defaults that refer to other variables now work. Before, the placeholder stayed literal.
 - **No crash on a closed pipe.** `auto … | head` stops quietly instead of panicking.
 - **Cleaner test suite.** Tests no longer read your own `~/.auto` or start the agent CLIs installed on your computer.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.1.7
 

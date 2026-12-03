@@ -19,6 +19,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
             output_tokens: Some(2),
             cost_usd: Some(0.01),
         },
+        reason: None,
         attempts: attempts
             .iter()
             .map(|(b, n)| crate::exec::report::Attempt {
@@ -103,6 +104,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
         brand: Some("codex".into()),
         duration_ms: 31_000,
         usage: claude.add(claude).add(codex),
+        reason: None,
         attempts: vec![
             attempt("claude", 1, false, claude),
             attempt("claude", 2, false, claude),
@@ -139,6 +141,46 @@ fn interrupted_runs_end_at_their_last_heartbeat() {
     r.settle(61_000 + STALE_AFTER_MS + 1);
     assert_eq!(r.status, Some(Status::Interrupted));
     assert_eq!(r.finished_at, Some(61_000));
+    // It can't say why itself, so the record says what is known.
+    assert_eq!(r.error.as_deref(), Some(STOPPED_REPORTING));
+}
+
+#[test]
+fn a_failed_run_records_why_it_failed() {
+    let home = temp_home("why");
+    let rec = Recorder::start(
+        &home,
+        RunRecord {
+            flow: "f".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut bad = unit(false, "claude", &[("claude", 1)]);
+    bad.attempts[0].error = Some("agent reported failure: the input is empty".into());
+    bad.reason = Some(bad.failure());
+    rec.unit_started(0, "a.md");
+    rec.unit_finished(0, "a.md", &bad);
+    rec.finish(&Report::new("f", vec![bad], Duration::from_secs(1)));
+
+    let full = get(&home, &rec.id()).unwrap();
+    assert_eq!(
+        full.error.as_deref(),
+        Some("1 of 1 runs failed: agent reported failure: the input is empty")
+    );
+    // The unit carries it too, for anyone reading units rather than the summary…
+    assert_eq!(
+        full.units[0]["reason"],
+        "agent reported failure: the input is empty"
+    );
+    // …and the dashboard's run list, which only has summaries, shows it.
+    let list = Index::default().refresh(&home);
+    assert!(list[0]
+        .record
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("the input is empty"));
 }
 
 #[test]

@@ -72,6 +72,10 @@ pub struct UnitReport {
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
+    /// Why the unit failed, in short ([`UnitReport::failure`]), on failed
+    /// units only, so readers of the JSON don't have to dig for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub attempts: Vec<Attempt>,
 }
 
@@ -184,6 +188,38 @@ impl Report {
             },
             units,
         }
+    }
+
+    /// Why the run failed, on one line: how many units failed and the first
+    /// failed unit's reason (preferring one the cost cap didn't cause, since
+    /// the cap is reported on its own). `None` when the run succeeded.
+    pub fn failure_summary(&self) -> Option<String> {
+        if self.ok {
+            return None;
+        }
+        let head = format!(
+            "{} of {} runs failed",
+            self.totals.failed, self.totals.units
+        );
+        let failed: Vec<(&UnitReport, String)> = self
+            .units
+            .iter()
+            .filter(|u| !u.ok)
+            .map(|u| (u, u.failure()))
+            .collect();
+        let first = failed
+            .iter()
+            .find(|(_, why)| !why.contains("cost limit reached"))
+            .or(failed.first());
+        let Some((u, why)) = first else {
+            return Some(head);
+        };
+        let why = one_line(why, 240);
+        Some(if self.totals.units == 1 || u.targets.is_empty() {
+            format!("{head}: {why}")
+        } else {
+            format!("{head}; {}: {why}", short_targets(&u.targets))
+        })
     }
 
     /// One-line status per unit plus totals, for the terminal (stderr).
@@ -328,6 +364,16 @@ fn compact(n: u64) -> String {
 }
 
 /// Up to two target names, then "+N more".
+/// `text` on one line (whitespace collapsed), cut to `max` characters.
+pub fn one_line(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
 fn short_targets(targets: &[String]) -> String {
     let names: Vec<String> = targets
         .iter()
@@ -363,6 +409,7 @@ mod tests {
                 output_tokens: Some(20),
                 cost_usd: Some(cost),
             },
+            reason: None,
             attempts: vec![],
         }
     }
@@ -382,5 +429,63 @@ mod tests {
         assert!(md.contains("| ✅ | a.md | claude | 1.5s | 100 / 20 | $0.0100 |"));
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["totals"]["failed"], 1);
+    }
+
+    /// A failed unit whose (only) attempt failed with `error`.
+    fn failed(target: &str, error: &str) -> UnitReport {
+        let mut u = unit(false, 0.0);
+        u.targets = vec![target.into()];
+        u.attempts = vec![Attempt {
+            brand: "claude".into(),
+            attempt: 1,
+            ok: false,
+            duration_ms: 1,
+            error: Some(error.into()),
+            steps: vec![],
+            check: None,
+        }];
+        u
+    }
+
+    #[test]
+    fn a_failed_run_says_why() {
+        let one = Report::new(
+            "f",
+            vec![failed("/x/a.md", "exit code 1:\n  boom\n")],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            one.failure_summary().as_deref(),
+            Some("1 of 1 runs failed: exit code 1: boom")
+        );
+
+        // Several units: name the one the reason belongs to, and prefer a
+        // reason the cost cap didn't cause (the cap is reported on its own).
+        let many = Report::new(
+            "f",
+            vec![
+                unit(true, 0.0),
+                failed(
+                    "/x/b.md",
+                    "cost limit reached: $1.00 spent of the $1.00 cap",
+                ),
+                failed("/x/c.md", "no target file was changed"),
+            ],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            many.failure_summary().as_deref(),
+            Some("2 of 3 runs failed; c.md: no target file was changed")
+        );
+
+        let ok = Report::new("f", vec![unit(true, 0.0)], Duration::ZERO);
+        assert_eq!(ok.failure_summary(), None);
+    }
+
+    #[test]
+    fn one_line_collapses_and_cuts() {
+        assert_eq!(one_line("a\n  b\tc ", 10), "a b c");
+        assert_eq!(one_line("abcdefghij", 5), "abcd…");
+        assert_eq!(one_line("ééééé", 5), "ééééé");
     }
 }
