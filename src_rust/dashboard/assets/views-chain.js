@@ -4,7 +4,7 @@
 // (missing/empty files, a failing link check) on the *connector* after it.
 
 import { h, pill, badge, since, copyButton, fmtDuration, fmtCost, fmtTokens, fmtAbs, basename, plural, tagChips, copy } from "./ui.js";
-import { isChain, isTop, costLimitMessage } from "./metrics.js";
+import { isChain, isTop, costLimitMessage, tagsOf } from "./metrics.js";
 
 const LABEL = {
   ok: "ok", failed: "flow failed", broken: "handover refused", skipped: "not run",
@@ -59,6 +59,23 @@ export function resumeCommand(run) {
   return `auto resume ${run.id}`;
 }
 
+/** The command that continues a failed or interrupted flow run, if any:
+ *  not a chain's link (its chain is resumed), not a handover's run (`auto
+ *  takeover` continues those), not a comparison, not resumed already. */
+export function flowResumeCommand(run) {
+  if ((run.kind || "flow") !== "flow" || run.parent || run.resumed_by) return null;
+  if (run.status !== "error" && run.status !== "interrupted") return null;
+  if (tagsOf(run).some((t) => t.startsWith("handover:"))) return null;
+  return `auto resume ${run.id}`;
+}
+
+/** A link to another run, or its id as plain text when history no longer
+ *  has it (auto keeps the newest 500 runs). `runs`: the run summaries. */
+export function runLink(runs, id, text) {
+  if ((runs || []).some((r) => r.id === id)) return h("a", { href: `#/runs/${id}` }, text || id);
+  return h("span", { class: "mono", title: `Run ${id} is no longer in history (auto keeps the newest 500 runs)` }, id);
+}
+
 // ---------- cost caps ----------
 
 /** "$0.80 of $0.50" with a gauge, for a run started with --max-cost. The
@@ -89,10 +106,13 @@ export function capCallout(run, rerun, parent) {
   // A link is continued through its chain (`parent`: the chain's summary).
   const owner = run.parent ? parent : run;
   const chain = isChain(run) || !!run.parent;
+  // A flow run `auto resume` takes is continued too, keeping its units.
+  const resumable = chain ? !!owner && !owner.resumed_by : !!flowResumeCommand(run);
+  // `rerun`: the run's command, or [it without --max-cost, its "-- …" tail].
+  const [head, tail] = Array.isArray(rerun) ? rerun : [String(rerun || "").replace(/ --max-cost \S+/, ""), ""];
   // Pre-filled up to the amount: paste it, type the new cap, run.
-  const next = chain
-    ? (!owner || owner.resumed_by ? null : `auto resume ${owner.id} --max-cost `)
-    : `${String(rerun || "").replace(/ --max-cost \S+/, "")} --max-cost `;
+  const next = resumable ? `auto resume ${owner.id} --max-cost `
+    : chain || run.resumed_by ? null : `${head} --max-cost `;
   const detail = msg.replace(/^cost limit reached:?\s*/i, "").replace(/\s*\(--max-cost\)$/, "");
   return h("div", { class: "callout cap-callout", role: "note" },
     h("span", { class: "callout-mark", "aria-hidden": "true" }, "$"),
@@ -100,9 +120,17 @@ export function capCallout(run, rerun, parent) {
       h("strong", {}, isChain(run) && brokenAt(run) ? `Stopped by its cost cap at link ${brokenAt(run)} (${run.chain[brokenAt(run) - 1].flow})` : "Stopped by its cost cap"),
       h("p", {}, detail ? `${detail[0].toUpperCase()}${detail.slice(1)}.` : msg),
       next ? [
-        h("p", { class: "faint" }, chain ? "Continue where it stopped with a higher cap — finished links are kept:" : "Run it again with a higher cap:"),
-        h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, next, h("span", { class: "placeholder" }, "USD")),
-          h("button", { class: "btn small ghost", type: "button", onClick: () => copy(next, "Copied — type the new cap, then run it") }, "Copy")),
+        h("p", { class: "faint" }, !resumable ? "Run it again with a higher cap:"
+          : chain ? "Continue where it stopped with a higher cap — finished links are kept:"
+            : "Continue where it stopped with a higher cap — units that succeeded are kept:"),
+        h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"),
+          h("code", {}, next, h("span", { class: "placeholder" }, "USD"), resumable ? null : tail),
+          h("button", {
+            class: "btn small ghost", type: "button", "aria-label": "Copy the command with a higher cost cap",
+            // Arguments for the agent (after `--`) come last: copy USD to replace.
+            onClick: () => (!resumable && tail ? copy(`${next}USD${tail}`, "Copied — replace USD with the new cap, then run it")
+              : copy(next, "Copied — type the new cap, then run it")),
+          }, "Copy")),
       ] : h("p", { class: "faint" }, owner === run ? "It has been resumed since — follow the link above."
         : owner ? "Its chain has been resumed since — open the chain above." : "Resume its chain with a higher cap.")));
 }
@@ -185,9 +213,9 @@ export function chainView(ctx, run, rerun, fact) {
       cap ? fact("Spend / cap", cap) : fact("Cost", fmtCost(run.usage)),
       fact("Source", badge(run.source || "cli"))),
     h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerun), copyButton(rerun, "Copy")),
-    run.resumed_from ? h("div", { class: "alert info" }, "Resumed from ", h("a", { href: `#/runs/${run.resumed_from}` }, "an earlier run"),
-      " — reused links weren't run (or paid for) again.") : null,
-    run.resumed_by ? h("div", { class: "alert info" }, "This chain was resumed: ", h("a", { href: `#/runs/${run.resumed_by}` }, "see how it went →")) : null,
+    run.resumed_from ? h("div", { class: "alert info" }, h("span", {}, "Resumed from ", runLink(ctx.data.runs, run.resumed_from, "an earlier run"),
+      " — reused links weren't run (or paid for) again.")) : null,
+    run.resumed_by ? h("div", { class: "alert info" }, h("span", {}, "This chain was resumed: ", runLink(ctx.data.runs, run.resumed_by, "see how it went →"))) : null,
     run.error && !capped ? h("div", { class: "alert err", role: "alert" },
       h("strong", {}, at ? `Broken at link ${at} (${links[at - 1].flow})` : "Error"),
       h("span", {}, at ? (links[at - 1].problems || []).join("; ") || run.error : run.error)) : null,

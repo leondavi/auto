@@ -27,13 +27,25 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 | **Handovers** | Every [agent handover](agent-handover.md): work moved from one agent conversation to another. Each shows its stage (draft → released → accepted, or cancelled), who hands to whom, how the source's and the target's checks went, its processes and what needs attention. |
 | **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
-A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again**. Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
+A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again** (with its folders, note and arguments for the agent). Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
 
 ## Chains
 
 [Chains](chains.md) appear in **Runs** with a rail of their links (●─●─✗─○) and a status: *complete*, *broken at 2/3*, *running* or *interrupted*. A chain's page shows every link, what it handed to the next one, where it broke and the `auto resume` command to continue. A flow that failed is marked on its link; a refused handover is marked on the arrow after it. Chain runs count once in the totals, and their spend is counted from the flow runs themselves.
 
 In **Runs**, click the arrow on a chain row (or press `→` on it) to see its links right there: each link's status, agent, time and cost, and why it failed. Click a link to open its run. A link's own page says which chain it belongs to and shows the chain's resume command.
+
+## Resuming a failed run
+
+A flow run that failed or was interrupted shows a **Continue this run** panel with `auto resume <id>`, ready to copy, and how many units it would keep and how many it would run again. Below it are the variants:
+
+- `--note "what to do differently"` adds an instruction for every unit that runs again.
+- `--recheck` is for when you fixed the files by hand: auto checks them again without running an agent.
+- `--continue` reopens each failed unit's own agent conversation. It's offered only when a conversation was recorded with an agent that can reopen one (Claude Code, Gemini CLI, Copilot, Codex).
+
+A chain's link is continued through its chain, and a run made by `auto handover` through the handover, so neither shows the panel. A run that was already resumed says so instead, with a link to the resume.
+
+A resume's page says which run it continued (and the first run, after several resumes), whether it rechecked or continued conversations, the note, and how many units it kept and ran again. Kept units are greyed out and marked *kept from* and the run's id; their time and cost count on the run they came from, never again on the resume, in the totals, the Agents tab or the Overview. A unit checked with `--recheck` is marked *rechecked, no agent*. In **Runs**, a resume has a *resume* badge and a run that was resumed reads *· resumed*. A run that history no longer has (it keeps the newest 500) shows as a plain id.
 
 ## Tags
 
@@ -76,7 +88,7 @@ Runs made by `auto handover --to <agent>` carry a `handover` tag. Click it to op
 
 ## Cost caps
 
-A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend / cap** on its page: what it spent so far against the cap it started with. A cap you raised at the terminal prompt isn't recorded, so the gauge can read past 100%. A run stopped by its cap says so in a callout, with the next step ready to copy: `auto resume <id> --max-cost` for a chain, or the run's own command with `--max-cost` for a flow. Type the new cap at the end. A link's cap is its chain's, so it's shown on the chain's page.
+A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend / cap** on its page: what it spent so far against the cap it started with. A cap you raised at the terminal prompt isn't recorded, so the gauge can read past 100%. A run stopped by its cap says so in a callout, with the next step ready to copy: `auto resume <id> --max-cost`, which keeps the links or units that finished. A run `auto resume` doesn't take (a comparison, or a handover's run) gets its own command with `--max-cost` instead. Type the new cap at the end. A link's cap is its chain's, so it's shown on the chain's page.
 
 ## Statuses
 
