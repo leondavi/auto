@@ -69,6 +69,8 @@ These checks are structural: they prove the work was done and the files are ther
 
 ## Resuming a broken chain
 
+(A failed flow run can be resumed too, keeping the units that worked: see [Resuming a failed run](resuming.md).)
+
 When a chain breaks, auto prints the command that continues it:
 
 ```text
@@ -88,6 +90,7 @@ Fix the cause (usually the broken link's prompt), then:
 | `auto resume <id>` | Resume a particular chain run. The start or end of the id is enough. |
 | `auto resume <id> --recheck` | You fixed the files by hand: re-check the refused handover without running that link's agent again, then continue. |
 | `auto resume <id> --from 1` | Start again from an earlier link, for example when link 1's output was the real problem. |
+| `auto resume <id> --note "…"` | Add an instruction for the links that run again (it's added to the chain's own note). |
 | `auto resume <id> --brand codex --max-cost 5` | Change options for the resumed run. Everything else comes from the original run. |
 | `auto resume <id> --as-is` | Use the handed-over files exactly as they are now (see below). |
 

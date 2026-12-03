@@ -58,6 +58,17 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 
 Retries and fallback agents receive the previous attempt's failure (for example the check's output), so a retry is a fix, not a redo.
 
+**When a run fails, continue it; don't start over.** A failed run's `--json` report has `run_id` and `resume` (`auto resume <id>`). Resuming keeps every unit that succeeded (not run or paid for again) and runs the failed ones again, each told why it failed:
+
+```bash
+auto resume <id> --dry-run                          # what is kept, what runs again, and what each unit is told
+auto resume <id> --note "the fixture lives in tests/data"   # a correction for the units that run again
+auto resume <id> --recheck                          # you fixed the files yourself: check them, no agent
+auto resume <id> --continue                         # back into each failed unit's own conversation
+```
+
+Options such as `--brand`, `--var`, `--retries` or `--max-cost` override the original run's. A run is resumed once; resume the newest run of the line (its report's `run_id`), or pass `--again`.
+
 **Chains.** `auto <flow> --then <flow2>`, or a flow file with `"chain": [...]`, runs flows in order. Each link works on the previous one's `outputs` (else the same files), and auto checks every handover. A broken chain exits non-zero; its `--json` has `broken_at`, `reason` and `resume`. Prefer `auto resume <id>` over re-running from scratch, so the links that worked aren't paid for twice. `--recheck` re-verifies a handover you fixed by hand without running the agent. Details: [docs/guides/chains.md](docs/guides/chains.md).
 
 **Cost.** `--max-cost 2` caps a run's spend (in a terminal auto asks whether to raise it; for you, without a terminal, it stops). Use it for chains and big `--each` runs.
@@ -151,8 +162,8 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
 
 - `mode: "sequential"` runs each prompt as its own pass (draft → review → polish).
 - `autonomy`: `plan` (read-only), `edits` (the default), `full` (any tool; avoid).
-- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run. If the flow's agent needs to run a script, list it here. A command joined with `&&`, `;` or `|` needs every part allowed (read-only ones such as `grep` pass on their own). auto reports refused calls as `denied` in the JSON report.
-- `dirs: ["../logs"]` gives the agent folders outside its work folder (log folders, shared data), for every agent and every link of a chain. Declare the folders a job always needs here, so nobody has to remember to pass them; `--dir` adds more for one run. Root, top-level, home and credential folders (`~/.ssh`, `~/.aws`…) are refused. `{"path": "../data", "read_only": true}` is a folder the agent may only read: Claude Code and Codex enforce it, for Gemini and Copilot auto warns and the agent is only told. `--dry-run` says which.
+- `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run; the prompt lists the allowed ones, so the agent knows before it tries. If the flow's agent needs to run a script, list it here. Keep entries narrow: `git -C * log *`, not `git *` (which also allows `git push`). A command joined with `&&`, `;` or `|` needs every part allowed (read-only ones such as `grep` pass on their own). auto reports refused calls as `denied` in the JSON report.
+- `dirs: ["../logs"]` gives the agent folders outside its work folder (log folders, shared data), for every agent and every link of a chain. Declare the folders a job always needs here, so nobody has to remember to pass them; `--dir` adds more for one run. Root, top-level, home and credential folders (`~/.ssh`, `~/.aws`…) are refused. `{"path": "../data", "read_only": true}` is a folder the agent may only read: Claude Code blocks file edits there and Codex's sandbox keeps it read-only; for Gemini and Copilot auto warns and the agent is only told. Commands in `allow_commands` aren't checked against it (an allowed `git -C *` could still reset it), and auto warns when that applies. `--dry-run` says which.
 - `outputs: ["{{out}}"]` makes auto verify the files were produced. Use it whenever the flow creates a file.
 - `must_edit: true` makes a run fail when no target file changed. Use it whenever the flow edits its targets in place.
 - `retries`, `fallback`, `timeout`, `max_cost` and `workdir` (relative to the auto home) are optional.

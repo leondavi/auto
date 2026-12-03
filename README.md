@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.2"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.2.2" src="https://img.shields.io/badge/version-0.2.2-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.3"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.2.3" src="https://img.shields.io/badge/version-0.2.3-debe80">
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=2b2b2b"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.2"><b>Download v0.2.2</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.3"><b>Download v0.2.3</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="#examples">Examples</a> ·
   <a href="docs/README.md">Docs</a> ·
@@ -37,7 +37,7 @@ auto polish_docs --path README.md
 | Point at files one by one, and babysit each run. | `auto polish_docs --each --jobs 4` works through them all. |
 | Hope it worked. | A clear pass or fail for every file, with the reason. |
 
-**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-022)
+**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-023)
 
 ## Quick start
 
@@ -177,14 +177,29 @@ auto unittest_to_pytest --each --jobs 4 --max-cost 15 --tag pytest-migration
   …
 
 ✗ unittest_to_pytest 59 of 60 ok · 1412.6s · 2100k / 96k tokens · $11.8200
+
+  fix it, then continue (the 59 that worked are kept):
+    auto resume 20261203-091207-2218840-5c1e
+  add --note "…" to tell the agent what to do differently
+  or, if you fixed the files by hand, check them without running the agent:
+    auto resume 20261203-091207-2218840-5c1e --recheck
 ```
+
+Decide how that global should be handled, then finish the last file without paying again for the other 59:
+
+```bash
+auto resume --note "move the global into a fixture in conftest.py; the other two files can use it"
+```
+
+The agent on `test_legacy_io.py` is told why it stopped last time and what you decided. The 59 finished files are kept as they are.
 
 What auto did for you along the way:
 
 - **Ran each file's own tests** (`check`). A conversion that breaks a test isn't reported as done.
 - **Retried with the evidence.** When a check failed, the next attempt got pytest's output. After two tries, `codex` took over.
 - **Refused silent no-ops.** `must_edit` fails a file the agent didn't actually change.
-- **Stopped honestly.** The agent couldn't safely convert one file, so it said why instead of guessing. That file is yours to look at; rerun it alone with `--path tests/test_legacy_io.py`.
+- **Stopped honestly.** The agent couldn't safely convert one file, so it said why instead of guessing, and auto told you how to continue.
+- **Kept what worked.** `auto resume` runs only the file that failed, with its failure and your note. Fixed it yourself? `--recheck` runs its tests without an agent.
 - **Stayed within budget.** `--max-cost 15` caps the whole run, and every run is searchable by its tag on the dashboard.
 
 The same flow works for any file-by-file job: JavaScript to TypeScript, one logging library to another, adding type hints, translating docs.
@@ -220,7 +235,7 @@ The three links are ordinary flows that you can also run on their own:
 | `implement_fix` | Make the fix described in `{{path}}` (the approved diagnosis), add a regression test, run `python -m pytest -q`, and summarize the change in `{{out}}/changes.md`. | `"check": "python -m pytest -q"`: the whole suite must pass (`"allow_commands": ["python -m pytest *"]` lets the agent run it too). `"outputs": ["{{out}}/changes.md"]`. |
 | `write_pr` | Turn `{{path}}` (the change summary) into a pull request title and description in `{{out}}/PR.md`. | `"outputs": ["{{out}}/PR.md"]`. |
 
-Each link works on what the previous one produced: `implement_fix` gets the diagnosis, and `write_pr` gets the change summary. Every link can read `../logs`, and none can change it: the folder is read-only (enforced with Claude Code and Codex).
+Each link works on what the previous one produced: `implement_fix` gets the diagnosis, and `write_pr` gets the change summary. Every link can read `../logs`, and none can change it: the folder is read-only (Claude Code blocks file edits there, and Codex's sandbox keeps it read-only).
 
 ```bash
 auto fix_issue --var issue='Refunds over $1,000 are rounded to the nearest dollar' --var out=fixes/issue-812
@@ -268,9 +283,10 @@ auto compare review_rust -b claude,codex,gemini --judge claude
 ## Safe by default
 
 - **Preview first.** `--dry-run` prints the exact prompt and agent command without running anything.
-- **Only the folders it needs.** An agent can reach its work folder, the folders of the files you point it at, and the folders you list in `dirs`. Mark a folder read-only and the agent can read it but not change it. Never the filesystem root, your home folder, or credential folders such as `~/.ssh` and `~/.aws`.
+- **Only the folders it needs.** An agent can reach its work folder, the folders of the files you point it at, and the folders you list in `dirs`. Mark a folder read-only and the agent can read it but not edit it (enforced by Claude Code and Codex; auto warns when an agent can't, or when a command you allowed could still change it). Never the filesystem root, your home folder, or credential folders such as `~/.ssh` and `~/.aws`.
 - **Limits you set.** `--max-cost` caps the spend, `--timeout` stops a stuck agent, and agents can't start agents endlessly.
-- **Headless means no surprises.** Without a person to approve them, commands outside `allow_commands` are refused, and auto tells you which entry would allow each one.
+- **Headless means no surprises.** Without a person to approve them, commands outside `allow_commands` are refused. The agent is told up front which commands it may run, and when it's refused one anyway, auto suggests the narrowest entry that would allow it (`git -C * log *`, never a bare `git *`).
+- **A failure isn't the end of the road.** `auto resume` continues a failed run, keeping the work that succeeded and telling the agent what went wrong.
 - **Nothing behind your back.** auto asks before creating its folder, and never changes your settings or flows unless you ask.
 
 ## Install
@@ -287,19 +303,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.2.2](https://github.com/leondavi/auto/releases/tag/v0.2.2):
+**Or download an installer** from [release v0.2.3](https://github.com/leondavi/auto/releases/tag/v0.2.3):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.2.2_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.2/auto_0.2.2_aarch64.dmg) |
-| Mac, Intel | [auto_0.2.2_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.2/auto_0.2.2_x64.dmg) |
-| Windows | [auto_0.2.2_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.2/auto_0.2.2_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.2.2_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.2/auto_0.2.2_amd64.deb) or [auto_0.2.2_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.2/auto_0.2.2_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.2/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.2/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.2.3_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_aarch64.dmg) |
+| Mac, Intel | [auto_0.2.3_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_x64.dmg) |
+| Windows | [auto_0.2.3_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.2.3_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_amd64.deb) or [auto_0.2.3_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.3/auto_0.2.3_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.3/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.3/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.2/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.3/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Reference
 
@@ -310,7 +326,8 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Write a flow by hand | `auto new <name>` | [Flow format](docs/technical/flow-format.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.2.2` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.2.3` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Continue a failed run, keeping what worked | `auto resume`, `--note "…"`, `--recheck`, `--continue` | [Resuming a failed run](docs/guides/resuming.md) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, `auto resume` | [Chains](docs/guides/chains.md) |
 | Give the agent an extra folder | `--dir ../logs`, or `"dirs"` in the flow | [Flow format](docs/technical/flow-format.md) |
 | Let it read a folder but never change it | `--read-dir ../data`, or `{"path": "../data", "read_only": true}` | [Read-only folders](docs/technical/flow-format.md) |

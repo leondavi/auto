@@ -38,6 +38,8 @@
 - **usage** appears when the agent CLI reports it: Claude Code reports tokens and cost; Gemini CLI and Codex report tokens; Copilot CLI reports neither. Fields that are unknown are omitted, never guessed.
 - **output** is the agent's final message. When a step fails, **error** says why: the agent's own `AUTO_FAILED:` reason, "timed out", the exit code with the end of stderr, or the signal that ended the agent (e.g. `terminated by signal 9 (SIGKILL: …)`). A check stopped by `--timeout` ends its output with "timed out after Ns".
 - **reason** appears on a failed unit: one short line saying why it failed (the last attempt's error, a failing check's last line, or the failed step's error), so you don't have to dig through the attempts.
+- **run_id** is the run's id in the run history (when history is on). On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
+- A report made by `auto resume` has **resumed_from** (the run it continued). Units kept from that run have `"reused": true` and don't count toward `totals.usage`; an attempt that only checked files fixed by hand (`--recheck`) has `"rechecked": true` and no steps.
 
 `auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.
 
