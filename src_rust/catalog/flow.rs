@@ -227,10 +227,12 @@ pub struct VarDecl {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
-    /// The value is a file or folder path (resolved and made reachable).
-    /// Undeclared values that look like paths are treated the same way.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub path: bool,
+    /// `true`: the value is a file or folder path (made absolute and
+    /// reachable for the agent). `false`: it never is, whatever it looks
+    /// like (`origin/main`, `feature/x`). Unset: auto decides from the
+    /// value (see `compose::path_value`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<bool>,
 }
 
 /// `vars` is a JSON object (name → declaration); keep its order.
