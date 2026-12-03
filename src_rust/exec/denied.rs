@@ -250,9 +250,11 @@ mod tests {
         assert!(other.contains("e.g. \"python3 -I *\""));
 
         // A file outside the agent's folders: point at `dirs`, not commands.
-        let file = warning(&["Read(/data/logs/app.log)".into()], &[]);
+        // (An absolute path on this system: Windows paths start with a drive.)
+        let logs = std::env::temp_dir().join("logs");
+        let file = warning(&[format!("Read({})", logs.join("app.log").display())], &[]);
         assert!(file.contains("\"dirs\""), "{file}");
-        assert!(file.contains("\"/data/logs\""), "{file}");
+        assert!(file.contains(&format!("\"{}\"", logs.display())), "{file}");
         assert!(!file.contains("allow_commands"), "{file}");
     }
 
