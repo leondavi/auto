@@ -174,12 +174,27 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     let brand =
         crate::brands::find(&ws.config, &requested).map_or(requested, |b| b.id().to_string());
     let settings = ws.config.brand(&brand);
+    let autonomy = opts
+        .autonomy
+        .or(flow.autonomy)
+        .unwrap_or(ws.config.autonomy);
+    // `plan` is read-only, but an allowed command (`python3 -I *`) could
+    // write anything: a plan run gets none of them.
+    let allow_commands = if autonomy == Autonomy::Plan && !flow.allow_commands.is_empty() {
+        warnings.push(format!(
+            "autonomy is plan (read-only): the flow's allow_commands ({}) are not given to the agent",
+            flow.allow_commands.join(", ")
+        ));
+        Vec::new()
+    } else {
+        flow.allow_commands.clone()
+    };
 
     let base = AgentRequest {
         system: skills_preamble(&skills),
         system_file: None,
         structured: false,
-        allow_commands: flow.allow_commands.clone(),
+        allow_commands,
         targets: targets.clone(),
         session: opts.session.clone().unwrap_or_default(),
         prompt: String::new(),
@@ -189,10 +204,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             .clone()
             .or_else(|| flow.model.clone())
             .or(settings.model.clone()),
-        autonomy: opts
-            .autonomy
-            .or(flow.autonomy)
-            .unwrap_or(ws.config.autonomy),
+        autonomy,
         extra_args: settings
             .extra_args
             .iter()

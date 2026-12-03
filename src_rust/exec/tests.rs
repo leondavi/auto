@@ -472,7 +472,16 @@ fn check_placeholders_cannot_inject_shell_commands() {
         literal: true,
         ..Default::default()
     };
-    for check in ["test -s {{path}}", "test -s \"{{path}}\"", "ls {{files}}"] {
+    for check in [
+        "test -s {{path}}",
+        "test -s \"{{path}}\"",
+        "ls {{files}}",
+        // A command substitution inside double quotes starts unquoted again.
+        "test -n \"$(cat {{path}})\"",
+        "test -n \"`cat {{path}}`\"",
+        "test -n \"$(cat \"{{path}}\")\"",
+        "test -n \"$( (cat {{path}}) )\"",
+    ] {
         let x = ExecOptions {
             check: Some(check.into()),
             capture: true,
@@ -506,6 +515,9 @@ fn check_placeholders_work_inside_longer_quoted_strings() {
         "test -s '{{out}}/index.json'",
         "test -s {{out}}/index.json",
         "cd \"{{out}}\" && test -s index.json",
+        "test -s \"$(printf %s {{out}})/index.json\"",
+        "test -s \"$(printf %s \"{{out}}/index.json\")\"",
+        "test $((1 + 1)) -eq 2 && test -s '{{out}}/index.json'",
     ] {
         let x = ExecOptions {
             check: Some(check.into()),
@@ -664,4 +676,48 @@ fn gemini_is_never_given_a_folder_with_a_comma() {
     // Other agents take each folder as its own argument: no problem there.
     let claude = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base("claude")).unwrap();
     assert!(claude.steps[0].request.add_dirs.contains(&comma));
+}
+
+#[test]
+fn scratch_folders_are_new_and_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let (a, b) = (Scratch::new().unwrap(), Scratch::new().unwrap());
+    assert_ne!(a.0, b.0);
+    for s in [&a, &b] {
+        let meta = fs::symlink_metadata(&s.0).unwrap();
+        assert!(meta.is_dir() && !meta.file_type().is_symlink());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    }
+    let file = a.write("skills-1.md", "text").unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "text");
+    let dir = a.0.clone();
+    drop(a);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn plan_runs_get_no_allowed_commands() {
+    let (ws, root) = fixture("plan-allow", "cat > /dev/null");
+    fs::write(
+        root.join("flows/a.json"),
+        r#"{"prompts":["p"],"allow_commands":["python3 -I *"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let opts = |autonomy| RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        brand: Some("claude".into()),
+        autonomy: Some(autonomy),
+        ..Default::default()
+    };
+    let flow = cat.flow("a").unwrap();
+    let plan = compose::plan(&ws, &cat, flow, &opts(crate::config::Autonomy::Plan)).unwrap();
+    let req = &plan.steps[0].request;
+    assert!(req.allow_commands.is_empty());
+    let args = brands::claude::Claude.build(req).args;
+    assert!(!args.iter().any(|a| a.starts_with("Bash(")), "{args:?}");
+    assert!(plan.warnings.iter().any(|w| w.contains("read-only")));
+
+    let plan = compose::plan(&ws, &cat, flow, &opts(crate::config::Autonomy::Edits)).unwrap();
+    assert_eq!(plan.steps[0].request.allow_commands, vec!["python3 -I *"]);
 }

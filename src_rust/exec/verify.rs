@@ -143,9 +143,18 @@ enum Quote {
 /// outside quotes or inside `'…'` / `"…"` (so `"{{out}}/index.json"` stays
 /// one working path). Unknown placeholders are kept as written. cmd.exe
 /// (Windows) has no single quotes.
+///
+/// A command substitution starts unquoted again, even inside double quotes:
+/// in `"$(cat {{path}})"` or `` "`cat {{path}}`" `` the value is quoted as
+/// an argument, because escaping it for `"…"` would let a `;` in a file name
+/// end the command. Subshell parentheses and backticks are tracked for that.
 fn fill_shell(cmd: &str, fill: impl Fn(&str, Quote) -> Option<String>) -> String {
     let mut out = String::with_capacity(cmd.len());
     let mut quote = Quote::None;
+    // Open substitutions and subshells: the quoting outside each one, and
+    // the character that closes it (`)` or a backtick).
+    let mut open: Vec<(Quote, char)> = Vec::new();
+    let sh = !cfg!(windows);
     let mut rest = cmd;
     while let Some(c) = rest.chars().next() {
         if rest.starts_with("{{") {
@@ -159,9 +168,32 @@ fn fill_shell(cmd: &str, fill: impl Fn(&str, Quote) -> Option<String>) -> String
             }
         }
         quote = match (quote, c) {
-            (Quote::None, '\'') if !cfg!(windows) => Quote::Single,
+            (Quote::None, '\'') if sh => Quote::Single,
             (Quote::None, '"') => Quote::Double,
             (Quote::Single, '\'') | (Quote::Double, '"') => Quote::None,
+            (Quote::Double, '$') if sh && rest[1..].starts_with('(') => {
+                // `"$(`: take the `(` too, so it isn't counted twice.
+                open.push((Quote::Double, ')'));
+                out.push_str("$(");
+                rest = &rest[2..];
+                quote = Quote::None;
+                continue;
+            }
+            (Quote::Double, '`') if sh => {
+                open.push((Quote::Double, '`'));
+                Quote::None
+            }
+            (Quote::None, '(') if sh => {
+                open.push((Quote::None, ')'));
+                Quote::None
+            }
+            (Quote::None, ')' | '`') if sh && open.last().is_some_and(|o| o.1 == c) => {
+                open.pop().map_or(Quote::None, |o| o.0)
+            }
+            (Quote::None, '`') if sh => {
+                open.push((Quote::None, '`'));
+                Quote::None
+            }
             (q, _) => q,
         };
         out.push(c);

@@ -852,11 +852,31 @@ struct Scratch(PathBuf);
 static SCRATCH_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 impl Scratch {
+    /// A new folder that only this user can open. The temp folder may be
+    /// shared (`/tmp` on Linux): a folder or symlink someone else created
+    /// there first is never reused, or they could swap the skills file the
+    /// agent reads, or point it at one of the user's own files.
     fn new() -> Result<Scratch> {
-        let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("auto-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        Ok(Scratch(dir))
+        let base = std::env::temp_dir();
+        for _ in 0..64 {
+            let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
+            let salt = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let dir = base.join(format!("auto-{}-{n}-{salt:x}", std::process::id()));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Scratch(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
+            }
+        }
+        bail!(
+            "could not create a private scratch folder in {}",
+            base.display()
+        )
     }
 
     fn write(&self, name: &str, text: &str) -> Result<PathBuf> {
