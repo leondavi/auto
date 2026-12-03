@@ -267,3 +267,28 @@ fn recorder_is_shareable() {
     fn assert_sync<T: Sync>() {}
     assert_sync::<Recorder>();
 }
+
+#[cfg(unix)]
+#[test]
+fn records_are_private_to_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("private");
+    let rec = Recorder::start(
+        &home,
+        RunRecord {
+            flow: "f".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    rec.finish(&Report::new("f", vec![], Duration::from_secs(1)));
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = runs_dir(&home);
+    let file = dir.join(format!("{}.json", rec.id()));
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&file), 0o600);
+    // Rewriting a record keeps it private.
+    assert!(annotate(&home, &rec.id(), |r| r.tags.push("x".into())));
+    assert_eq!(mode(&file), 0o600);
+    let _ = fs::remove_dir_all(&home);
+}

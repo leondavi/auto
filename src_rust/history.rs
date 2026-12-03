@@ -368,7 +368,7 @@ impl Recorder {
             return None;
         }
         let dir = runs_dir(home);
-        fs::create_dir_all(&dir).ok()?;
+        create_private_dir(&dir).ok()?;
         let now = now_ms();
         record.id = new_id(now);
         if record.home.is_empty() {
@@ -648,15 +648,37 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// Create the history folder. Records hold prompts, `--var` values, agent
+/// replies and check output, so on Unix a folder auto creates is readable
+/// by this user only (`0700`), as is any parent it has to create.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
 /// Write via a temporary file + rename so readers never see half a file.
 /// On Windows the rename can fail while a reader has the file open, so it
-/// is retried a few times.
+/// is retried a few times. On Unix the file is readable by this user only
+/// (`0600`), whatever folder it is in.
 fn write_atomic(path: &Path, record: &RunRecord) -> bool {
     let Ok(json) = serde_json::to_string(record) else {
         return false;
     };
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    if fs::write(&tmp, json).is_err() {
+    let _ = fs::remove_file(&tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options.open(&tmp).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(json.as_bytes())
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
         return false;
     }
     for attempt in 0..5 {
