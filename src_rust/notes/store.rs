@@ -120,6 +120,17 @@ impl Lock {
                     let _ = write!(f, "{}", std::process::id());
                     return Ok(Lock(path));
                 }
+                // Windows: while another writer is deleting its lock file,
+                // creating one fails with "access denied" (a pending delete),
+                // not "already exists". That is busy too; only if it lasts the
+                // whole wait is it a real permissions problem.
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    if started.elapsed() >= wait {
+                        return Err(e).with_context(|| format!("locking {}", file.display()));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
                     return Err(e).with_context(|| format!("locking {}", file.display()));
                 }
