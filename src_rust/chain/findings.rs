@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::{Chain, LinkOutcome, Start};
+use super::{Chain, LinkOutcome};
 use crate::catalog::Flow;
 use crate::compose::RunOptions;
 use crate::history::ChainLink;
@@ -27,8 +27,13 @@ const PACKET_FILE: &str = "kat.json";
 const RAW_FILE: &str = "kat.raw.txt";
 
 /// The packet budget when link `i` hands findings on (`None`: it doesn't).
-/// The link's own `"kat"` wins over its flow's.
+/// The link's own `"kat"` wins over its flow's. The last link has nobody
+/// to hand findings to, so it is never asked for any (a flow with `"kat"`
+/// can still end a chain).
 pub fn budget(chain: &Chain, flows: &[&Flow], i: usize) -> Option<usize> {
+    if i + 1 >= chain.links.len() {
+        return None;
+    }
     kat::produces(chain.links[i].kat.as_ref(), flows[i].kat.as_ref())
 }
 
@@ -76,8 +81,7 @@ pub fn deliver(file: &Path) -> Result<String, String> {
     let admitted: gate::Admitted =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let verdicts = fresh::look_all(&admitted);
-    let here = std::env::current_dir().unwrap_or_default();
-    let moved = fresh::code_moved(&admitted, &here);
+    let moved = fresh::code_moved(&admitted);
     Ok(render::delivered(&admitted, &verdicts, Some(moved)))
 }
 
@@ -133,17 +137,9 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
     };
     let raw_file = save(&folder, RAW_FILE, &raw);
     let ctx = gate::GateCtx {
-        // Evidence may come from wherever the agent could read: its work
-        // folder and every folder auto gave it (resolved by compose).
-        roots: Roots::new(
-            &plan.workdir,
-            plan.steps
-                .first()
-                .map(|s| s.request.add_dirs.as_slice())
-                .unwrap_or_default(),
-        ),
+        roots: roots_of(plan),
         max_bytes: p.max_bytes,
-        self_written: self_written(plan, p.started),
+        self_written: self_written(plan, &outcome.changed_files),
         step_started: Some(p.started),
     };
     match gate::admit(&raw, &ctx) {
@@ -175,13 +171,32 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
 }
 
 /// The packets carried over by a resume: the chain holds the last one a
-/// reused link handed on, exactly as if those links had just run.
-pub fn resumed(start: &Start) -> HandoffChain {
+/// reused link handed on, exactly as if those links had just run. Each is
+/// copied into this run's own history folder (and the link's record points
+/// at the copy), so pruning the earlier run can't take it away.
+pub fn resumed(
+    links: &mut [ChainLink],
+    start: usize,
+    home: &Path,
+    chain_id: Option<&str>,
+) -> HandoffChain {
     let mut held = HandoffChain::default();
-    for (i, link) in start.reused.iter().enumerate().take(start.index) {
-        if let Some(file) = saved_packet(link) {
-            held.step(Held { link: i, file });
-        }
+    for (i, link) in links.iter_mut().enumerate().take(start) {
+        let Some(file) = saved_packet(link) else {
+            continue;
+        };
+        let copy = chain_id.and_then(|id| {
+            let text = fs::read_to_string(&file).ok()?;
+            save(&kat::folder(home, id, i), PACKET_FILE, &text)
+        });
+        let file = match (copy, link.findings.as_mut()) {
+            (Some(copy), Some(rec)) => {
+                rec.file = Some(copy.clone());
+                PathBuf::from(copy)
+            }
+            _ => file,
+        };
+        held.step(Held { link: i, file });
     }
     held
 }
@@ -203,20 +218,12 @@ fn final_reply(outcome: &LinkOutcome) -> Option<String> {
 }
 
 /// What this link wrote: its declared outputs (files or folders), and the
-/// target files it changed while it ran. They can't support its own
-/// claims. (A target *folder* is not counted as a whole: one edit in a
-/// repository must not discredit every file in it; files in it changed
-/// during the step get a note instead.)
-fn self_written(plan: &crate::compose::Plan, started: SystemTime) -> Vec<PathBuf> {
-    let changed = |f: &PathBuf| {
-        fs::metadata(f)
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m >= started)
-    };
-    let targets = plan.targets.iter().filter(|t| t.is_file() && changed(t));
+/// target files whose content it changed (compared before and after the
+/// run, not by modification time). They can't support its own claims.
+fn self_written(plan: &crate::compose::Plan, changed: &[PathBuf]) -> Vec<PathBuf> {
     plan.outputs
         .iter()
-        .chain(targets)
+        .chain(changed)
         .filter_map(|f| fs::canonicalize(f).ok())
         .collect()
 }
@@ -227,4 +234,38 @@ fn save(folder: &Path, name: &str, text: &str) -> Option<String> {
     let file = folder.join(name);
     fs::write(&file, text).ok()?;
     Some(file.display().to_string())
+}
+
+/// Evidence may come from wherever the agent could read: its work folder
+/// and every folder auto gave it (as resolved by compose).
+fn roots_of(plan: &crate::compose::Plan) -> Roots {
+    let given = plan
+        .steps
+        .first()
+        .map(|s| s.request.add_dirs.as_slice())
+        .unwrap_or_default();
+    Roots::new(&plan.workdir, given)
+}
+
+/// Gating inside each attempt of a producing link: no block, or a packet
+/// the gate refuses, fails the attempt with the reason, so the link's
+/// `retries` and `fallback` get another try, told what was wrong. (The
+/// packet that passes is gated again by [`collect`], with what the whole
+/// run changed, and saved.)
+pub fn reply_gate(plan: &crate::compose::Plan, max_bytes: usize) -> crate::exec::ReplyGate {
+    let ctx = gate::GateCtx {
+        roots: roots_of(plan),
+        max_bytes,
+        self_written: self_written(plan, &[]),
+        step_started: None,
+    };
+    crate::exec::ReplyGate(std::sync::Arc::new(move |reply: &str| {
+        let raw = kat::extract(reply).ok_or_else(|| {
+            "findings refused (kat): the final reply has no ```kat block — end it with one, as the prompt describes"
+                .to_string()
+        })?;
+        gate::admit(&raw, &ctx)
+            .map(|_| ())
+            .map_err(|r| format!("findings refused (kat): {}", r.reason))
+    }))
 }

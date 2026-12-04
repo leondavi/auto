@@ -174,6 +174,17 @@ fn a_resume_delivers_the_held_findings_looked_at_again() {
     };
     let again = run(&ws, &root, start);
     assert!(again.ok, "{:?}", again.error);
+    // The resumed run keeps its own copy of the held packet.
+    let new_id = again.id.clone().unwrap();
+    let resumed_links = links_of(&ws, &new_id);
+    let copy = resumed_links[0]
+        .findings
+        .as_ref()
+        .unwrap()
+        .file
+        .clone()
+        .unwrap();
+    assert!(copy.contains(&new_id), "{copy}");
     let prompt = seen(&root);
     assert!(
         prompt.contains("app.log:3 [holds as of then; 2 newer lines since]"),
@@ -240,4 +251,41 @@ fn a_dry_run_shows_where_findings_will_go() {
     let consumer = &ahead.plans[1].as_ref().unwrap().steps[0].request.prompt;
     assert!(producer.contains("# Findings for the next step (KAT)"));
     assert!(consumer.contains("Link 1's checked findings from investigate will be placed here"));
+}
+
+#[test]
+fn the_last_link_is_never_asked_for_findings() {
+    let (ws, _root) = fixture("last", &reply(GOOD));
+    let cat = Catalog::load(&ws);
+    // investigate (kat: true) as the LAST link: nobody would receive it.
+    let chain = Chain::from_run(cat.flow("fix").unwrap(), &["investigate".to_string()]).unwrap();
+    let flows = check::flows(&cat, &chain).unwrap();
+    assert_eq!(findings::budget(&chain, &flows, 1), None);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let flows = check::flows(&cat, &chain).unwrap();
+    assert!(findings::budget(&chain, &flows, 0).is_some());
+}
+
+#[test]
+fn a_forgotten_packet_is_retried_with_the_reason() {
+    // The producer forgets its block on the first try, then writes it.
+    let (mut ws, root) = fixture("retry", &reply(GOOD));
+    let r = root.display();
+    ws.config.custom_brands[0].args[1] = format!(
+        "cat > '{r}/producer-prompt.txt'; if [ -e '{r}/tried' ]; then cat '{r}/packet.txt'; \
+         else touch '{r}/tried'; echo 'done, no block'; fi"
+    );
+    fs::write(
+        root.join("flows/investigate.json"),
+        r#"{"prompts":["p"],"brand":"producer","workdir":"work","kat":true,"retries":1}"#,
+    )
+    .unwrap();
+    let out = run(&ws, &root, Start::default());
+    assert!(out.ok, "{:?}", out.error);
+    let retry_prompt = fs::read_to_string(root.join("producer-prompt.txt")).unwrap();
+    assert!(
+        retry_prompt.contains("findings refused (kat): the final reply has no ```kat block"),
+        "the retry is told what was wrong"
+    );
+    assert!(seen(&root).contains("app.log:3 [fresh]"));
 }

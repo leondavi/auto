@@ -61,7 +61,7 @@ pub struct Evidence {
 
 /// A hypothesis: `"text"` or `{"claim": "…", "test": "…"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Hypothesis {
     Text(String),
     Full {
@@ -96,7 +96,7 @@ impl Hypothesis {
 
 /// A place to look: `"src/x.rs"` or `{"path": "…", "why": "…"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Focus {
     Path(String),
     Full {
@@ -124,7 +124,7 @@ impl Focus {
 
 /// Something not examined in depth: `"path"` or `{"path", "reason"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum NotExamined {
     Path(String),
     Full {
@@ -235,6 +235,12 @@ impl Packet {
         }
         for q in &mut self.open_questions {
             *q = cut(q, TEXT);
+        }
+        for f in &mut self.next_focus {
+            *f = Focus::Full {
+                path: cut(f.path(), PATH),
+                why: f.why().map(|w| cut(w, TEXT)),
+            };
         }
         notes
     }

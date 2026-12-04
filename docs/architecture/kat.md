@@ -153,7 +153,7 @@ The gate never judges whether a quote *supports* its claim. It can't, and it doe
 | changed, the quote is gone, but its `prefix` is still there | **changed: was X, now Y**, with the current line |
 | changed, and neither is found | **stale: re-verify** |
 
-auto also records the git commit the packet was made at. If commits have landed since, every claim carries "code changed since; re-verify".
+auto also records the git commit (and the work folder) the packet was made in. If commits have landed since, the delivered block says so once, at the top: "The repository has new commits since these findings were made: re-verify anything about the code." Looking again goes through the same folder rules as the gate: a saved packet edited to point somewhere else only gets "stale".
 
 `src_rust/kat/render.rs` then puts the packet into the next link's prompt as **one** data block, fenced so its content can't break out of it, under this header:
 

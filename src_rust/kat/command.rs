@@ -77,8 +77,7 @@ pub fn show(file: &Path, json: bool) -> Result<()> {
         return Ok(());
     }
     print_admitted(&admitted, &verdicts);
-    let here = std::env::current_dir().unwrap_or_default();
-    let moved = fresh::code_moved(&admitted, &here);
+    let moved = fresh::code_moved(&admitted);
     println!("\n{}", term::muted("What the next link receives:"));
     println!("{}", render::delivered(&admitted, &verdicts, Some(moved)));
     Ok(())

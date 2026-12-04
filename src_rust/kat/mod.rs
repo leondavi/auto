@@ -34,7 +34,7 @@ pub mod gate;
 pub mod packet;
 pub mod quote;
 pub mod render;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
@@ -122,7 +122,8 @@ pub struct KatRecord {
     /// The saved, checked packet (absent when refused).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// What the agent wrote, as written (kept even when refused).
+    /// Where the agent's block is saved as it wrote it (`kat.raw.txt`; kept
+    /// even when refused, to look at with `auto kat check`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
     #[serde(default)]
@@ -149,21 +150,28 @@ pub fn folder(home: &Path, chain_id: &str, link: usize) -> PathBuf {
 /// earlier — quoted from a file the agent read — can't plant a packet.
 pub fn extract(reply: &str) -> Option<String> {
     let lines: Vec<&str> = reply.lines().collect();
-    let open = lines.iter().rposition(|l| {
-        let t = l.trim_start();
-        let fence = t.trim_start_matches('`');
-        t.len() - fence.len() >= 3 && fence.trim().eq_ignore_ascii_case("kat")
-    })?;
-    let ticks =
-        lines[open].trim_start().len() - lines[open].trim_start().trim_start_matches('`').len();
+    let open = lines.iter().rposition(|l| opening_fence(l).is_some())?;
+    let (fence_char, fence_len) = opening_fence(lines[open])?;
+    // The block ends at a line of at least as many of the same fence
+    // characters (Markdown's rule), or at the end of the reply.
     let body: Vec<&str> = lines[open + 1..]
         .iter()
         .take_while(|l| {
             let t = l.trim();
-            !(t.len() >= ticks && t.chars().all(|c| c == '`'))
+            !(t.len() >= fence_len && t.chars().all(|c| c == fence_char))
         })
         .copied()
         .collect();
     let text = body.join("\n");
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// ```` ```kat ```` or `~~~kat` (any longer fence too): the fence
+/// character and how many of them open the block.
+fn opening_fence(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start();
+    let fence_char = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let rest = t.trim_start_matches(fence_char);
+    let fence_len = t.len() - rest.len();
+    (fence_len >= 3 && rest.trim().eq_ignore_ascii_case("kat")).then_some((fence_char, fence_len))
 }

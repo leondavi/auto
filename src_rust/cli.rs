@@ -363,7 +363,7 @@ pub enum KatCmd {
     Check {
         file: PathBuf,
         /// A folder evidence may come from (repeatable; default: the current
-        /// folder, which is also where relative paths start).
+        /// folder). Relative paths in the packet start at the first one.
         #[arg(long, value_name = "DIR")]
         root: Vec<PathBuf>,
         /// The packet's budget in bytes (default 12288).

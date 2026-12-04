@@ -66,6 +66,23 @@ pub struct ExecOptions {
     /// Run exactly these units instead of working them out from the
     /// targets (`auto resume`: the units an earlier run didn't finish).
     pub units: Option<Planned>,
+    /// A check of the agent's final reply, inside every attempt (so a
+    /// failure is retried, with the reason, like a failing `check`). A
+    /// chain link that hands on KAT findings uses it for its packet.
+    pub reply_gate: Option<ReplyGate>,
+}
+
+/// A function that judges a final reply: `Err(why)` fails the attempt.
+pub type ReplyJudge = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+/// Judges an attempt's final reply (see [`ReplyJudge`]).
+#[derive(Clone)]
+pub struct ReplyGate(pub std::sync::Arc<ReplyJudge>);
+
+impl std::fmt::Debug for ReplyGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReplyGate")
+    }
 }
 
 /// The units to run, out of how many the whole run has.
@@ -205,6 +222,7 @@ struct Ctx<'a> {
     warned: Mutex<Vec<String>>,
     /// Live notes (`auto note`) for this run, when it takes them.
     notes: Option<crate::notes::deliver::Channel>,
+    reply_gate: Option<ReplyGate>,
 }
 
 /// One attempt of one unit: what [`run_attempt`] needs besides the plan.
@@ -299,6 +317,7 @@ pub fn run_observed(
         budget: x.budget.clone(),
         warned: Mutex::new(Vec::new()),
         notes,
+        reply_gate: x.reply_gate.clone(),
     };
 
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();
@@ -660,6 +679,17 @@ fn run_attempt(
     };
     let mut error =
         (!missing.is_empty()).then(|| format!("{NOT_PRODUCED}: {}", missing.join(", ")));
+    // The final reply must pass its gate (a KAT packet, say), like an output.
+    if let (true, None, Some(gate)) = (steps_ok, &error, &ctx.reply_gate) {
+        let reply = steps
+            .iter()
+            .rev()
+            .find_map(|s| s.output.as_deref())
+            .unwrap_or_default();
+        if let Err(why) = (gate.0)(reply) {
+            error = Some(why);
+        }
+    }
     // "Ok" with every target untouched is not ok for a flow that edits in place.
     if let (true, Some(before)) = (steps_ok && error.is_none(), &before) {
         if !plan.targets.is_empty() && *before == fingerprint(&plan.targets) {

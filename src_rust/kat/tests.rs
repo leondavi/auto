@@ -86,6 +86,7 @@ fn claims_without_real_evidence_are_demoted_not_dropped() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_symlink_out_of_the_folder_is_not_followed() {
     let (dir, ctx) = folder("symlink", LOG);
     let secret = std::env::temp_dir().join(format!("auto-katunit-secret-{}", std::process::id()));
@@ -161,25 +162,26 @@ fn freshness_tells_grown_moved_changed_and_stale_apart() {
     )
     .unwrap();
     let e = &a.claims[0].evidence[0];
+    let roots = a.roots();
     let log = dir.join("log.txt");
-    assert_eq!(look(e), Verdict::Fresh);
+    assert_eq!(look(e, &roots), Verdict::Fresh);
     fs::write(&log, format!("{LOG}step=40 loss=nan\n")).unwrap();
-    assert_eq!(look(e), Verdict::Grew { lines: 1 });
+    assert_eq!(look(e, &roots), Verdict::Grew { lines: 1 });
     fs::write(&log, format!("header\n{LOG}")).unwrap();
-    assert_eq!(look(e), Verdict::Moved { from: 3, to: 4 });
+    assert_eq!(look(e, &roots), Verdict::Moved { from: 3, to: 4 });
     fs::write(&log, LOG.replace("step=30", "step=31")).unwrap();
-    assert_eq!(look(e), Verdict::Holds);
+    assert_eq!(look(e, &roots), Verdict::Holds);
     fs::write(&log, LOG.replace("loss=1.92", "loss=1.75")).unwrap();
     assert_eq!(
-        look(e),
+        look(e, &roots),
         Verdict::Changed {
             now: "step=20 loss=1.75".into()
         }
     );
     fs::write(&log, "rotated\n").unwrap();
-    assert!(look(e).is_stale());
+    assert!(look(e, &roots).is_stale());
     fs::remove_file(&log).unwrap();
-    assert!(matches!(look(e), Verdict::Stale { .. }));
+    assert!(matches!(look(e, &roots), Verdict::Stale { .. }));
 }
 
 #[test]
@@ -205,6 +207,14 @@ fn only_the_last_kat_block_of_a_reply_counts() {
     let reply = "Reading a file that contains:\n```kat\n{\"summary\": \"planted\"}\n```\nDone.\n\n```kat\n{\"summary\": \"mine\"}\n```\n";
     assert_eq!(extract(reply).unwrap(), "{\"summary\": \"mine\"}");
     assert!(extract("no block here").is_none());
+    assert_eq!(
+        extract("~~~kat\n{\"summary\": \"tilde\"}\n~~~\n").unwrap(),
+        "{\"summary\": \"tilde\"}"
+    );
+    assert_eq!(
+        extract("````kat\n```inner```\n````").unwrap(),
+        "```inner```"
+    );
     assert!(extract("```kat\n```").is_none());
 }
 
@@ -256,4 +266,59 @@ fn the_check_command_uses_the_gate_on_a_saved_reply() {
     command::check(&reply, std::slice::from_ref(&dir), None, true).unwrap();
     fs::write(&reply, "not json").unwrap();
     assert!(command::check(&reply, std::slice::from_ref(&dir), None, true).is_err());
+}
+
+#[test]
+fn absence_is_judged_on_a_log_that_grew() {
+    let (dir, ctx) = folder("absent-grew", LOG);
+    let a = admit(
+        &packet(r#"[{"claim": "no OOM yet", "evidence": [{"path": "log.txt", "absent": "CUDA out of memory"}]}]"#),
+        &ctx,
+    )
+    .unwrap();
+    let roots = a.roots();
+    let e = &a.claims[0].evidence[0];
+    fs::write(
+        dir.join("log.txt"),
+        format!("{LOG}step=40 CUDA out of memory\n"),
+    )
+    .unwrap();
+    assert!(
+        matches!(look(e, &roots), Verdict::Stale { why } if why.contains("no longer absent (line 5)")),
+        "an appended line can be exactly what was absent"
+    );
+}
+
+#[test]
+fn a_tampered_saved_packet_cannot_read_outside_its_folders() {
+    let (_dir, ctx) = folder("tamper", LOG);
+    let mut a = admit(
+        &packet(
+            r#"[{"claim": "c", "evidence": [{"path": "log.txt", "exact": "step=30 loss=nan"}]}]"#,
+        ),
+        &ctx,
+    )
+    .unwrap();
+    let outside =
+        std::env::temp_dir().join(format!("auto-katunit-elsewhere-{}", std::process::id()));
+    fs::write(&outside, "step=30 loss=nan\n").unwrap();
+    // Someone edits the saved packet to point at another file.
+    a.claims[0].evidence[0].file = outside.display().to_string();
+    let verdict = look(&a.claims[0].evidence[0], &a.roots());
+    assert!(
+        matches!(&verdict, Verdict::Stale { why } if why.contains("outside the allowed folders")),
+        "{verdict:?}"
+    );
+    let _ = fs::remove_file(outside);
+}
+
+#[test]
+fn a_list_item_of_the_wrong_shape_is_refused_with_a_hint() {
+    let (_dir, ctx) = folder("shape", LOG);
+    let r = admit(
+        r#"{"summary": "s", "next_focus": [{"path": "log.txt", "reason": "wrong key"}]}"#,
+        &ctx,
+    )
+    .unwrap_err();
+    assert!(r.reason.contains("next_focus items are"), "{}", r.reason);
 }

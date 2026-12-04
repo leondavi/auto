@@ -83,6 +83,8 @@ pub struct Found {
     pub count: usize,
     /// `prefix`/`suffix` were given but didn't match next to the quote.
     pub context_ignored: bool,
+    /// Byte offsets of the chosen match in the normalised text.
+    pub span: (usize, usize),
 }
 
 /// Find `exact` in a normalised text. `None`: not there.
@@ -113,12 +115,25 @@ pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>)
         (narrowed, false)
     };
     let at = chosen[0];
-    let line_of = |offset: usize| norm[..offset].matches('\n').count() + 1;
+    let end = at + needle.len();
     Some(Found {
-        lines: (line_of(at), line_of(at + needle.len().saturating_sub(1))),
+        lines: (line_at(norm, at), line_at(norm, end.saturating_sub(1))),
         count: chosen.len(),
         context_ignored,
+        span: (at, end),
     })
+}
+
+/// The line (1-based) holding byte `offset` of a normalised text. Counts on
+/// bytes, so an offset inside a multi-byte character (the last byte of a
+/// quote ending in "é") is fine.
+pub fn line_at(norm: &str, offset: usize) -> usize {
+    let offset = offset.min(norm.len());
+    norm.as_bytes()[..offset]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count()
+        + 1
 }
 
 /// Is a quote long enough to be evidence?
@@ -243,6 +258,13 @@ mod tests {
         let f = find(&norm, "after reinit two", None, None).unwrap();
         assert_eq!(f.lines, (2, 3));
         assert!(find(&norm, "align_offset=38px", None, None).is_none());
+    }
+
+    #[test]
+    fn quotes_ending_in_a_multibyte_character_are_found() {
+        let norm = normalise("menu\nle prix du café\nfin");
+        let f = find(&norm, "le prix du café", None, None).unwrap();
+        assert_eq!(f.lines, (2, 2));
     }
 
     #[test]

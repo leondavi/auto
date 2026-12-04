@@ -8,6 +8,10 @@
 
 use super::fresh::Verdict;
 use super::gate::{size, Admitted};
+use super::packet::cut;
+
+/// Longest "was" or "now" line shown for a changed quote (characters).
+pub const WAS_NOW: usize = 160;
 
 /// Appended to the prompt of a step that produces a packet.
 pub fn producer(max_bytes: usize) -> String {
@@ -67,10 +71,11 @@ pub fn delivered(a: &Admitted, verdicts: &[Vec<Verdict>], code_moved: Option<boo
         for (i, c) in a.claims.iter().enumerate() {
             body.push_str(&format!("{}. {}\n", i + 1, clean(&c.claim)));
             for (j, e) in c.evidence.iter().enumerate() {
+                let path = clean(&e.path);
                 let at = match e.lines {
-                    Some((from, to)) if from == to => format!("{}:{from}", e.path),
-                    Some((from, to)) => format!("{}:{from}-{to}", e.path),
-                    None => e.path.clone(),
+                    Some((from, to)) if from == to => format!("{path}:{from}"),
+                    Some((from, to)) => format!("{path}:{from}-{to}"),
+                    None => path,
                 };
                 let verdict = verdicts.get(i).and_then(|v| v.get(j));
                 let label = verdict
@@ -94,8 +99,8 @@ pub fn delivered(a: &Admitted, verdicts: &[Vec<Verdict>], code_moved: Option<boo
                 if let Some(Verdict::Changed { now }) = verdict {
                     body.push_str(&format!(
                         "     was: \"{}\"\n     now: \"{}\"\n",
-                        clean(&e.quoted),
-                        clean(now)
+                        clean(&cut(&e.quoted, WAS_NOW)),
+                        clean(&cut(now, WAS_NOW))
                     ));
                 }
                 if let Some(s) = &e.shows {

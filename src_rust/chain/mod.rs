@@ -381,7 +381,7 @@ pub fn execute(
     let mut reports: Vec<Option<Report>> = vec![None; links.len()];
     // KAT, hand over hand: the last accepted packet stays held while the
     // next link prepares its own (a resume picks up the held one).
-    let mut held = findings::resumed(&start);
+    let mut held = findings::resumed(&mut links, start.index, &ws.home, chain_id.as_deref());
     for i in start.index..links.len() {
         let flow = flows[i];
         let spec = &chain.links[i];
@@ -410,6 +410,7 @@ pub fn execute(
             chain_id: chain_id.as_deref(),
             index: i,
             last: i + 1 == links.len(),
+            kat_budget: findings::budget(chain, &flows, i),
         };
         let recheck = start.recheck && i == start.index;
         let outcome = if recheck {
@@ -481,6 +482,14 @@ pub fn execute(
                 started: link_started_at,
             };
             let record = findings::collect(&producer, &outcome);
+            if record.verdict == "none" && !args.json {
+                crate::term::warn(&format!(
+                    "link {} hands no findings to link {}: {}",
+                    i + 1,
+                    i + 2,
+                    record.notes.join("; ")
+                ));
+            }
             match (record.verdict.as_str(), &record.file) {
                 ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
                     link: i,
@@ -629,6 +638,8 @@ struct LinkRun<'a> {
     chain_id: Option<&'a str>,
     index: usize,
     last: bool,
+    /// KAT: this link hands findings on, with this byte budget.
+    kat_budget: Option<usize>,
 }
 
 /// What running one link produced.
@@ -638,6 +649,9 @@ pub(crate) struct LinkOutcome {
     run_id: Option<String>,
     inputs: Vec<PathBuf>,
     changed: Option<bool>,
+    /// The target files whose content the link changed (compared before
+    /// and after), e.g. to tell what it wrote itself.
+    changed_files: Vec<PathBuf>,
     /// The link could not even start.
     error: Option<String>,
     /// Re-verified without running (`auto resume --recheck`).
@@ -653,6 +667,7 @@ impl LinkRun<'_> {
                 run_id: None,
                 inputs: vec![],
                 changed: None,
+                changed_files: vec![],
                 error: Some(format!("{e:#}")),
                 rechecked: false,
             })
@@ -676,6 +691,12 @@ impl LinkRun<'_> {
             capture: args.json || args.report.is_some() || args.markdown.is_some(),
             quiet: args.json,
             budget: self.budget.clone(),
+            // A producing link's packet is gated inside each attempt, so a
+            // missing or refused packet is retried (with the reason) like a
+            // failing check.
+            reply_gate: self
+                .kat_budget
+                .map(|max_bytes| findings::reply_gate(&plan, max_bytes)),
             ..ExecOptions::default()
         };
         let recorder = Recorder::start(
@@ -702,6 +723,13 @@ impl LinkRun<'_> {
         let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
         let after: Vec<Option<FileStamp>> = plan.targets.iter().map(|t| FileStamp::of(t)).collect();
         let changed = Some(before != after);
+        let changed_files: Vec<PathBuf> = plan
+            .targets
+            .iter()
+            .zip(before.iter().zip(&after))
+            .filter(|(_, (b, a))| b != a)
+            .map(|(t, _)| t.clone())
+            .collect();
         let inputs = plan.targets.clone();
         match result {
             Ok(report) => {
@@ -717,6 +745,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    changed_files: changed_files.clone(),
                     error: None,
                     rechecked: false,
                 }
@@ -731,6 +760,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    changed_files: changed_files.clone(),
                     error: Some(format!("{e:#}")),
                     rechecked: false,
                 }
@@ -748,6 +778,7 @@ impl LinkRun<'_> {
                 report: None,
                 run_id: None,
                 changed: None,
+                changed_files: vec![],
                 error: None,
                 rechecked: true,
             },

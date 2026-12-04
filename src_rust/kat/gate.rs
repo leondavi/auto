@@ -43,6 +43,14 @@ pub struct Admitted {
     pub max_bytes: usize,
     /// When it was admitted (ms since the epoch).
     pub admitted_at: u64,
+    /// The work folder relative paths started from (and whose repository
+    /// "new commits since" is about).
+    #[serde(default)]
+    pub base: String,
+    /// The folders evidence could come from (canonical). Looking again on
+    /// delivery goes through them too.
+    #[serde(default)]
+    pub roots: Vec<String>,
     /// The repository's commit when it was admitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_head: Option<String>,
@@ -122,8 +130,16 @@ pub fn admit(raw: &str, ctx: &GateCtx) -> Result<Admitted, Refused> {
         reason,
         notes: vec![],
     };
-    let mut packet: Packet =
-        serde_json::from_str(raw.trim()).map_err(|e| refuse(format!("not a kat/1 packet: {e}")))?;
+    let mut packet: Packet = serde_json::from_str(raw.trim()).map_err(|e| {
+        // serde can't name the field for a list item of the wrong shape.
+        let hint = if e.to_string().contains("untagged enum") {
+            " (hypotheses are \"text\" or {\"claim\", \"test\"}; next_focus items are \"path\" or \
+             {\"path\", \"why\"}; not_examined items are \"path\" or {\"path\", \"reason\"})"
+        } else {
+            ""
+        };
+        refuse(format!("not a kat/1 packet: {e}{hint}"))
+    })?;
     if let Some(h) = packet
         .header
         .as_deref()
@@ -201,6 +217,13 @@ pub fn admit(raw: &str, ctx: &GateCtx) -> Result<Admitted, Refused> {
         max_bytes: ctx.max_bytes,
         admitted_at: crate::history::now_ms(),
         git_head: crate::handover::git::head(&ctx.roots.base),
+        base: ctx.roots.base.display().to_string(),
+        roots: ctx
+            .roots
+            .allowed
+            .iter()
+            .map(|r| r.display().to_string())
+            .collect(),
         summary: packet.summary.trim().to_string(),
         claims,
         hypotheses,
@@ -276,10 +299,21 @@ fn changed_since(file: &Path, since: Option<SystemTime>) -> bool {
         .is_ok_and(|m| m >= since)
 }
 
-/// The size this packet takes in the next prompt.
+/// The size this packet takes in the next prompt, with room kept for what
+/// delivery adds: a freshness label per quote and the "new commits" line.
+/// (A "changed" quote also gets a was/now pair, each cut to
+/// [`super::render::WAS_NOW`] characters.)
 pub fn rendered_bytes(a: &Admitted) -> usize {
+    let quotes: usize = a.claims.iter().map(|c| c.evidence.len()).sum();
     super::render::delivered(a, &[], None).len()
+        + DELIVERY_RESERVE_PER_QUOTE * quotes
+        + DELIVERY_RESERVE
 }
+
+/// Room kept per quote for its freshness label.
+const DELIVERY_RESERVE_PER_QUOTE: usize = 48;
+/// Room kept for the "new commits since" line.
+const DELIVERY_RESERVE: usize = 120;
 
 /// Load-dependent detachment: over budget, leave out the least important
 /// parts (each named), in this order: what each quote shows, extra
@@ -318,6 +352,8 @@ fn fit(a: &mut Admitted) -> Result<(), Refused> {
             note_once(&mut trimmed, "extra evidence (one quote per claim kept)");
         } else if a.not_examined.pop().is_some() {
             note_once(&mut trimmed, "parts of the not-examined list");
+        } else if a.next_focus.pop().is_some() {
+            note_once(&mut trimmed, "parts of the where-to-look list");
         } else if a.open_questions.pop().is_some() {
             note_once(&mut trimmed, "open questions");
         } else if let Some(h) = a.hypotheses.pop() {
@@ -348,4 +384,14 @@ fn note_once(list: &mut Vec<String>, what: &str) {
 /// `9.8 KB`.
 pub fn size(bytes: usize) -> String {
     format!("{:.1} KB", bytes as f64 / 1024.0)
+}
+
+impl Admitted {
+    /// The folders this packet's evidence may be read from, as saved.
+    pub fn roots(&self) -> Roots {
+        Roots {
+            base: PathBuf::from(&self.base),
+            allowed: self.roots.iter().map(PathBuf::from).collect(),
+        }
+    }
 }
