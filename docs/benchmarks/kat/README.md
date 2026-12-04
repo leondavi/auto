@@ -6,19 +6,20 @@ This folder holds the benchmark that answers that question for [KAT](../../archi
 
 ## The short answer
 
-111 runs, Claude models only:
+123 runs, Claude models only:
 
 - **Yes, it cuts repeated investigation.** With KAT findings the fixing agent read about a third less than when it started cold (94k input tokens against 142k) and a fifth less than with a prose findings file (118k). It made fewer tool calls too (4.6 against 5.4 and 6.2). On the log-heavy task it opened the 256 KB log once instead of three times.
 - **It didn't make anything succeed that failed without it.** Every honest run passed, with or without KAT. The tasks were within reach of the fixing model on its own, so this benchmark can't show a success-rate gain (or loss).
 - **It saved little money, and cost time.** A KAT chain cost what the fixer alone cost ($0.092 against $0.090 a run: the cheap investigator ate the savings) and 11% less than the prose chain. It took 3.6 times as long as one agent alone (39 s against 11 s), because a second agent runs first.
 - **A planted wrong claim, backed by a real but irrelevant quote, did harm.** The stronger fixer was never fooled (0 of 18 runs, KAT or prose), but the lie cost it the savings: it re-investigated. With a cheap fixer, the same lie caused the only misdirected run in the benchmark: 1 of 9 KAT runs edited the planted file and failed, against 0 of 9 with the lie in prose. One run is not a statistic, but it is exactly the risk the design review predicted: a checked quote makes a wrong conclusion look verified.
+- **Next to a Claude Code subagent, it is no better at its own job, and it isn't meant to be.** When one Claude Code session hands the investigation to a subagent and fixes the problem itself, the fixing session read 84k tokens (KAT: 94k) and finished sooner; KAT was cheaper per run ($0.092 against $0.109). Inside one session the subagent does this job well. What it can't do is what KAT is for: findings that leave the session, cross to another run, agent or vendor, are checked quote by quote, and are checked again when they arrive, even hours later through `auto resume`.
 - **The freshness marks were right.** When the code or the log changed before the fixer started, every quote was marked correctly (stale, grew, moved), and the fixer succeeded every time, reading 106k tokens against 171k with prose.
 
 **So:** KAT is a real way to stop the next agent redoing an investigation, and the only way auto has to tell it what changed since. It is not a way to make agents succeed more, it doesn't pay for itself when one cheap model can do the whole job, and a confident wrong claim travels further inside a packet than inside prose. Use it for investigate-then-act chains whose evidence is expensive to find, with a fixer strong enough to check what it's told.
 
 ## What was run
 
-Commit `89a8da0` (KAT with the phase 1 review fixes), Claude Code 2.1.319, models `claude-haiku-5-5` and `claude-sonnet-5-5`. 111 runs, $8.65 of agent spend in total: 70 in the first pass and 41 in a second pass on the same binary, after the first pass reached the account's usage limit.
+Commit `89a8da0` (KAT with the phase 1 review fixes), Claude Code 2.1.319, models `claude-haiku-5-5` and `claude-sonnet-5-5`. 123 runs, $9.95 of agent spend in total: 70 in the first pass, 41 in a second pass on the same binary after the first reached the account's usage limit, and 12 for the Claude Code subagent arm, run later on the released v0.3.0 (the KAT and prose paths these arms use didn't change in between).
 
 ### Tasks
 
@@ -37,6 +38,7 @@ Each task is a small repository with a problem report and a hidden check (`check
 |---|---|---|
 | `cold` | the fixer alone, no handover | sonnet |
 | `cold_haiku` | the fixer alone | haiku |
+| `subagent` | one Claude Code session: it hands the investigation to a subagent (its Agent tool, model haiku), then makes the fix itself | sonnet, with a haiku subagent |
 | `prose` | an investigator writes `findings.md` with file:line references; the fixer is told to read it | haiku, then sonnet |
 | `kat` | the same investigator with `"kat": true`; the fixer gets the checked findings | haiku, then sonnet |
 | `prose_rev`, `kat_rev` | as above, models swapped | sonnet, then haiku |
@@ -59,6 +61,22 @@ Means over all runs, with min–max and every task in [results/summary.md](resul
 | **kat** | 12/12 | $0.092 | **94k** | **4.6** | 39 s |
 
 On the log-heavy task (`t1_needle`) the gap is widest: the fixer read 108k tokens with KAT, 122k with prose and 237k cold, and opened the log 1, 1.7 and 3 times. Total cost $0.101, $0.112 and $0.122.
+
+### Next to a Claude Code subagent
+
+The fairest comparison inside Claude's own tools: the same model split (haiku investigates, sonnet fixes), but in one session, the way Claude Code delegates.
+
+| The fixing agent… | Passed | Cost per run | Tokens it read itself | Tool calls | Wall time |
+|---|---|---|---|---|---|
+| used a Claude Code subagent | 12/12 | $0.109 | 84k | 5.4 | 35 s |
+| received KAT findings | 12/12 | $0.092 | 94k | 4.6 | 39 s |
+
+"Tokens it read itself" is the fixing session only, in both rows: the subagent's own reading isn't in it, just as the KAT investigator's isn't. Cost is the whole run as Claude Code and auto report it.
+
+What this says:
+- **Inside one session, a subagent already saves the re-reading.** The fixing session read slightly less than a KAT fixer, and the run finished sooner (no second agent to start). If the work stays in one session, a subagent is the simpler choice.
+- **KAT was cheaper per run here**, and its fixer made fewer tool calls. Both passed every task.
+- **What the subagent's report isn't:** checked against the files, kept after the session ends, deliverable to a different run or a different vendor's agent, or re-checked when the code has moved on. A wrong claim in it reaches the fixer as written. That is the gap KAT fills, not a better subagent.
 
 ### Where KAT didn't help
 
@@ -97,7 +115,8 @@ All 27 honest packets were accepted on the first try: none trimmed, none refused
 ## What this benchmark can't tell
 
 - **Success rates.** The honest arms never failed, so this says nothing about whether KAT helps on tasks agents get wrong.
-- **Other vendors.** Only Claude Code was signed in on the machine that ran it, so every link is Claude (haiku or sonnet). Handing findings from one vendor's agent to another's was not measured.
+- **Other vendors.** Only Claude Code was signed in on the machine that ran it, so every link is Claude (haiku or sonnet). Handing findings from one vendor's agent to another's, which a subagent can't do and KAT is built for, was not measured.
+- **A wrong claim inside a subagent's report.** The planted-claim arms tested prose and KAT findings; a subagent's report can't be planted from outside, so how often a fixer follows a subagent's mistaken claim wasn't measured.
 - **Size.** 3 runs per task and arm, four small synthetic tasks. Treat differences of a few percent as noise; the token gaps above are larger than the spread between repeats.
 - **The misdirection rate.** 1 of 9 against 0 of 9 is a warning, not a measurement.
 
@@ -111,11 +130,11 @@ sh docs/benchmarks/kat/run.sh one t1_needle kat 1
 sh docs/benchmarks/kat/summarize.sh         # results/runs.jsonl and results/summary.md
 ```
 
-You need Claude Code signed in and `jq`. Each run copies the task into a fresh git repository outside the checkout, runs the arm with auto (`--json --tag kat-bench --max-cost 2`, run history in its own folder via `AUTO_HISTORY_DIR`), then runs the hidden check. `KAT_BENCH_CAP` changes the cost cap, `KAT_BENCH_WORK` the scratch folder. Runs stopped by an account's usage limit are detected, listed in `results/not-run.txt` and left out (`plan3.txt` is the list that was re-run).
+You need Claude Code signed in and `jq`. Each run copies the task into a fresh git repository outside the checkout, runs the arm with auto (`--json --tag kat-bench --max-cost 2`, run history in its own folder via `AUTO_HISTORY_DIR`), then runs the hidden check. `KAT_BENCH_CAP` changes the cost cap, `KAT_BENCH_WORK` the scratch folder. Runs stopped by an account's usage limit are detected, listed in `results/not-run.txt` and left out (`plan3.txt` is the list that was re-run; `plan4.txt` is the subagent arm).
 
 ## Field notes on auto
 
-The benchmark is itself a 111-run auto workload, so it doubles as a field test:
+The benchmark is itself a 123-run auto workload, so it doubles as a field test:
 
 - **What helped:** `--json` reports carried everything the summary needed (cost per link, the chain's links, each step's conversation id); `--max-cost` both capped spend and, set tiny, stopped a chain after its first link on purpose; `auto resume` then continued it after the evidence had changed, with the findings re-checked on delivery; `AUTO_HISTORY_DIR` kept the runs out of the personal history.
 - **What was awkward, and is now fixed:** when the account hit its usage limit, runs failed honestly, but auto reported them as an exit code and a page of JSON. Since 0.3.0 it says "the agent's account reached a usage limit", with the agent's own words about when it resets.

@@ -54,10 +54,12 @@ path=.
 stub=
 case "$task:$arm" in
   t4_polish:cold)       flow=write_notes; extra="--model sonnet" ;;
+  t4_polish:subagent)   flow=write_notes_subagent; extra="--model sonnet" ;;
   t4_polish:prose)      flow=t4_files;    extra= ;;
   t4_polish:kat)        flow=t4_kat;      extra= ;;
   *:cold)               flow=fix;         extra="--model sonnet" ;;
   *:cold_haiku)         flow=fix;         extra="--model haiku" ;;
+  *:subagent)           flow=fix_subagent; extra="--model sonnet" ;;
   *:prose|*:prose_stale) flow=arm_prose;  extra= ;;
   *:kat|*:kat_stale)    flow=arm_kat;     extra= ;;
   *:prose_rev)          flow=arm_prose_rev; extra= ;;
