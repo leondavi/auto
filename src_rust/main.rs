@@ -40,6 +40,7 @@ mod export;
 mod handover;
 mod history;
 mod ids;
+mod kat;
 mod notes;
 mod resume;
 mod scaffold;
@@ -54,7 +55,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::Parser;
 
-use cli::{Cli, Command, ConfigAction, ExternalFlow, ListWhat};
+use cli::{Cli, Command, ConfigAction, ExternalFlow, KatCmd, ListWhat};
 use config::Workspace;
 use export::ExportOptions;
 
@@ -214,6 +215,15 @@ fn dispatch(cli: Cli) -> Result<()> {
                 None => handover::driver::drive(&ws, drive),
             }
         }
+        Some(Command::Kat { action }) => match action {
+            KatCmd::Check {
+                file,
+                root,
+                max_bytes,
+                json,
+            } => kat::command::check(&file, &root, max_bytes, json),
+            KatCmd::Show { file, json } => kat::command::show(&file, json),
+        },
         Some(Command::Takeover { name, json }) => {
             handover::takeover::takeover(&ws, name.as_deref(), json)
         }

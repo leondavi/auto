@@ -23,6 +23,10 @@
 //! link's `check` (tests, a linter, a schema) is for.
 
 mod check;
+pub use check::snapshot_dir;
+mod findings;
+#[cfg(all(test, unix))]
+mod kat_tests;
 mod output;
 pub mod preview;
 pub mod resume;
@@ -327,6 +331,7 @@ pub fn execute(
                     model: spec.model.clone(),
                     dirs: spec.dirs.clone(),
                     check: spec.check.clone(),
+                    kat: spec.kat.clone(),
                     status: "pending".into(),
                     ..ChainLink::default()
                 },
@@ -374,19 +379,28 @@ pub fn execute(
     let mut paths = first_input;
     let mut broken_at = None;
     let mut reports: Vec<Option<Report>> = vec![None; links.len()];
+    // KAT, hand over hand: the last accepted packet stays held while the
+    // next link prepares its own (a resume picks up the held one).
+    let mut held = findings::resumed(&start);
     for i in start.index..links.len() {
         let flow = flows[i];
         let spec = &chain.links[i];
-        let base = link_options(
+        let mut base = link_options(
             args,
             spec,
             &paths,
             i,
             i > start.index || start.input.is_some(),
         );
+        if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
+            if !args.json {
+                crate::term::warn(&warning);
+            }
+        }
         links[i].status = "running".into();
         sync(&recorder, &links);
         let link_started = Instant::now();
+        let link_started_at = std::time::SystemTime::now();
         let ctx = LinkRun {
             budget: budget.clone(),
             ws,
@@ -451,6 +465,40 @@ pub fn execute(
                     ));
                 }
             }
+        }
+        // KAT: a producing link's findings must pass the gate before they
+        // travel; refused or missing ones break the chain here, like a
+        // missing output file.
+        if let (true, Some(max_bytes)) = (
+            verdict.problems.is_empty(),
+            findings::budget(chain, &flows, i),
+        ) {
+            let producer = findings::Producer {
+                home: &ws.home,
+                chain_id: chain_id.as_deref(),
+                index: i,
+                max_bytes,
+                started: link_started_at,
+            };
+            let record = findings::collect(&producer, &outcome);
+            match (record.verdict.as_str(), &record.file) {
+                ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
+                    link: i,
+                    file: PathBuf::from(file),
+                }),
+                ("refused", _) => {
+                    verdict.status = "broken";
+                    verdict.problems.push(format!(
+                        "findings refused (kat): {}",
+                        record
+                            .notes
+                            .first()
+                            .map_or("no reason given", String::as_str)
+                    ));
+                }
+                _ => {}
+            }
+            links[i].findings = Some(record);
         }
         links[i].handover = verdict
             .files
@@ -564,6 +612,10 @@ fn link_options(
             dirs
         },
         workdir: None,
+        // Set per link by `findings` (a packet for this link, or the
+        // instructions to make one).
+        kat_produce: None,
+        kat_findings: None,
     }
 }
 

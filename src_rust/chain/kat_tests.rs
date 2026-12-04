@@ -1,0 +1,243 @@
+//! KAT through real chains: the stand-in agents are shell scripts. The
+//! producer replies with a ```kat block; the consumer saves the prompt it
+//! received, so the tests can read exactly what was delivered.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::config::{Config, CustomBrand};
+
+/// The evidence the producer cites: a log in the work folder.
+const LOG: &str = "boot ok\ncamera restarted\nalign_offset=37px after reinit\nframes dropped: 0\n";
+
+/// A home whose work folder holds `app.log` and `target.md`, with:
+/// - `investigate` (brand `producer`): replies with `packet.txt`'s text;
+/// - `fix` (brand `consumer`): saves its prompt to `seen.txt`, edits its
+///   target, and fails when `fail` exists (to break the chain on purpose).
+fn fixture(name: &str, packet: &str) -> (Workspace, PathBuf) {
+    let root = std::env::temp_dir().join(format!("auto-kat-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for d in ["flows", "prompts", "skills", "work"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let work = root.join("work");
+    fs::write(root.join("prompts/p.md"), "Work on {{path}}").unwrap();
+    fs::write(work.join("target.md"), "todo\n").unwrap();
+    fs::write(work.join("app.log"), LOG).unwrap();
+    fs::write(root.join("packet.txt"), packet).unwrap();
+    let r = root.display();
+    let producer = format!("cat > /dev/null; cat '{r}/packet.txt'");
+    let consumer =
+        format!("cat > '{r}/seen.txt'; echo fixed >> '{r}/work/target.md'; test ! -e '{r}/fail'");
+    let mut config = Config {
+        default_brand: "consumer".into(),
+        include_user_home: false,
+        ..Config::default()
+    };
+    for (id, script) in [("producer", producer), ("consumer", consumer)] {
+        config.custom_brands.push(CustomBrand {
+            id: id.into(),
+            binary: "sh".into(),
+            args: vec!["-c".into(), script],
+            version_args: vec![],
+        });
+    }
+    // Both run in the work folder, so evidence paths are relative to it.
+    let flows = [
+        (
+            "investigate",
+            r#"{"prompts":["p"],"brand":"producer","workdir":"work","kat":true}"#,
+        ),
+        (
+            "fix",
+            r#"{"prompts":["p"],"brand":"consumer","workdir":"work","must_edit":true}"#,
+        ),
+    ];
+    for (name, body) in flows {
+        fs::write(root.join("flows").join(format!("{name}.json")), body).unwrap();
+    }
+    (
+        Workspace {
+            home: root.clone(),
+            config,
+        },
+        root,
+    )
+}
+
+/// A reply that ends with a packet holding `claims` (JSON array text).
+fn reply(claims: &str) -> String {
+    format!(
+        "I looked into it.\n\n```kat\n{{\"summary\": \"Misalignment after restart.\", \"claims\": {claims}, \
+         \"hypotheses\": [{{\"claim\": \"State is not reset\", \"test\": \"restart without reconnecting\"}}], \
+         \"next_focus\": [{{\"path\": \"target.md\", \"why\": \"the fix goes here\"}}]}}\n```\n"
+    )
+}
+
+const GOOD: &str = r#"[{"claim": "The offset is non-zero after reinit", "evidence": [{"path": "app.log", "exact": "align_offset=37px", "shows": "misaligned"}]}]"#;
+
+fn run(ws: &Workspace, root: &Path, start: Start) -> Outcome {
+    let cat = Catalog::load(ws);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/target.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    execute(ws, &cat, &chain, &args, Origin::Cli, start).unwrap()
+}
+
+fn seen(root: &Path) -> String {
+    fs::read_to_string(root.join("seen.txt")).unwrap_or_default()
+}
+
+fn links_of(ws: &Workspace, id: &str) -> Vec<ChainLink> {
+    history::get(&ws.home, id).unwrap().chain
+}
+
+#[test]
+fn checked_findings_reach_the_next_link() {
+    let (ws, root) = fixture("deliver", &reply(GOOD));
+    let out = run(&ws, &root, Start::default());
+    assert!(out.ok, "{:?}", out.error);
+    let prompt = seen(&root);
+    assert!(
+        prompt.contains("# Findings from the previous step (KAT)"),
+        "{prompt}"
+    );
+    // auto, not the agent, worked out the line, and looked again: fresh.
+    assert!(
+        prompt.contains("app.log:3 [fresh]: \"align_offset=37px\""),
+        "{prompt}"
+    );
+    assert!(prompt.contains("State is not reset (test: restart without reconnecting)"));
+    assert!(prompt.contains("whether it proves the claim was not checked"));
+    // The record says what the gate decided, and the packet is saved.
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    let rec = links[0].findings.as_ref().unwrap();
+    assert_eq!((rec.verdict.as_str(), rec.claims), ("accepted", 1));
+    assert!(Path::new(rec.file.as_ref().unwrap()).exists());
+    // The producer link was told how to write findings; the consumer wasn't.
+    assert!(!prompt.contains("# Findings for the next step (KAT)"));
+}
+
+#[test]
+fn a_missing_packet_breaks_the_chain_at_the_producer() {
+    let (ws, root) = fixture("missing", "I looked, but wrote no block.\n");
+    let out = run(&ws, &root, Start::default());
+    assert!(!out.ok);
+    let error = out.error.unwrap_or_default();
+    assert!(error.contains("findings refused (kat)"), "{error}");
+    assert!(error.contains("no ```kat block"), "{error}");
+    assert!(!root.join("seen.txt").exists(), "the consumer must not run");
+}
+
+#[test]
+fn unsupported_and_invented_claims_travel_as_hypotheses() {
+    let claims = r#"[
+        {"claim": "The offset is non-zero after reinit", "evidence": [{"path": "app.log", "exact": "align_offset=37px"}]},
+        {"claim": "The driver crashed", "evidence": [{"path": "app.log", "exact": "kernel panic in uvc driver"}]},
+        {"claim": "It is the firmware", "evidence": []}
+    ]"#;
+    let (ws, root) = fixture("demote", &reply(claims));
+    let out = run(&ws, &root, Start::default());
+    assert!(out.ok, "{:?}", out.error);
+    let prompt = seen(&root);
+    let hypotheses = &prompt[prompt.find("Hypotheses").unwrap()..];
+    assert!(hypotheses.contains("- The driver crashed"), "{prompt}");
+    assert!(hypotheses.contains("- It is the firmware"), "{prompt}");
+    assert!(prompt.contains("demoted to a hypothesis: \"The driver crashed\""));
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    assert_eq!(links[0].findings.as_ref().unwrap().claims, 1);
+}
+
+#[test]
+fn a_resume_delivers_the_held_findings_looked_at_again() {
+    let (ws, root) = fixture("resume", &reply(GOOD));
+    fs::write(root.join("fail"), "").unwrap();
+    let first = run(&ws, &root, Start::default());
+    assert!(!first.ok, "the consumer was made to fail");
+    let id = first.id.unwrap();
+    let links = links_of(&ws, &id);
+    // Meanwhile the log grew (a running job keeps writing).
+    fs::remove_file(root.join("fail")).unwrap();
+    let log = root.join("work/app.log");
+    fs::write(&log, format!("{LOG}frames dropped: 3\nframes dropped: 9\n")).unwrap();
+    let start = Start {
+        index: 1,
+        input: Some(links[0].handover.iter().map(PathBuf::from).collect()),
+        reused: links.clone(),
+        resumed_from: Some(id.clone()),
+        root: Some(id),
+        recheck: false,
+    };
+    let again = run(&ws, &root, start);
+    assert!(again.ok, "{:?}", again.error);
+    let prompt = seen(&root);
+    assert!(
+        prompt.contains("app.log:3 [holds as of then; 2 newer lines since]"),
+        "{prompt}"
+    );
+    // Then the quoted line itself changes: stale, said plainly.
+    fs::write(&log, LOG.replace("37px", "0px")).unwrap();
+    let file = links[0].findings.as_ref().unwrap().file.clone().unwrap();
+    let text = crate::chain::findings::deliver(Path::new(&file)).unwrap();
+    assert!(
+        text.contains("[changed]") || text.contains("[stale, re-verify"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_producer_cannot_cite_what_it_wrote_itself() {
+    // The producer writes notes.md during its step and cites it.
+    let (ws, root) = fixture("self", "");
+    let r = root.display();
+    let claims = r#"[{"claim": "The cause is found", "evidence": [{"path": "notes.md", "exact": "root cause: alignment"}]}]"#;
+    fs::write(root.join("packet.txt"), reply(claims)).unwrap();
+    let mut ws = ws;
+    ws.config.custom_brands[0].args[1] = format!(
+        "cat > /dev/null; echo 'root cause: alignment' > '{r}/work/notes.md'; cat '{r}/packet.txt'"
+    );
+    fs::write(
+        root.join("flows/investigate.json"),
+        r#"{"prompts":["p"],"brand":"producer","workdir":"work","kat":true,"outputs":["notes.md"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/target.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    // notes.md is handed over as a file; the claim citing it is demoted.
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    let rec = links[0].findings.as_ref().unwrap();
+    assert_eq!(rec.claims, 0, "{rec:?}");
+    assert!(
+        rec.notes
+            .iter()
+            .any(|n| n.contains("written by this same step")),
+        "{rec:?}"
+    );
+}
+
+#[test]
+fn a_dry_run_shows_where_findings_will_go() {
+    let (ws, root) = fixture("predict", &reply(GOOD));
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let flows = check::flows(&cat, &chain).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/target.md").display().to_string()],
+        ..FlowArgs::default()
+    };
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &flows, &args, 0, &args.paths, false).unwrap();
+    let producer = &ahead.plans[0].as_ref().unwrap().steps[0].request.prompt;
+    let consumer = &ahead.plans[1].as_ref().unwrap().steps[0].request.prompt;
+    assert!(producer.contains("# Findings for the next step (KAT)"));
+    assert!(consumer.contains("Link 1's checked findings from investigate will be placed here"));
+}

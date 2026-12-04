@@ -70,7 +70,8 @@ pub fn plan_ahead(
     let mut paths = input.to_vec();
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();
     for i in from..flows.len() {
-        let base = link_options(args, &chain.links[i], &paths, i, i > from || literal_input);
+        let mut base = link_options(args, &chain.links[i], &paths, i, i > from || literal_input);
+        super::findings::predict(&mut base, chain, flows, i);
         let plan = compose::plan(ws, cat, flows[i], &base).with_context(|| {
             format!(
                 "link {} of {} ({}) can't start",

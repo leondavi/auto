@@ -298,6 +298,14 @@ pub struct ChainLink {
     /// The link's handover check, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
+    /// The link's own `"kat"` option (from the chain definition), kept so
+    /// a resume still asks it for findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kat: Option<crate::kat::KatSpec>,
+    /// The findings (KAT packet) this link handed to the next one: the
+    /// gate's verdict and where the checked packet is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findings: Option<crate::kat::KatRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_ok: Option<bool>,
     pub duration_ms: u64,
@@ -947,17 +955,24 @@ impl FileStamp {
     /// Stamp a file as it is now (`None` if it can't be read).
     pub fn of(path: &Path) -> Option<FileStamp> {
         let bytes = fs::read(path).ok()?;
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in &bytes {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
         Some(FileStamp {
             path: path.display().to_string(),
             size: bytes.len() as u64,
-            hash: format!("{h:016x}"),
+            hash: fnv_hex(&bytes),
         })
     }
+}
+
+/// A content hash (64-bit FNV-1a, hex): cheap and stable, for telling
+/// whether a file changed, never for security. KAT also hashes a prefix
+/// of a file to tell "only appended to" from "changed".
+pub fn fnv_hex(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 /// Runs `auto resume` can continue: chains, and flow runs of their own

@@ -191,6 +191,17 @@ impl Printer {
         if l.check_ok == Some(true) {
             extra.push_str(" · check ok");
         }
+        // KAT: what the gate let through to the next link.
+        if let Some(f) = l.findings.as_ref().filter(|f| f.file.is_some()) {
+            extra.push_str(&format!(
+                " · findings {}: {} claims, {} hypotheses ({} of {})",
+                f.verdict,
+                f.claims,
+                f.hypotheses,
+                crate::kat::gate::size(f.bytes),
+                crate::kat::gate::size(f.max_bytes)
+            ));
+        }
         let spent = links
             .iter()
             .filter(|l| !l.reused)

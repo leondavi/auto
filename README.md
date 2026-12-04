@@ -274,6 +274,8 @@ auto compare review_rust -b claude,codex,gemini --judge claude
 
 **Hand work to another agent.** Out of usage, context full, or want Codex to finish what Claude started? `auto handover --to codex`. The current agent writes a brief (goal, state, decisions, changed files, open tasks), auto checks it against the repository, and the new agent takes over. See [Agent handover](docs/guides/agent-handover.md).
 
+**Findings that carry their evidence (KAT).** In a chain, the link that investigates can hand the next one a short note of what it found, each claim quoting a log or file. auto checks every quote is really there before the note travels, turns anything it can't back into a hypothesis, and looks again when the next link starts, so stale evidence is flagged instead of trusted. Turn it on with `"kat": true` on the investigating link. See [Findings (KAT)](docs/guides/chains.md#findings-kat) and [how it works](docs/architecture/kat.md).
+
 **Every run, live in your browser.** `auto dashboard` shows what's running, what it costs, which chains are waiting for you, and what needs your attention.
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>

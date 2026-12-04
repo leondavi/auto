@@ -344,7 +344,10 @@ fn flow_json(p: &Proposal) -> String {
         crate::catalog::header::FLOW.into(),
     );
     if let serde_json::Value::Object(map) = v {
-        out.extend(map.into_iter().filter(|(k, _)| k != "name" && k != crate::catalog::header::KEY));
+        out.extend(
+            map.into_iter()
+                .filter(|(k, _)| k != "name" && k != crate::catalog::header::KEY),
+        );
     }
     serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default() + "\n"
 }

@@ -43,6 +43,7 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
 | `dirs` | Extra folders for this link's agent, on top of the chain's. An entry `{"path": "…", "read_only": true}` may only be read. |
+| `kat` | This link hands the next one checked findings: `true` or `{"max_bytes": N}`. See [Findings (KAT)](#findings-kat). |
 
 The chain's own `dirs` (folders such as logs that every link may use), `--dir` and `--read-dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
 
@@ -92,6 +93,46 @@ After each link:
 The first failure stops the chain, and later links are *not run*. If the flow itself failed, the link shows as **flow failed**. If the flow ran but its result was refused, the link shows as **handover refused**.
 
 These checks are structural: they prove the work was done and the files are there, not that the content is good. A link's `check` is where quality goes, such as tests, a linter or a schema check.
+
+## Findings (KAT)
+
+A link hands over files. Sometimes the next link also needs to know what this one **found out**: which log line shows the failure, what was ruled out, where to look. Without that, the next agent repeats the investigation. KAT (Kinesin-inspired Agent Transport) passes a short, checked note of findings to the next link, next to the files, never instead of them.
+
+Turn it on for the link that investigates:
+
+```json
+{
+  "auto": "flow/1",
+  "description": "Find why depth frames drift after a camera restart, then fix it",
+  "chain": [
+    { "flow": "investigate_bug", "kat": true },
+    { "flow": "fix_bug", "brand": "codex" }
+  ]
+}
+```
+
+`"kat": true` uses a 12 KB budget; `{"max_bytes": 8000}` sets another. A flow can set `"kat"` itself; a link's own setting wins. The next link needs no setting.
+
+**What happens:**
+
+1. The investigating agent is told to end its reply with a ` ```kat ` block: a summary, **claims** (things it saw, each quoting a file word for word), **hypotheses** (things it suspects, with a way to test them), open questions, where to look first, and what it did not examine.
+2. **auto checks it before it travels.** Every quote must really be in its file (auto works out the line numbers itself). A claim whose quote isn't found, whose file is outside the folders the agent could read, or that cites a file the same link wrote, becomes a hypothesis: never dropped, never passed off as fact. Over the budget, the least important parts are left out, each named. A link that was asked for findings and wrote none breaks the chain there, like a missing output file.
+3. **auto looks again when the next link starts**, and marks every quote: *fresh*, *holds as of then; N newer lines since* (a log that kept growing), *moved*, *changed* (with what the line says now), or *stale, re-verify*. If the repository has new commits since, it says so.
+4. The next link's prompt gets the findings as one fenced block, with the words: citations checked, conclusions not; confirm the claim your plan depends on most; the repository wins.
+
+The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), so `auto resume` delivers it again, looked at afresh, hours later. To see what a link handed over: `auto kat show <that kat.json>`. To test a packet yourself: `auto kat check <file>` (exit 1 when refused).
+
+**When to turn it on:** when the next link would otherwise re-read what this one read: diagnose then fix, triage logs then act, review then revise. **Leave it off** when the output file already says everything (draft then polish): the file is the whole message.
+
+**Two things auto calls a handover, and one it doesn't:**
+
+| | What moves | Checked against |
+|---|---|---|
+| Chain handover | The work: files, from one link to the next | The files exist, aren't empty, the link's `check` passes |
+| [Agent handover](agent-handover.md) | A whole job, from one agent session to another | Git and running processes |
+| KAT findings | What one link learned, next to its files | Every quote, in its file, at handover and again on delivery |
+
+KAT never proves a claim: a quote can be real and still not support what the agent concluded. It doesn't watch running jobs either. How it works, and why it is shaped after a motor protein: [KAT architecture](../architecture/kat.md).
 
 ## Resuming a broken chain
 

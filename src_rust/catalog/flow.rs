@@ -137,6 +137,10 @@ pub struct Flow {
     /// Notes are allowed by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_notes: Option<bool>,
+    /// In a chain, hand the next link checked findings (a KAT packet):
+    /// `true` or `{"max_bytes": N}`. Off by default (see `kat.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kat: Option<crate::kat::KatSpec>,
     /// A chain: run these flows one after another instead of prompts, each
     /// working on what the previous one handed over (see `chain.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -207,6 +211,10 @@ pub struct LinkSpec {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub dirs: Vec<DirSpec>,
+    /// Hand the next link checked findings (a KAT packet): `true` or
+    /// `{"max_bytes": N}`. Wins over the flow's own `"kat"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kat: Option<crate::kat::KatSpec>,
 }
 
 impl LinkRef {

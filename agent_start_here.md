@@ -82,6 +82,8 @@ Use a soft note by default. Use `--now` when the agent is about to do the wrong 
 
 **Chains.** `auto <flow> --then <flow2>`, or a flow file with `"chain": [...]`, runs flows in order. Each link works on the previous one's `outputs` (else the same files), and auto checks every handover. A broken chain exits non-zero; its `--json` has `broken_at`, `reason` and `resume`. Prefer `auto resume <id>` over re-running from scratch, so the links that worked aren't paid for twice. `--recheck` re-verifies a handover you fixed by hand without running the agent. Details: [docs/guides/chains.md](docs/guides/chains.md).
 
+**Findings between links (KAT).** A chain's handover passes files; `"kat": true` on a link also passes what it *learned*, checked. Use it for diagnose then fix, or triage logs then act; leave it off when the output file already says everything. If you are the link asked for findings, end your final reply with the ` ```kat ` block the prompt describes: claims are only things you saw, each quoting a file you did not write in this step, word for word; inferences go under `hypotheses`. You can test your packet with `auto kat check <file>`. If you are the link that receives findings, treat them as leads: confirm the claim your plan depends on most, and where the repository disagrees, the repository wins. Details: [docs/guides/chains.md#findings-kat](docs/guides/chains.md#findings-kat).
+
 **Cost.** `--max-cost 2` caps a run's spend (in a terminal auto asks whether to raise it; for you, without a terminal, it stops). Use it for chains and big `--each` runs.
 
 **Exit status:** `0` means every run succeeded; non-zero means at least one failed, or the run couldn't start (the message says why). The report is written either way.
@@ -113,6 +115,7 @@ Before you script around auto or ask for a new feature, map the need onto these 
 | **flow** | One agent job: prompts, skills, targets, `outputs`, `must_edit`. |
 | **chain** (`"chain": [...]`) | Flows in order. Each link works on what the previous one handed over, and auto checks every handover. |
 | **`check`** (on a flow or a chain link) | Any shell command. It runs after the agent, and a non-zero exit fails the run or breaks the chain at that link. Use it as a validator, a schema check, a scorer, a post-step, or a gate. |
+| **`"kat": true`** (on a chain link) | The link hands the next one checked findings: claims quoting files, hypotheses, where to look. auto checks every quote before it travels and again on delivery. For diagnose then fix, triage then act. |
 | **`allow_commands`** | Lets the link's agent run your helper script (e.g. `"python3 -I *prep.py*"`). That gives you a deterministic step inside the chain. |
 | **per-link `model` / `brand` / `vars`** | A cheap model for mechanical links and a strong one for judgment. The same flow can be reused with different settings. |
 | **`auto resume <id> --recheck`** | Re-runs a broken link's checks without paying for its agent again, then continues the chain. This is how a chain waits for a person. |

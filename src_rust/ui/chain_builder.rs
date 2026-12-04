@@ -575,6 +575,10 @@ pub fn own_options(link: &LinkSpec) -> Option<String> {
     if !link.dirs.is_empty() {
         what.push("folders");
     }
+    // Kept on save even though the builder has no key for it yet.
+    if link.kat.is_some() {
+        what.push("findings (kat)");
+    }
     (!what.is_empty()).then(|| what.join(", "))
 }
 
