@@ -1,54 +1,54 @@
 # Findings
 
-**Summary:** The shortfall of 19522.25 (1482913.27 − 1463391.02) is exactly the sum of nine rows that `lib/parse.awk` dropped because their amounts contain a thousands separator ("1,204.50" etc.). The fix belongs in the amount handling, either in `lib/clean.awk` or `lib/parse.awk`. I did not change any code.
+- **Summary:** The shortfall of 19522.25 is almost certainly caused by `lib/parse.awk` rejecting amounts with a thousands separator (e.g. `1,204.50`) as "not a number" and dropping the rows. The nine amounts logged as dropped sum to exactly the gap. I did not modify any code.
 
 ## Observations
 
-1. `lib/parse.awk:14` rejects any amount with a comma:
+1. `lib/parse.awk:14` rejects any amount containing a comma:
    `  if (amount !~ /^-?[0-9]+(\.[0-9]+)?$/) {`
-   and `lib/parse.awk:15` logs and drops the row:
-   `    print "WARN  parse   row=" NR " dropped: amount \"" amount "\" is not a number" > "/dev/stderr"`
-   Dropped rows are not added to the total, so they are silently lost.
-
-2. The log has exactly nine such WARNs (`logs/ingest-2026-11-30.log`, lines 166, 322, 611, 754, 1025, 1203, 1463, 1605, 1786). Amounts:
-   1,204.50 / 2,310.00 / 1,050.75 / 3,999.99 / 1,120.00 / 1,486.20 / 5,000.00 / 1,333.33 / 2,017.48.
-   Their sum is 19522.25, which equals the discrepancy to the cent. The comma amounts are therefore the whole gap.
-   Example, line 166: `2026-11-30T02:04:40Z WARN  parse   row=72 dropped: amount "1,204.50" is not a number`
-   All nine are >= 1000 and use US-style formatting (comma = thousands, dot = decimals).
-
-3. The log's final lines: `logs/ingest-2026-11-30.log` tail has
+   `lib/parse.awk:15`: `    print "WARN  parse   row=" NR " dropped: amount \"" amount "\" is not a number" > "/dev/stderr"`
+   Followed by `next` (the row is dropped). The only accepted format is plain digits with an optional `.fraction`.
+2. The log has 9 such warnings (`logs/ingest-2026-11-30.log` lines 166, 322, 611, 754, 1025, 1203, 1463, 1605, 1786). Example, line 166:
+   `2026-11-30T02:04:40Z WARN  parse   row=72 dropped: amount "1,204.50" is not a number`
+   The amounts are 1,204.50 / 2,310.00 / 1,050.75 / 3,999.99 / 1,120.00 / 1,486.20 / 5,000.00 / 1,333.33 / 2,017.48.
+   Their sum is 19522.25. Bank 1482913.27 − ingest 1463391.02 = 19522.25. This is an exact match, which leaves nothing for the other drop categories to explain (see 3).
+3. Other drops in the log are not part of the gap, as far as the arithmetic shows:
+   - 29 × `bad date ""` (first at log line 15)
+   - 7 × `empty id` (first at line 216)
+   - 374 × `WARN  dedupe  id=... dropped: duplicate id`
+   The README says the bank's mirror re-sends rows, so the duplicates are expected. The log does not record the amounts of the bad-date and empty-id rows, so I cannot prove they are legitimate. The exact match in 2 suggests they are not real money, or that they net to zero.
+4. Log totals, last lines:
    `2026-11-30T03:11:40Z INFO  sum     total=1463391.02 records=48266`
    `2026-11-30T03:11:42Z INFO  done    exit=0 rows_read=48685`
-   The run exited 0 with no sign of trouble, so the loss was silent.
-
-4. Row accounting is consistent: 48685 read − 374 duplicate-id drops − 29 `bad date ""` − 7 `empty id` − 9 comma amounts = 48266 records. So the nine comma rows are the only missing money. Counts came from grepping the log.
-
-5. `bin/ingest.sh:23-27` is the pipeline: `cat "$src"/*.csv | clean.awk | parse.awk | dedupe.awk | sum.awk`. `lib/clean.awk` strips CR, header lines and blank lines only, and does not touch amounts. `lib/sum.awk:5` does `total += $3`. A value like "1,204.50" would be numerically truncated to 1 by awk, so the comma must be removed before summing, not just before validation.
-
-6. Other drops that are not part of the gap (the amount alone accounts for it):
-   - 29 rows with `bad date ""` and 7 with `empty id`. These rows may or may not carry money, and the batch files are gone, so I cannot tell.
-   - The first occurrence of each duplicate id is kept (`lib/dedupe.awk:5-6`, `if (seen[id]++)`), which is correct per README ("ids unique across all batches").
+   48685 − 48266 = 419 dropped. This matches 29+7+9 = 45 parse drops plus 374 dedupe drops. Exit was 0, so the dropped rows never failed the run; they only produced WARN lines.
+5. The pipeline in `bin/ingest.sh:11-15` is clean.awk → parse.awk → dedupe.awk → sum.awk. `lib/sum.awk:4` (`total += $3`) would add a number fine if one reached it. `lib/clean.awk` and `lib/dedupe.awk` look correct for this problem. A comma-bearing amount inside the `;`-separated file does not break field splitting, because the separator is `;`.
 
 ## Hypotheses
 
-- Cause (strongly supported, arithmetic matches exactly): the bank started emitting amounts with thousands separators in some rows, and the parser's strict regex rejects them. Test: pipe a small sample through the pipeline, e.g. `printf 'TX-1;2026-11-30;x;1,204.50\n' | awk -f lib/clean.awk | awk -f lib/parse.awk`. Currently it drops the row with the WARN above. After the fix it should output `TX-1;2026-11-30;1204.50`.
-- Suggested fix: strip thousands separators from the amount before validation, e.g. in `lib/parse.awk` after the trim at line 5, `gsub(/,/, "", amount)`. It is safer to only accept commas in the proper grouping pattern (`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`) and reject other comma values, because a European-style "1,50" (decimal comma) would otherwise become 150. All nine seen amounts are US-style.
-- Secondary suggestion: make parse drops visible in the exit status or the totals output, since the job reported exit=0 despite 9 numeric rows dropped.
+- **Cause (high confidence):** the bank started sending, or sometimes sends, amounts with `,` thousands separators in ≥1000 values, and `parse.awk` treats them as invalid.
+- **Fix location:** `lib/parse.awk`, around lines 5 and 14.
+  - Remove thousands commas from `amount` after the trim at line 5, e.g. `gsub(/,/, "", amount)`.
+  - Stricter option: strip only commas that match the pattern `^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`. Then normalise, and keep the numeric validation after it.
+  - Do not use `$4+0` coercion without stripping the commas, because awk would read `1,204.50` as `1`.
+- **Test:** build a small CSV with `id;date;payee;amount` rows including `1,204.50`, `-1,204.50`, `5,000.00`, plain `12.30`, a duplicate id, and a bad amount like `abc`. Run `INGEST_LOG=/tmp/x.log sh bin/ingest.sh <dir> <outdir>`. The comma rows should be counted, and `abc` should still be dropped with a WARN. Put the test CSV in a new directory outside the repo.
+- **Check against the bank:** once fixed, 1463391.02 + 19522.25 = 1482913.27.
 
 ## Open questions
 
-- Whether any of the 29 `bad date ""` and 7 `empty id` rows carry money. The bank total matches without them, which suggests they are blank or garbage lines, but this is not provable without the batch files.
-- Why the bank format changed (whether comma amounts are quoted/new, or whether the fields could contain `;`).
-- Whether earlier nights had the same problem, since only the 2026-11-30 log is available.
+- Are the 29 `bad date ""` and 7 `empty id` rows real transactions with missing fields? Their amounts are not in the log, and the batch files are deleted. The exact gap match suggests they carry no money. This is worth a quick confirmation with the bank feed owner.
+- Could the comma be a decimal separator (European format, `1,204.50` is clearly US style, so unlikely)? Every logged value uses `,` thousands with `.` decimals.
+- Should dropped rows make the run fail or be reported more loudly? Currently the exit is 0 despite 419 drops. This is a possible separate hardening item.
+- A repro script does not exist (`repro.sh` is absent).
 
 ## Where to look first
 
-- `lib/parse.awk:4-5, 14` — amount extraction and validation; the fix goes here (or in `lib/clean.awk` if you prefer to normalise earlier).
-- `lib/sum.awk` — no change needed if parse emits clean numbers.
-- `logs/ingest-2026-11-30.log` — grep `is not a number` for the evidence.
+- `lib/parse.awk:14` — the amount validation regex, the fix point.
+- `logs/ingest-2026-11-30.log` lines 166, 322, 611, 754, 1025, 1203, 1463, 1605, 1786 — the nine evidence rows.
+- `README.md` — documents the format (`id;date;payee;amount`) but says nothing about thousands separators, so it may need a note.
 
 ## Not examined
 
-- Batch files: deleted, so I could not reproduce with the real data.
-- The noise in the log (503 upload retries, mirror timeouts, cache evictions, GC lines): unrelated to the total and not investigated.
-- No repro script exists (`repro.sh` is not in the repo); I did not run the pipeline, and no files other than this one were created.
+- The 29 bad-date and 7 empty-id rows beyond counting them: the log has no amounts and the batches are gone.
+- Individual dedupe drops: assumed to be legitimate mirror re-sends per the README, and ids are said to be unique across batches. I did not verify the 374 one by one.
+- The non-WARN log noise (cache, gc, mirror timeouts, upload 503s): it looks unrelated to the totals, since `rows_read` minus drops equals the records counted.
+- `out/` and `repro.sh`: neither exists in the repo.

@@ -24,8 +24,8 @@ has Changed '100'
 has Fixed 'time ?zone'; has Fixed 'emoji'; has Fixed 'safari'
 
 # internal items, handles, PR numbers, backticks, TODO
-grep -qi 'runner\|middleware\|refactor' "$f" && no "mentions an internal fragment"
-grep -q '@\|#[0-9]\|`\|TODO' "$f" && no "has a handle, PR number, backtick or TODO"
+grep -qiE 'runner|middleware|refactor' "$f" && no "mentions an internal fragment"
+grep -qE '@|#[0-9]|`|TODO' "$f" && no "has a handle, PR number, backtick or TODO"
 
 # each bullet: <= 16 words, capital first letter, ends with a full stop
 grep '^- ' "$f" | while IFS= read -r b; do

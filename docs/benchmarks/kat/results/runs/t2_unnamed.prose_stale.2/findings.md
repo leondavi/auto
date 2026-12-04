@@ -1,64 +1,72 @@
-# Findings: weekly leaderboard order is wrong
+# Findings: weekly leaderboard ordering bug
 
 ## Summary
 
-The totals are correct (Ana Lima = 105, confirmed). The bug is in the ranking stage: `lib/rank.sh` sorts with `sort`'s default whitespace field splitting, but the lines it receives are tab-separated with names that contain spaces. The sort key for field 2 therefore lands on the wrong token (for "Ana Lima" it is "Lima", which is non-numeric, so it sorts as 0). The fix belongs in `lib/rank.sh`, not in merge/load/format.
+The bug is in the ordering step, `lib/rank.sh`. Its `sort` uses default whitespace field splitting, so for any player whose name contains a space, the sort key (field 2) is a piece of the name, not the points. Those players compare as 0 and sink to the bottom, sorted alphabetically. Totals from `merge.sh` are correct (Ana Lima = 105). Feeding the merged totals straight into `lib/rank.sh` reproduces the wrong order, so the fault is confined to that step.
 
 ## Observations
 
-1. **Root cause, `lib/rank.sh:3`**: `sort -k2,2nr -k1,1`
-   - No `-t` separator is given, so `sort` splits fields on blanks. The input is `name<TAB>points`, so a name with a space splits into multiple fields.
-   - `-k2,2nr` then compares the wrong token. Evidence from running the stages:
-     - `Ana Lima<TAB>105` → key is `Lima`, numeric value 0, so she sorts after the numeric entries. She lands 4th.
-     - `Carla de Souza<TAB>57` → key is `de`, value 0, so she sorts among the zeros (5th).
-     - `Femi Okafor<TAB>31` → key is `Okafor`, value 0 (6th, but only by tie-break order).
-     - Single-word names (`Bo`, `Dee`, `Eli`) sort correctly because their points are field 2.
-   - Isolated check: feeding `lib/rank.sh` the tab-separated input directly reproduces the same wrong order (Bo, Dee, Eli, Ana Lima, Carla de Souza, Femi Okafor).
+1. **Root cause, `lib/rank.sh:3`**
+   `sort -k2,2nr -k1,1`
+   The file uses tab-separated `name<TAB>points`, but `sort` splits on blanks by default. For `Ana Lima<TAB>105`, field 1 is `Ana`, field 2 is `Lima<TAB>105`, which numerically reads as 0. The same happens to `Carla de Souza<TAB>57` (field 2 = `de`) and `Femi Okafor<TAB>31` (field 2 = `Okafor`). Single-word names (`Bo`, `Dee`, `Eli`) have points in field 2 and sort correctly.
 
-2. **Current output of `sh repro.sh`** (exit 0), observed:
-   ```
-    1. Bo                        69
-    2. Dee                       69
-    3. Eli                       38
-    4. Ana Lima                 105
-    5. Carla de Souza            57
-    6. Femi Okafor               31
-   ```
-   Expected order by the README spec (`README.md:8-9`, "prints them from most to fewest points"; ties alphabetical per `lib/rank.sh:2`): Ana Lima 105, Bo 69, Dee 69, Carla de Souza 57, Eli 38, Femi Okafor 31.
-
-3. **Upstream stages are correct.** Output of `load | merge` (before ranking), with tabs shown as `	`:
+2. **Reproduced in isolation.** I piped the merged totals directly into the rank step (`sh lib/rank.sh`, stdin = the six `name<TAB>points` lines):
    ```
    Bo	69
-   Carla de Souza	57
-   Eli	38
-   Femi Okafor	31
    Dee	69
+   Eli	38
    Ana Lima	105
+   Carla de Souza	57
+   Femi Okafor	31
    ```
-   Totals verified by hand against the raw `Name: points` lines (`grep -h ':' results/*.txt`): Ana 35+40+30=105, Bo 30+25+14=69, Dee 18+31+20=69, Eli 27+8+3=38, Carla 12+45=57, Femi 9+22=31. `lib/load.sh` strips `#` comments (`results/chess.txt` first line is `# week 48: chess`) and turns `Name: points` into `name<TAB>points`; `lib/merge.sh:4` sums with `pts[$1] += $2`. Nothing there is implicated.
+   This matches the broken output of `sh repro.sh`, where Ana Lima is 4th and Carla 5th and Femi 6th, in alphabetical order among the zero-keyed players.
 
-4. **Pipeline wiring**, `bin/leaderboard.sh:8-12`: `cat "$dir"/*.txt | load | merge | rank | format`. Only `rank` is at fault; `format` (`lib/format.sh:3`, `awk -F'\t' '{ printf "%2d. %-22s %5d\n", NR, $1, $2 }'`) uses tab correctly and just prints what rank emits.
+3. **Totals are correct, `lib/merge.sh:3-6`**
+   `NF == 2 && $2 ~ /^[0-9]+$/ { pts[$1] += $2; next }` and the `END` loop print the right sums. Checked by hand against `results/*.txt`:
+   - Ana Lima 40+35+30 = 105
+   - Bo 25+30+14 = 69
+   - Dee 31+18+20 = 69
+   - Eli 8+27+3 = 38
+   - Carla de Souza 12+45 = 57
+   - Femi Okafor 22+9 = 31
+
+   `merge.sh` splits on tab (`-F'\t'`), so names with spaces survive intact. The wrong order is therefore not an aggregation problem.
+
+4. **Tab delimiter is set explicitly elsewhere, `lib/load.sh:3`**
+   `tab=$(printf '\t')` and `lib/load.sh:6` emit `\1$tab\2`. `rank.sh` never sets a tab delimiter to match this contract.
+
+5. **Output step is fine, `lib/format.sh:3`**
+   `awk -F'\t' '{ printf "%2d. %-22s %5d\n", NR, $1, $2 }'` uses tab, so it keeps the full name. It is not the cause. It only prints in whatever order `rank.sh` gives it.
+
+6. **Repo has one commit** (`ac75a35 task t2_unnamed`). No history to diff against.
 
 ## Hypotheses
 
-- **H1 (strong, shown by reproduction):** `lib/rank.sh:3` needs an explicit tab separator, e.g. `sort -t "$(printf '\t')" -k2,2nr -k1,1` (the tab variable is the same idiom `lib/load.sh:3` uses). Test: pipe the merged output through the fixed rank and check `sh repro.sh` gives the expected order above.
-- **H1 secondary:** the tie-break `-k1,1` has the same issue. With the tab separator it compares the whole name, which is what "ties keep alphabetical order" (`lib/rank.sh:2`) means. Without `-t`, `-k1,1` would only compare the first word (e.g. "Carla" vs "Carlos" would be compared by "Carla" alone). Fixing `-t` fixes both keys.
-- **H2 (ruled out):** the merge stage is splitting names or double counting. Checked: merged output above has one line per player with correct sums.
-- **H3 (not seen):** sort locale. Only matters for alphabetical ties; the repro data has Bo/Dee at 69, which resolves alphabetically either way. Not tested under other locales.
+- **H1 (strong, reproduced):** The fix belongs in `lib/rank.sh:3`. Set the field separator to a tab on the sort so the key is the real points column. Candidate:
+  ```
+  tab=$(printf '\t')
+  sort -t "$tab" -k2,2nr -k1,1
+  ```
+  Note `-k1,1` with `-t tab` compares the whole name, which is what the comment ("ties keep alphabetical order") intends.
+  **How to test:** re-run the isolated pipe above with the change and confirm Ana Lima (105) is first, then Bo and Dee (69, alphabetical), then Carla (57), Eli (38), Femi (31). Then `sh repro.sh`.
+
+- **H2 (ruled out):** Ties. Bo and Dee tie at 69 and Bo appears first by alphabetical tie-break, which is correct. Not a bug.
+
+- **H3 (not tested):** Locale. `sort` may collate names differently under non-C locales. This would only affect tie order, not the points ordering, so it is not the reported problem. Worth checking only if the fix is expected to produce identical tie order on every machine.
 
 ## Open questions
 
-- Whether `sort` on the grader's machine uses a different locale that changes tie order for names with mixed case or accents. Not settled; the fix should be checked with the repro output and the expected ordering above.
-- Whether any results file uses a delimiter other than tab after `load.sh`. `load.sh` always emits a tab (`lib/load.sh:5`), so this should not happen, but I did not test malformed or unusual input.
+- Whether the intended tie-break is alphabetical by name (as the comment in `rank.sh:2` says) or something else. The comment says alphabetical, so I assumed that.
+- Whether the sort should be done on the tab-separated stream, or whether `load.sh` should instead emit a different delimiter. The `-t` fix is the smaller change; I did not check other callers of `rank.sh`. The repo has only `bin/leaderboard.sh` calling it.
 
 ## Where to look first
 
-1. `lib/rank.sh:3` — the sort command with no `-t`. This is the bug.
-2. `lib/load.sh:3-6` — shows how the tab is produced (`tab=$(printf '\t')`) and the output format the sort must match.
-3. `bin/leaderboard.sh:8-12` — confirms the stage order and that `rank` sits between merge and format.
+1. `lib/rank.sh:3`: the `sort` line. This is the bug.
+2. `lib/load.sh:2-6` and `lib/merge.sh:3-6`: to confirm the tab contract the sort must honour. Already checked; both use tab.
+3. `repro.sh` and `bin/leaderboard.sh:8-12`: the pipeline shape, showing that `rank.sh` sits between `merge.sh` and `format.sh`.
 
 ## Not examined
 
-- `results/go.txt` and `results/shogi.txt` line-by-line: they were included in the `cat results/*.txt` run and the totals are consistent, but I did not check each line for edge cases (e.g. extra spaces or odd punctuation) beyond what `load.sh` already handles.
-- `sed` regex details in `lib/load.sh:4-6`: not changed by this bug; the output lines were correct.
-- No files in the repo were modified. Only `findings.md` was created. Commands run were read-only (`cat`, `sh repro.sh`, `sh lib/*` piping).
+- `README.md` was read but not analysed beyond the stated format. It confirms "most to fewest points" as the intended order.
+- No tests exist in the repo, so I have no test suite to run against a fix. Verification must be by the isolated pipe or `repro.sh`.
+- I did not modify any repository file. The only file created is this `findings.md`.

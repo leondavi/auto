@@ -1,0 +1,49 @@
+{
+  "summary": "The 2026-11-30 total is low by exactly 19522.25, the sum of nine amounts such as \"1,204.50\" that lib/parse.awk rejected as not a number. The fix belongs in lib/parse.awk, which must strip thousands-separator commas before validating the amount.",
+  "claims": [
+    {"claim": "The run's final total and record count, which is 48266 records out of 48685 rows read.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "Our total and accepted record count for the night."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "Rows read from the batches, so 419 rows were not counted."}
+    ]},
+    {"claim": "Nine rows with comma-formatted amounts were dropped by the parser as not a number.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "A valid thousands-separated amount is rejected as non-numeric."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "Another rejected amount, which is an exact round figure, so it is clearly a legitimate row."}
+    ]},
+    {"claim": "The parser's amount check is a plain numeric regex with no comma handling.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "Any amount containing a comma fails this test and is dropped."},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "Only whitespace is trimmed from the amount; commas are never removed."}
+    ]},
+    {"claim": "The pipeline runs clean, parse, dedupe and sum in that order, and the parse stage's stderr goes to the run log.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "Parse drops are logged to the run log, which is how the rejected rows are visible."}
+    ]},
+    {"claim": "The 9 rejected amounts sum to 19522.25, the same as the difference from the bank total.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=101 dropped: amount \"1,486.20\" is not a number", "shows": "One of the nine rows that makes up the 19522.25 sum (1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48)."}
+    ]},
+    {"claim": "Duplicate-id drops are 374 rows, and they are not the cause of the shortfall, since the nine comma amounts alone account for the full gap.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: duplicate id", "shows": "Dedupe drops are logged per id, and the total gap matches the comma-amount sum exactly."}
+    ]},
+    {"claim": "The README says transaction ids are unique across batches, and the bank re-sends mirror rows, so dedupe by id is the intended behaviour.", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "Dedupe by id is documented as intended; the id dedupe is not what is wrong."}
+    ]},
+    {"claim": "Cache, upload-retry and mirror-timeout messages appear throughout the log but do not reference any dropped amounts.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "ERROR upload  archive returned HTTP 503, will retry in 30s", "shows": "Upload retries are noise for the total; the archive step completed."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The fix is to remove commas from the amount in lib/parse.awk before the numeric regex runs (for example gsub(/,/, \"\", amount)), so \"1,204.50\" becomes 1204.50 and is counted.", "test": "Feed a row with amount 1,204.50 through lib/parse.awk and confirm it is printed with 1204.50, then re-run the full pipeline on a batch set that contains a comma amount and check sum.awk's total."},
+    {"claim": "The 29 bad-date and 7 empty-id drops may also hide real amounts; their amounts are not logged, so their contribution cannot be checked from the log.", "test": "Only if the batch files are recovered, count the amounts of the 36 rows dropped for bad date or empty id. The exact match with the 19522.25 gap suggests the bank excluded them too."}
+  ],
+  "open_questions": [
+    "The batch files for 2026-11-30 were deleted, so the nine rejected rows' ids and the amounts of the 36 bad-date/empty-id rows cannot be checked directly.",
+    "No out/totals.txt or repro/test script exists in the repo, so the fix has not been run against real data here.",
+    "Whether other formats (for example European 1.204,50, or currency symbols) occur in other nights is unknown; the log shows only the comma-thousands form."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "The amount validation rejects comma-separated thousands; this is where the fix belongs."},
+    {"path": "bin/ingest.sh", "why": "Confirms the pipeline order (clean, parse, dedupe, sum) and that parse drops are logged to the run log."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only the WARN/ERROR/INFO summary lines were read in full; the DEBUG fetch and gc lines were skipped as not relevant to totals."},
+    {"path": "out/totals.txt", "reason": "Not present in the repository, so the stored total could not be checked directly."}
+  ]
+}
