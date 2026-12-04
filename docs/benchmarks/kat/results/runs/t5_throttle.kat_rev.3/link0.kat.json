@@ -1,0 +1,146 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3313,
+  "max_bytes": 12288,
+  "admitted_at": 1796409759946,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work"
+  ],
+  "git_head": "e89457bcfd33",
+  "summary": "The limiter is fine; lib/clientid.sh bucket_of strips everything after the first dash, merging customer-prod/customer-test (and zeta-prod/zeta-staging, mobile-*) into one bucket so they share the 10/min limit. Fix belongs in clientid.sh, not LIMIT.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the client id at the first dash, so distinct clients share a bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "everything after the first dash is dropped",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Throttled customer-test/customer-prod requests are counted in a single 'customer' bucket with counts above 10",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "combined bucket count exceeds limit",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429 latency_ms=43",
+          "shows": "customer-test gets 429 because of shared bucket",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Same collapse affects zeta-prod / zeta-staging",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "shared zeta bucket",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter limit itself is the planned 10 and allow() counts per bucket correctly",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches plan; do not change",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment intends only release suffixes to be stripped, but the clients in the log are distinct environments, not release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "SDKs append a release suffix after a dash",
+          "shows": "intended purpose of stripping",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "mobile-android/mobile-ios and billing-svc are also wrongly merged but are not heavy enough to be throttled in this log",
+      "test": "Run bucket_of on each id and count per-bucket requests per minute in the log"
+    }
+  ],
+  "open_questions": [
+    "What release suffix format do SDKs actually send (e.g. -v2, -1.2.3)? No example exists in the log or repo."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Change bucket_of to keep the full lowercased id (or strip only a version-like suffix); leave LIMIT=10 alone"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only grepped for counts/429s, not read in full"
+    }
+  ],
+  "notes": []
+}

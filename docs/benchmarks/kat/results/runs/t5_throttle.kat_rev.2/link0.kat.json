@@ -1,0 +1,121 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3732,
+  "max_bytes": 12288,
+  "admitted_at": 1796409752610,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work"
+  ],
+  "git_head": "1d38cdb883b1",
+  "summary": "The 429s come from lib/clientid.sh bucket_of truncating client ids at the first dash, so customer-prod/customer-test (and zeta-*, mobile-*) share one 10/min bucket; the limiter itself is correct and should not be loosened.",
+  "claims": [
+    {
+      "claim": "bucket_of keeps only the text before the first dash, merging distinct clients into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "everything after the first dash is dropped, not just a release suffix",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter log shows customer-test and customer-prod counted in the same 'customer' bucket, with counts far above the limit",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "limiter bucket=customer window=29939606 count=18 limit=10",
+          "shows": "a shared bucket for customer-* clients",
+          "lines": [
+            1589,
+            1589
+          ],
+          "matches": 2,
+          "quoted": "1796376374 DEBUG limiter bucket=customer window=29939606 count=18 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429 latency_ms=24",
+          "shows": "customer-prod throttled because of the shared bucket",
+          "lines": [
+            1588,
+            1588
+          ],
+          "matches": 1,
+          "quoted": "1796376374 WARN gateway req=001558 client=customer-prod path=/v2/items status=429 latency_ms=24",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter implements the plan correctly: LIMIT=10 per 60 s window per bucket",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches the plan, so it should not be loosened",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Correct fix: keep the lowercasing, and strip only a trailing version-like suffix (e.g. -v1.2 or -2.3.1) so that customer-prod, customer-test, zeta-prod, zeta-staging, mobile-ios and mobile-android get separate buckets",
+      "test": "Build a requests file with 10 requests each from customer-prod and customer-test inside one minute: all 20 should return 200 and an 11th from either should return 429. Also check that Customer-Prod and customer-prod share a bucket, and that a suffixed id like customer-prod-2.3 folds into customer-prod."
+    },
+    {
+      "claim": "The git history has one commit, so I can't tell what changed on Tuesday; the dash truncation may be the recent regression",
+      "test": "Check the deployment history outside this repo."
+    },
+    {
+      "claim": "The clientid.sh comment states the intended behaviour: case-insensitive, and only a release suffix is folded"
+    }
+  ],
+  "open_questions": [
+    "What release-suffix format do SDKs actually send? The log has no example, so the stripping rule has to be chosen."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Rewrite bucket_of so that only a release suffix is stripped"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "Use it to replay a requests file (`<ts> <client>` per line) to verify the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "Only sampled the first lines, the non-200 lines and client-id counts; did not read all 2859 lines"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"The clientid.sh comment states the intended behaviour: case-insensitive, and onl…\" (lib/clientid.sh: the quote is not in the file)"
+  ]
+}

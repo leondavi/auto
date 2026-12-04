@@ -1,0 +1,26 @@
+{
+  "summary": "Report uses the UTC day for every store: lib/window.sh reads the store's tz offset but never applies it. Fix is start=$2-offset, end=start+86400; rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window computes the offset but start/end ignore it (UTC day used)", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "prefix": "start=$2\n  ", "shows": "window is UTC midnight to +24h, offset unused"}
+    ]},
+    {"claim": "Sydney has +11h offset, so its local day is shifted from the UTC day", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset 39600s"}
+    ]},
+    {"claim": "Last night's log shows the SYD window equals the UTC day despite a nonzero tz_offset", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start is UTC midnight, offset ignored"}
+    ]},
+    {"claim": "Float drift warnings are tiny (~0.0004), so rounding cannot explain the discrepancy", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift is sub-cent"},
+      {"path": "lib/sum.sh", "exact": "TODO(finance): check rounding", "shows": "the rounding TODO is a red herring"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing window.sh to start=$(( $2 - offset )); end=$(( start + 86400 )) fixes all stores", "test": "sh bin/report.sh SYD 1796256000 should then match awk sum over [1796256000-39600, 1796342400-39600) = 2192.90 on local data (48 rows); LON unchanged"}
+  ],
+  "open_questions": ["Log's SYD total 141236.17 does not match local data; the local sales.tsv may differ from last night's input", "DST is not modelled (fixed offsets); out of scope unless required"],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "apply the offset to start/end"}
+  ],
+  "not_examined": [{"path": "data/sales.tsv", "reason": "only sampled; checked SYD window via awk only"}]
+}

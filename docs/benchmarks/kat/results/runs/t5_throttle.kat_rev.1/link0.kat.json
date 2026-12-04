@@ -1,0 +1,113 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3019,
+  "max_bytes": 12288,
+  "admitted_at": 1796409725387,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work"
+  ],
+  "git_head": "4ef8fe4223cf",
+  "summary": "The limiter is correct; lib/clientid.sh bucket_of truncates client ids at the first dash, merging customer-prod/customer-test (and zeta-*, mobile-*) into one shared 10/min bucket. Fix belongs in clientid.sh, not LIMIT.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging distinct clients",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "keeps only the part before the first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Log shows customer-test and customer-prod 429s counted in the same 'customer' bucket above the limit",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "combined count exceeds 10 in one bucket",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled because of the shared bucket",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself applies LIMIT=10 per bucket per 60s window correctly",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches the plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Using the full lowercased id as the bucket (or stripping only a version-like suffix such as -v?[0-9.]+) fixes it without loosening the limit",
+      "test": "Replay a requests file with customer-prod and customer-test interleaved via sh bin/serve.sh; each should get 10 x 200 per minute"
+    },
+    {
+      "claim": "The suffix-stripping was intended for SDK release suffixes"
+    }
+  ],
+  "open_questions": [
+    "Which real SDK release suffix format exists (none appears in the log); decide whether any suffix stripping is still needed"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "change bucket_of so distinct ids like customer-prod/customer-test get separate buckets while keeping case-insensitivity"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "repro.sh",
+      "reason": "not present in the listing; not looked for or run"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"The suffix-stripping was intended for SDK release suffixes\" (lib/clientid.sh: the quote is not in the file)"
+  ]
+}

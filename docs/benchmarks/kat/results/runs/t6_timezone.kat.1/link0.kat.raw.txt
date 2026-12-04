@@ -1,0 +1,43 @@
+{
+  "summary": "The report uses UTC day boundaries for every store because day_window in lib/window.sh reads the offset but never applies it. For SYD (+39600) this drops the last 11 local hours of each day. Float rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the store offset but never applies it; start and end are the UTC midnight day for every store", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the UTC midnight epoch with no offset subtracted"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus 24h, also ignoring the offset"}
+    ]},
+    {"claim": "The SYD offset in stores.tsv is 39600 seconds, so the local day should start 39600 seconds before UTC midnight", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset is +11h in seconds"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, which the code does not do", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "documented intent is local-midnight windows"}
+    ]},
+    {"claim": "The run log records the SYD window as UTC midnight to UTC midnight, even though tz_offset=39600 is logged", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start 1796256000 is 2026-12-03 00:00 UTC despite the +39600 offset"}
+    ]},
+    {"claim": "Float rounding is not the cause: the logged drifts are about 0.0002 to 0.0009 and sum.sh rounds once at the end", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "the sum is rounded once with %.2f"},
+      {"path": "logs/report.log", "exact": "WARN  sum     float drift 0.000477 in partial (rounded at end)", "shows": "drift is far below a cent"}
+    ]},
+    {"claim": "The logged SYD total does not match the current code on the same row count: the log says 141236.17, while bin/report.sh returns 2106.81 for SYD on 1796256000", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged SYD total for 48 rows"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in lib/window.sh, set start=$(( $2 - offset )) and end=$(( start + 86400 )). Expected SYD for 1796256000 is 2192.90 (currently 2106.81).", "test": "Run sh bin/report.sh SYD 1796256000 and sh bin/report.sh LON 1796256000 (offset 0, should stay 2411.00) and NYC with offset -18000 after the change."},
+    {"claim": "The logged totals came from a different sales snapshot or code version, so they cannot validate the fix", "test": "Compare the ETL batches in the log with data/sales.tsv, or get the till figure for SYD 2026-12-03 from finance."}
+  ],
+  "open_questions": [
+    "The till figure for Sydney 2026-12-03 was not provided, so the corrected total is not checked against it",
+    "Why the logged SYD total (141236.17) differs from the current code result (2106.81) on the same 48 rows",
+    "NYC (-18000) and any other non-zero offset are also wrong under the UTC window; the size of their error was not computed"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; the fix belongs here"},
+    {"path": "bin/report.sh", "why": "consumes day_window; check it needs no change after the fix"},
+    {"path": "data/stores.tsv", "why": "confirm the sign convention: SYD 39600 means local = UTC + 11h"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "2403 lines; only the window lines and the SYD total were checked"},
+    {"path": "data/sales.tsv", "reason": "432 lines; only SYD rows were summed, and NYC/LON were only spot-checked via report.sh"}
+  ]
+}

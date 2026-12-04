@@ -1,0 +1,31 @@
+{
+  "summary": "The limiter is fine; lib/clientid.sh bucket_of strips everything after the first dash, merging customer-prod/customer-test (and zeta-prod/zeta-staging, mobile-*) into one bucket so they share the 10/min limit. Fix belongs in clientid.sh, not LIMIT.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so distinct clients share a bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "everything after the first dash is dropped"}
+    ]},
+    {"claim": "Throttled customer-test/customer-prod requests are counted in a single 'customer' bucket with counts above 10", "evidence": [
+      {"path": "logs/gateway.log", "exact": "limiter bucket=customer window=29939605 count=13 limit=10", "shows": "combined bucket count exceeds limit"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429 latency_ms=43", "shows": "customer-test gets 429 because of shared bucket"}
+    ]},
+    {"claim": "Same collapse affects zeta-prod / zeta-staging", "evidence": [
+      {"path": "logs/gateway.log", "exact": "limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "shared zeta bucket"}
+    ]},
+    {"claim": "The limiter limit itself is the planned 10 and allow() counts per bucket correctly", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan; do not change"}
+    ]},
+    {"claim": "The code comment intends only release suffixes to be stripped, but the clients in the log are distinct environments, not release suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "SDKs append a release suffix after a dash", "shows": "intended purpose of stripping"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "mobile-android/mobile-ios and billing-svc are also wrongly merged but are not heavy enough to be throttled in this log", "test": "Run bucket_of on each id and count per-bucket requests per minute in the log"}
+  ],
+  "open_questions": ["What release suffix format do SDKs actually send (e.g. -v2, -1.2.3)? No example exists in the log or repo."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Change bucket_of to keep the full lowercased id (or strip only a version-like suffix); leave LIMIT=10 alone"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "only grepped for counts/429s, not read in full"}
+  ]
+}
