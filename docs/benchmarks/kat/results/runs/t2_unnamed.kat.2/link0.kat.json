@@ -1,0 +1,154 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4078,
+  "max_bytes": 12288,
+  "admitted_at": 1796399220601,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work"
+  ],
+  "git_head": "40803d5f5e8b",
+  "summary": "The weekly totals are correct; the ordering is wrong because lib/rank.sh sorts on whitespace-separated fields, so multi-word names like 'Ana Lima' are keyed on their second word. The fix belongs in lib/rank.sh, likely by setting a tab separator on the sort.",
+  "claims": [
+    {
+      "claim": "The repro output places Ana Lima (105) 4th, below Eli (38).",
+      "evidence": [
+        {
+          "path": "repro.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/repro.sh",
+          "exact": "sh bin/leaderboard.sh results",
+          "shows": "repro.sh runs the full pipeline on results/ (observed output: ' 4. Ana Lima  105' appears after ' 3. Eli  38').",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "cd \"$(dirname \"$0\")\" && sh bin/leaderboard.sh results",
+          "size": 97,
+          "hash": "a2733f654f394309"
+        }
+      ]
+    },
+    {
+      "claim": "The ranking step sorts with sort -k2,2nr -k1,1 and no explicit tab separator, so the sort key is whitespace-delimited.",
+      "evidence": [
+        {
+          "path": "lib/rank.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/lib/rank.sh",
+          "exact": "sort -k2,2nr -k1,1",
+          "shows": "Field 2 under default blank-separated splitting is the second word of a multi-word name, not the points value.",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "sort -k2,2nr -k1,1",
+          "size": 98,
+          "hash": "63b15ab42728bd88"
+        }
+      ]
+    },
+    {
+      "claim": "The merge step produces tab-separated name and points, which is the input rank.sh receives.",
+      "evidence": [
+        {
+          "path": "lib/merge.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/lib/merge.sh",
+          "exact": "printf \"%s\\t%d\\n\", p, pts[p]",
+          "shows": "Output is name<TAB>points, so 'Ana Lima<TAB>105' has a space inside field 1 that breaks whitespace-based sort fields.",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "END { for (p in pts) printf \"%s\\t%d\\n\", p, pts[p] }",
+          "size": 283,
+          "hash": "92cab32ae2e01bdb"
+        }
+      ]
+    },
+    {
+      "claim": "The per-player totals are correct, so the bug is only in ordering.",
+      "evidence": [
+        {
+          "path": "results/chess.txt",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/results/chess.txt",
+          "exact": "Ana Lima: 40",
+          "shows": "Ana's chess points; with go (35) and shogi (30) the total is 105, matching the merged output.",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "Ana Lima: 40",
+          "size": 87,
+          "hash": "43d9f75521d52e4d"
+        },
+        {
+          "path": "results/shogi.txt",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/results/shogi.txt",
+          "exact": "Carla de Souza: 45",
+          "shows": "Carla's shogi points; with chess 12 the total is 57, matching the merged output.",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "Carla de Souza: 45",
+          "size": 71,
+          "hash": "021cfe160aee35e8"
+        }
+      ]
+    },
+    {
+      "claim": "Ties (Bo and Dee, both 69) are ordered alphabetically, as the rank.sh comment says they should be.",
+      "evidence": [
+        {
+          "path": "lib/rank.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/790def0f-127c-462b-a5e6-0286929a1a18/scratchpad/kb/t2_unnamed.kat.2/work/lib/rank.sh",
+          "exact": "# Order players by points, most first; ties keep alphabetical order.",
+          "shows": "Documented intent that ties sort alphabetically; Bo before Dee is consistent with that.",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# Order players by points, most first; ties keep alphabetical order.",
+          "size": 98,
+          "hash": "63b15ab42728bd88"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: add an explicit tab separator to the sort, e.g. sort -t \"$(printf '\\t')\" -k2,2nr -k1,1 (or -t tab with the tab character), so multi-word names are a single key field.",
+      "test": "Pipe the merged name<TAB>points output through the fixed rank.sh and confirm Ana Lima is 1st (105), Carla de Souza 2nd (57), Bo and Dee next (69, alphabetical), then Eli, Femi, and check the output via sh repro.sh after the change."
+    },
+    {
+      "claim": "Numeric sort on a non-numeric key treats it as 0, which explains why Ana Lima, Carla de Souza and Femi Okafor are misplaced.",
+      "test": "Confirm by checking sort's behavior on a two-field tab-separated sample; the observed order matches this model."
+    }
+  ],
+  "open_questions": [
+    "Whether other ordering issues exist beyond the separator; the observed output is fully explained by the separator bug, so none are evident from this run."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/rank.sh",
+      "why": "The sort command with no tab separator is the source of the misordering; the fix belongs here."
+    },
+    {
+      "path": "lib/merge.sh",
+      "why": "Produces the tab-separated name/points lines that rank.sh must sort; no change expected, but confirm the contract."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "lib/format.sh",
+      "reason": "Only formats already-ordered lines; it does not affect order."
+    }
+  ],
+  "notes": []
+}

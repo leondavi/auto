@@ -64,8 +64,8 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         exec::budget::from_options(args.max_cost, flow.max_cost, args.raise_cost, args.json)?;
     // With --each, each unit is one exact file (never a pattern again).
     base.literal = record.meta.each;
-    let check = args.check.clone().or_else(|| flow.check.clone());
-    if o.recheck && check.is_none() && flow.outputs.is_empty() && !flow.must_edit {
+    let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
+    if o.recheck && checks.is_empty() && flow.outputs.is_empty() && !flow.must_edit {
         bail!(
             "{} has no check, `outputs` or `must_edit`, so there is nothing to recheck — \
              pass --check \"<command>\", or resume without --recheck to run the agent",
@@ -124,15 +124,7 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     };
     let fresh = if o.recheck {
         recheck(
-            &ws,
-            &cat,
-            flow,
-            &base,
-            &work,
-            check.as_deref(),
-            &first,
-            &args,
-            observer,
+            &ws, &cat, flow, &base, &work, &checks, &first, &args, observer,
         )
     } else {
         match rerun(&ws, &cat, flow, &base, &work, &args, budget, observer) {
@@ -222,7 +214,7 @@ fn recheck(
     flow: &Flow,
     base: &RunOptions,
     work: &Work,
-    check: Option<&str>,
+    checks: &[String],
     first: &str,
     args: &FlowArgs,
     observer: &dyn exec::Observer,
@@ -249,7 +241,7 @@ fn recheck(
                 flow,
                 base,
                 &job,
-                check,
+                checks,
                 args.timeout.map(Duration::from_secs),
             );
             observer.unit_finished(r.spec.index, &label, &unit);
@@ -291,6 +283,8 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         passthrough: args.passthrough.clone(),
         dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
         workdir: None,
+        kat_produce: None,
+        kat_findings: None,
     }
 }
 

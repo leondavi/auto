@@ -67,7 +67,7 @@ pub fn recheck_unit(
     flow: &Flow,
     base: &RunOptions,
     r: &Recheck,
-    check: Option<&str>,
+    checks: &[String],
     timeout: Option<Duration>,
 ) -> UnitReport {
     let begun = Instant::now();
@@ -103,15 +103,18 @@ pub fn recheck_unit(
         .iter()
         .map(|t| t.display().to_string())
         .collect();
-    if r.failed_on == FailedOn::Agent && check.is_none() {
+    if r.failed_on == FailedOn::Agent && checks.is_empty() {
         let why = "nothing to recheck: the agent itself didn't finish this work and the flow has no check \
                    — resume without --recheck to run the agent again";
         return report(targets, failed_attempt(&r.brand, 1, why.into()));
     }
     let error = problem(&plan.outputs, &plan.targets, plan.must_edit, r);
-    let check = match (check, error.is_none()) {
-        (Some(cmd), true) => Some(run_check(cmd, &plan, &env_for(&plan), timeout)),
-        _ => None,
+    let check = if error.is_none() {
+        super::run_checks(checks, |cmd| {
+            run_check(cmd, &plan, &env_for(&plan), timeout)
+        })
+    } else {
+        None
     };
     let attempt = Attempt {
         brand: r.brand.clone(),

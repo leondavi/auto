@@ -108,7 +108,15 @@ pub fn file_text(
             Ok(Value::Object(map)) => map,
             _ => return Err("the chain's file isn't a JSON object any more".into()),
         },
-        None => Map::new(),
+        // A new chain file starts with its header.
+        None => {
+            let mut map = Map::new();
+            map.insert(
+                crate::catalog::header::KEY.into(),
+                crate::catalog::header::FLOW.into(),
+            );
+            map
+        }
     };
     if map.contains_key("name") {
         map.insert("name".into(), Value::String(name.to_string()));

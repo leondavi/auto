@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3827,
+  "max_bytes": 12288,
+  "admitted_at": 1796402224580,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work"
+  ],
+  "git_head": "a95d4bd6d371",
+  "summary": "lib/parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\") as 'not a number', so those rows are silently dropped from the total. The nine such rows in the log sum to 19522.25, exactly the shortfall against the bank statement.",
+  "claims": [
+    {
+      "claim": "The amount validation regex only accepts plain digits with an optional decimal part, so comma-grouped amounts are dropped.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "no thousands separator allowed; such rows are skipped with a WARN",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records comma-formatted amounts being dropped.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "a real amount rejected because of the comma",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"5,000.00\" is not a number",
+          "shows": "another rejected amount",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "The run reported the lower total and exit=0 despite the drops.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "sum     total=1463391.02 records=48266",
+          "shows": "the reported total matches out/totals.txt",
+          "lines": [
+            2768,
+            2768
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T03:11:40Z INFO sum total=1463391.02 records=48266",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Pipeline order is clean -> parse -> dedupe -> sum, so a dropped row never reaches the total.",
+      "evidence": [
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/bin/ingest.sh",
+          "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"",
+          "shows": "parse is the validation stage that drops rows",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The 9 'is not a number' log lines (1,204.50; 2,310.00; 1,050.75; 3,999.99; 1,120.00; 1,486.20; 5,000.00 and two others) sum to 19522.25, which equals the shortfall. Computed with awk over the log, not copied from a file.",
+      "test": "grep 'is not a number' logs/ingest-2026-11-30.log, strip commas, sum: 19522.25. Then 1463391.02 + 19522.25 = 1482913.27."
+    },
+    {
+      "claim": "Fix: in lib/parse.awk, strip commas from amount (gsub(/,/, \"\", amount)) before the numeric check, and keep the check strict. Note this assumes the comma is always a thousands separator and never a decimal comma; the log only shows comma-before-dot forms.",
+      "test": "Create a test CSV with `1,204.50` and run sh bin/ingest.sh on it; the total should include it and no WARN should appear."
+    }
+  ],
+  "open_questions": [
+    "Dropped rows with bad date \"\" (29) and empty id (7) are not explained by the shortfall. They might be real transactions with shifted fields, but the batch files are gone so this can't be checked.",
+    "The log doesn't say which batch the 9 comma rows came from; the 'row=' numbers are per-batch line numbers, not global."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "Normalise thousands separators in amount before the numeric regex. This is the fix location."
+    },
+    {
+      "path": "lib/sum.awk",
+      "why": "Optional hardening: the run exits 0 and only warns on drops, so consider surfacing a dropped-row count."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "Only grepped WARN/ERROR lines and totals, not all ~260 batches of DEBUG output."
+    }
+  ],
+  "notes": []
+}

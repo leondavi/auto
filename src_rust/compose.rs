@@ -42,6 +42,12 @@ pub struct RunOptions {
     /// Run the agent in this folder instead of the flow's `workdir`
     /// (`auto compare` gives each agent its own copy).
     pub workdir: Option<PathBuf>,
+    /// KAT: the instructions for a chain link that hands the next one
+    /// checked findings (see `kat::render::producer`).
+    pub kat_produce: Option<String>,
+    /// KAT: the findings delivered from the previous link, rendered for
+    /// this prompt (see `kat::render::delivered`).
+    pub kat_findings: Option<String>,
 }
 
 /// A run that can't be composed for want of something the user gives.
@@ -466,13 +472,22 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         outputs: &outputs,
         read_only: &read_only,
         commands: shell_rules(&brand, autonomy, &base.allow_commands),
+        findings: opts.kat_findings.as_deref(),
+        produce: opts.kat_produce.as_deref(),
     };
-
-    let render_one = |body: &str| finish_prompt(&render(body, &vars), &targets, &extras);
+    // In a sequential flow only the last step hands findings on.
+    let earlier = Extras {
+        produce: None,
+        ..extras.clone()
+    };
+    let render_one = |body: &str, last: bool| {
+        let extras = if last { &extras } else { &earlier };
+        finish_prompt(&render(body, &vars), &targets, extras)
+    };
     let steps = match flow.mode {
         Mode::Combined => {
             let text = if prompts.len() == 1 {
-                render_one(&prompts[0].1)
+                render_one(&prompts[0].1, true)
             } else {
                 let parts: Vec<String> = prompts
                     .iter()
@@ -503,10 +518,11 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         }
         Mode::Sequential => prompts
             .iter()
-            .map(|(name, body)| Step {
+            .enumerate()
+            .map(|(i, (name, body))| Step {
                 label: name.clone(),
                 request: AgentRequest {
-                    prompt: render_one(body),
+                    prompt: render_one(body, i + 1 == prompts.len()),
                     ..base.clone()
                 },
             })
@@ -965,7 +981,7 @@ pub fn render(template: &str, vars: &BTreeMap<String, String>) -> String {
 }
 
 /// What a prompt is told besides its task.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Extras<'a> {
     note: Option<&'a str>,
     outputs: &'a [PathBuf],
@@ -973,6 +989,10 @@ struct Extras<'a> {
     /// The shell commands the agent may run, when its CLI refuses the rest
     /// in a headless run (`None`: nothing to say).
     commands: Option<Vec<String>>,
+    /// KAT: findings from the previous chain link.
+    findings: Option<&'a str>,
+    /// KAT: how to hand findings to the next link (the last step only).
+    produce: Option<&'a str>,
 }
 
 /// The `allow_commands` warning for a flow with read-only folders.
@@ -1001,6 +1021,8 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
         outputs,
         read_only,
         commands,
+        findings,
+        produce,
     } = extras;
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
@@ -1044,11 +1066,21 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
             "If the task needs another command, don't work around the refusal: say which command, and why, in your reply.\n",
         );
     }
+    // KAT: what the previous chain link found (data, already fenced).
+    if let Some(found) = findings.filter(|f| !f.trim().is_empty()) {
+        text.push_str(&format!("\n\n{}", found.trim_end()));
+        text.push('\n');
+    }
     if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
         text.push_str(&format!(
             "\n\n# Additional instructions\n\n{}\n",
             note.trim()
         ));
+    }
+    // KAT: how to hand this step's findings to the next link.
+    if let Some(how) = produce.filter(|p| !p.trim().is_empty()) {
+        text.push_str(&format!("\n\n{}", how.trim_end()));
+        text.push('\n');
     }
     // Give the agent a way to fail the step honestly instead of reporting
     // success with nothing done.

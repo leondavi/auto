@@ -23,6 +23,10 @@
 //! link's `check` (tests, a linter, a schema) is for.
 
 mod check;
+pub use check::snapshot_dir;
+mod findings;
+#[cfg(all(test, unix))]
+mod kat_tests;
 mod output;
 pub mod preview;
 pub mod resume;
@@ -327,6 +331,7 @@ pub fn execute(
                     model: spec.model.clone(),
                     dirs: spec.dirs.clone(),
                     check: spec.check.clone(),
+                    kat: spec.kat.clone(),
                     status: "pending".into(),
                     ..ChainLink::default()
                 },
@@ -374,19 +379,28 @@ pub fn execute(
     let mut paths = first_input;
     let mut broken_at = None;
     let mut reports: Vec<Option<Report>> = vec![None; links.len()];
+    // KAT, hand over hand: the last accepted packet stays held while the
+    // next link prepares its own (a resume picks up the held one).
+    let mut held = findings::resumed(&mut links, start.index, &ws.home, chain_id.as_deref());
     for i in start.index..links.len() {
         let flow = flows[i];
         let spec = &chain.links[i];
-        let base = link_options(
+        let mut base = link_options(
             args,
             spec,
             &paths,
             i,
             i > start.index || start.input.is_some(),
         );
+        if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
+            if !args.json {
+                crate::term::warn(&warning);
+            }
+        }
         links[i].status = "running".into();
         sync(&recorder, &links);
         let link_started = Instant::now();
+        let link_started_at = std::time::SystemTime::now();
         let ctx = LinkRun {
             budget: budget.clone(),
             ws,
@@ -396,6 +410,7 @@ pub fn execute(
             chain_id: chain_id.as_deref(),
             index: i,
             last: i + 1 == links.len(),
+            kat_budget: findings::budget(chain, &flows, i),
         };
         let recheck = start.recheck && i == start.index;
         let outcome = if recheck {
@@ -427,9 +442,88 @@ pub fn execute(
             .check
             .as_deref()
             .into_iter()
-            .chain(final_check)
+            .chain(final_check.filter(|c| Some(*c) != spec.check.as_deref()))
             .collect();
-        let verdict = check::verify(flow, &outcome, &checks, next, args.timeout);
+        let mut verdict = check::verify(flow, &outcome, &checks, next, args.timeout);
+        // Re-checked by hand: the link's flow also owes its own `check`,
+        // judged as in a normal run (on the link's own inputs).
+        if let (true, Some(cmd), Some(plan)) = (recheck, flow.check.as_deref(), &outcome.plan) {
+            if verdict.problems.is_empty() {
+                let c = exec::flow_check(cmd, plan, args.timeout);
+                if !c.ok {
+                    verdict.status = "failed";
+                    verdict.problems.push(format!(
+                        "{} failed: check `{}` failed{}",
+                        flow.name,
+                        c.command,
+                        c.output
+                            .lines()
+                            .rev()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .map(|l| format!(": {l}"))
+                            .unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        // KAT: a producing link's findings must pass the gate before they
+        // travel; refused or missing ones break the chain here, like a
+        // missing output file. When the link already failed (its findings
+        // were refused on every attempt), the refusal is still recorded,
+        // with the agent's block kept, so it can be looked at.
+        let failed_before = !verdict.problems.is_empty();
+        if let (Some(max_bytes), false) = (
+            findings::budget(chain, &flows, i),
+            failed_before && outcome.report.is_none(),
+        ) {
+            let producer = findings::Producer {
+                home: &ws.home,
+                chain_id: chain_id.as_deref(),
+                index: i,
+                max_bytes,
+                started: link_started_at,
+            };
+            let record = findings::collect(&producer, &outcome);
+            if failed_before {
+                // Only when the findings were why it failed.
+                let because = verdict
+                    .problems
+                    .iter()
+                    .any(|p| p.contains(crate::exec::FINDINGS_REFUSED));
+                if because && record.verdict == "refused" {
+                    links[i].findings = Some(record);
+                }
+            } else {
+                if record.verdict == "none" && !args.json {
+                    crate::term::warn(&format!(
+                        "link {} hands no findings to link {}: {}",
+                        i + 1,
+                        i + 2,
+                        record.notes.join("; ")
+                    ));
+                }
+                match (record.verdict.as_str(), &record.file) {
+                    ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
+                        link: i,
+                        file: PathBuf::from(file),
+                    }),
+                    ("refused", _) => {
+                        verdict.status = "broken";
+                        verdict.problems.push(format!(
+                            "{} {}",
+                            crate::exec::FINDINGS_REFUSED,
+                            record
+                                .notes
+                                .first()
+                                .map_or("no reason given", String::as_str)
+                        ));
+                    }
+                    _ => {}
+                }
+                links[i].findings = Some(record);
+            }
+        }
         links[i].handover = verdict
             .files
             .iter()
@@ -542,6 +636,10 @@ fn link_options(
             dirs
         },
         workdir: None,
+        // Set per link by `findings` (a packet for this link, or the
+        // instructions to make one).
+        kat_produce: None,
+        kat_findings: None,
     }
 }
 
@@ -555,6 +653,8 @@ struct LinkRun<'a> {
     chain_id: Option<&'a str>,
     index: usize,
     last: bool,
+    /// KAT: this link hands findings on, with this byte budget.
+    kat_budget: Option<usize>,
 }
 
 /// What running one link produced.
@@ -564,6 +664,9 @@ pub(crate) struct LinkOutcome {
     run_id: Option<String>,
     inputs: Vec<PathBuf>,
     changed: Option<bool>,
+    /// The target files whose content the link changed (compared before
+    /// and after), e.g. to tell what it wrote itself.
+    changed_files: Vec<PathBuf>,
     /// The link could not even start.
     error: Option<String>,
     /// Re-verified without running (`auto resume --recheck`).
@@ -579,6 +682,7 @@ impl LinkRun<'_> {
                 run_id: None,
                 inputs: vec![],
                 changed: None,
+                changed_files: vec![],
                 error: Some(format!("{e:#}")),
                 rechecked: false,
             })
@@ -602,6 +706,12 @@ impl LinkRun<'_> {
             capture: args.json || args.report.is_some() || args.markdown.is_some(),
             quiet: args.json,
             budget: self.budget.clone(),
+            // A producing link's packet is gated inside each attempt, so a
+            // missing or refused packet is retried (with the reason) like a
+            // failing check.
+            reply_gate: self
+                .kat_budget
+                .map(|max_bytes| findings::reply_gate(&plan, max_bytes)),
             ..ExecOptions::default()
         };
         let recorder = Recorder::start(
@@ -628,6 +738,13 @@ impl LinkRun<'_> {
         let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
         let after: Vec<Option<FileStamp>> = plan.targets.iter().map(|t| FileStamp::of(t)).collect();
         let changed = Some(before != after);
+        let changed_files: Vec<PathBuf> = plan
+            .targets
+            .iter()
+            .zip(before.iter().zip(&after))
+            .filter(|(_, (b, a))| b != a)
+            .map(|(t, _)| t.clone())
+            .collect();
         let inputs = plan.targets.clone();
         match result {
             Ok(report) => {
@@ -643,6 +760,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    changed_files: changed_files.clone(),
                     error: None,
                     rechecked: false,
                 }
@@ -657,6 +775,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    changed_files: changed_files.clone(),
                     error: Some(format!("{e:#}")),
                     rechecked: false,
                 }
@@ -674,6 +793,7 @@ impl LinkRun<'_> {
                 report: None,
                 run_id: None,
                 changed: None,
+                changed_files: vec![],
                 error: None,
                 rechecked: true,
             },

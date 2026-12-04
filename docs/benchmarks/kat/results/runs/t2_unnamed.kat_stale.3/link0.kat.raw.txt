@@ -1,0 +1,35 @@
+{
+  "summary": "The leaderboard total for Ana Lima (105) is correct, but the ordering is wrong. lib/rank.sh sorts with whitespace-delimited field 2, which is a fragment of the name for players whose names contain a space, so those players sort as zero and fall to the bottom. The fix belongs in lib/rank.sh, most likely by setting the tab as the sort field separator.",
+  "claims": [
+    {"claim": "The sort in rank.sh uses field 2 without setting a tab separator, so names with spaces are split and the points value is not compared.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "The sort key is field 2 with default whitespace splitting; for 'Ana Lima<TAB>105' field 2 is 'Lima'."},
+      {"path": "lib/rank.sh", "exact": "# Order players by points, most first; ties keep alphabetical order.", "shows": "The intended behaviour is points descending, then name ascending."}
+    ]},
+    {"claim": "Ana Lima's per-game points sum to 105, so the merge step is correct and the wrong position comes from ordering.", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "Ana Lima scores 40 in chess."},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "Ana Lima scores 35 in go."},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "Ana Lima scores 30 in shogi; 40+35+30 = 105."}
+    ]},
+    {"claim": "Players with one-word names (Bo, Dee, Eli) sort by points as intended, while Carla de Souza and Femi Okafor, which contain spaces, are placed by name, not by points.", "evidence": [
+      {"path": "results/shogi.txt", "exact": "Carla de Souza: 45", "shows": "Carla de Souza's totals are 12+45 = 57, but she is ranked 5th, below Eli (38), because her sort key is a name fragment."},
+      {"path": "results/chess.txt", "exact": "Femi Okafor: 22", "shows": "Femi Okafor's totals are 22+9 = 31, which is correct for her, but her sort key is also a name fragment."}
+    ]},
+    {"claim": "The merge step splits on tab and prints tab-separated pairs, so the name-with-space problem is not in merge.sh or load.sh.", "evidence": [
+      {"path": "lib/merge.sh", "exact": "awk -F'\\t'", "shows": "Merge uses a tab field separator, so names with spaces survive intact."},
+      {"path": "lib/load.sh", "exact": "s/^[[:space:]]*\\(.*[^[:space:]]\\)[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\)$/\\1$tab\\2/", "shows": "load.sh rewrites 'Name: points' to 'name<TAB>points', keeping the full name."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix rank.sh so that sort uses a tab as the field separator, e.g. sort -t \"$(printf '\\t')\" -k2,2nr -k1,1, so the points field is compared numerically and names stay whole.", "test": "Run sh repro.sh after the change; expected order: Ana Lima 105, Bo 69, Dee 69, Carla de Souza 57, Eli 38, Femi Okafor 31 (ties alphabetical)."},
+    {"claim": "The ordering error is confined to lib/rank.sh; format.sh only numbers lines and does not reorder them.", "test": "Check that after the sort fix the printed rank numbers and widths in format.sh still line up with names up to 22 characters."}
+  ],
+  "open_questions": [
+    "Whether the ties (Bo and Dee at 69) should keep alphabetical order as the comment in rank.sh says; the current output already does this."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "The sort key on line 3 is the cause; fix the field separator here."}
+  ],
+  "not_examined": [
+    {"path": "results/", "reason": "Only the three game files exist; no hidden or other files were found in the listing."}
+  ]
+}

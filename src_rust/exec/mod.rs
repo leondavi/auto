@@ -66,6 +66,23 @@ pub struct ExecOptions {
     /// Run exactly these units instead of working them out from the
     /// targets (`auto resume`: the units an earlier run didn't finish).
     pub units: Option<Planned>,
+    /// A check of the agent's final reply, inside every attempt (so a
+    /// failure is retried, with the reason, like a failing `check`). A
+    /// chain link that hands on KAT findings uses it for its packet.
+    pub reply_gate: Option<ReplyGate>,
+}
+
+/// A function that judges a final reply: `Err(why)` fails the attempt.
+pub type ReplyJudge = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+/// Judges an attempt's final reply (see [`ReplyJudge`]).
+#[derive(Clone)]
+pub struct ReplyGate(pub std::sync::Arc<ReplyJudge>);
+
+impl std::fmt::Debug for ReplyGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReplyGate")
+    }
 }
 
 /// The units to run, out of how many the whole run has.
@@ -193,7 +210,8 @@ struct Ctx<'a> {
     chain: Vec<String>,
     retries: u32,
     timeout: Option<Duration>,
-    check: Option<String>,
+    /// The flow's own check, then `--check` (a chain's final gate): both must pass.
+    checks: Vec<String>,
     output: Output,
     quiet: bool,
     retry_delay: Duration,
@@ -204,6 +222,7 @@ struct Ctx<'a> {
     warned: Mutex<Vec<String>>,
     /// Live notes (`auto note`) for this run, when it takes them.
     notes: Option<crate::notes::deliver::Channel>,
+    reply_gate: Option<ReplyGate>,
 }
 
 /// One attempt of one unit: what [`run_attempt`] needs besides the plan.
@@ -289,7 +308,7 @@ pub fn run_observed(
         },
         retries: x.retries.or(flow.retries).unwrap_or(0),
         timeout: x.timeout.or(flow.timeout.map(Duration::from_secs)),
-        check: x.check.clone().or_else(|| flow.check.clone()),
+        checks: checks_of(flow.check.as_deref(), x.check.as_deref()),
         output: if stream { Output::Tee } else { Output::Capture },
         quiet: x.quiet,
         retry_delay: x.retry_delay.unwrap_or(Duration::from_secs(1)),
@@ -298,6 +317,7 @@ pub fn run_observed(
         budget: x.budget.clone(),
         warned: Mutex::new(Vec::new()),
         notes,
+        reply_gate: x.reply_gate.clone(),
     };
 
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();
@@ -479,7 +499,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     id: id.clone(),
                     fork: brands::session::caps(brand_id).fork,
                     into: None,
-                });
+                })
+                .or_else(|| findings_retry(attempts.last(), brand_id));
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -520,6 +541,34 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let last = attempts.last().map(|a| a.brand.clone());
     finish(ctx, targets, last, attempts, started, &label)
 }
+
+/// The work was done, only its findings block (KAT) was missing or refused:
+/// the retry goes back into the same agent's conversation, which still has
+/// the whole investigation, instead of starting it again. It is told what
+/// was wrong, as every retry is. (Same agent only: a fallback starts fresh.)
+fn findings_retry(
+    last: Option<&report::Attempt>,
+    brand_id: &str,
+) -> Option<brands::session::Session> {
+    let a = last?;
+    let gate_only = a.brand == brand_id
+        && a.check.is_none()
+        && a.steps.iter().all(|s| s.ok)
+        && a.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(FINDINGS_REFUSED));
+    let id = a.steps.last()?.session.clone()?;
+    (gate_only && brands::session::caps(brand_id).resume).then(|| {
+        brands::session::Session::Resume {
+            id,
+            fork: brands::session::caps(brand_id).fork,
+            into: None,
+        }
+    })
+}
+
+/// How a refused findings block (KAT) starts the attempt's error.
+pub const FINDINGS_REFUSED: &str = "findings refused (kat):";
 
 /// One try of the whole plan with one brand: every step, then the check.
 fn run_attempt(
@@ -659,6 +708,17 @@ fn run_attempt(
     };
     let mut error =
         (!missing.is_empty()).then(|| format!("{NOT_PRODUCED}: {}", missing.join(", ")));
+    // The final reply must pass its gate (a KAT packet, say), like an output.
+    if let (true, None, Some(gate)) = (steps_ok, &error, &ctx.reply_gate) {
+        let reply = steps
+            .iter()
+            .rev()
+            .find_map(|s| s.output.as_deref())
+            .unwrap_or_default();
+        if let Err(why) = (gate.0)(reply) {
+            error = Some(why);
+        }
+    }
     // "Ok" with every target untouched is not ok for a flow that edits in place.
     if let (true, Some(before)) = (steps_ok && error.is_none(), &before) {
         if !plan.targets.is_empty() && *before == fingerprint(&plan.targets) {
@@ -667,9 +727,10 @@ fn run_attempt(
             ));
         }
     }
-    let check = match (&ctx.check, steps_ok && error.is_none()) {
-        (Some(cmd), true) => Some(run_check(cmd, plan, &env, ctx.timeout)),
-        _ => None,
+    let check = if steps_ok && error.is_none() {
+        run_checks(&ctx.checks, |cmd| run_check(cmd, plan, &env, ctx.timeout))
+    } else {
+        None
     };
     // Show why a check failed right away, not only in the JSON report.
     if let Some(c) = check.as_ref().filter(|c| !c.ok && !ctx.quiet) {
@@ -703,6 +764,35 @@ fn run_attempt(
         check,
         rechecked: false,
     }
+}
+
+/// The checks a run owes: the flow's own `check`, then `--check` (in a
+/// chain, the chain's final gate on its last link). `--check` adds a gate;
+/// it never switches off the flow's own (the same command runs once).
+pub fn checks_of(flow: Option<&str>, extra: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = flow.into_iter().map(String::from).collect();
+    if let Some(e) = extra.filter(|e| !out.iter().any(|c| c == e)) {
+        out.push(e.to_string());
+    }
+    out
+}
+
+/// Run `checks` in order, stopping at the first failure. The report is the
+/// failing check's, else the last one's (`None`: no checks).
+pub fn run_checks(
+    checks: &[String],
+    mut run: impl FnMut(&str) -> report::CheckReport,
+) -> Option<report::CheckReport> {
+    let mut last = None;
+    for cmd in checks {
+        let c = run(cmd);
+        let failed = !c.ok;
+        last = Some(c);
+        if failed {
+            break;
+        }
+    }
+    last
 }
 
 /// The agent of an attempt, and where and how it runs.
@@ -846,6 +936,13 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         None
     } else if r.timed_out {
         Some("timed out".into())
+    } else if let Some(why) = verify::usage_limit(
+        &r.stdout,
+        &r.stderr,
+        parsed.as_ref().map(|p| p.text.as_str()),
+    ) {
+        // The account, not the task: say so, and what to do.
+        Some(why)
     } else {
         let detail = if r.stderr.trim().is_empty() {
             process::tail(&r.stdout, 300)
@@ -895,6 +992,12 @@ pub fn handover_check(
         .unwrap_or_default();
     plan.vars.insert("path".into(), first);
     verify::run_check(cmd, &plan, &env_for(&plan), timeout)
+}
+
+/// Run a flow's own `check` exactly as its agent's run would (on the
+/// run's own targets), e.g. when a chain link is re-checked by hand.
+pub fn flow_check(cmd: &str, plan: &Plan, timeout: Option<u64>) -> report::CheckReport {
+    verify::run_check(cmd, plan, &env_for(plan), timeout.map(Duration::from_secs))
 }
 
 /// Environment for agents and checks: the flow, its targets, the auto

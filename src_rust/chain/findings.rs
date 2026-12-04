@@ -1,0 +1,278 @@
+//! KAT in a chain: which links hand findings on, what each link receives,
+//! and gating what a producing link wrote. The packet itself — its shape,
+//! the gate, freshness and rendering — lives in [`crate::kat`].
+//!
+//! - **Before a link runs:** a producing link is told how to write its
+//!   findings; the link right after a producer receives them, looked at
+//!   again just now ([`prepare`]). Before anything runs (`--dry-run`,
+//!   [`super::check::plan_ahead`]) a placeholder stands in ([`predict`]).
+//! - **After a producing link:** its final reply's `kat` block goes through
+//!   the gate ([`collect`]); a refused or missing packet breaks the chain at
+//!   that link, like a missing output file.
+//! - **Resume:** links carried over keep their saved packets, so the link
+//!   the resume starts at still receives its findings ([`resumed`]).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use super::{Chain, LinkOutcome};
+use crate::catalog::Flow;
+use crate::compose::RunOptions;
+use crate::history::ChainLink;
+use crate::kat::{self, fresh, gate, quote::Roots, render, HandoffChain, Held, KatRecord};
+
+/// File names inside a link's history folder.
+const PACKET_FILE: &str = "kat.json";
+const RAW_FILE: &str = "kat.raw.txt";
+
+/// The packet budget when link `i` hands findings on (`None`: it doesn't).
+/// The link's own `"kat"` wins over its flow's. The last link has nobody
+/// to hand findings to, so it is never asked for any (a flow with `"kat"`
+/// can still end a chain).
+pub fn budget(chain: &Chain, flows: &[&Flow], i: usize) -> Option<usize> {
+    if i + 1 >= chain.links.len() {
+        return None;
+    }
+    kat::produces(chain.links[i].kat.as_ref(), flows[i].kat.as_ref())
+}
+
+/// Link `i`'s prompts before anything has run: a producer's instructions,
+/// and a placeholder where a receiver's findings will go.
+pub fn predict(base: &mut RunOptions, chain: &Chain, flows: &[&Flow], i: usize) {
+    if let Some(max_bytes) = budget(chain, flows, i) {
+        base.kat_produce = Some(render::producer(max_bytes));
+    }
+    if i > 0 && budget(chain, flows, i - 1).is_some() {
+        base.kat_findings = Some(render::placeholder(i, &flows[i - 1].name));
+    }
+}
+
+/// Link `i`'s prompts for a real run: a producer's instructions, and the
+/// findings the link before it handed over, looked at again now. Returns a
+/// warning when a saved packet can't be read any more.
+pub fn prepare(
+    base: &mut RunOptions,
+    chain: &Chain,
+    flows: &[&Flow],
+    i: usize,
+    held: &HandoffChain,
+) -> Option<String> {
+    if let Some(max_bytes) = budget(chain, flows, i) {
+        base.kat_produce = Some(render::producer(max_bytes));
+    }
+    let packet = held.for_link(i)?;
+    match deliver(&packet.file) {
+        Ok(text) => {
+            base.kat_findings = Some(text);
+            None
+        }
+        Err(why) => Some(format!(
+            "link {}'s findings could not be delivered to link {}: {why}",
+            packet.link + 1,
+            i + 1
+        )),
+    }
+}
+
+/// A saved packet, looked at again and rendered for the next prompt.
+pub fn deliver(file: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let admitted: gate::Admitted =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let verdicts = fresh::look_all(&admitted);
+    let moved = fresh::code_moved(&admitted);
+    Ok(render::delivered(&admitted, &verdicts, Some(moved)))
+}
+
+/// What a producing link needs for its packet to be gated.
+pub struct Producer<'a> {
+    pub home: &'a Path,
+    pub chain_id: Option<&'a str>,
+    pub index: usize,
+    pub max_bytes: usize,
+    /// When the link's agent started (files changed since get a note).
+    pub started: SystemTime,
+}
+
+/// Gate what a producing link wrote. The record says what happened; a
+/// refused packet's record has no `file`, and the raw text is kept either
+/// way so the refusal can be looked at (`auto kat check <raw file>`).
+pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
+    let folder = match p.chain_id {
+        Some(id) => kat::folder(p.home, id, p.index),
+        None => std::env::temp_dir()
+            .join(format!("auto-kat-{}", std::process::id()))
+            .join(p.index.to_string()),
+    };
+    let refused = |reason: String, raw: Option<String>| KatRecord {
+        verdict: "refused".into(),
+        raw,
+        max_bytes: p.max_bytes,
+        notes: vec![reason],
+        ..KatRecord::default()
+    };
+    if outcome.rechecked {
+        // Nobody ran, so there is no reply to read findings from.
+        return KatRecord {
+            verdict: "none".into(),
+            max_bytes: p.max_bytes,
+            notes: vec![
+                "re-checked by hand: the agent didn't run, so it handed over no findings".into(),
+            ],
+            ..KatRecord::default()
+        };
+    }
+    let Some(plan) = &outcome.plan else {
+        return refused("the link did not run".into(), None);
+    };
+    let Some(reply) = final_reply(outcome) else {
+        return refused("the agent's final reply was not captured".into(), None);
+    };
+    let Some(raw) = kat::extract(&reply) else {
+        return refused(
+            "the agent's final reply has no ```kat block (it was asked to end with one)".into(),
+            None,
+        );
+    };
+    let raw_file = save(&folder, RAW_FILE, &raw);
+    let ctx = gate::GateCtx {
+        roots: roots_of(plan),
+        max_bytes: p.max_bytes,
+        self_written: self_written(plan, &outcome.changed_files),
+        step_started: Some(p.started),
+    };
+    match gate::admit(&raw, &ctx) {
+        Ok(admitted) => {
+            let json = serde_json::to_string_pretty(&admitted).unwrap_or_default() + "\n";
+            match save(&folder, PACKET_FILE, &json) {
+                Some(file) => KatRecord {
+                    verdict: admitted.verdict.clone(),
+                    file: Some(file),
+                    raw: raw_file,
+                    bytes: admitted.bytes,
+                    max_bytes: admitted.max_bytes,
+                    claims: admitted.claims.len(),
+                    hypotheses: admitted.hypotheses.len(),
+                    notes: admitted.notes.clone(),
+                },
+                None => refused(
+                    format!("the packet could not be saved in {}", folder.display()),
+                    raw_file,
+                ),
+            }
+        }
+        Err(r) => {
+            let mut rec = refused(r.reason, raw_file);
+            rec.notes.extend(r.notes);
+            rec
+        }
+    }
+}
+
+/// The packets carried over by a resume: the chain holds the last one a
+/// reused link handed on, exactly as if those links had just run. Each is
+/// copied into this run's own history folder (and the link's record points
+/// at the copy), so pruning the earlier run can't take it away.
+pub fn resumed(
+    links: &mut [ChainLink],
+    start: usize,
+    home: &Path,
+    chain_id: Option<&str>,
+) -> HandoffChain {
+    let mut held = HandoffChain::default();
+    for (i, link) in links.iter_mut().enumerate().take(start) {
+        let Some(file) = saved_packet(link) else {
+            continue;
+        };
+        let copy = chain_id.and_then(|id| {
+            let text = fs::read_to_string(&file).ok()?;
+            save(&kat::folder(home, id, i), PACKET_FILE, &text)
+        });
+        let file = match (copy, link.findings.as_mut()) {
+            (Some(copy), Some(rec)) => {
+                rec.file = Some(copy.clone());
+                // The raw block too, so neither points at the earlier run.
+                let raw = rec.raw.as_ref().and_then(|r| fs::read_to_string(r).ok());
+                if let (Some(text), Some(id)) = (raw, chain_id) {
+                    rec.raw = save(&kat::folder(home, id, i), RAW_FILE, &text).or(rec.raw.take());
+                }
+                PathBuf::from(copy)
+            }
+            _ => file,
+        };
+        held.step(Held { link: i, file });
+    }
+    held
+}
+
+/// A link's saved packet, if the gate let one through.
+fn saved_packet(link: &ChainLink) -> Option<PathBuf> {
+    let rec = link.findings.as_ref()?;
+    matches!(rec.verdict.as_str(), "accepted" | "trimmed")
+        .then(|| rec.file.as_ref().map(PathBuf::from))
+        .flatten()
+}
+
+/// The agent's final message: the last step of the last attempt (the one
+/// that succeeded) of the link's run.
+fn final_reply(outcome: &LinkOutcome) -> Option<String> {
+    let report = outcome.report.as_ref()?;
+    let attempt = report.units.last()?.attempts.last()?;
+    attempt.steps.iter().rev().find_map(|s| s.output.clone())
+}
+
+/// What this link wrote: its declared outputs (files or folders), and the
+/// target files whose content it changed (compared before and after the
+/// run, not by modification time). They can't support its own claims.
+fn self_written(plan: &crate::compose::Plan, changed: &[PathBuf]) -> Vec<PathBuf> {
+    plan.outputs
+        .iter()
+        .chain(changed)
+        .filter_map(|f| fs::canonicalize(f).ok())
+        .collect()
+}
+
+/// Write `text` to `folder/name`; the file's path, or `None`.
+fn save(folder: &Path, name: &str, text: &str) -> Option<String> {
+    fs::create_dir_all(folder).ok()?;
+    let file = folder.join(name);
+    fs::write(&file, text).ok()?;
+    Some(file.display().to_string())
+}
+
+/// Evidence may come from wherever the agent could read: its work folder
+/// and every folder auto gave it (as resolved by compose).
+fn roots_of(plan: &crate::compose::Plan) -> Roots {
+    let given = plan
+        .steps
+        .first()
+        .map(|s| s.request.add_dirs.as_slice())
+        .unwrap_or_default();
+    Roots::new(&plan.workdir, given)
+}
+
+/// Gating inside each attempt of a producing link: no block, or a packet
+/// the gate refuses, fails the attempt with the reason, so the link's
+/// `retries` and `fallback` get another try, told what was wrong. (The
+/// packet that passes is gated again by [`collect`], with what the whole
+/// run changed, and saved.)
+pub fn reply_gate(plan: &crate::compose::Plan, max_bytes: usize) -> crate::exec::ReplyGate {
+    let ctx = gate::GateCtx {
+        roots: roots_of(plan),
+        max_bytes,
+        self_written: self_written(plan, &[]),
+        step_started: None,
+    };
+    crate::exec::ReplyGate(std::sync::Arc::new(move |reply: &str| {
+        let raw = kat::extract(reply).ok_or_else(|| {
+            format!(
+                "{} the final reply has no ```kat block — end it with one, as the prompt describes",
+                crate::exec::FINDINGS_REFUSED
+            )
+        })?;
+        gate::admit(&raw, &ctx)
+            .map(|_| ())
+            .map_err(|r| format!("{} {}", crate::exec::FINDINGS_REFUSED, r.reason))
+    }))
+}

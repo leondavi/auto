@@ -1,0 +1,41 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25, which equals the sum of the 9 rows whose amounts contain thousands separators (e.g. \"1,204.50\") and were rejected by lib/parse.awk's numeric check. The fix belongs in lib/parse.awk: strip commas from amount before validating it.",
+  "claims": [
+    {"claim": "The run total was 1463391.02 over 48266 records, with 48685 rows read, so 419 rows were dropped (374 dedupe WARNs and 45 parse WARNs).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  sum     total=1463391.02 records=48266", "shows": "The reported total and accepted record count for the run."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  done    exit=0 rows_read=48685", "shows": "Rows read was 48685, so 419 rows were not counted."}
+    ]},
+    {"claim": "Rows whose amount contains a thousands separator are rejected at parse time with 'is not a number'.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "A valid-looking amount with a comma is dropped by the parser."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "Another comma-formatted amount dropped by the parser."}
+    ]},
+    {"claim": "The parser's amount validation has no comma handling: it trims whitespace and then requires a plain decimal number.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "Only leading and trailing whitespace is removed from amount."},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "The regex admits digits with an optional decimal part only, so commas fail the check."}
+    ]},
+    {"claim": "The 9 comma-formatted amounts dropped in the log sum to 19522.25, which equals the gap between the bank figure (1482913.27) and the run total (1463391.02).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "One of the nine comma-amount drops; the other eight sum to 18318.25 and together with this one give 19522.25 (checked with awk over the log)."}
+    ]},
+    {"claim": "The dedupe and bad-date drops are not what explains the gap: comma-amount drops account for the full difference on their own.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id", "shows": "Dedupe drops exist but the exact match with the comma-amount sum leaves no room for them to be missed amounts."}
+    ]},
+    {"claim": "The README says batch files are deleted after each run, so the original batches cannot be re-read to verify the fix.", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run; the run log in `logs/` is kept.", "shows": "Only the log is available as evidence; reproduction needs a synthetic batch."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from amount in lib/parse.awk before the regex check (e.g. gsub(/,/, \"\", amount)) will make the 9 rows count and the total match 1482913.27.", "test": "Create a synthetic batch dir outside the repo containing a header and rows with amounts like 1,204.50, run `sh bin/ingest.sh <batch-dir> <out-dir>` with an out-dir outside the repo, and check totals.txt and that no 'is not a number' WARN appears."},
+    {"claim": "The dedupe drops (374 lines) are legitimate mirror re-sends as the README describes, and are not part of the discrepancy.", "test": "Only checkable if the original batch files are recovered; the bank total matching exactly with the comma rows alone supports this."}
+  ],
+  "open_questions": [
+    "Whether any amounts in the bank's data use comma as a decimal separator (European format); the log only shows US-style '1,204.50' cases.",
+    "Whether the bank statement's 1482913.27 also includes the dedupe-dropped rows; the exact match with the comma rows suggests not, but the batch files are gone so it can't be confirmed directly."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "The amount validation rejects comma-formatted amounts; the fix belongs here, before the regex check."},
+    {"path": "bin/ingest.sh", "why": "Confirms the pipeline order (clean -> parse -> dedupe -> sum); parse runs before dedupe, so comma rows never reach dedupe."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only the WARN categories, the sum/done lines and the comma-amount lines were read with grep/awk; the full 2770 lines were not read line by line."}
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "summary": "The weekly leaderboard totals are correct, but lib/rank.sh sorts with the default whitespace field separator while its input is tab-separated. Multi-word names such as Ana Lima get a numeric sort key of 0, so they rank below lower scores. The fix belongs in lib/rank.sh.",
+  "claims": [
+    {"claim": "The reported leaderboard puts Ana Lima 4th with 105 points, and Carla (57) and Femi (31) are out of order.", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro.sh runs the full leaderboard pipeline over results/. Running it prints: ' 1. Bo 69', ' 2. Dee 69', ' 3. Eli 38', ' 4. Ana Lima 105', ' 5. Carla de Souza 57', ' 6. Femi Okafor 31'."}
+    ]},
+    {"claim": "The ranking step sorts with no tab field separator (-t), and its numeric key is field 2.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "rank.sh sorts on field 2 numerically in reverse, then field 1, using the default whitespace separator."},
+      {"path": "lib/rank.sh", "exact": "# Order players by points, most first; ties keep alphabetical order.", "shows": "The intent is to order by points, most first, with alphabetical ties. The sort does not do this for multi-word names."}
+    ]},
+    {"claim": "The input to rank.sh is tab-separated: load.sh writes name<TAB>points, and merge.sh writes name<TAB>total.", "evidence": [
+      {"path": "lib/load.sh", "exact": "\"name<TAB>points\"", "shows": "load.sh's comment says it outputs name<TAB>points lines."},
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "merge.sh emits one tab-separated name and total per player, which is what rank.sh receives."}
+    ]},
+    {"claim": "The per-game data is correct, and Ana Lima's total of 105 is the sum of her three game scores.", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "Ana Lima scored 40 in chess."},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "Ana Lima scored 35 in go."},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "Ana Lima scored 30 in shogi. 40+35+30 = 105, matching the reported total, so merging is not the cause."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Root cause: rank.sh's sort uses the default whitespace separator on tab-separated lines. For 'Ana Lima<TAB>105' field 2 is ' Lima<TAB>105', which numifies to 0. Ana, Carla and Femi (multi-word names) get key 0 and sort below Eli (38). Single-word names sort correctly, which matches the output.", "test": "Pipe a tab-separated sample through the current sort, e.g. printf 'Ana Lima\\t105\\nEli\\t38\\n' | sh lib/rank.sh, and confirm Ana Lima comes after Eli. Then add -t with a tab and confirm Ana Lima comes first."},
+    {"claim": "Fix: change rank.sh to sort with a tab separator, e.g. sort -t \"$(printf '\\t')\" -k2,2nr -k1,1. No other file needs to change.", "test": "Run sh repro.sh. Expected order: Ana Lima 105, Bo 69, Dee 69, Eli 38, Carla de Souza 57, Femi Okafor 31. Bo and Dee tie at 69, and Bo comes first alphabetically."}
+  ],
+  "open_questions": [
+    "I did not run the fixed sort, because piped commands were not in the allowed list. The next step should verify it with sh repro.sh."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "The single-line sort call is the defect. Add a tab field separator here."},
+    {"path": "bin/leaderboard.sh", "why": "Confirms the pipeline order: load, merge, rank, format. Nothing to change here."}
+  ],
+  "not_examined": [
+    {"path": "lib/format.sh", "reason": "Read, but not relevant to the ordering bug. It only numbers lines already in order."}
+  ]
+}

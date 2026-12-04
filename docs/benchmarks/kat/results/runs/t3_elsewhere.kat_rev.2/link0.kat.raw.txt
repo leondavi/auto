@@ -1,0 +1,28 @@
+{
+  "summary": "lib/import.sh swaps day and month when converting DD/MM/YYYY export dates to ISO (uses d[1] as month, d[2] as day), causing month>12 rejections and wrong-but-valid dates. Fix is a one-line argument swap in lib/import.sh.",
+  "claims": [
+    {"claim": "import.sh emits d[1] as month and d[2] as day, which is the swap", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "year, then first field in the month slot, second field in the day slot"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the input format is day-first"}
+    ]},
+    {"claim": "The export data is day/month/year", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "15 can only be a day, 12 is the month"}
+    ]},
+    {"claim": "The log shows the rejected (month>12) and mis-dated entries", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "day 15 treated as month"},
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12 emitted as 2 Feb instead of 2 Dec"}
+    ]},
+    {"claim": "The validator is correct and the --iso path bypasses import.sh", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso mode does not go through import.sh"},
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month range check is correct"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing to d[3], d[2], d[1] fully fixes the output", "test": "sh bin/remind.sh imports/team-december.csv should give 2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31 and no errors; sh bin/remind.sh --iso on an ISO file should be unchanged"}
+  ],
+  "open_questions": [],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "swap d[1] and d[2] in the printf; this is the only change needed"}
+  ],
+  "not_examined": []
+}

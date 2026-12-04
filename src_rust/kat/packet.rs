@@ -1,0 +1,252 @@
+//! The packet an agent writes (`kat/1`): cargo recognition. A typed shape
+//! the gate can check; unknown fields are refused, so a misspelt field
+//! never silently drops evidence. Lists that are often written as plain
+//! text (hypotheses, places to look) accept a string too.
+
+use serde::{Deserialize, Serialize};
+
+/// A packet as the producing agent writes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Packet {
+    /// `"kat/1"` (optional inside a reply block).
+    #[serde(rename = "auto", default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// One or two sentences: where the work stands.
+    pub summary: String,
+    /// Observations, most important first, each with evidence.
+    #[serde(default)]
+    pub claims: Vec<Claim>,
+    /// Inferences and suspicions: things to test, not facts.
+    #[serde(default)]
+    pub hypotheses: Vec<Hypothesis>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+    /// Where the next step should look first.
+    #[serde(default)]
+    pub next_focus: Vec<Focus>,
+    /// What was not looked at in depth (not: irrelevant).
+    #[serde(default)]
+    pub not_examined: Vec<NotExamined>,
+}
+
+/// An observation and what supports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Claim {
+    pub claim: String,
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
+}
+
+/// One piece of evidence: a verbatim quote from a file (`exact`, with
+/// optional `prefix`/`suffix` to tell repeated lines apart, as in W3C's
+/// TextQuoteSelector), or text that must NOT be in the file (`absent`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absent: Option<String>,
+    /// What the quote demonstrates, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<String>,
+}
+
+/// A hypothesis: `"text"` or `{"claim": "…", "test": "…"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Hypothesis {
+    Text(String),
+    Full {
+        claim: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+    },
+}
+
+impl Hypothesis {
+    pub fn new(claim: &str, test: Option<&str>) -> Hypothesis {
+        Hypothesis::Full {
+            claim: claim.to_string(),
+            test: test.map(String::from),
+        }
+    }
+
+    pub fn claim(&self) -> &str {
+        match self {
+            Hypothesis::Text(t) => t,
+            Hypothesis::Full { claim, .. } => claim,
+        }
+    }
+
+    pub fn test(&self) -> Option<&str> {
+        match self {
+            Hypothesis::Text(_) => None,
+            Hypothesis::Full { test, .. } => test.as_deref(),
+        }
+    }
+}
+
+/// A place to look: `"src/x.rs"` or `{"path": "…", "why": "…"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Focus {
+    Path(String),
+    Full {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+}
+
+impl Focus {
+    pub fn path(&self) -> &str {
+        match self {
+            Focus::Path(p) => p,
+            Focus::Full { path, .. } => path,
+        }
+    }
+
+    pub fn why(&self) -> Option<&str> {
+        match self {
+            Focus::Path(_) => None,
+            Focus::Full { why, .. } => why.as_deref(),
+        }
+    }
+}
+
+/// Something not examined in depth: `"path"` or `{"path", "reason"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum NotExamined {
+    Path(String),
+    Full {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+}
+
+impl NotExamined {
+    pub fn path(&self) -> &str {
+        match self {
+            NotExamined::Path(p) => p,
+            NotExamined::Full { path, .. } => path,
+        }
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            NotExamined::Path(_) => None,
+            NotExamined::Full { reason, .. } => reason.as_deref(),
+        }
+    }
+}
+
+/// Length caps per field (characters). Longer text is shortened, never
+/// refused: a quote shortened at its end is still a quote.
+pub mod caps {
+    pub const SUMMARY: usize = 600;
+    pub const TEXT: usize = 400;
+    pub const QUOTE: usize = 600;
+    pub const CONTEXT: usize = 200;
+    pub const PATH: usize = 300;
+    pub const ITEMS: usize = 20;
+    pub const EVIDENCE: usize = 5;
+}
+
+/// Shorten `s` to `n` characters, keeping the start.
+pub fn cut(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        s.chars().take(n).collect::<String>() + "…"
+    }
+}
+
+/// Shorten `s` to `n` characters, keeping the end (a quote's `prefix`
+/// must stay next to the quote).
+pub fn cut_start(s: &str, n: usize) -> String {
+    let count = s.chars().count();
+    if count <= n {
+        s.to_string()
+    } else {
+        s.chars().skip(count - n).collect()
+    }
+}
+
+impl Packet {
+    /// Apply the length caps (in place). Returns what was shortened.
+    pub fn cap(&mut self) -> Vec<String> {
+        use caps::*;
+        let mut notes = Vec::new();
+        let mut note = |what: &str| {
+            if !notes.iter().any(|n: &String| n == what) {
+                notes.push(what.to_string());
+            }
+        };
+        if self.summary.chars().count() > SUMMARY {
+            self.summary = cut(&self.summary, SUMMARY);
+            note("the summary was shortened");
+        }
+        for list_len in [
+            self.claims.len(),
+            self.hypotheses.len(),
+            self.open_questions.len(),
+            self.next_focus.len(),
+            self.not_examined.len(),
+        ] {
+            if list_len > ITEMS {
+                note("lists longer than 20 items were cut to 20");
+            }
+        }
+        self.claims.truncate(ITEMS);
+        self.hypotheses.truncate(ITEMS);
+        self.open_questions.truncate(ITEMS);
+        self.next_focus.truncate(ITEMS);
+        self.not_examined.truncate(ITEMS);
+        for c in &mut self.claims {
+            c.claim = cut(&c.claim, TEXT);
+            if c.evidence.len() > EVIDENCE {
+                c.evidence.truncate(EVIDENCE);
+                note("claims keep at most 5 pieces of evidence");
+            }
+            for e in &mut c.evidence {
+                e.path = cut(&e.path, PATH);
+                e.exact = e.exact.as_deref().map(|q| cut_plain(q, QUOTE));
+                e.absent = e.absent.as_deref().map(|q| cut_plain(q, QUOTE));
+                e.prefix = e.prefix.as_deref().map(|q| cut_start(q, CONTEXT));
+                e.suffix = e.suffix.as_deref().map(|q| cut_plain(q, CONTEXT));
+                e.shows = e.shows.as_deref().map(|s| cut(s, TEXT));
+            }
+        }
+        for h in &mut self.hypotheses {
+            *h = Hypothesis::new(
+                &cut(h.claim(), TEXT),
+                h.test().map(|t| cut(t, TEXT)).as_deref(),
+            );
+        }
+        for q in &mut self.open_questions {
+            *q = cut(q, TEXT);
+        }
+        for f in &mut self.next_focus {
+            *f = Focus::Full {
+                path: cut(f.path(), PATH),
+                why: f.why().map(|w| cut(w, TEXT)),
+            };
+        }
+        notes
+    }
+}
+
+/// Shorten without an ellipsis (a quote must stay verbatim).
+fn cut_plain(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}

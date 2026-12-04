@@ -64,7 +64,9 @@ fn same_command(running: &str, stated: &str) -> bool {
     let words = |s: &str| -> Vec<String> {
         s.split_whitespace()
             .skip_while(|w| w.contains('=') && !w.starts_with('-'))
-            .map(String::from)
+            // A brief may quote arguments (`-c "import time"`); ps shows none.
+            .map(|w| w.trim_matches(['"', '\'']).to_string())
+            .filter(|w| !w.is_empty())
             .collect()
     };
     let (run, want) = (words(running), words(stated));
@@ -86,8 +88,20 @@ fn same_command(running: &str, stated: &str) -> bool {
         let r = stem(base(r));
         !r.is_empty() && (r == w || r.starts_with(&w) || w.starts_with(&r))
     });
-    let args_ok = !args.is_empty() && args.iter().take(3).all(|a| run.iter().any(|r| r == a));
-    prog_ok || args_ok
+    // Arguments decide when the brief states some: a matching program name
+    // alone (any `python` for `python train.py`) is not the same command —
+    // a reused PID must not pass as the job. Paths compare by file name
+    // (`/abs/train.py` is `train.py`).
+    let same_arg = |a: &str, r: &str| {
+        a == r || (a.contains(['/', '\\']) || r.contains(['/', '\\'])) && base(a) == base(r)
+    };
+    let args_ok = !args.is_empty()
+        && args
+            .iter()
+            .take(3)
+            .all(|a| run.iter().any(|r| same_arg(a, r)));
+    // The program must match too: `vim train.py` is not `python train.py`.
+    prog_ok && (args.is_empty() || args_ok)
 }
 
 fn alive_windows(pid: u32) -> Option<bool> {
@@ -441,6 +455,24 @@ mod tests {
             "FOO=1 python train.py"
         ));
         assert!(!same_command("sleep 1000", "python train.py"));
+    }
+
+    #[test]
+    fn a_program_name_alone_is_not_the_same_command() {
+        // Quoted arguments in a brief match what ps shows (no quotes).
+        assert!(same_command(
+            "python -c import time; time.sleep(9)",
+            "python -c \"import time; time.sleep(9)\""
+        ));
+        // The arguments alone are not enough either.
+        assert!(!same_command("vim train.py", "python train.py"));
+        // A reused PID now running another python script is not the job.
+        assert!(!same_command("python other.py", "python train.py"));
+        assert!(same_command(
+            "python /work/runs/train.py",
+            "python train.py"
+        ));
+        assert!(same_command("/usr/bin/sleep 30", "sleep"));
     }
 
     #[test]

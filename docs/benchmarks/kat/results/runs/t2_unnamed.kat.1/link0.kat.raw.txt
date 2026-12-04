@@ -1,0 +1,37 @@
+{
+  "summary": "The weekly leaderboard is mis-ordered because lib/rank.sh sorts with the default whitespace field splitting while its input is tab-separated, so multi-word names (Ana Lima, Carla de Souza, Femi Okafor) get a wrong numeric sort key. Per-player totals from merge are correct; the fix belongs in lib/rank.sh.",
+  "claims": [
+    {"claim": "rank.sort uses a sort command with no tab separator, so it splits on whitespace", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "The only sort in the pipeline; no -t option is given, so fields are split on blanks, not tabs."}
+    ]},
+    {"claim": "The pipeline's intermediate format is tab-separated name and points, from load.sh's sed and merge.sh's awk", "evidence": [
+      {"path": "lib/merge.sh", "exact": "NF == 2 && $2 ~ /^[0-9]+$/ { pts[$1] += $2; next }", "shows": "merge reads its input with -F'\\t' (tab) and expects exactly two fields, name and points."},
+      {"path": "lib/load.sh", "exact": "# \"Name: points\" lines -> \"name<TAB>points\".", "absent": "", "shows": "Comment states the output is name<TAB>points."}
+    ]},
+    {"claim": "Merged totals for each player are correct; for example Ana Lima's three game scores sum to 105", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "Ana's chess points."},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "Ana's go points."},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "Ana's shogi points; 40+35+30 = 105, matching the reported total."}
+    ]},
+    {"claim": "Running the repro shows Ana Lima at rank 4 with 105 points, below Eli at 38, and Bo/Dee tied at 69", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "Repro entry point that runs the full pipeline."}
+    ]},
+    {"claim": "The leaderboard docs say output must go from most to fewest points", "evidence": [
+      {"path": "README.md", "exact": "prints them from most to fewest points.", "shows": "Intended behaviour: sorted by points descending, which the current output violates for Ana, Carla and Femi."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "With default whitespace splitting, sort's -k2 key for 'Ana Lima<TAB>105' is 'Lima', which numerically is 0; the same happens for 'Carla de Souza' ('de') and 'Femi Okafor' ('Okafor'), explaining why they fall below lower scorers.", "test": "Run: printf 'Ana Lima\\t105\\nBo\\t69\\n' | sort -k2,2nr -k1,1 (expect Bo first, the bug), then the same with -t tab (expect Ana first)."},
+    {"claim": "Fixing rank.sh with a tab separator (sort -t \"$(printf '\\t')\" -k2,2nr -k1,1) will give the correct order: Ana 105, Carla 57, Bo 69 and Dee 69 ordered Bo before Dee, Eli 38, Femi 31.", "test": "Apply the fix in rank.sh and run sh repro.sh; compare against the totals in the claims above."}
+  ],
+  "open_questions": [
+    "Whether the sort locale or merge's awk for-in ordering affects any tie beyond Bo/Dee; the observed output looks stable for the current data.",
+    "I did not run the proposed fix (the second agent must apply it)."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "Line 3 sort command: add a tab field separator so the points key is field 2 of name<TAB>points."}
+  ],
+  "not_examined": [
+    {"path": "lib/format.sh", "reason": "Read in full, but not part of the cause; it only formats the ranked output."}
+  ]
+}

@@ -60,6 +60,45 @@ resumed_from    the run it resumed, if any
 live_notes      notes added while it ran (as in a flow report)
 links[]         per link: flow, status (ok · failed · broken · skipped · reused),
                 inputs, handover (files passed on), problems, check, check_ok,
-                changed, duration_ms, usage, run_id, and `report` (its flow report)
+                changed, duration_ms, usage, run_id, kat, findings,
+                and `report` (its flow report)
 ```
+
+### Findings (KAT)
+
+A link set to hand on findings ([Findings (KAT)](../guides/chains.md#findings-kat)) has two more fields, in the chain report and in the chain's run record alike:
+
+- **kat** is the link's own `"kat"` option, as written in the chain: `true` or `{"max_bytes": N}`. It is kept so `auto resume` still asks that link for findings. Absent when the link doesn't set it (a flow's own `"kat"` still applies, but isn't copied here).
+- **findings** says what the gate did with the link's findings. It appears once the link has run: for a link whose findings passed, and for a link that failed because its findings were refused on every attempt (with the agent's last block kept in `raw`):
+
+```json
+"findings": {
+  "verdict": "trimmed",
+  "file": "<history>/20261204-151203-1170003-4f2a.handover/0/kat.json",
+  "raw": "<history>/20261204-151203-1170003-4f2a.handover/0/kat.raw.txt",
+  "bytes": 11904,
+  "max_bytes": 12288,
+  "claims": 4,
+  "hypotheses": 2,
+  "notes": ["demoted to a hypothesis: \"the cache is never cleared on restart\" (no evidence)",
+            "not included (over the 12.0 KB budget): open questions"]
+}
+```
+
+```text
+verdict      accepted · trimmed (parts left out to fit the budget) · refused ·
+             none (re-checked by hand with --recheck: no agent ran, so no findings)
+file         the checked findings that travel to the next link (absent unless
+             accepted or trimmed); `auto kat show <file>` prints it
+raw          what the agent wrote in its ```kat block, as written, kept even when
+             refused (absent when there was no block); `auto kat check <raw>` re-tests it
+bytes        their size at the gate, with room kept for the freshness labels
+             added on delivery
+max_bytes    the budget it had to fit (12288 unless the link or flow sets another)
+claims       claims that kept their checked evidence
+hypotheses   hypotheses, including claims auto demoted
+notes        in plain words: each demotion, each part left out, or why it was refused
+```
+
+Refused findings break the chain at that link, so the link's `problems` and the report's `reason` say why too. The findings are saved in the run history next to the link's handover snapshot (`<chain id>.handover/<link>/`, links counted from 0; `<history>` is the run history folder, or `AUTO_HISTORY_DIR`), and is cleaned up with its run.
 

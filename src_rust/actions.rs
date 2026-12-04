@@ -38,6 +38,8 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         passthrough: args.passthrough.clone(),
         dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
         workdir: None,
+        kat_produce: None,
+        kat_findings: None,
     }
 }
 

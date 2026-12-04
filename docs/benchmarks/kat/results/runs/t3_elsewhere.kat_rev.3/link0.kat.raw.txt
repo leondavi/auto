@@ -1,0 +1,31 @@
+{
+  "summary": "lib/import.sh parses the DD/MM/YYYY export as MM/DD (prints d[1] as month, d[2] as day), so days >12 are rejected as invalid months and days <=12 silently become wrong dates. Fix belongs in lib/import.sh's printf only.",
+  "claims": [
+    {"claim": "import.sh's printf puts the first field (day) into the month slot and the second (month) into the day slot.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "the order is year, field1, field2, so the output is YYYY-DD-MM"}
+    ]},
+    {"claim": "The README and the import.sh header both say the export is day/month/year.", "evidence": [
+      {"path": "README.md", "exact": "the European\nway (day/month/year)", "shows": "the source format is DD/MM/YYYY"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the intended input format"}
+    ]},
+    {"claim": "The log shows days over 12 rejected as invalid months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 was turned into 2026-15-12"}
+    ]},
+    {"claim": "The log shows days of 12 or under silently swapped into wrong dates.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "the CSV entry 2/12/2026 became 2 Feb"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "the source date is 2 December"}
+    ]},
+    {"claim": "The validator reports the bad month correctly, so it is not the cause.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "valid_iso checks the month range as intended"}
+    ]},
+    {"claim": "The --iso path bypasses import.sh, so it is unaffected and the November logs show no month/day errors.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "ISO input goes straight to schedule.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the printf to d[3], d[2], d[1] fixes everything. awk's %02d handles the unpadded days and months, and the 2026-11-31 error in the November log is a genuine bad entry in personal.txt that must stay rejected.", "test": "Run sh bin/remind.sh imports/team-december.csv and expect 6 REMIND lines (2026-12-02, -04, -09, -15, -24, -31) with no errors. Then check that --iso input behaves as before."}
+  ],
+  "open_questions": ["personal.txt is not in the repo, so the --iso regression check can only use ad-hoc input."],
+  "next_focus": [{"path": "lib/import.sh", "why": "change the printf argument order to d[3], d[2], d[1]"}],
+  "not_examined": [{"path": "repro.sh", "reason": "does not exist in the repo"}]
+}

@@ -166,6 +166,12 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// KAT (Kinesin-inspired Agent Transport): check a findings packet, or
+    /// show what a chain link received.
+    Kat {
+        #[command(subcommand)]
+        action: KatCmd,
+    },
     /// Hand work to another agent session (same or another brand), checked
     /// step by step: the source releases a brief, the target accepts it.
     /// Without a subcommand: drive the whole handover (`--to BRAND`).
@@ -349,6 +355,34 @@ pub enum ConfigAction {
     },
 }
 
+/// `auto kat <action>`.
+#[derive(Debug, Subcommand)]
+pub enum KatCmd {
+    /// Run the gate on a packet: a JSON file, or a saved agent reply that
+    /// ends with a ```kat block. Exit status 1 when it is refused.
+    Check {
+        file: PathBuf,
+        /// A folder evidence may come from (repeatable; default: the current
+        /// folder). Relative paths in the packet start at the first one.
+        #[arg(long, value_name = "DIR")]
+        root: Vec<PathBuf>,
+        /// The packet's budget in bytes (default 12288).
+        #[arg(long, value_name = "N")]
+        max_bytes: Option<usize>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// A saved packet (a chain link's kat.json) looked at again now, and
+    /// the exact section the next link receives.
+    Show {
+        file: PathBuf,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 /// `auto handover <action>`.
 #[derive(Debug, Subcommand)]
 pub enum HandoverCmd {
@@ -506,8 +540,8 @@ pub struct FlowArgs {
     #[arg(long, value_name = "SECS", help_heading = "Automation")]
     pub timeout: Option<u64>,
 
-    /// Shell command that must succeed afterwards (tests, lint…); a failure
-    /// counts as a failed run.
+    /// Shell command that must succeed afterwards (tests, lint…), in
+    /// addition to the flow's own `check`; a failure counts as a failed run.
     #[arg(long, value_name = "CMD", help_heading = "Automation")]
     pub check: Option<String>,
 

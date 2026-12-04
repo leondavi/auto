@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.5"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.2.5" src="https://img.shields.io/badge/version-0.2.5-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-debe80">
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=2b2b2b"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.2.5"><b>Download v0.2.5</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.0"><b>Download v0.3.0</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="#examples">Examples</a> ·
   <a href="docs/README.md">Docs</a> ·
@@ -37,7 +37,7 @@ auto polish_docs --path README.md
 | Point at files one by one, and babysit each run. | `auto polish_docs --each --jobs 4` works through them all. |
 | Hope it worked. | A clear pass or fail for every file, with the reason. |
 
-**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-025)
+**Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) · [Examples](#examples) · [What else it does](#what-else-it-does) · [Safe by default](#safe-by-default) · [Install](#install) · [Reference](#reference) · [What's new](#whats-new-in-030)
 
 ## Quick start
 
@@ -274,6 +274,8 @@ auto compare review_rust -b claude,codex,gemini --judge claude
 
 **Hand work to another agent.** Out of usage, context full, or want Codex to finish what Claude started? `auto handover --to codex`. The current agent writes a brief (goal, state, decisions, changed files, open tasks), auto checks it against the repository, and the new agent takes over. See [Agent handover](docs/guides/agent-handover.md).
 
+**Findings that carry their evidence (KAT).** In a chain, the link that investigates can hand the next one its findings, each claim quoting a log or file. auto checks every quote is really there before the note travels, turns anything it can't back into a hypothesis, and looks again when the next link starts, so stale evidence is flagged instead of trusted. Turn it on with `"kat": true` on the investigating link. See [Findings (KAT)](docs/guides/chains.md#findings-kat) and [how it works](docs/architecture/kat.md).
+
 **Every run, live in your browser.** `auto dashboard` shows what's running, what it costs, which chains are waiting for you, and what needs your attention.
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
@@ -303,19 +305,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.2.5](https://github.com/leondavi/auto/releases/tag/v0.2.5):
+**Or download an installer** from [release v0.3.0](https://github.com/leondavi/auto/releases/tag/v0.3.0):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.2.5_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.5/auto_0.2.5_aarch64.dmg) |
-| Mac, Intel | [auto_0.2.5_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.2.5/auto_0.2.5_x64.dmg) |
-| Windows | [auto_0.2.5_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.2.5/auto_0.2.5_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.2.5_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.2.5/auto_0.2.5_amd64.deb) or [auto_0.2.5_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.2.5/auto_0.2.5_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.5/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.2.5/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.3.0_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_aarch64.dmg) |
+| Mac, Intel | [auto_0.3.0_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_x64.dmg) |
+| Windows | [auto_0.3.0_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.3.0_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_amd64.deb) or [auto_0.3.0_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.0/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.0/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.2.5/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.3.0/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Reference
 
@@ -326,10 +328,11 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Write a flow by hand | `auto new <name>` | [Flow format](docs/technical/flow-format.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.2.5` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.0` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Continue a failed run, keeping what worked | `auto resume`, `--note "…"`, `--recheck`, `--continue` | [Resuming a failed run](docs/guides/resuming.md) |
 | Add a note to a run while it works | `auto note "…"`, `--now`, `--hard` | [Live notes](docs/guides/live-notes.md) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, or `c` in `auto ui`; `auto resume` | [Chains](docs/guides/chains.md) |
+| Hand the next link checked findings | `"kat": true` on a chain link; `auto kat show` | [Findings (KAT)](docs/guides/chains.md#findings-kat) |
 | Give the agent an extra folder | `--dir ../logs`, or `"dirs"` in the flow | [Flow format](docs/technical/flow-format.md) |
 | Let it read a folder but never change it | `--read-dir ../data`, or `{"path": "../data", "read_only": true}` | [Read-only folders](docs/technical/flow-format.md) |
 | Cap what a run may spend | `--max-cost 2.00` | [Cost limits](docs/guides/chains.md#cost-limits) |
@@ -344,7 +347,23 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.2.5
+## What's new in 0.3.0
+
+- **Findings that carry their evidence: KAT.** In a chain, the link that investigates can now hand the next link its findings, next to its files, so the next agent doesn't read the same logs again. Turn it on with `"kat": true` on that link.
+  - Each claim quotes a file or log line word for word. auto finds every quote in its file before the findings travel, and works out the line numbers itself.
+  - A claim auto can't back, or one that cites a file the same link wrote, becomes a hypothesis: kept, but never passed off as fact.
+  - When the next link starts, or when you `auto resume` hours later, auto looks again and marks each quote fresh, moved, changed or stale, and says if the repository has new commits.
+  - The findings have a size budget (12 KB unless you set `{"max_bytes": N}`). A link asked for findings that writes none, or writes one that is refused, fails that attempt with the reason, so its `retries` and fallback get another try (a retry by the same agent continues its own conversation, so only the block is rewritten, not the investigation); if they run out, the chain breaks there, like a missing output file.
+  - `auto kat show` shows what a link handed over, and `auto kat check` tests findings yourself. See [Findings (KAT)](docs/guides/chains.md#findings-kat) and [how it works](docs/architecture/kat.md). In [the benchmark](docs/benchmarks/kat/README.md) (111 runs, Claude models) the next agent read about a third less with findings than when it started cold, and a fifth less than with a prose findings file, at about the same cost as working alone; it didn't change success rates, and a planted wrong claim misled a cheap fixer once in 9 runs. Good results and bad are both there.
+- **Changed: `--check` now runs in addition to a flow's own `check`.** Before, `--check "…"` (and a chain's final check) replaced the flow's `check`, so the flow's own gate was skipped. Now both run, and the run passes only when both pass. `auto resume --recheck` also runs the flow's own check, for flows and chains. If you used `--check` to stand in for a flow's check, the flow's check now runs too.
+- **Flow files say what they are.** New flows start with `"auto": "flow/1"`. `auto new`, `auto create` and the chain builder write it, and the shipped flows carry it. Flows without it load exactly as before. A flow written for a newer auto says so plainly instead of half-loading, and a KAT note saved in a flows folder isn't mistaken for a flow.
+- **Fixed: agent handover checks the right process.** When a brief says a job is still running, a process with the same program name used to be enough, so a reused process id running a different script passed. Now the arguments must match too, and quoted arguments in a brief are understood.
+- **Clearer: an agent out of usage says so.** When an agent CLI stops because its account reached a usage limit, the failure now says exactly that, with the agent's own words about when it resets, instead of an exit code and a page of JSON. Continue later with `auto resume`, or switch agents with `--brand` or `--fallback`.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.2.5
 
 - **Steer a run while it works: `auto note`.** Add a note to a run in progress, and the agent gets it without stopping.
   - With Claude Code, a note arrives right after the agent's next tool call, or just before it finishes.
@@ -359,9 +378,6 @@ Agents use auto too. They find flows (`auto list --json`), preview and run them,
 
   A step that's missing something says what and how to fix it. `ctrl+r` still runs straight away.
 - **Choose where a new flow is saved.** After approving a draft in the Create tab, pick *This auto home*, *Your personal flows* (`~/.auto`), *This project*, another configured folder, or *Browse…* for any folder. You see which files go where before anything is written. If auto wouldn't find them from here, it offers to add the folder. On the command line: `auto create "…" --to DIR` and `auto new NAME --to DIR`.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.2.4
 
