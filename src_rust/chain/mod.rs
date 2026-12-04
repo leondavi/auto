@@ -469,10 +469,13 @@ pub fn execute(
         }
         // KAT: a producing link's findings must pass the gate before they
         // travel; refused or missing ones break the chain here, like a
-        // missing output file.
-        if let (true, Some(max_bytes)) = (
-            verdict.problems.is_empty(),
+        // missing output file. When the link already failed (its findings
+        // were refused on every attempt), the refusal is still recorded,
+        // with the agent's block kept, so it can be looked at.
+        let failed_before = !verdict.problems.is_empty();
+        if let (Some(max_bytes), false) = (
             findings::budget(chain, &flows, i),
+            failed_before && outcome.report.is_none(),
         ) {
             let producer = findings::Producer {
                 home: &ws.home,
@@ -482,32 +485,44 @@ pub fn execute(
                 started: link_started_at,
             };
             let record = findings::collect(&producer, &outcome);
-            if record.verdict == "none" && !args.json {
-                crate::term::warn(&format!(
-                    "link {} hands no findings to link {}: {}",
-                    i + 1,
-                    i + 2,
-                    record.notes.join("; ")
-                ));
-            }
-            match (record.verdict.as_str(), &record.file) {
-                ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
-                    link: i,
-                    file: PathBuf::from(file),
-                }),
-                ("refused", _) => {
-                    verdict.status = "broken";
-                    verdict.problems.push(format!(
-                        "findings refused (kat): {}",
-                        record
-                            .notes
-                            .first()
-                            .map_or("no reason given", String::as_str)
+            if failed_before {
+                // Only when the findings were why it failed.
+                let because = verdict
+                    .problems
+                    .iter()
+                    .any(|p| p.contains(crate::exec::FINDINGS_REFUSED));
+                if because && record.verdict == "refused" {
+                    links[i].findings = Some(record);
+                }
+            } else {
+                if record.verdict == "none" && !args.json {
+                    crate::term::warn(&format!(
+                        "link {} hands no findings to link {}: {}",
+                        i + 1,
+                        i + 2,
+                        record.notes.join("; ")
                     ));
                 }
-                _ => {}
+                match (record.verdict.as_str(), &record.file) {
+                    ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
+                        link: i,
+                        file: PathBuf::from(file),
+                    }),
+                    ("refused", _) => {
+                        verdict.status = "broken";
+                        verdict.problems.push(format!(
+                            "{} {}",
+                            crate::exec::FINDINGS_REFUSED,
+                            record
+                                .notes
+                                .first()
+                                .map_or("no reason given", String::as_str)
+                        ));
+                    }
+                    _ => {}
+                }
+                links[i].findings = Some(record);
             }
-            links[i].findings = Some(record);
         }
         links[i].handover = verdict
             .files

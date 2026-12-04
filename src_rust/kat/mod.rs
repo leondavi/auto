@@ -117,7 +117,8 @@ impl HandoffChain {
 /// What a chain link's record says about its packet (in the run history).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct KatRecord {
-    /// `accepted`, `trimmed` or `refused`.
+    /// `accepted`, `trimmed`, `refused`, or `none` (a link re-checked by
+    /// hand: its agent didn't run, so it wrote no findings).
     pub verdict: String,
     /// The saved, checked packet (absent when refused).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -311,7 +311,7 @@ pub fn rendered_bytes(a: &Admitted) -> usize {
 }
 
 /// Room kept per quote for its freshness label.
-const DELIVERY_RESERVE_PER_QUOTE: usize = 48;
+const DELIVERY_RESERVE_PER_QUOTE: usize = 72;
 /// Room kept for the "new commits since" line.
 const DELIVERY_RESERVE: usize = 120;
 

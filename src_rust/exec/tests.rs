@@ -912,3 +912,33 @@ fn checks_run_once_each_in_order() {
     assert_eq!(checks_of(None, Some("b")), ["b"]);
     assert!(checks_of(None, None).is_empty());
 }
+
+#[test]
+fn a_refused_findings_block_retries_in_the_same_conversation() {
+    use report::{Attempt, StepReport};
+    let attempt = |brand: &str, error: &str, session: Option<&str>| Attempt {
+        brand: brand.into(),
+        attempt: 1,
+        error: Some(error.into()),
+        steps: vec![StepReport {
+            ok: true,
+            session: session.map(String::from),
+            ..StepReport::default()
+        }],
+        ..Attempt::default()
+    };
+    let refused = format!("{FINDINGS_REFUSED} the final reply has no ```kat block");
+    // Only the findings were wrong: back into the same conversation.
+    assert!(matches!(
+        findings_retry(Some(&attempt("claude", &refused, Some("s1"))), "claude"),
+        Some(brands::session::Session::Resume { .. })
+    ));
+    // Another failure, another agent, or no conversation: start fresh.
+    assert!(findings_retry(
+        Some(&attempt("claude", "exit code 1", Some("s1"))),
+        "claude"
+    )
+    .is_none());
+    assert!(findings_retry(Some(&attempt("claude", &refused, Some("s1"))), "codex").is_none());
+    assert!(findings_retry(Some(&attempt("claude", &refused, None)), "claude").is_none());
+}

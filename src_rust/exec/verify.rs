@@ -303,11 +303,10 @@ pub(super) fn run_check(
 /// Words agent CLIs use when the account (not the task) is out of usage:
 /// Claude Code's `usage_limit_reached` and "You've hit your weekly limit",
 /// OpenAI's `insufficient_quota`, Google's `RESOURCE_EXHAUSTED`, …
-const USAGE_LIMIT_MARKERS: [&str; 7] = [
+const USAGE_LIMIT_MARKERS: [&str; 6] = [
     "usage_limit_reached",
     "hit your weekly limit",
     "hit your usage limit",
-    "hit your limit",
     "insufficient_quota",
     "resource_exhausted",
     "quota exceeded",
@@ -321,7 +320,17 @@ pub(super) fn usage_limit(stdout: &str, stderr: &str, message: Option<&str>) -> 
         let s = s.to_ascii_lowercase();
         USAGE_LIMIT_MARKERS.iter().any(|m| s.contains(m))
     };
-    if !(hit(stdout) || hit(stderr)) {
+    // Only where an agent reports its own state: the end of stderr, its
+    // final message, and the last line of stdout (its final result event).
+    // Not the tool output earlier in stdout, which may be about quotas
+    // because the task is.
+    let last_line = stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    let stderr_end = super::process::tail(stderr, 2000);
+    if !(hit(last_line) || hit(&stderr_end) || message.is_some_and(hit)) {
         return None;
     }
     // The agent's own words, when it gave a short one ("… resets Dec 6 at 1pm").
@@ -355,5 +364,18 @@ mod usage_limit_tests {
         assert!(why.contains("auto resume"));
         assert!(usage_limit("", "Error: RESOURCE_EXHAUSTED: quota", None).is_some());
         assert!(usage_limit("tests failed: 3", "exit 1", None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod usage_limit_scope_tests {
+    use super::usage_limit;
+
+    #[test]
+    fn tool_output_about_quotas_is_not_an_account_limit() {
+        // A failing task about quotas: the words appear in the agent's tool
+        // output, not in its final result.
+        let stdout = "{\"type\":\"tool_result\",\"content\":\"Error: quota exceeded for bucket\"}\n{\"type\":\"result\",\"is_error\":true,\"result\":\"tests failed\"}";
+        assert!(usage_limit(stdout, "", Some("tests failed")).is_none());
     }
 }

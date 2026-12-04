@@ -499,7 +499,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     id: id.clone(),
                     fork: brands::session::caps(brand_id).fork,
                     into: None,
-                });
+                })
+                .or_else(|| findings_retry(attempts.last(), brand_id));
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -540,6 +541,34 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let last = attempts.last().map(|a| a.brand.clone());
     finish(ctx, targets, last, attempts, started, &label)
 }
+
+/// The work was done, only its findings block (KAT) was missing or refused:
+/// the retry goes back into the same agent's conversation, which still has
+/// the whole investigation, instead of starting it again. It is told what
+/// was wrong, as every retry is. (Same agent only: a fallback starts fresh.)
+fn findings_retry(
+    last: Option<&report::Attempt>,
+    brand_id: &str,
+) -> Option<brands::session::Session> {
+    let a = last?;
+    let gate_only = a.brand == brand_id
+        && a.check.is_none()
+        && a.steps.iter().all(|s| s.ok)
+        && a.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(FINDINGS_REFUSED));
+    let id = a.steps.last()?.session.clone()?;
+    (gate_only && brands::session::caps(brand_id).resume).then(|| {
+        brands::session::Session::Resume {
+            id,
+            fork: brands::session::caps(brand_id).fork,
+            into: None,
+        }
+    })
+}
+
+/// How a refused findings block (KAT) starts the attempt's error.
+pub const FINDINGS_REFUSED: &str = "findings refused (kat):";
 
 /// One try of the whole plan with one brand: every step, then the check.
 fn run_attempt(

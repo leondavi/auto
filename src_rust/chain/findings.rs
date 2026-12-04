@@ -192,6 +192,11 @@ pub fn resumed(
         let file = match (copy, link.findings.as_mut()) {
             (Some(copy), Some(rec)) => {
                 rec.file = Some(copy.clone());
+                // The raw block too, so neither points at the earlier run.
+                let raw = rec.raw.as_ref().and_then(|r| fs::read_to_string(r).ok());
+                if let (Some(text), Some(id)) = (raw, chain_id) {
+                    rec.raw = save(&kat::folder(home, id, i), RAW_FILE, &text).or(rec.raw.take());
+                }
                 PathBuf::from(copy)
             }
             _ => file,
@@ -261,11 +266,13 @@ pub fn reply_gate(plan: &crate::compose::Plan, max_bytes: usize) -> crate::exec:
     };
     crate::exec::ReplyGate(std::sync::Arc::new(move |reply: &str| {
         let raw = kat::extract(reply).ok_or_else(|| {
-            "findings refused (kat): the final reply has no ```kat block — end it with one, as the prompt describes"
-                .to_string()
+            format!(
+                "{} the final reply has no ```kat block — end it with one, as the prompt describes",
+                crate::exec::FINDINGS_REFUSED
+            )
         })?;
         gate::admit(&raw, &ctx)
             .map(|_| ())
-            .map_err(|r| format!("findings refused (kat): {}", r.reason))
+            .map_err(|r| format!("{} {}", crate::exec::FINDINGS_REFUSED, r.reason))
     }))
 }

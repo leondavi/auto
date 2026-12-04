@@ -131,6 +131,12 @@ fn a_missing_packet_breaks_the_chain_at_the_producer() {
     assert!(error.contains("findings refused (kat)"), "{error}");
     assert!(error.contains("no ```kat block"), "{error}");
     assert!(!root.join("seen.txt").exists(), "the consumer must not run");
+    // The refusal is on the record, though the link failed.
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    assert_eq!(
+        links[0].findings.as_ref().map(|f| f.verdict.as_str()),
+        Some("refused")
+    );
 }
 
 #[test]

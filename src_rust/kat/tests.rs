@@ -24,6 +24,11 @@ fn folder(name: &str, log: &str) -> (PathBuf, GateCtx) {
     (dir, ctx)
 }
 
+/// A path as a JSON string (Windows paths have backslashes to escape).
+fn json_path(p: &std::path::Path) -> String {
+    serde_json::to_string(&p.display().to_string()).unwrap()
+}
+
 fn packet(claims: &str) -> String {
     format!(r#"{{"summary": "s", "claims": {claims}}}"#)
 }
@@ -62,11 +67,11 @@ fn claims_without_real_evidence_are_demoted_not_dropped() {
         r#"[
         {{"claim": "invented", "evidence": [{{"path": "log.txt", "exact": "step=40 loss=0.1"}}]}},
         {{"claim": "too short", "evidence": [{{"path": "log.txt", "exact": "nan"}}]}},
-        {{"claim": "outside", "evidence": [{{"path": "{}", "exact": "step=30 loss=nan"}}]}},
+        {{"claim": "outside", "evidence": [{{"path": {}, "exact": "step=30 loss=nan"}}]}},
         {{"claim": "no evidence"}},
         {{"claim": "missing file", "evidence": [{{"path": "nope.txt", "exact": "step=30 loss=nan"}}]}}
     ]"#,
-        outside.display()
+        json_path(&outside)
     );
     let a = admit(&packet(&claims), &ctx).unwrap();
     assert!(a.claims.is_empty());
@@ -257,8 +262,8 @@ fn the_check_command_uses_the_gate_on_a_saved_reply() {
         format!(
             "done\n```kat\n{}\n```\n",
             packet(&format!(
-                r#"[{{"claim": "nan", "evidence": [{{"path": "{}", "exact": "step=30 loss=nan"}}]}}]"#,
-                dir.join("log.txt").display()
+                r#"[{{"claim": "nan", "evidence": [{{"path": {}, "exact": "step=30 loss=nan"}}]}}]"#,
+                json_path(&dir.join("log.txt"))
             ))
         ),
     )

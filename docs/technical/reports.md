@@ -69,7 +69,7 @@ links[]         per link: flow, status (ok · failed · broken · skipped · reu
 A link set to hand on findings ([Findings (KAT)](../guides/chains.md#findings-kat)) has two more fields, in the chain report and in the chain's run record alike:
 
 - **kat** is the link's own `"kat"` option, as written in the chain: `true` or `{"max_bytes": N}`. It is kept so `auto resume` still asks that link for findings. Absent when the link doesn't set it (a flow's own `"kat"` still applies, but isn't copied here).
-- **findings** says what the gate did with the link's note. It appears once the link has run and its handover is otherwise fine (a link that already failed or broke isn't asked for findings):
+- **findings** says what the gate did with the link's findings. It appears once the link has run: for a link whose findings passed, and for a link that failed because its findings were refused on every attempt (with the agent's last block kept in `raw`):
 
 ```json
 "findings": {
@@ -88,16 +88,17 @@ A link set to hand on findings ([Findings (KAT)](../guides/chains.md#findings-ka
 ```text
 verdict      accepted · trimmed (parts left out to fit the budget) · refused ·
              none (re-checked by hand with --recheck: no agent ran, so no findings)
-file         the checked note that travels to the next link (absent unless
+file         the checked findings that travel to the next link (absent unless
              accepted or trimmed); `auto kat show <file>` prints it
 raw          what the agent wrote in its ```kat block, as written, kept even when
              refused (absent when there was no block); `auto kat check <raw>` re-tests it
-bytes        the note's size as delivered
+bytes        their size at the gate, with room kept for the freshness labels
+             added on delivery
 max_bytes    the budget it had to fit (12288 unless the link or flow sets another)
 claims       claims that kept their checked evidence
 hypotheses   hypotheses, including claims auto demoted
 notes        in plain words: each demotion, each part left out, or why it was refused
 ```
 
-A refused note breaks the chain at that link, so the link's `problems` and the report's `reason` say why too. The note is saved in the run history next to the link's handover snapshot (`<chain id>.handover/<link>/`, links counted from 0; `<history>` is the run history folder, or `AUTO_HISTORY_DIR`), and is cleaned up with its run.
+Refused findings break the chain at that link, so the link's `problems` and the report's `reason` say why too. The findings are saved in the run history next to the link's handover snapshot (`<chain id>.handover/<link>/`, links counted from 0; `<history>` is the run history folder, or `AUTO_HISTORY_DIR`), and is cleaned up with its run.
 

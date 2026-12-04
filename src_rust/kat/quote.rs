@@ -208,7 +208,7 @@ impl Roots {
         } else {
             self.base.join(p)
         };
-        let real = fs::canonicalize(&joined).unwrap_or_else(|_| crate::compose::normalize(&joined));
+        let real = resolve_existing(&crate::compose::normalize(&joined));
         self.allowed.iter().any(|a| real.starts_with(a)) && !crate::access::holds_secrets(&real)
     }
 
@@ -231,6 +231,27 @@ pub fn read_capped(real: &Path) -> Result<(Vec<u8>, bool), String> {
     let cut = buf.len() as u64 > MAX_READ;
     buf.truncate(MAX_READ as usize);
     Ok((buf, cut))
+}
+
+/// A path that may not exist yet (a file the next step should create),
+/// resolved through its nearest existing folder, so it compares with the
+/// canonical allowed folders (`/var` is `/private/var` on macOS; Windows
+/// paths gain `\\?\`).
+fn resolve_existing(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(real) = fs::canonicalize(&cur) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (cur.file_name().map(|n| n.to_os_string()), cur.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                cur = parent.to_path_buf();
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
 }
 
 #[cfg(test)]
