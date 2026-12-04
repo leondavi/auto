@@ -1,0 +1,27 @@
+{
+  "summary": "Report uses the UTC day window for every store; day_window reads the store's tz offset but never applies it, so non-UTC stores (SYD +11h, NYC -5h) sum the wrong 24h. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window looks up the store offset but start/end ignore it (UTC midnight to +86400).", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight + 1 day, no offset applied"},
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is computed but never used afterwards"}
+    ]},
+    {"claim": "The log shows the SYD window equal to the UTC day despite tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window is UTC midnight..+86400 while offset is +11h"}
+    ]},
+    {"claim": "Sydney's offset is +11h; the README defines the store day as local midnight to next local midnight.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset 39600 s"},
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "Rounding is a minor, unrelated issue: float drift is ~0.0005 and sums round once at the end.", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift is far below a cent"},
+      {"path": "lib/sum.sh", "exact": "awk adds floats and %.2f rounds once at the end", "shows": "the TODO about rounding"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start=$(( $2 - offset )); end=$(( start + 86400 )) in day_window.", "test": "Run sh bin/report.sh SYD 1796256000 and compare with a manual awk sum over sales.tsv for [1796256000-39600, +86400); check NYC (start = $2+18000) and LON unchanged."},
+    {"claim": "The logged SYD total 141236.17 comes from a different dataset than the current data/sales.tsv.", "test": "Compare the log's row counts with awk counts over data/sales.tsv."}
+  ],
+  "open_questions": ["Why the logged SYD total (141236.17, rows=48) differs so much from the repro (2106.81)."],
+  "next_focus": [{"path": "lib/window.sh", "why": "apply the tz offset in day_window"}],
+  "not_examined": [{"path": "data/sales.tsv", "reason": "only the first lines were viewed; no full reconciliation against the till"}]
+}

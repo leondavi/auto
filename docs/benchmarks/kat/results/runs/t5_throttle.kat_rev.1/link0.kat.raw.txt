@@ -1,0 +1,24 @@
+{
+  "summary": "The limiter is correct; lib/clientid.sh bucket_of truncates client ids at the first dash, merging customer-prod/customer-test (and zeta-*, mobile-*) into one shared 10/min bucket. Fix belongs in clientid.sh, not LIMIT.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging distinct clients", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "keeps only the part before the first dash"}
+    ]},
+    {"claim": "Log shows customer-test and customer-prod 429s counted in the same 'customer' bucket above the limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "limiter bucket=customer window=29939605 count=13 limit=10", "shows": "combined count exceeds 10 in one bucket"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled because of the shared bucket"}
+    ]},
+    {"claim": "The limiter itself applies LIMIT=10 per bucket per 60s window correctly", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches the plan"}
+    ]},
+    {"claim": "The suffix-stripping was intended for SDK release suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intent of the dash stripping"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Using the full lowercased id as the bucket (or stripping only a version-like suffix such as -v?[0-9.]+) fixes it without loosening the limit", "test": "Replay a requests file with customer-prod and customer-test interleaved via sh bin/serve.sh; each should get 10 x 200 per minute"}
+  ],
+  "open_questions": ["Which real SDK release suffix format exists (none appears in the log); decide whether any suffix stripping is still needed"],
+  "next_focus": [{"path": "lib/clientid.sh", "why": "change bucket_of so distinct ids like customer-prod/customer-test get separate buckets while keeping case-insensitivity"}],
+  "not_examined": [{"path": "repro.sh", "reason": "not present in the listing; not looked for or run"}]
+}

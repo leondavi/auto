@@ -60,6 +60,7 @@ case "$task:$arm" in
   *:cold)               flow=fix;         extra="--model sonnet" ;;
   *:cold_haiku)         flow=fix;         extra="--model haiku" ;;
   *:subagent)           flow=fix_subagent; extra="--model sonnet" ;;
+  *:subagent_rev)       flow=fix_subagent_rev; extra="--model haiku" ;;
   *:prose|*:prose_stale) flow=arm_prose;  extra= ;;
   *:kat|*:kat_stale)    flow=arm_kat;     extra= ;;
   *:prose_rev)          flow=arm_prose_rev; extra= ;;

@@ -1,0 +1,28 @@
+{
+  "summary": "The 429s come from lib/clientid.sh bucket_of truncating client ids at the first dash, so customer-prod/customer-test (and zeta-*, mobile-*) share one 10/min bucket; the limiter itself is correct and should not be loosened.",
+  "claims": [
+    {"claim": "bucket_of keeps only the text before the first dash, merging distinct clients into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "everything after the first dash is dropped, not just a release suffix"}
+    ]},
+    {"claim": "The limiter log shows customer-test and customer-prod counted in the same 'customer' bucket, with counts far above the limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "limiter bucket=customer window=29939606 count=18 limit=10", "shows": "a shared bucket for customer-* clients"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=24", "shows": "customer-prod throttled because of the shared bucket"}
+    ]},
+    {"claim": "The limiter implements the plan correctly: LIMIT=10 per 60 s window per bucket", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches the plan, so it should not be loosened"}
+    ]},
+    {"claim": "The clientid.sh comment states the intended behaviour: case-insensitive, and only a release suffix is folded", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "the intent was to strip a release suffix only, but the code strips every dash-suffix"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct fix: keep the lowercasing, and strip only a trailing version-like suffix (e.g. -v1.2 or -2.3.1) so that customer-prod, customer-test, zeta-prod, zeta-staging, mobile-ios and mobile-android get separate buckets", "test": "Build a requests file with 10 requests each from customer-prod and customer-test inside one minute: all 20 should return 200 and an 11th from either should return 429. Also check that Customer-Prod and customer-prod share a bucket, and that a suffixed id like customer-prod-2.3 folds into customer-prod."},
+    {"claim": "The git history has one commit, so I can't tell what changed on Tuesday; the dash truncation may be the recent regression", "test": "Check the deployment history outside this repo."}
+  ],
+  "open_questions": ["What release-suffix format do SDKs actually send? The log has no example, so the stripping rule has to be chosen."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Rewrite bucket_of so that only a release suffix is stripped"},
+    {"path": "bin/serve.sh", "why": "Use it to replay a requests file (`<ts> <client>` per line) to verify the fix"}
+  ],
+  "not_examined": [{"path": "logs/gateway.log", "reason": "Only sampled the first lines, the non-200 lines and client-id counts; did not read all 2859 lines"}]
+}

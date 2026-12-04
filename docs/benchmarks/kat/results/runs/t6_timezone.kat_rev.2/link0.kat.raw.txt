@@ -1,0 +1,27 @@
+{
+  "summary": "day_window computes the UTC day and ignores the store's UTC offset, so non-UTC stores (SYD, NYC) get the wrong 24h window. Rounding in sum.sh is a red herring.",
+  "claims": [
+    {"claim": "day_window reads the store offset but start/end are just the UTC midnight and +86400; offset is never used.", "evidence": [
+      {"path": "lib/window.sh", "exact": "  start=$2\n  end=$(( $2 + 86400 ))", "prefix": ": \"${offset:=0}\"\n", "shows": "window ignores offset"}
+    ]},
+    {"claim": "The log shows SYD with offset 39600 but a UTC-aligned window.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "SYD window equals UTC day despite non-zero offset"}
+    ]},
+    {"claim": "Sydney's offset is +11h (39600s) in stores.tsv.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "offset exists in data"}
+    ]},
+    {"claim": "The README defines a store's day as local midnight to local midnight using the offset.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "Summing is a single float add with one rounding at the end; drift is ~0.0004, too small to explain the gap.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "rounding is not the cause"},
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift is sub-cent"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct window is start = utc_midnight - offset, end = start + 86400.", "test": "After the fix, sh bin/report.sh SYD 1796256000 should print 2192.90 (awk over 1796216400..1796302800 gives this); LON unchanged; NYC shifts by +5h."}
+  ],
+  "open_questions": ["Whether any store has a DST-varying offset (stores.tsv has only fixed offsets)."],
+  "next_focus": [{"path": "lib/window.sh", "why": "apply the offset: start=$(( $2 - offset )); end=$(( start + 86400 ))"}],
+  "not_examined": [{"path": "logs/report.log", "reason": "only skimmed; mostly etl/report noise lines"}]
+}

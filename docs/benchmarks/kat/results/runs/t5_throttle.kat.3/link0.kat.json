@@ -1,0 +1,191 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5869,
+  "max_bytes": 12288,
+  "admitted_at": 1796409627935,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work"
+  ],
+  "git_head": "e5df70e96329",
+  "summary": "Customer-prod and customer-test are throttled together because bucket_of strips everything after the first dash, so both map to one 'customer' bucket (same for zeta). The limit of 10/min per client is correct. The fix belongs in lib/clientid.sh, not lib/limiter.sh.",
+  "claims": [
+    {
+      "claim": "The bucket function keeps only the text before the first dash, so customer-prod and customer-test become the same bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "Everything from the first dash onward is removed before the limiter sees the name.",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter logs a shared bucket count of 13 against a limit of 10 while only the customer-test request is being rejected.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "The bucket named customer, not customer-test, is the one over the limit.",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "shows": "The 429 is for customer-test, the request that tipped the shared bucket over the limit.",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Every 429 in the log is for customer-prod, customer-test, zeta-prod or zeta-staging, the four environment ids that share a dash-stripped bucket. The other five client ids are never throttled.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376342 WARN  gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "shows": "customer-prod is throttled as part of the shared customer bucket.",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376334 WARN  gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "shows": "zeta-staging is throttled as part of the shared zeta bucket.",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 1,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself enforces a fixed 60-second window with LIMIT=10 per bucket, which matches the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "# The plan says 10 per client per minute. (Ops asked whether 10 is too strict.)",
+          "shows": "The plan is 10 per client per minute, so the limit value is not the defect.",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The plan says 10 per client per minute. (Ops asked whether 10 is too strict.)",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "The configured limit is 10.",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The README says the client-id normalisation is what maps a client to its bucket name.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.3/work/README.md",
+          "exact": "`lib/clientid.sh`: turns the client id a request carries into the limiter's bucket name.",
+          "shows": "The bucket naming lives in clientid.sh, so the fix belongs there.",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "- `lib/clientid.sh`: turns the client id a request carries into the limiter's bucket name.",
+          "size": 348,
+          "hash": "f9801c4397e7563a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: strip only release-like suffixes (for example a trailing version) in bucket_of, and keep environment suffixes such as -prod, -test and -staging as part of the id. This should restore per-environment limits without loosening anything.",
+      "test": "Re-run the awk simulation keyed by full client id and confirm the customer and zeta over-limit counts fall to the full-id figure; then run sh bin/serve.sh on a request file built from the log."
+    },
+    {
+      "claim": "Some clients (for example billing-svc) reach 13 requests in one minute with only 200s logged, so either the log does not reflect the limiter's decisions, or those clients really exceed the plan.",
+      "test": "Check whether billing-svc's per-minute counts are logged with a limiter decision at all, and whether the limiter's state is keyed differently from the log. Compare against the DEBUG lines for other buckets."
+    }
+  ],
+  "open_questions": [
+    "Should mobile-ios and mobile-android share one bucket? The comment's example suggests yes, but they look like separate clients, and merging them is stricter than the plan requires.",
+    "Why are 55 requests over the limit when keyed by full client id (my awk simulation), and 0 429s logged for them?",
+    "Does the git history show when bucket_of changed? The repo has one commit, so the 'since Tuesday' change cannot be dated from git.",
+    "I could not replay the log through bin/serve.sh: process substitution and shell variables were refused. The simulation was done in awk."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the defect: it strips environment suffixes as if they were release suffixes."
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "Confirm the fixed-window logic is correct; the limit value and window look right."
+    },
+    {
+      "path": "logs/gateway.log",
+      "why": "Use the DEBUG bucket lines and the 429 lines as the regression check for the fix."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "Read, but not replayed, because the shell commands needed to build a request file were refused."
+    }
+  ],
+  "notes": [
+    "evidence left out for \"The bucket function keeps only the text before the first das…\": lib/clientid.sh: the quote is not in the file"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "summary": "Sydney's total is wrong because day_window in lib/window.sh ignores the store's UTC offset, shifting the day window 11 hours late. The correct window for SYD on 2026-12-03 is [1796216400, 1796302800), which gives 2192.90 against the current 2106.81. Float rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the store offset into a variable that is never used; start and end are derived only from the UTC midnight argument.", "evidence": [
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is read from stores.tsv"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is computed from the raw UTC midnight with no offset applied"}
+    ]},
+    {"claim": "The README defines a store's day as running from its local midnight, and stores.tsv gives SYD an offset of 39600 seconds.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "the required semantics"},
+      {"path": "data/stores.tsv", "exact": "SYD", "shows": "SYD has an offset row in stores.tsv (value 39600 on the same line)"}
+    ]},
+    {"claim": "Running the report for SYD on the UTC midnight 1796256000 uses the unshifted window and prints 2106.81.", "evidence": [
+      {"path": "bin/report.sh", "exact": "echo \"window store=$store start=$start end=$end\" >&2", "shows": "the script logs the window it actually uses, with no offset term"}
+    ]},
+    {"claim": "Summing SYD rows over the local-midnight window [1796216400, 1796302800) gives 2192.90 (48 rows), which differs from the current output of 2106.81.", "evidence": [
+      {"path": "bin/report.sh", "exact": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\"", "shows": "the report filters rows by the window bounds the day_window function returns"}
+    ]},
+    {"claim": "The float drift is well below one cent, and sum_amounts rounds only once at the end, so rounding is not the cause of the discrepancy.", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000717 in partial (rounded at end)", "shows": "drift is about 0.0007, far below a cent"},
+      {"path": "lib/sum.sh", "exact": "awk adds floats and %.2f rounds once at the end.", "shows": "the sum is rounded once, at the end"}
+    ]},
+    {"claim": "The log's SYD run records the unshifted window plus a tz_offset field, and a total of 141236.17, which the current script and data do not reproduce.", "evidence": [
+      {"path": "logs/report.log", "exact": "start=1796256000 end=1796342400 tz_offset=39600", "shows": "the logged window is unshifted even though tz_offset=39600 is recorded"},
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "the logged total is far larger than the 2106.81 the current code gives"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The fix is to change day_window in lib/window.sh so that start = utc_midnight − offset and end = start + 86400, using the offset that is already read. This also corrects NYC (offset −18000).", "test": "After the change, run sh bin/report.sh SYD 1796256000 and expect a total of 2192.90; check that the window printed is 1796216400–1796302800."},
+    {"claim": "The log's 141236.17 may come from an earlier or different version of the code or data, which is why it does not match the repo.", "test": "Check the git history of lib/window.sh and bin/report.sh, and compare data/sales.tsv with whatever produced the log."}
+  ],
+  "open_questions": [
+    "Why does the log's SYD total of 141236.17 not match what the current script and data produce (2106.81)?",
+    "Is the report's UTC-midnight input convention correct for every store, or should the epoch argument itself be treated as local midnight?",
+    "Did I compute the 2192.90 total correctly? I summed with awk on literal bounds and did not check the row count against the current window."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; this is where the fix belongs"},
+    {"path": "bin/report.sh", "why": "it passes the window to the awk filter; confirm the fix flows through"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "2403 lines; I only read the head and the SYD-related lines, so other store runs were not checked"},
+    {"path": "data/sales.tsv", "reason": "432 lines; I only checked SYD rows through awk and did not verify the other stores"}
+  ]
+}

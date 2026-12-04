@@ -1,0 +1,209 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5486,
+  "max_bytes": 12288,
+  "admitted_at": 1796409285673,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work"
+  ],
+  "git_head": "1d9a46611e78",
+  "summary": "Sydney's total is wrong because day_window in lib/window.sh ignores the store's UTC offset, shifting the day window 11 hours late. The correct window for SYD on 2026-12-03 is [1796216400, 1796302800), which gives 2192.90 against the current 2106.81. Float rounding is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window reads the store offset into a variable that is never used; start and end are derived only from the UTC midnight argument.",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/lib/window.sh",
+          "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")",
+          "shows": "offset is read from stores.tsv",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        },
+        {
+          "path": "lib/window.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/lib/window.sh",
+          "exact": "end=$(( $2 + 86400 ))",
+          "shows": "end is computed from the raw UTC midnight with no offset applied",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "end=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "The README defines a store's day as running from its local midnight, and stores.tsv gives SYD an offset of 39600 seconds.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "the required semantics",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    },
+    {
+      "claim": "Running the report for SYD on the UTC midnight 1796256000 uses the unshifted window and prints 2106.81.",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/bin/report.sh",
+          "exact": "echo \"window store=$store start=$start end=$end\" >&2",
+          "shows": "the script logs the window it actually uses, with no offset term",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "echo \"window store=$store start=$start end=$end\" >&2",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    },
+    {
+      "claim": "Summing SYD rows over the local-midnight window [1796216400, 1796302800) gives 2192.90 (48 rows), which differs from the current output of 2106.81.",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/bin/report.sh",
+          "exact": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\"",
+          "shows": "the report filters rows by the window bounds the day_window function returns",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\" '$2 == s && $1 >= a && $1 < b { print $3 }' \"$sales\" | sum_amounts)",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    },
+    {
+      "claim": "The float drift is well below one cent, and sum_amounts rounds only once at the end, so rounding is not the cause of the discrepancy.",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/logs/report.log",
+          "exact": "float drift 0.000717 in partial (rounded at end)",
+          "shows": "drift is about 0.0007, far below a cent",
+          "lines": [
+            1205,
+            1205
+          ],
+          "matches": 1,
+          "quoted": "1796258684 WARN sum float drift 0.000717 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        },
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/lib/sum.sh",
+          "exact": "awk adds floats and %.2f rounds once at the end.",
+          "shows": "the sum is rounded once, at the end",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# TODO(finance): check rounding; awk adds floats and %.2f rounds once at the end.",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        }
+      ]
+    },
+    {
+      "claim": "The log's SYD run records the unshifted window plus a tz_offset field, and a total of 141236.17, which the current script and data do not reproduce.",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/logs/report.log",
+          "exact": "start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "the logged window is unshifted even though tz_offset=39600 is recorded",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        },
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat.2/work/logs/report.log",
+          "exact": "SYD rows=48 total=141236.17",
+          "shows": "the logged total is far larger than the 2106.81 the current code gives",
+          "lines": [
+            1214,
+            1214
+          ],
+          "matches": 1,
+          "quoted": "1796258697 INFO report SYD rows=48 total=141236.17",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The fix is to change day_window in lib/window.sh so that start = utc_midnight − offset and end = start + 86400, using the offset that is already read. This also corrects NYC (offset −18000).",
+      "test": "After the change, run sh bin/report.sh SYD 1796256000 and expect a total of 2192.90; check that the window printed is 1796216400–1796302800."
+    },
+    {
+      "claim": "The log's 141236.17 may come from an earlier or different version of the code or data, which is why it does not match the repo.",
+      "test": "Check the git history of lib/window.sh and bin/report.sh, and compare data/sales.tsv with whatever produced the log."
+    }
+  ],
+  "open_questions": [
+    "Why does the log's SYD total of 141236.17 not match what the current script and data produce (2106.81)?",
+    "Is the report's UTC-midnight input convention correct for every store, or should the epoch argument itself be treated as local midnight?",
+    "Did I compute the 2192.90 total correctly? I summed with awk on literal bounds and did not check the row count against the current window."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "day_window ignores the offset; this is where the fix belongs"
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "it passes the window to the awk filter; confirm the fix flows through"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "2403 lines; I only read the head and the SYD-related lines, so other store runs were not checked"
+    },
+    {
+      "path": "data/sales.tsv",
+      "reason": "432 lines; I only checked SYD rows through awk and did not verify the other stores"
+    }
+  ],
+  "notes": [
+    "evidence left out for \"The README defines a store's day as running from its local m…\": data/stores.tsv: the quote is too short to be evidence (at least 8 characters)"
+  ]
+}
