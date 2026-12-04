@@ -336,11 +336,17 @@ pub fn reused_elsewhere(ws: &Workspace, p: &Proposal, place: &Place) -> Vec<Stri
 fn flow_json(p: &Proposal) -> String {
     let mut flow = p.flow.clone();
     flow.name = String::new(); // the file name is the flow name
-    let mut v = serde_json::to_value(&flow).unwrap_or_default();
-    if let Some(map) = v.as_object_mut() {
-        map.remove("name");
+    let v = serde_json::to_value(&flow).unwrap_or_default();
+    // The header first, so the file says what it is at a glance.
+    let mut out = serde_json::Map::new();
+    out.insert(
+        crate::catalog::header::KEY.into(),
+        crate::catalog::header::FLOW.into(),
+    );
+    if let serde_json::Value::Object(map) = v {
+        out.extend(map.into_iter().filter(|(k, _)| k != "name" && k != crate::catalog::header::KEY));
     }
-    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
+    serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default() + "\n"
 }
 
 fn prompt_md(d: &Doc) -> String {
@@ -387,7 +393,7 @@ pub fn new_template_to(ws: &Workspace, name: &str, place: &Place) -> Result<Vec<
         bail!("a flow named '{name}' already exists");
     }
     let flow = format!(
-        "{{\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": []\n}}\n"
+        "{{\n  \"auto\": \"flow/1\",\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": []\n}}\n"
     );
     let prompt = "---\ndescription: What this prompt asks for\n---\nDescribe the task for {{path}} here: what to change, what to keep,\nand how to report back.\n".to_string();
     let mut files = vec![

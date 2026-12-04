@@ -55,6 +55,10 @@ impl PromptRef {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Flow {
+    /// File header: `"flow/1"` (see [`super::header`]). Optional: a file
+    /// in a flows folder without one is a flow too.
+    #[serde(rename = "auto", skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
     /// Flow name; defaults to the file stem when omitted.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -148,7 +152,18 @@ impl Flow {
     pub fn load(path: &Path) -> Result<Flow> {
         let raw =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut flow: Flow = serde_json::from_str(&raw)
+        let doc: serde_json::Value = serde_json::from_str(&raw)
+            .with_context(|| format!("parsing flow {}", path.display()))?;
+        match super::header::kind(&doc) {
+            super::header::Kind::Flow | super::header::Kind::Unmarked => {}
+            super::header::Kind::Kat => anyhow::bail!(
+                "{} is a KAT packet (\"auto\": \"{}\"), not a flow",
+                path.display(),
+                super::header::KAT
+            ),
+            super::header::Kind::Unknown(h) => anyhow::bail!(super::header::unknown_message(&h)),
+        }
+        let mut flow: Flow = serde_json::from_value(doc)
             .with_context(|| format!("parsing flow {}", path.display()))?;
         if flow.name.is_empty() {
             flow.name = stem(path);

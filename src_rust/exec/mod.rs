@@ -193,7 +193,8 @@ struct Ctx<'a> {
     chain: Vec<String>,
     retries: u32,
     timeout: Option<Duration>,
-    check: Option<String>,
+    /// The flow's own check, then `--check` (a chain's final gate): both must pass.
+    checks: Vec<String>,
     output: Output,
     quiet: bool,
     retry_delay: Duration,
@@ -289,7 +290,7 @@ pub fn run_observed(
         },
         retries: x.retries.or(flow.retries).unwrap_or(0),
         timeout: x.timeout.or(flow.timeout.map(Duration::from_secs)),
-        check: x.check.clone().or_else(|| flow.check.clone()),
+        checks: checks_of(flow.check.as_deref(), x.check.as_deref()),
         output: if stream { Output::Tee } else { Output::Capture },
         quiet: x.quiet,
         retry_delay: x.retry_delay.unwrap_or(Duration::from_secs(1)),
@@ -667,9 +668,10 @@ fn run_attempt(
             ));
         }
     }
-    let check = match (&ctx.check, steps_ok && error.is_none()) {
-        (Some(cmd), true) => Some(run_check(cmd, plan, &env, ctx.timeout)),
-        _ => None,
+    let check = if steps_ok && error.is_none() {
+        run_checks(&ctx.checks, |cmd| run_check(cmd, plan, &env, ctx.timeout))
+    } else {
+        None
     };
     // Show why a check failed right away, not only in the JSON report.
     if let Some(c) = check.as_ref().filter(|c| !c.ok && !ctx.quiet) {
@@ -703,6 +705,35 @@ fn run_attempt(
         check,
         rechecked: false,
     }
+}
+
+/// The checks a run owes: the flow's own `check`, then `--check` (in a
+/// chain, the chain's final gate on its last link). `--check` adds a gate;
+/// it never switches off the flow's own (the same command runs once).
+pub fn checks_of(flow: Option<&str>, extra: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = flow.into_iter().map(String::from).collect();
+    if let Some(e) = extra.filter(|e| !out.iter().any(|c| c == e)) {
+        out.push(e.to_string());
+    }
+    out
+}
+
+/// Run `checks` in order, stopping at the first failure. The report is the
+/// failing check's, else the last one's (`None`: no checks).
+pub fn run_checks(
+    checks: &[String],
+    mut run: impl FnMut(&str) -> report::CheckReport,
+) -> Option<report::CheckReport> {
+    let mut last = None;
+    for cmd in checks {
+        let c = run(cmd);
+        let failed = !c.ok;
+        last = Some(c);
+        if failed {
+            break;
+        }
+    }
+    last
 }
 
 /// The agent of an attempt, and where and how it runs.
@@ -895,6 +926,12 @@ pub fn handover_check(
         .unwrap_or_default();
     plan.vars.insert("path".into(), first);
     verify::run_check(cmd, &plan, &env_for(&plan), timeout)
+}
+
+/// Run a flow's own `check` exactly as its agent's run would (on the
+/// run's own targets), e.g. when a chain link is re-checked by hand.
+pub fn flow_check(cmd: &str, plan: &Plan, timeout: Option<u64>) -> report::CheckReport {
+    verify::run_check(cmd, plan, &env_for(plan), timeout.map(Duration::from_secs))
 }
 
 /// Environment for agents and checks: the flow, its targets, the auto

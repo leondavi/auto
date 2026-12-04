@@ -4,6 +4,7 @@
 pub mod builtin;
 pub mod flow;
 pub mod frontmatter;
+pub mod header;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -120,6 +121,8 @@ impl Catalog {
                     // An earlier folder already defined this name: it wins.
                     Ok(flow) if self.flow(&flow.name).is_some() => {}
                     Ok(flow) => self.flows.push(flow),
+                    // A KAT packet kept next to the flows is not a broken flow.
+                    Err(_) if header::is_kat_file(&path) => {}
                     Err(e) => self.issue(&path, format!("{e:#}")),
                 }
             }
@@ -332,5 +335,35 @@ mod tests {
             Some("shape_slide")
         );
         assert_eq!(closest("zzzzzz", &["shape_slide"]), None);
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    #[test]
+    fn the_header_decides_and_unmarked_flows_still_load() {
+        let dir = std::env::temp_dir().join(format!("auto-header-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("old.json"), r#"{"prompts":["p"]}"#).unwrap();
+        fs::write(dir.join("new.json"), r#"{"auto":"flow/1","prompts":["p"]}"#).unwrap();
+        fs::write(dir.join("packet.json"), r#"{"auto":"kat/1","summary":"s"}"#).unwrap();
+        fs::write(
+            dir.join("future.json"),
+            r#"{"auto":"flow/2","prompts":["p"]}"#,
+        )
+        .unwrap();
+        let mut cat = Catalog::default();
+        cat.load_flows(&dir);
+        assert!(cat.flow("old").is_some() && cat.flow("new").is_some());
+        assert!(cat.flow("packet").is_none(), "a KAT packet is not a flow");
+        assert!(cat.issues.iter().all(|i| !i.path.ends_with("packet.json")));
+        assert!(cat
+            .issues
+            .iter()
+            .any(|i| i.path.ends_with("future.json") && i.message.contains("newer version")));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

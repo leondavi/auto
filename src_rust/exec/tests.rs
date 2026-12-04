@@ -879,3 +879,36 @@ fn read_only_dirs_that_contradict_the_flow_stop_the_run() {
     };
     assert!(err("m", around).contains("contains the work folder"));
 }
+
+#[test]
+fn check_flag_adds_to_the_flows_own_check() {
+    // Before 0.3.0 `--check` (and a chain's final gate) replaced the flow's
+    // own check, so a failing flow check went unnoticed.
+    let (ws, root) = fixture("own-check", "cat > /dev/null");
+    fs::write(
+        root.join("flows/f.json"),
+        r#"{"prompts":["p"],"check":"exit 3"}"#,
+    )
+    .unwrap();
+    let x = ExecOptions {
+        check: Some("true".into()),
+        capture: true,
+        quiet: true,
+        ..Default::default()
+    };
+    let r = run_flow(&ws, &root, x);
+    assert!(
+        !r.ok,
+        "the flow's own failing check must still fail the run"
+    );
+    let check = r.units[0].attempts[0].check.as_ref().unwrap();
+    assert_eq!(check.command, "exit 3");
+}
+
+#[test]
+fn checks_run_once_each_in_order() {
+    assert_eq!(checks_of(Some("a"), Some("b")), ["a", "b"]);
+    assert_eq!(checks_of(Some("a"), Some("a")), ["a"]);
+    assert_eq!(checks_of(None, Some("b")), ["b"]);
+    assert!(checks_of(None, None).is_empty());
+}

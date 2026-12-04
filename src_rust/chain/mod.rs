@@ -427,9 +427,31 @@ pub fn execute(
             .check
             .as_deref()
             .into_iter()
-            .chain(final_check)
+            .chain(final_check.filter(|c| Some(*c) != spec.check.as_deref()))
             .collect();
-        let verdict = check::verify(flow, &outcome, &checks, next, args.timeout);
+        let mut verdict = check::verify(flow, &outcome, &checks, next, args.timeout);
+        // Re-checked by hand: the link's flow also owes its own `check`,
+        // judged as in a normal run (on the link's own inputs).
+        if let (true, Some(cmd), Some(plan)) = (recheck, flow.check.as_deref(), &outcome.plan) {
+            if verdict.problems.is_empty() {
+                let c = exec::flow_check(cmd, plan, args.timeout);
+                if !c.ok {
+                    verdict.status = "failed";
+                    verdict.problems.push(format!(
+                        "{} failed: check `{}` failed{}",
+                        flow.name,
+                        c.command,
+                        c.output
+                            .lines()
+                            .rev()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .map(|l| format!(": {l}"))
+                            .unwrap_or_default()
+                    ));
+                }
+            }
+        }
         links[i].handover = verdict
             .files
             .iter()

@@ -506,8 +506,8 @@ pub struct FlowArgs {
     #[arg(long, value_name = "SECS", help_heading = "Automation")]
     pub timeout: Option<u64>,
 
-    /// Shell command that must succeed afterwards (tests, lint…); a failure
-    /// counts as a failed run.
+    /// Shell command that must succeed afterwards (tests, lint…), in
+    /// addition to the flow's own `check`; a failure counts as a failed run.
     #[arg(long, value_name = "CMD", help_heading = "Automation")]
     pub check: Option<String>,
 
