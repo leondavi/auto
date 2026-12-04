@@ -907,6 +907,13 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         None
     } else if r.timed_out {
         Some("timed out".into())
+    } else if let Some(why) = verify::usage_limit(
+        &r.stdout,
+        &r.stderr,
+        parsed.as_ref().map(|p| p.text.as_str()),
+    ) {
+        // The account, not the task: say so, and what to do.
+        Some(why)
     } else {
         let detail = if r.stderr.trim().is_empty() {
             process::tail(&r.stdout, 300)

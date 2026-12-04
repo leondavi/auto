@@ -358,6 +358,7 @@ Agents use auto too. They find flows (`auto list --json`), preview and run them,
 - **Changed: `--check` now runs in addition to a flow's own `check`.** Before, `--check "…"` (and a chain's final check) replaced the flow's `check`, so the flow's own gate was skipped. Now both run, and the run passes only when both pass. `auto resume --recheck` also runs the flow's own check, for flows and chains. If you used `--check` to stand in for a flow's check, the flow's check now runs too.
 - **Flow files say what they are.** New flows start with `"auto": "flow/1"`. `auto new`, `auto create` and the chain builder write it, and the shipped flows carry it. Flows without it load exactly as before. A flow written for a newer auto says so plainly instead of half-loading, and a KAT note saved in a flows folder isn't mistaken for a flow.
 - **Fixed: agent handover checks the right process.** When a brief says a job is still running, a process with the same program name used to be enough, so a reused process id running a different script passed. Now the arguments must match too, and quoted arguments in a brief are understood.
+- **Clearer: an agent out of usage says so.** When an agent CLI stops because its account reached a usage limit, the failure now says exactly that, with the agent's own words about when it resets, instead of an exit code and a page of JSON. Continue later with `auto resume`, or switch agents with `--brand` or `--fallback`.
 
 <details>
 <summary><b>Earlier releases</b></summary>
