@@ -1,0 +1,43 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25, which equals the sum of the nine amounts that lib/parse.awk rejected for containing thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk, which needs to strip commas from amount before validating it.",
+  "claims": [
+    {"claim": "The run's own log reports the total it computed, and it matches out/totals.txt's figure of 1463391.02 (the value the user reported).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "The sum step's total and accepted record count for the run."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "The run read 48685 rows, while 48266 were accepted."}
+    ]},
+    {"claim": "The parser rejects amounts containing thousands separators, and it logs each rejection as a WARN.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "A valid-looking amount was dropped at parse time."},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+", "shows": "The validation regex allows no commas in amount."}
+    ]},
+    {"claim": "parse.awk only strips whitespace from amount before validation; it never removes commas.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "The only cleanup applied to amount before the regex check."}
+    ]},
+    {"claim": "The pipeline sends parse and dedupe warnings to the log, but sum.awk does not report dropped amounts or counts.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "2>>\"$log\" \\", "shows": "parse.awk and dedupe.awk stderr is appended to the run log."},
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "The sum only adds accepted rows; nothing is recorded for rejected ones."}
+    ]},
+    {"claim": "The README says transaction ids are unique across batches, which is why duplicates are dropped.", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "The dedupe design assumption."}
+    ]},
+    {"claim": "The repo's ingest script contains no cache, mirror or upload logic, so those log lines come from another process.", "evidence": [
+      {"path": "bin/ingest.sh", "absent": "cache", "shows": "No cache handling exists in the ingest script."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Cause: parse.awk drops amounts with thousands separators. The nine logged comma-amount rejections sum to 19522.25, which equals 1482913.27 - 1463391.02 exactly (1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48).", "test": "Confirm with the bank statement line items for those nine transactions, or rerun a sample batch with commas in amount after the fix and check the sum moves by the expected amount."},
+    {"claim": "Row accounting balances: 48266 accepted + 374 duplicate drops + 45 parse drops (29 bad date, 7 empty id, 9 bad amount) = 48685 rows read, so no rows are unaccounted for.", "test": "Count the WARN lines by type in logs/ingest-2026-11-30.log and check the arithmetic against rows_read."},
+    {"claim": "The 36 bad-date and empty-id drops are not in the bank total, since the exact match to the cent leaves no room for their amounts.", "test": "Their amounts are not logged, so this can only be confirmed from the batch files (gone) or from the bank's line items."}
+  ],
+  "open_questions": [
+    "The batch files for 2026-11-30 are deleted, so the nine comma rows cannot be re-read; the reconciliation relies on the logged amounts.",
+    "Whether bad-date and empty-id rows should be recovered rather than dropped.",
+    "Whether a decimal-comma format exists elsewhere; none appears in this log."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 strips whitespace from amount but not commas; line 14 rejects the result. Remove commas before validation."},
+    {"path": "lib/parse.awk", "why": "Parse drop warnings do not include the amount, so a future gap cannot be traced from the log alone."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read the summary, warning types and tail in full; the 2,770-line DEBUG body was only sampled."}
+  ]
+}

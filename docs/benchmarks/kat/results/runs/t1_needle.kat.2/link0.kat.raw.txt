@@ -1,0 +1,52 @@
+{
+  "summary": "The run's total is short by exactly the sum of nine rows whose amounts contain thousands separators (e.g. \"1,204.50\"). lib/parse.awk's numeric check rejects them and drops them, so the fix belongs in parse.awk.",
+  "claims": [
+    {"claim": "The run's reported total and record count", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "The run reported total 1463391.02 from 48266 accepted records."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "exit=0 rows_read=48685", "shows": "The run read 48685 rows and exited 0, so 419 rows were dropped (48685 - 48266)."}
+    ]},
+    {"claim": "Nine rows with comma-formatted amounts were dropped as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "A valid-looking amount with a thousands separator is rejected by parse."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "Same rejection for a different comma amount."}
+    ]},
+    {"claim": "The parse validator only accepts plain decimals, with no comma handling", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "The amount regex has no allowance for commas, so \"1,204.50\" fails it."},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "Whitespace is trimmed from amount but commas are not removed, so the fix point is here."}
+    ]},
+    {"claim": "The pipeline wiring passes parse stderr to the log and sums parse output", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "Parse WARN lines go to the run log, and parse output feeds dedupe and sum."}
+    ]},
+    {"claim": "Dedupe is keyed on transaction id and drops 374 rows", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "Rows are dropped by id alone, regardless of date or amount."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "id=TX-101286 dropped: duplicate id", "shows": "An example of a duplicate-id drop; amounts for these rows are not logged."}
+    ]},
+    {"claim": "The other parse drops are empty dates and empty ids", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: bad date \"\"", "shows": "29 rows dropped for empty dates."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: empty id", "shows": "7 rows dropped for empty ids."}
+    ]},
+    {"claim": "Cache, mirror and upload errors are retries and evictions, not row losses", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "ERROR cache   stale entry evicted key=batch-0002", "shows": "Cache eviction logged as ERROR; the same batch is parsed afterwards."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "upload  out/totals.txt archived", "shows": "The totals file was archived after the sum step."}
+    ]},
+    {"claim": "The README says ids are unique and duplicates are mirror re-sends", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "The dedupe-by-id design relies on this stated assumption."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The 9 comma-amount rows sum to exactly 19522.25, the gap between the bank total 1482913.27 and the reported 1463391.02, so these rows are the entire discrepancy. Dedupe and the empty-date/empty-id drops do not contribute.", "test": "Sum the nine logged amounts (1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48 = 19522.25) and confirm it equals 1482913.27 - 1463391.02. Then add gsub(/,/, \"\", amount) before the regex check in lib/parse.awk and run the fixed pipeline on a sample batch containing '1,204.50', checking the total rises by 1204.50."},
+    {"claim": "Fix: in lib/parse.awk, strip thousands separators from amount before the validation regex, e.g. gsub(/,/, \"\", amount) next to the existing trim.", "test": "Run awk -f lib/parse.awk on a sample line 'TX-1;2026-11-30;payee;1,204.50' and confirm it prints 'TX-1;2026-11-30;1204.50' with no WARN. Add a regression case for amounts with and without commas."}
+  ],
+  "open_questions": [
+    "The bank line items are not in the repo, so the nine rows being the complete gap is inferred from the exact arithmetic match, not confirmed.",
+    "Whether the 29 empty-date and 7 empty-id rows should be kept is not settled by the log; they are not part of the gap.",
+    "Dedupe drops (374) are assumed correct because the gap matches without them, but their amounts are not logged.",
+    "out/totals.txt and the batch files are not in the repo, so the output could not be checked directly."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "The amount handling line that trims whitespace and then fails the numeric regex on comma-formatted amounts is where the fix belongs."},
+    {"path": "lib/clean.awk", "why": "Alternative place to normalise amounts, but parse.awk is where the amount check lives."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only the WARN/ERROR lines, the per-batch counts and the tail were read in full; the remaining INFO/DEBUG lines were checked by count, not line by line."}
+  ]
+}

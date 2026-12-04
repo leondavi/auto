@@ -1,0 +1,42 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25, which equals the sum of 9 rows dropped by lib/parse.awk because their amounts contain thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk: strip commas from the amount before the numeric regex check.",
+  "claims": [
+    {"claim": "The run's reported total is 1463391.02 over 48266 records, which is the figure the bank disagrees with.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "Our total and accepted record count for the run."}
+    ]},
+    {"claim": "Nine rows were dropped at parse time because a comma-formatted amount failed the numeric check.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "First of nine such drops (batch 0017, row 72)."},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "Another comma-formatted amount dropped by the same check."}
+    ]},
+    {"claim": "The parse validation rejects any amount that does not match a plain decimal regex, and nothing removes commas first.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "The regex has no allowance for thousands separators."},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "Only leading and trailing whitespace is stripped from amount before validation."}
+    ]},
+    {"claim": "The pipeline feeds parse.awk output directly into dedupe and sum, so a row dropped in parse never reaches the total.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "parse.awk is a stage in the pipeline ahead of dedupe.awk and sum.awk."}
+    ]},
+    {"claim": "The parse-stage drops are logged as WARN lines but the run still exits 0 and reports done, so the short total was not flagged as an error.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "The run completed successfully with 48685 rows read, against 48266 accepted."}
+    ]},
+    {"claim": "The stale cache evictions and the upload 503 retries are not what the bank gap is about, since the dropped-amount sum already matches the gap exactly.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "ERROR cache   stale entry evicted key=batch-0002 age=3963s", "shows": "A cache error that is present in the log but does not alter any accepted or dropped counts."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas in parse.awk before the regex check (e.g. gsub(/,/, \"\", amount)) will make the 9 rows accepted and bring the total to 1482913.27 on the same input.", "test": "Run a small CSV with a comma amount through the pipeline before and after the change, e.g. with sh bin/ingest.sh on a temp batch dir, and check that the total rises by the amount."},
+    {"claim": "The 29 bad-date and 7 empty-id rows were correctly excluded, since the bank gap matches the comma-amount sum exactly.", "test": "Check the bank statement for rows that match the 29 bad-date and 7 empty-id records; if none, the exclusions are fine."}
+  ],
+  "open_questions": [
+    "The logged sum line (\"sum total=... records=...\") does not match the output format of lib/sum.awk (\"total %.2f\" / \"records %d\"), so the run may have used a different script version than the one in the repo.",
+    "Batch files are gone, so the rows cannot be re-read to confirm the amounts or the future fix against real input.",
+    "The log's per-batch rows and accepted counts were not summed line by line in this pass; the totals 48685 read, 48266 accepted and 419 dropped were checked against the warning counts (9 + 7 + 29 + 374 = 419)."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "The amount validation step drops comma-formatted amounts; the fix goes here, before the numeric regex."},
+    {"path": "bin/ingest.sh", "why": "Confirms the pipeline order and where parse warnings go; no change expected here."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read the summary, the parse/dedupe warnings and the per-batch counts. Did not read every progress line."},
+    {"path": "out/totals.txt", "reason": "Not present in the repo, so there was nothing to read."}
+  ]
+}

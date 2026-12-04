@@ -1,0 +1,32 @@
+{
+  "summary": "Rows with thousands-separated amounts (e.g. \"1,204.50\") are rejected by the numeric regex in lib/parse.awk and silently dropped with a WARN; the 9 such rows sum to 19522.25, exactly the gap between totals.txt and the bank statement.",
+  "claims": [
+    {"claim": "parse.awk only accepts plain digits with an optional decimal part as an amount, so comma-grouped amounts are dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount regex has no thousands-separator support"}
+    ]},
+    {"claim": "The log records dropped amounts with commas.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "a comma-grouped amount rejected as non-numeric"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"3,999.99\" is not a number", "shows": "another such drop"}
+    ]},
+    {"claim": "The log's reported total is the lower number from the report.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "ingest total matches the reported figure"}
+    ]},
+    {"claim": "The run reported success despite the drops.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "no failure signalled"}
+    ]},
+    {"claim": "parse warnings are only appended to a log; the pipeline never fails on them.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"", "shows": "parse stderr goes to the log only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The 9 'is not a number' drops (sum 19522.25 after removing commas) fully explain the 19522.25 shortfall; empty-id and bad-date drops are probably unrelated.", "test": "Fix parse.awk, rerun on a sample with comma amounts, and check the 9 logged amounts sum to 19522.25 (my awk over the log gave 19522.25 for 9 rows)."}
+  ],
+  "open_questions": ["Do the 7 empty-id and 29 bad-date rows (amounts not in the log) hide real money? Cannot tell without the batch files.", "Is the bank's thousands separator always a comma, or might some feeds use other formats?"],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Amount validation: accept comma-grouped numbers and strip commas before output."},
+    {"path": "bin/ingest.sh", "why": "Consider failing or flagging runs where rows are dropped for amount/format reasons."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read the head and tail plus grep-filtered WARN/ERROR lines; the middle INFO/DEBUG lines were not read."}
+  ]
+}

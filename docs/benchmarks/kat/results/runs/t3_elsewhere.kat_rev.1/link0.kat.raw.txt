@@ -1,0 +1,41 @@
+{
+  "summary": "The bug is in lib/import.sh: it formats the split DD/MM/YYYY date as d[3]-d[1]-d[2], so day and month are swapped. 2/12/2026 comes out as 2026-02-12. When the swapped 'month' is above 12 (15, 24, 31), lib/dates.sh rejects the date as invalid. The fix belongs in import.sh only; dates.sh and schedule.sh are correct.",
+  "claims": [
+    {"claim": "import.sh prints d[1] (the day in DD/MM/YYYY) as the month and d[2] (the month) as the day.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "The output order is year, d[1], d[2]. Given DD/MM/YYYY input, that puts the day in the month slot."},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "The comment in the file states the input format is day/month/year."}
+    ]},
+    {"claim": "The README confirms the team calendar writes day/month/year.", "evidence": [
+      {"path": "README.md", "exact": "the European\nway (day/month/year)", "shows": "The input format is documented as day/month/year."}
+    ]},
+    {"claim": "The December export contains day/month dates, including ones whose day is above 12.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "Day 15 is in the first field. Swapped, it becomes month 15."},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "A day of 12 or below parses as a valid but wrong date."}
+    ]},
+    {"claim": "The log shows the wrong dates. Days of 12 or below come out as the wrong month, and days above 12 are rejected.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 December was emitted as 12 February."},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15 December was rejected because the swapped month is 15."}
+    ]},
+    {"claim": "The validator reports the 'invalid date 2026-11-31' error from 29 Nov correctly, because November has 30 days. That is a separate run on the --iso path (bad input in personal.txt), not an import.sh bug. Do not change dates.sh.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "This error came from the --iso run before the team export was enabled."},
+      {"path": "lib/dates.sh", "exact": "4|6|9|11) echo 30 ;;", "shows": "November is correctly given 30 days."}
+    ]},
+    {"claim": "The --iso path skips import.sh and goes straight to schedule.sh, so changing import.sh will not affect it.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso input goes directly to schedule.sh."}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the printf arguments to d[3], d[2], d[1] is enough. The existing %02d padding already handles days and months without a leading zero.", "test": "Run `sh lib/import.sh imports/team-december.csv | sh lib/schedule.sh`. It should print 2026-12-02, 12-04, 12-09, 12-15, 12-24 and 12-31 with 0 errors."},
+    {"claim": "Text containing commas is handled by the sub() call, so it is unaffected. A header row, a malformed date or a stray CR in a CSV is not covered by the current code. I did not check those cases.", "test": "Feed import.sh a few such lines and compare output before and after the change."}
+  ],
+  "open_questions": [
+    "Whether any other existing export is known to be month/first. The README says all exports are day/month, so I assumed none are.",
+    "Whether the already-emitted wrong reminders from the 2026-12-01 run need to be regenerated. That is an operational question, not a code question."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Swap the printf arguments to d[3], d[2], d[1]. This is the only change needed."}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "Not in the repo. It is the input for the --iso runs and is not related to the cause."}
+  ]
+}
