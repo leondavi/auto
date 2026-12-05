@@ -237,6 +237,13 @@ struct Try<'a> {
     conversation: Option<brands::session::Session>,
     /// The agent gets notes between tool calls (Claude Code's hooks).
     hooks: bool,
+    /// When the unit's first attempt started, and (for `must_edit`) its
+    /// targets then. A retry is told the files may already hold an earlier
+    /// attempt's changes, so outputs and edits count from the unit's start,
+    /// not from the retry's: a retry that finds the edit already right and
+    /// only fixes what the check complained about has not "changed nothing".
+    unit_started: std::time::SystemTime,
+    baseline: Option<&'a [(PathBuf, u64)]>,
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -422,6 +429,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let paths = spec.paths.clone();
     let index = spec.index + 1;
     let label = unit_label(ctx.flow, &paths);
+    let unit_started = std::time::SystemTime::now();
+    let mut baseline: Option<Vec<(PathBuf, u64)>> = None;
 
     for brand_id in &ctx.chain {
         let Some(brand) = brands::find(&ctx.ws.config, brand_id) else {
@@ -456,6 +465,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             .iter()
             .map(|t| t.display().to_string())
             .collect();
+        if plan.must_edit && baseline.is_none() {
+            baseline = Some(fingerprint(&plan.targets));
+        }
         // A streamed run shows the plan's warnings in its header; a captured
         // one must still say which read-only folders aren't enforced.
         if ctx.output != Output::Tee {
@@ -500,7 +512,14 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     fork: brands::session::caps(brand_id).fork,
                     into: None,
                 })
-                .or_else(|| findings_retry(attempts.last(), brand_id));
+                // Only for one-step flows: the retry's first step goes back
+                // into that conversation, and with several steps the
+                // conversation is the last step's, not the first's.
+                .or_else(|| {
+                    (plan.steps.len() == 1)
+                        .then(|| findings_retry(attempts.last(), brand_id))
+                        .flatten()
+                });
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -513,6 +532,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     previous: previous.as_deref(),
                     conversation,
                     hooks,
+                    unit_started,
+                    baseline: baseline.as_deref(),
                 },
             );
             let ok = result.ok;
@@ -580,7 +601,6 @@ fn run_attempt(
 ) -> Attempt {
     let attempt = t.attempt;
     let started = Instant::now();
-    let started_wall = std::time::SystemTime::now();
     let structured = ctx.output == Output::Capture && brand.supports_structured();
     let mut env = env_for(plan);
     env.extend(identity_env(brand.id()));
@@ -600,7 +620,10 @@ fn run_attempt(
         }
     }
     // For flows that edit in place: remember what the targets looked like.
-    let before = plan.must_edit.then(|| fingerprint(&plan.targets));
+    let before = plan.must_edit.then(|| {
+        t.baseline
+            .map_or_else(|| fingerprint(&plan.targets), <[_]>::to_vec)
+    });
     let mut steps = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         if ctx.output == Output::Tee {
@@ -699,10 +722,10 @@ fn run_attempt(
     }
     // A step stopped for a note was continued, not failed.
     let steps_ok = steps.iter().filter(|s| !s.stopped_for_note).all(|s| s.ok);
-    // Declared outputs must exist and have been written during this attempt:
-    // "ok, but nothing produced" is a failure.
+    // Declared outputs must exist and have been written during this unit's
+    // attempts: "ok, but nothing produced" is a failure.
     let missing: Vec<String> = if steps_ok {
-        missing_outputs(plan, started_wall)
+        missing_outputs(plan, t.unit_started)
     } else {
         Vec::new()
     };
@@ -1270,33 +1293,41 @@ struct Scratch(PathBuf);
 
 static SCRATCH_SEQ: AtomicUsize = AtomicUsize::new(0);
 
+/// A new folder in the temp folder that only this user can open (never
+/// one that already exists: the temp folder may be shared, `/tmp` on
+/// Linux, and a folder or symlink someone else made there first could
+/// redirect what auto writes). Not removed by itself.
+pub(crate) fn private_temp_dir(prefix: &str) -> Result<PathBuf> {
+    let base = std::env::temp_dir();
+    for _ in 0..64 {
+        let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
+        let salt = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!("{prefix}-{}-{n}-{salt:x}", std::process::id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
+        }
+    }
+    bail!(
+        "could not create a private scratch folder in {}",
+        base.display()
+    )
+}
+
 impl Scratch {
     /// A new folder that only this user can open. The temp folder may be
     /// shared (`/tmp` on Linux): a folder or symlink someone else created
     /// there first is never reused, or they could swap the skills file the
     /// agent reads, or point it at one of the user's own files.
     fn new() -> Result<Scratch> {
-        let base = std::env::temp_dir();
-        for _ in 0..64 {
-            let n = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
-            let salt = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.subsec_nanos());
-            let dir = base.join(format!("auto-{}-{n}-{salt:x}", std::process::id()));
-            #[cfg_attr(not(unix), allow(unused_mut))]
-            let mut builder = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Scratch(dir)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
-            }
-        }
-        bail!(
-            "could not create a private scratch folder in {}",
-            base.display()
-        )
+        private_temp_dir("auto").map(Scratch)
     }
 
     fn write(&self, name: &str, text: &str) -> Result<PathBuf> {

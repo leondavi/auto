@@ -71,7 +71,12 @@ pub fn look(e: &Checked, roots: &Roots) -> Verdict {
         Ok(real) => real,
         Err(why) => return stale(&format!("the file can't be read any more ({why})")),
     };
-    let Ok((bytes, _)) = quote::read_capped(&real) else {
+    // The path now leads somewhere else (swapped for a link to another
+    // file, even one inside the folders): not the file that was checked.
+    if real != Path::new(&e.file) {
+        return stale("the path now leads to a different file (not read)");
+    }
+    let Ok((bytes, cut_off)) = quote::read_capped(&real) else {
         return stale("the file can't be read any more");
     };
     if bytes.len() as u64 == e.size && crate::history::fnv_hex(&bytes) == e.hash {
@@ -81,6 +86,9 @@ pub fn look(e: &Checked, roots: &Roots) -> Verdict {
     // Absence is judged on the whole file: a line appended to a log can be
     // exactly the thing that was absent.
     if let Some(text) = &e.absent {
+        if cut_off {
+            return stale("the file is now too large to show that something is absent");
+        }
         return match quote::find(&norm(), text, None, None) {
             None => Verdict::Holds,
             Some(f) => Verdict::Stale {
@@ -96,7 +104,12 @@ pub fn look(e: &Checked, roots: &Roots) -> Verdict {
     }
     let norm = norm();
     let exact = e.exact.as_deref().unwrap_or_default();
-    match quote::find(&norm, exact, e.prefix.as_deref(), e.suffix.as_deref()) {
+    let found = quote::find(&norm, exact, e.prefix.as_deref(), e.suffix.as_deref())
+        // Its context matched when checked and doesn't now: the line that
+        // was quoted changed, and the same text elsewhere is another line
+        // (a repeated log line), not this one moved.
+        .filter(|f| !(e.context_held && f.context_ignored));
+    match found {
         Some(f) => match e.lines {
             Some((from, _)) if from != f.lines.0 => Verdict::Moved {
                 from,

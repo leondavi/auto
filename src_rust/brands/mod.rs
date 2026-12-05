@@ -53,9 +53,26 @@ pub struct AgentRequest {
     pub session: session::Session,
 }
 
-/// The program a command pattern starts with (`python3 *x.py *` → `python3`).
+/// The program a command pattern starts with (`python3 *x.py *` →
+/// `python3`), after any leading `NAME=value` environment settings
+/// (`GAME_SMOKE=1 godot *` → `godot`).
 pub(crate) fn command_head(pattern: &str) -> &str {
-    pattern.split_whitespace().next().unwrap_or(pattern)
+    command_words(pattern).next().unwrap_or(pattern)
+}
+
+/// A command pattern's words from its program on (leading `NAME=value`
+/// environment settings skipped).
+pub(crate) fn command_words(pattern: &str) -> impl Iterator<Item = &str> {
+    pattern.split_whitespace().skip_while(|w| is_assignment(w))
+}
+
+/// `NAME=value` (a shell variable set for one command).
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 impl AgentRequest {
@@ -263,6 +280,14 @@ pub(crate) fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_s_program_comes_after_its_environment_settings() {
+        assert_eq!(command_head("python3 -I *x.py *"), "python3");
+        assert_eq!(command_head("GAME_SMOKE=1 godot *"), "godot");
+        assert_eq!(command_head("A=1 B_2=* cargo test*"), "cargo");
+        assert_eq!(command_head("--flag=x run"), "--flag=x");
+    }
 
     #[test]
     fn full_prompt_merges_system() {

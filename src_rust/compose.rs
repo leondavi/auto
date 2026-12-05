@@ -210,6 +210,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     );
     warnings.extend(guessed_paths(flow, &opts.vars, &user_vars));
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
+    // Skills may name their own helper scripts as `{{skill_dir:<name>}}`,
+    // as prompts and checks do. Only those placeholders: a skill is a
+    // durable convention, not a task, so `{{path}}` there stays as written.
+    let skill_dir_vars: BTreeMap<String, String> = skill_dirs.iter().cloned().collect();
     vars.extend(skill_dirs);
     for (name, body) in &prompts {
         for missing in unresolved(body, &vars) {
@@ -244,7 +248,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     };
 
     let base = AgentRequest {
-        system: skills_preamble(&skills),
+        system: skills_preamble(&skills).map(|text| render(&text, &skill_dir_vars)),
         system_file: None,
         structured: false,
         allow_commands,

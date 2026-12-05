@@ -942,3 +942,98 @@ fn a_refused_findings_block_retries_in_the_same_conversation() {
     assert!(findings_retry(Some(&attempt("claude", &refused, Some("s1"))), "codex").is_none());
     assert!(findings_retry(Some(&attempt("claude", &refused, None)), "claude").is_none());
 }
+
+#[test]
+fn skill_text_can_name_its_own_folder() {
+    let (ws, root) = fixture("skilldir", "cat > /dev/null");
+    fs::create_dir_all(root.join("skills/tools")).unwrap();
+    fs::write(
+        root.join("skills/tools/SKILL.md"),
+        "---\nname: tools\ndescription: d\n---\nRun `sh {{skill_dir:tools}}/gate.sh {{path}}`.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/s.json"),
+        r#"{"prompts":["p"],"skills":["tools"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("s").unwrap(), &base).unwrap();
+    let system = plan.steps[0].request.system.clone().unwrap();
+    let dir = root.join("skills/tools").display().to_string();
+    assert!(system.contains(&format!("sh {dir}/gate.sh")), "{system}");
+    // Only the skill's folders: a skill is a convention, not a task.
+    assert!(system.contains("{{path}}"), "{system}");
+}
+
+#[test]
+fn a_retry_that_keeps_the_first_attempts_edit_is_not_unchanged() {
+    // Attempt 1 edits the target, then its check fails (say, a flaky test).
+    // Attempt 2 finds the edit already right and changes nothing: the unit
+    // did edit its target, so it passes once the check does.
+    let (ws, root) = fixture(
+        "mustedit-retry",
+        "cat > /dev/null; grep -q edited \"$AUTO_TARGETS\" || echo edited >> \"$AUTO_TARGETS\"",
+    );
+    fs::write(
+        root.join("flows/m.json"),
+        r#"{"prompts":["p"],"must_edit":true}"#,
+    )
+    .unwrap();
+    let flag = root.join("checked-once");
+    let x = ExecOptions {
+        retries: Some(1),
+        check: Some(format!(
+            "test -f {f} || {{ touch {f}; exit 1; }}",
+            f = flag.display()
+        )),
+        capture: true,
+        quiet: true,
+        retry_delay: Some(Duration::ZERO),
+        ..Default::default()
+    };
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("m").unwrap(), &base, &x).unwrap();
+    assert!(r.ok, "{}", r.units[0].failure());
+    assert_eq!(r.units[0].attempts.len(), 2);
+}
+
+#[test]
+fn a_missing_fallback_agent_does_not_hide_why_the_unit_failed() {
+    let (mut ws, root) = fixture("ghostfallback", "cat > /dev/null; echo done");
+    ws.config.custom_brands.push(CustomBrand {
+        id: "ghost".into(),
+        binary: "/nonexistent/ghost-agent".into(),
+        args: vec![],
+        version_args: vec![],
+    });
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        fallback: vec!["ghost".into()],
+        check: Some("echo 'lint error: line 3'; exit 1".into()),
+        capture: true,
+        quiet: true,
+        retry_delay: Some(Duration::ZERO),
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("f").unwrap(), &base, &x).unwrap();
+    let why = r.units[0].failure();
+    assert!(why.contains("lint error: line 3"), "{why}");
+    assert!(why.contains("not installed"), "{why}");
+    assert_eq!(
+        crate::exec::recheck::FailedOn::of(Some(&r.units[0])),
+        crate::exec::recheck::FailedOn::Check
+    );
+}

@@ -47,6 +47,7 @@ mod scaffold;
 mod scan;
 mod settings;
 mod term;
+mod tree;
 mod ui;
 mod usage;
 

@@ -144,6 +144,10 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         resumed_from: Some(id.clone()),
         root: Some(record.root.clone().unwrap_or_else(|| id.clone())),
         recheck: o.recheck,
+        rechecked_findings: o
+            .recheck
+            .then(|| record.chain.get(index).and_then(|l| l.findings.clone()))
+            .flatten(),
     };
     if !args.json {
         eprintln!(

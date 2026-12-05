@@ -177,6 +177,7 @@ fn a_resume_delivers_the_held_findings_looked_at_again() {
         resumed_from: Some(id.clone()),
         root: Some(id),
         recheck: false,
+        rechecked_findings: None,
     };
     let again = run(&ws, &root, start);
     assert!(again.ok, "{:?}", again.error);
@@ -294,4 +295,109 @@ fn a_forgotten_packet_is_retried_with_the_reason() {
         "the retry is told what was wrong"
     );
     assert!(seen(&root).contains("app.log:3 [fresh]"));
+}
+
+/// Run `investigate` then `fix` on the whole work folder, the usual way a
+/// project chain runs (`--path <project>`).
+fn run_on_folder(ws: &Workspace, root: &Path) -> Outcome {
+    let cat = Catalog::load(ws);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    execute(ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap()
+}
+
+#[test]
+fn a_file_the_producer_wrote_inside_a_folder_target_cannot_back_its_claim() {
+    let notes = r#"[{"claim": "The format is decided", "evidence": [{"path": "notes.md", "exact": "decided: use the v2 format"}]}]"#;
+    let (mut ws, root) = fixture("foldertarget", &reply(notes));
+    // This producer writes notes.md in the folder, then cites it.
+    let r = root.display();
+    ws.config.custom_brands[0].args[1] = format!(
+        "cat > /dev/null; echo 'decided: use the v2 format' > '{r}/work/notes.md'; cat '{r}/packet.txt'"
+    );
+    let out = run_on_folder(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    let rec = links[0].findings.as_ref().unwrap();
+    assert_eq!(rec.claims, 0, "the self-cited claim is demoted");
+    assert!(
+        seen(&root).contains("written by this same step"),
+        "{}",
+        seen(&root)
+    );
+}
+
+#[test]
+fn evidence_in_a_read_only_folder_is_checked_not_refused() {
+    let logs = std::env::temp_dir().join(format!("auto-kat-rologs-{}", std::process::id()));
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("run.txt"), "epoch 3: loss=nan at step 3000\n").unwrap();
+    let claim = format!(
+        r#"[{{"claim": "Loss went nan", "evidence": [{{"path": {}, "exact": "loss=nan at step 3000"}}]}}]"#,
+        serde_json::to_string(&logs.join("run.txt").display().to_string()).unwrap()
+    );
+    let (ws, root) = fixture("readonly", &reply(&claim));
+    fs::write(
+        root.join("flows/investigate.json"),
+        format!(
+            r#"{{"prompts":["p"],"brand":"producer","workdir":"work","kat":true,"dirs":[{{"path":{},"read_only":true}}]}}"#,
+            serde_json::to_string(&logs.display().to_string()).unwrap()
+        ),
+    )
+    .unwrap();
+    let out = run(&ws, &root, Start::default());
+    assert!(out.ok, "{:?}", out.error);
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    let rec = links[0].findings.as_ref().unwrap();
+    assert_eq!(rec.claims, 1, "{}", seen(&root));
+    let _ = fs::remove_dir_all(&logs);
+}
+
+#[test]
+fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
+    let (ws, root) = fixture("gate", &reply(GOOD));
+    let approved = root.join("APPROVED");
+    fs::write(
+        root.join("flows/investigate.json"),
+        format!(
+            r#"{{"prompts":["p"],"brand":"producer","workdir":"work","kat":true,"check":"test -f '{}'"}}"#,
+            approved.display()
+        ),
+    )
+    .unwrap();
+    // The gate holds: the chain breaks at link 1, its findings kept.
+    let first = run(&ws, &root, Start::default());
+    assert!(!first.ok);
+    let id = first.id.unwrap();
+    let links = links_of(&ws, &id);
+    let kept = links[0].findings.clone().expect("the findings are kept");
+    assert_eq!(kept.verdict, "accepted");
+    assert!(seen(&root).is_empty(), "the next link didn't run");
+    // A person approves; the recheck passes the gate without the agent,
+    // and the next link gets the findings it made.
+    fs::write(&approved, "").unwrap();
+    let start = Start {
+        index: 0,
+        resumed_from: Some(id.clone()),
+        root: Some(id),
+        recheck: true,
+        rechecked_findings: Some(kept),
+        ..Start::default()
+    };
+    let again = run(&ws, &root, start);
+    assert!(again.ok, "{:?}", again.error);
+    let prompt = seen(&root);
+    assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+    let new_id = again.id.unwrap();
+    let file = links_of(&ws, &new_id)[0]
+        .findings
+        .clone()
+        .unwrap()
+        .file
+        .unwrap();
+    assert!(file.contains(&new_id), "copied into the new run: {file}");
 }

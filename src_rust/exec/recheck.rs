@@ -34,7 +34,7 @@ pub enum FailedOn {
 impl FailedOn {
     /// Read it from a recorded unit (`None`: it never finished).
     pub fn of(unit: Option<&UnitReport>) -> FailedOn {
-        let Some(last) = unit.and_then(|u| u.attempts.last()) else {
+        let Some(last) = unit.and_then(|u| u.decisive_attempt()) else {
             return FailedOn::Agent;
         };
         if last.check.as_ref().is_some_and(|c| !c.ok) {

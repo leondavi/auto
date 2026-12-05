@@ -134,10 +134,10 @@ auto kat show <history>/<chain id>.handover/0/kat.json   # looked at again now, 
 What it checks:
 
 1. **The format.** Unknown fields are refused, and every text field has a length limit.
-2. **Paths.** Every path is resolved to its real location (symlinks followed) and must be a regular file inside the folders the link was given. Credential folders are never read.
-3. **Quotes.** Matching ignores the differences that don't matter: line endings, terminal colour codes, curly quotes, runs of spaces. Line breaks are kept, so the line numbers are exact. A quote that isn't found makes its claim a **hypothesis**, not a fact.
-4. **Self-citation.** A claim can't rest on the link's own output or on a target it changed. Quoting your own notes proves nothing, so such a claim is demoted. Other files that changed during the link get a note instead.
-5. **The budget.** Over the byte budget, auto trims deterministically, with no extra agent call: first the `shows` lines, then extra evidence, then what wasn't examined, where to look, open questions and hypotheses, then claims from the least important end, each listed as "not included: over budget". If even the summary and the top claim don't fit, the packet is **refused** and the chain breaks at that link like any other broken handover of files, ready for `auto resume`.
+2. **Paths.** Every path is resolved to its real location (symlinks followed) and must be a regular file inside the folders the link was given, read-only ones included. Credential folders are never read.
+3. **Quotes.** Matching ignores the differences that don't matter: line endings, terminal colour codes, curly quotes, runs of spaces, and blank lines inside a quote copied across paragraphs. Line breaks are kept, so the line numbers are exact. A quote that isn't found makes its claim a **hypothesis**, not a fact.
+4. **Self-citation.** A claim can't rest on the link's own output or on a target it changed. Quoting your own notes proves nothing, so such a claim is demoted. For a folder target, that is every file in it whose content changed, except files git ignores (build output, test logs): those, like other files that changed during the link, get a note instead, because a log the link produced by running a command is a measurement, not its own opinion.
+5. **The budget.** Over the byte budget, auto trims deterministically, with no extra agent call: first the `shows` lines, then extra evidence, then what wasn't examined, where to look and hypotheses, then the gate's own notes (folded into one line), then claims from the least important end, and open questions last, each listed as "not included: over budget". Open questions are short and a dropped one is a decision the next link makes without knowing it was open, so they outlast every claim but the first. If even the summary and the top claim don't fit, the packet is **refused** and the chain breaks at that link like any other broken handover of files, ready for `auto resume`.
 
 The gate never judges whether a quote *supports* its claim. It can't, and it doesn't pretend to.
 
@@ -151,10 +151,10 @@ The gate never judges whether a quote *supports* its claim. It can't, and it doe
 | only grew (the original bytes are intact) | **holds as of then; N newer lines since** (logs) |
 | changed elsewhere, the quote is where it was | **holds (the file changed elsewhere)** |
 | changed, and the quote is found on other lines | **holds, moved from line X to Y** |
-| changed, the quote is gone, but its `prefix` is still there | **changed: was X, now Y**, with the current line |
+| changed, the quote is gone, but its `prefix` is still there | **changed: was X, now Y**, with the current line. A repeated line counts here too: when the `prefix` picked out one copy at admission and no copy has it now, the other copies are other lines, not this one moved. |
 | changed, and neither is found | **stale, re-verify**, with why |
 
-auto also records the git commit (and the work folder) the packet was made in. If commits have landed since, the delivered block says so once, at the top: "The repository has new commits since these findings were made: re-verify anything about the code." Looking again goes through the same folder rules as the gate, using the folders saved with the packet: a cited file that was moved, or swapped for a link to somewhere else, gets "stale" and is not read. (The saved packet itself lives in your run history; auto doesn't defend against someone rewriting that.)
+auto also records the git commit (and the work folder) the packet was made in. If commits have landed since, the delivered block says so once, at the top: "The repository has new commits since these findings were made: re-verify anything about the code." Looking again goes through the same folder rules as the gate, using the folders saved with the packet: a cited file that was moved, or swapped for a link to another file (even one inside the folders), gets "stale" and is not read. The budget is enforced when the packet is admitted; on delivery, labels such as "was X, now Y" can make the block run a little over it. (The saved packet itself lives in your run history; auto doesn't defend against someone rewriting that.)
 
 `src_rust/kat/render.rs` then puts the packet into the next link's prompt as **one** data block, fenced so its content can't break out of it, under this header:
 

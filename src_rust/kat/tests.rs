@@ -159,6 +159,36 @@ fn over_budget_trims_from_the_least_important_end_or_refuses() {
 }
 
 #[test]
+fn open_questions_outlast_hypotheses_and_claims_when_trimming() {
+    let (_dir, mut ctx) = folder("questions", LOG);
+    let claims: Vec<String> = (0..12)
+        .map(|i| {
+            format!(
+                r#"{{"claim": "claim number {i} {}", "evidence": [{{"path": "log.txt", "exact": "step=20 loss=1.92"}}]}}"#,
+                "x".repeat(150)
+            )
+        })
+        .collect();
+    let raw = format!(
+        r#"{{"summary": "s", "claims": [{}],
+            "hypotheses": [{{"claim": "a guess {}", "test": "t"}}],
+            "open_questions": ["Should lanes curve at least every 25 m?", "Keep the old save format?"]}}"#,
+        claims.join(","),
+        "h".repeat(200)
+    );
+    ctx.max_bytes = 2500;
+    let a = admit(&raw, &ctx).unwrap();
+    assert_eq!(a.verdict, "trimmed");
+    assert!(a.claims.len() < 12, "claims were trimmed");
+    assert!(a.hypotheses.is_empty(), "hypotheses go before questions");
+    assert_eq!(
+        a.open_questions.len(),
+        2,
+        "every open question is delivered while claims can still go"
+    );
+}
+
+#[test]
 fn freshness_tells_grown_moved_changed_and_stale_apart() {
     let (dir, ctx) = folder("fresh", LOG);
     let a = admit(
@@ -187,6 +217,53 @@ fn freshness_tells_grown_moved_changed_and_stale_apart() {
     assert!(look(e, &roots).is_stale());
     fs::remove_file(&log).unwrap();
     assert!(matches!(look(e, &roots), Verdict::Stale { .. }));
+}
+
+#[test]
+fn a_repeated_line_whose_quoted_copy_changed_is_changed_not_moved() {
+    let log = "before: align_offset=37px\nafter reinit: align_offset=37px\n";
+    let (dir, ctx) = folder("repeated", log);
+    let a = admit(
+        &packet(r#"[{"claim": "c", "evidence": [{"path": "log.txt", "exact": "align_offset=37px", "prefix": "after reinit:"}]}]"#),
+        &ctx,
+    )
+    .unwrap();
+    let e = &a.claims[0].evidence[0];
+    assert!(e.context_held && e.lines == Some((2, 2)));
+    fs::write(
+        dir.join("log.txt"),
+        log.replace("reinit: align_offset=37px", "reinit: align_offset=0px"),
+    )
+    .unwrap();
+    assert_eq!(
+        look(e, &a.roots()),
+        Verdict::Changed {
+            now: "after reinit: align_offset=0px".into()
+        }
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_cited_file_swapped_for_a_link_is_stale_not_read() {
+    let (dir, ctx) = folder("swap", LOG);
+    let a = admit(
+        &packet(
+            r#"[{"claim": "c", "evidence": [{"path": "log.txt", "exact": "step=30 loss=nan"}]}]"#,
+        ),
+        &ctx,
+    )
+    .unwrap();
+    fs::write(dir.join("other.txt"), LOG).unwrap();
+    fs::remove_file(dir.join("log.txt")).unwrap();
+    std::os::unix::fs::symlink(dir.join("other.txt"), dir.join("log.txt")).unwrap();
+    assert!(
+        matches!(
+            look(&a.claims[0].evidence[0], &a.roots()),
+            Verdict::Stale { .. }
+        ),
+        "same bytes, different file"
+    );
 }
 
 #[test]
@@ -326,4 +403,38 @@ fn a_list_item_of_the_wrong_shape_is_refused_with_a_hint() {
     )
     .unwrap_err();
     assert!(r.reason.contains("next_focus items are"), "{}", r.reason);
+}
+
+#[test]
+fn many_demotions_do_not_get_a_packet_refused() {
+    let (_dir, mut ctx) = folder("notes", LOG);
+    let bad: Vec<String> = (0..10)
+        .map(|i| {
+            let evidence: Vec<String> = (0..5)
+                .map(|j| {
+                    format!(
+                        r#"{{"path": "missing-{i}-{j}-{}.txt", "exact": "step=30 loss=nan"}}"#,
+                        "p".repeat(80)
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"claim": "bad {i}", "evidence": [{}]}}"#,
+                evidence.join(",")
+            )
+        })
+        .collect();
+    let claims = format!(
+        r#"[{{"claim": "loss went nan", "evidence": [{{"path": "log.txt", "exact": "step=30 loss=nan"}}]}}, {}]"#,
+        bad.join(",")
+    );
+    ctx.max_bytes = 4096;
+    let a = admit(&packet(&claims), &ctx).expect("the summary and the top claim fit");
+    assert_eq!(a.claims.len(), 1);
+    assert!(a.bytes <= 4096, "{}", a.bytes);
+    assert!(
+        a.notes.iter().any(|n| n.contains("notes from the gate")),
+        "{:?}",
+        a.notes
+    );
 }

@@ -140,9 +140,33 @@ impl UnitReport {
     /// Short reason for a failed unit. Falls back to [`UNKNOWN_FAILURE`]
     /// only when the attempts hold no reason at all (old records).
     pub fn failure(&self) -> String {
-        let Some(last) = self.attempts.last() else {
+        let Some(last) = self.decisive_attempt() else {
             return "no agent was started".into();
         };
+        // A fallback agent that couldn't even start (not installed) is
+        // said after the failure that sent the unit to it, not instead.
+        let then = self
+            .attempts
+            .last()
+            .filter(|a| !std::ptr::eq(*a, last))
+            .and_then(|a| a.error.as_deref())
+            .map(|e| format!(" (then: {e})"))
+            .unwrap_or_default();
+        format!("{}{then}", Self::reason(last))
+    }
+
+    /// The attempt that decided the unit: the last one that ran an agent
+    /// or a check. A fallback agent that isn't installed adds an attempt
+    /// with neither, which must not hide why the real one failed.
+    pub fn decisive_attempt(&self) -> Option<&Attempt> {
+        self.attempts
+            .iter()
+            .rev()
+            .find(|a| !a.steps.is_empty() || a.check.is_some())
+            .or_else(|| self.attempts.last())
+    }
+
+    fn reason(last: &Attempt) -> String {
         if let Some(e) = &last.error {
             return e.clone();
         }

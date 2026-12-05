@@ -104,6 +104,8 @@ pub fn links_json(flow: &Flow, cat: &Catalog) -> serde_json::Value {
                 "brand": l.brand,
                 "model": l.model,
                 "dirs": l.dirs,
+                // What the link really does: its own "kat", else its flow's.
+                "kat": l.kat.clone().or_else(|| target.and_then(|f| f.kat.clone())),
                 "hands_over": target.map(|f| if f.outputs.is_empty() { "its target files".to_string() } else { f.outputs.join(", ") }),
             })
         })
@@ -155,6 +157,10 @@ pub struct Start {
     pub root: Option<String>,
     /// Re-verify link `index`'s handover without running its agent.
     pub recheck: bool,
+    /// With `recheck`: the findings link `index` produced in the earlier
+    /// run. A link that broke on its own check (an approval gate, say) still
+    /// made them, and they travel on once the check passes.
+    pub rechecked_findings: Option<crate::kat::KatRecord>,
 }
 
 /// `auto <chain>` / `auto <flow> --then …`.
@@ -473,6 +479,17 @@ pub fn execute(
         // were refused on every attempt), the refusal is still recorded,
         // with the agent's block kept, so it can be looked at.
         let failed_before = !verdict.problems.is_empty();
+        // Re-checked by hand: its agent didn't run again, so the findings
+        // are the ones it made last time (kept when its check broke the
+        // chain), not a missing block.
+        let carried = recheck
+            .then(|| start.rechecked_findings.clone())
+            .flatten()
+            .filter(findings::deliverable)
+            .map(|rec| findings::carry(rec, &ws.home, chain_id.as_deref(), i));
+        if carried.is_some() {
+            links[i].findings = carried.clone();
+        }
         if let (Some(max_bytes), false) = (
             findings::budget(chain, &flows, i),
             failed_before && outcome.report.is_none(),
@@ -484,14 +501,19 @@ pub fn execute(
                 max_bytes,
                 started: link_started_at,
             };
-            let record = findings::collect(&producer, &outcome);
+            let record = carried.unwrap_or_else(|| findings::collect(&producer, &outcome));
             if failed_before {
-                // Only when the findings were why it failed.
                 let because = verdict
                     .problems
                     .iter()
                     .any(|p| p.contains(crate::exec::FINDINGS_REFUSED));
-                if because && record.verdict == "refused" {
+                // Refused findings are why it failed: kept to look at. Good
+                // findings from a link that failed its check (a gate waiting
+                // for a person) are kept for `auto resume --recheck`; they
+                // don't travel while the chain is broken.
+                if (because && record.verdict == "refused")
+                    || (!because && findings::deliverable(&record))
+                {
                     links[i].findings = Some(record);
                 }
             } else {
@@ -500,7 +522,7 @@ pub fn execute(
                         "link {} hands no findings to link {}: {}",
                         i + 1,
                         i + 2,
-                        record.notes.join("; ")
+                        crate::term::plain(&record.notes.join("; "))
                     ));
                 }
                 match (record.verdict.as_str(), &record.file) {
@@ -733,18 +755,13 @@ impl LinkRun<'_> {
             Some(r) => r,
             None => &exec::NoObserver,
         };
-        let before: Vec<Option<FileStamp>> =
-            plan.targets.iter().map(|t| FileStamp::of(t)).collect();
+        // Content before and after, file by file (a folder target by the
+        // files in it), so KAT knows exactly which files this link wrote.
+        let before = crate::tree::fingerprint(&plan.targets);
         let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
-        let after: Vec<Option<FileStamp>> = plan.targets.iter().map(|t| FileStamp::of(t)).collect();
-        let changed = Some(before != after);
-        let changed_files: Vec<PathBuf> = plan
-            .targets
-            .iter()
-            .zip(before.iter().zip(&after))
-            .filter(|(_, (b, a))| b != a)
-            .map(|(t, _)| t.clone())
-            .collect();
+        let after = crate::tree::fingerprint(&plan.targets);
+        let changed_files = crate::tree::changed(&before, &after);
+        let changed = Some(!changed_files.is_empty());
         let inputs = plan.targets.clone();
         match result {
             Ok(report) => {
