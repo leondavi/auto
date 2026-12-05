@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.1"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.3.1" src="https://img.shields.io/badge/version-0.3.1-debe80">
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=2b2b2b"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.0"><b>Download v0.3.0</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.1"><b>Download v0.3.1</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="#examples">Examples</a> ·
   <a href="docs/README.md">Docs</a> ·
@@ -305,19 +305,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.3.0](https://github.com/leondavi/auto/releases/tag/v0.3.0):
+**Or download an installer** from [release v0.3.1](https://github.com/leondavi/auto/releases/tag/v0.3.1):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.3.0_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_aarch64.dmg) |
-| Mac, Intel | [auto_0.3.0_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_x64.dmg) |
-| Windows | [auto_0.3.0_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.3.0_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_amd64.deb) or [auto_0.3.0_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.3.0/auto_0.3.0_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.0/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.0/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.3.1_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_aarch64.dmg) |
+| Mac, Intel | [auto_0.3.1_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_x64.dmg) |
+| Windows | [auto_0.3.1_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.3.1_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_amd64.deb) or [auto_0.3.1_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.1/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.1/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.3.0/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.3.1/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Reference
 
@@ -328,7 +328,7 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Write a flow by hand | `auto new <name>` | [Flow format](docs/technical/flow-format.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.0` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.1` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Continue a failed run, keeping what worked | `auto resume`, `--note "…"`, `--recheck`, `--continue` | [Resuming a failed run](docs/guides/resuming.md) |
 | Add a note to a run while it works | `auto note "…"`, `--now`, `--hard` | [Live notes](docs/guides/live-notes.md) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, or `c` in `auto ui`; `auto resume` | [Chains](docs/guides/chains.md) |
@@ -347,7 +347,40 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.3.0
+## What's new in 0.3.1
+
+Fixes and small changes from building a 40,000-line game with auto and KAT, and from two reviews of the code.
+
+- **KAT findings wait at an approval gate.** A KAT link that breaks on its own `check` (a gate waiting for a person to answer its open questions) now keeps its findings. After `auto resume <id> --recheck`, the next link receives them. Before, they were lost. See [Waiting for a person](docs/guides/chains.md#waiting-for-a-person).
+- **Open questions are never trimmed before claims.** Over its budget, a packet now drops hypotheses and claims (all but the first) before any open question, and names each question it drops. A dropped question is a decision the next agent makes without knowing it was open.
+- **Fixed: evidence in read-only folders.** Quotes from a folder given with `--read-dir` (or `"read_only": true`) were always demoted to hypotheses as "outside the allowed folders". They are checked now.
+- **Fixed: a project folder as the target.**
+  - With `--path <project>`, a KAT link could cite a file it had just written; now each changed file in the folder counts as its own.
+  - `must_edit` no longer counts a build or `git status` as an edit, and no longer misses edits in a large repository. In a git repository, files git ignores are left out; elsewhere, `.git`, `node_modules` and `target`.
+  - Resuming a chain whose handed-over folder changed since the handover now stops and says so (pass `--as-is`), instead of quietly continuing on half-edited files.
+- **Fixed: retries are judged on the whole unit.** A retry that keeps the previous attempt's edit and only fixes what the check complained about no longer fails with "no target file was changed". An output written by an earlier attempt still counts.
+- **Fixed: KAT quotes and freshness.**
+  - A quote copied across a blank line is found.
+  - A repeated log line whose quoted copy changed is reported as changed, not "moved".
+  - A cited file swapped for a link to another file is stale, not read.
+  - An `absent` quote in a log that grew past 8 MB is stale, not "holds".
+  - Many demoted claims no longer get a packet refused.
+  - Packet text is cleaned of terminal escape codes before it is printed.
+- **Fixed: allowed commands with environment settings.** `GAME_SMOKE=1 godot *` became `shell(GAME_SMOKE=1)` for Copilot and `run_shell_command(GAME_SMOKE=1)` for Gemini. Now it is `godot`.
+- **Smaller fixes and changes:**
+  - Skills can name their own folder: `{{skill_dir:<name>}}` is filled in inside skill text, as in prompts and checks.
+  - `auto show --json` lists each chain link's `kat`.
+  - A retry sees the last 2,000 characters of a failed check's output (was 600).
+  - A fallback agent that isn't installed no longer hides why the unit failed.
+- **New recipes** in [agent_start_here.md](agent_start_here.md), built from parts auto already has:
+  - an independent acceptance check against the request;
+  - decisions a person makes between links, kept in `DECISIONS.md`;
+  - builders working at the same time, each in its own git worktree.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.3.0
 
 - **Findings that carry their evidence: KAT.** In a chain, the link that investigates can now hand the next link its findings, next to its files, so the next agent doesn't read the same logs again. Turn it on with `"kat": true` on that link.
   - Each claim quotes a file or log line word for word. auto finds every quote in its file before the findings travel, and works out the line numbers itself.
@@ -359,9 +392,6 @@ Agents use auto too. They find flows (`auto list --json`), preview and run them,
 - **Flow files say what they are.** New flows start with `"auto": "flow/1"`. `auto new`, `auto create` and the chain builder write it, and the shipped flows carry it. Flows without it load exactly as before. A flow written for a newer auto says so plainly instead of half-loading, and a KAT note saved in a flows folder isn't mistaken for a flow.
 - **Fixed: agent handover checks the right process.** When a brief says a job is still running, a process with the same program name used to be enough, so a reused process id running a different script passed. Now the arguments must match too, and quoted arguments in a brief are understood.
 - **Clearer: an agent out of usage says so.** When an agent CLI stops because its account reached a usage limit, the failure now says exactly that, with the agent's own words about when it resets, instead of an exit code and a page of JSON. Continue later with `auto resume`, or switch agents with `--brand` or `--fallback`.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.2.5
 

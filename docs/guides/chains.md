@@ -116,11 +116,11 @@ Turn it on for the link that investigates:
 **What happens:**
 
 1. The investigating agent is told to end its reply with a ` ```kat ` block: a summary, **claims** (things it saw, each quoting a file word for word), **hypotheses** (things it suspects, with a way to test them), open questions, where to look first, and what it did not examine.
-2. **auto checks it before it travels.** Every quote must really be in its file (auto works out the line numbers itself). A claim whose quote isn't found, whose file is outside the folders the agent could read, or that cites a file the same link wrote, becomes a hypothesis: never dropped, never passed off as fact. Over the budget, the least important parts are left out, each named. A link that was asked for findings and wrote none, or wrote one that is refused, fails that attempt with the reason: its `retries` and fallback get another try, told what was wrong (`"retries": 1` on an investigating link is a good default). When they run out, the chain breaks there, like a missing output file.
+2. **auto checks it before it travels.** Every quote must really be in its file (auto works out the line numbers itself). The agent's work folder and every folder it was given count, read-only ones (`--read-dir`) included. A claim whose quote isn't found, whose file is outside those folders, or that cites a file the same link wrote, becomes a hypothesis: never dropped, never passed off as fact. With a folder as the target, "a file the same link wrote" means each file in it whose content changed; in a git repository, files git ignores (build output, test logs) don't count as written, so a log the link produced by running the tests stays citable, with a note. Over the budget, the least important parts are left out, each named. Open questions go last: a dropped question is a decision the next link would make without knowing it was open. A link that was asked for findings and wrote none, or wrote one that is refused, fails that attempt with the reason: its `retries` and fallback get another try, told what was wrong (`"retries": 1` on an investigating link is a good default). When they run out, the chain breaks there, like a missing output file.
 3. **auto looks again when the next link starts**, and marks every quote: *fresh*, *holds as of then; N newer lines since* (a log that kept growing), *moved*, *changed* (with what the line says now), or *stale, re-verify*. If the repository has new commits since, it says so.
 4. The next link's prompt gets the findings as one fenced block, with the words: citations checked, conclusions not; confirm the claim your plan depends on most; the repository wins.
 
-The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), so `auto resume` delivers it again, looked at afresh, hours later. To see what a link handed over: `auto kat show <that kat.json>`. To test a packet yourself: `auto kat check <file>` (exit 1 when refused).
+The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), so `auto resume` delivers it again, looked at afresh, hours later. A link that breaks on its own `check` keeps its findings too: put an [approval gate](#waiting-for-a-person) on the investigating link (so a person can answer its open questions first), and after `auto resume <id> --recheck` the next link receives them. To see what a link handed over: `auto kat show <that kat.json>`. To test a packet yourself: `auto kat check <file>` (exit 1 when refused).
 
 **When to turn it on:** when the next link would otherwise re-read what this one read: diagnose then fix, triage logs then act, review then revise. **Leave it off** when the output file already says everything (draft then polish): the file is the whole message.
 
@@ -166,14 +166,22 @@ Resuming:
 - Runs in the original folder and auto home, with the original options, and with your flows as they are *now*, so a prompt you just fixed is used.
 - Reuses the links that already succeeded. They aren't run or paid for again.
 - Gives the broken link exactly what it received the first time. A link that edits in place has usually changed those files before it broke, so auto restores them from a copy it took at handover time (up to 20 MB per link). Your current versions are saved next to the copy first. `--as-is` skips the restore.
+- A handed-over **folder** (a whole project) is never copied. If its content changed since the handover, resuming stops and says so; pass `--as-is` to continue on the folder as it is now. (In a git repository, files git ignores, such as build output, don't count as changes.)
 - Can't change *what* is resumed: `--path`, `--each`, `--jobs` and `--then` are refused (run the chain again instead). `--dry-run` shows the plan without restoring or running anything.
 - Records a new chain run linked to the old one. Each run can be resumed once; resume the newest one, or pass `--again`.
+
+## Waiting for a person
+
+A link's `check` can wait for a person: `"check": "test -f {{path}}/APPROVED"`. The chain breaks there as *broken*, with the work ready to look at. To approve: `touch <path>/APPROVED && auto resume <id> --recheck`. That runs the check again without paying for the agent, then continues. To reject, change the work or the prompt and run `auto resume <id>`, which runs that link again.
+
+The same gate lets a person settle what an investigating link couldn't. Give the KAT link the gate, read its open questions (`auto kat show` on its `kat.json`, or the run's report), and write the answers into a file the project keeps, such as `DECISIONS.md`: each one with its reason and the line of the design it rests on. Then approve. The next link receives the findings; have its prompt ask it to follow `DECISIONS.md` and to report, per decision, where it followed or deviated. A file in the repository is better than a note for this: it is versioned, later links and reviewers can read it, and KAT can quote it.
 
 ## Cost limits
 
 `--max-cost 2.00` (or `"max_cost"` in a flow or chain) caps what one run may spend, in US dollars, as reported by the agent. With no cap, nothing changes.
 
-- Before every paid agent step, auto compares the run's spend so far with the cap. A step that's already running always finishes, so a run can end slightly over the cap.
+- Before every paid agent step, auto compares the run's spend so far with the cap. A step that's already running always finishes, so a run can end slightly over the cap; with `--jobs N`, up to N steps can be running when the cap is reached.
+- A `check` that starts another auto run (an acceptance reviewer, say) is a run of its own: its cost is in its own record, not counted against this run's cap. Give it its own `--max-cost`.
 - In a terminal, reaching the cap pauses and asks you to raise it by the `--raise-cost` amount (default: the cap again), raise it by an amount you type, or stop. Without a terminal (CI, agents, `--json`), the run stops.
 - A run stopped by its cap fails with "cost limit reached". A chain stopped that way can be resumed with a higher cap: `auto resume <id> --max-cost 5`.
 - For a chain, the cap covers the whole chain. A resumed chain counts only what it spends itself.

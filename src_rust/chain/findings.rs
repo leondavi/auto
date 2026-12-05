@@ -101,9 +101,15 @@ pub struct Producer<'a> {
 pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
     let folder = match p.chain_id {
         Some(id) => kat::folder(p.home, id, p.index),
-        None => std::env::temp_dir()
-            .join(format!("auto-kat-{}", std::process::id()))
-            .join(p.index.to_string()),
+        // No run history: a private folder for this process, made once
+        // (never a guessable path in a shared temp folder).
+        None => {
+            static NO_HISTORY: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+            NO_HISTORY
+                .get_or_init(|| crate::exec::private_temp_dir("auto-kat").ok())
+                .as_ref()
+                .map_or_else(PathBuf::new, |d| d.join(p.index.to_string()))
+        }
     };
     let refused = |reason: String, raw: Option<String>| KatRecord {
         verdict: "refused".into(),
@@ -209,9 +215,31 @@ pub fn resumed(
 /// A link's saved packet, if the gate let one through.
 fn saved_packet(link: &ChainLink) -> Option<PathBuf> {
     let rec = link.findings.as_ref()?;
-    matches!(rec.verdict.as_str(), "accepted" | "trimmed")
+    deliverable(rec)
         .then(|| rec.file.as_ref().map(PathBuf::from))
         .flatten()
+}
+
+/// The gate let the packet through, and it was saved.
+pub fn deliverable(rec: &KatRecord) -> bool {
+    matches!(rec.verdict.as_str(), "accepted" | "trimmed") && rec.file.is_some()
+}
+
+/// A packet from an earlier run, carried into this one: copied into this
+/// run's own history folder (packet and raw block), so pruning the earlier
+/// run can't take it away. Freshness is judged again on delivery.
+pub fn carry(mut rec: KatRecord, home: &Path, chain_id: Option<&str>, index: usize) -> KatRecord {
+    let Some(id) = chain_id else {
+        return rec;
+    };
+    let folder = kat::folder(home, id, index);
+    if let Some(text) = rec.file.as_ref().and_then(|f| fs::read_to_string(f).ok()) {
+        rec.file = save(&folder, PACKET_FILE, &text).or(rec.file.take());
+    }
+    if let Some(text) = rec.raw.as_ref().and_then(|f| fs::read_to_string(f).ok()) {
+        rec.raw = save(&folder, RAW_FILE, &text).or(rec.raw.take());
+    }
+    rec
 }
 
 /// The agent's final message: the last step of the last attempt (the one
@@ -235,6 +263,9 @@ fn self_written(plan: &crate::compose::Plan, changed: &[PathBuf]) -> Vec<PathBuf
 
 /// Write `text` to `folder/name`; the file's path, or `None`.
 fn save(folder: &Path, name: &str, text: &str) -> Option<String> {
+    if folder.as_os_str().is_empty() {
+        return None; // no private folder to keep it in
+    }
     fs::create_dir_all(folder).ok()?;
     let file = folder.join(name);
     fs::write(&file, text).ok()?;
@@ -244,12 +275,22 @@ fn save(folder: &Path, name: &str, text: &str) -> Option<String> {
 /// Evidence may come from wherever the agent could read: its work folder
 /// and every folder auto gave it (as resolved by compose).
 fn roots_of(plan: &crate::compose::Plan) -> Roots {
-    let given = plan
+    // Read-only folders (`--read-dir`, `{"read_only": true}`) are kept apart
+    // from `add_dirs`, but the agent reads them all the same: logs to
+    // investigate usually come in exactly that way.
+    let given: Vec<PathBuf> = plan
         .steps
         .first()
-        .map(|s| s.request.add_dirs.as_slice())
+        .map(|s| {
+            s.request
+                .add_dirs
+                .iter()
+                .chain(&s.request.read_only_dirs)
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
-    Roots::new(&plan.workdir, given)
+    Roots::new(&plan.workdir, &given)
 }
 
 /// Gating inside each attempt of a producing link: no block, or a packet

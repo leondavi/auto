@@ -952,8 +952,21 @@ pub struct FileStamp {
 }
 
 impl FileStamp {
-    /// Stamp a file as it is now (`None` if it can't be read).
+    /// Stamp a file as it is now (`None` if it can't be read). A folder
+    /// is stamped by its content files (see [`crate::tree`]): `size` is how
+    /// many, `hash` covers each one's path and content.
     pub fn of(path: &Path) -> Option<FileStamp> {
+        if path.is_dir() {
+            let listing: String = crate::tree::fingerprint(&[path.to_path_buf()])
+                .iter()
+                .map(|(f, h)| format!("{}\0{h:016x}\n", f.display()))
+                .collect();
+            return Some(FileStamp {
+                path: path.display().to_string(),
+                size: listing.lines().count() as u64,
+                hash: fnv_hex(listing.as_bytes()),
+            });
+        }
         let bytes = fs::read(path).ok()?;
         Some(FileStamp {
             path: path.display().to_string(),

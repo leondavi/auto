@@ -34,28 +34,11 @@ pub(super) fn declared_failure(text: &str) -> Option<String> {
         })
 }
 
-/// A content fingerprint of every file under `targets` (files, or files
-/// inside target folders), to tell whether an attempt changed anything.
+/// A content fingerprint of every file under `targets` (files, or the
+/// content files inside target folders: see [`crate::tree`]), to tell
+/// whether an attempt changed anything.
 pub(super) fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
-    use std::hash::{Hash, Hasher};
-    let mut files = Vec::new();
-    let mut stack: Vec<PathBuf> = targets.to_vec();
-    while let Some(p) = stack.pop() {
-        if files.len() >= 5000 {
-            break; // enough to notice a change; don't hash a whole disk
-        }
-        if p.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                stack.extend(rd.flatten().map(|e| e.path()));
-            }
-        } else {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            std::fs::read(&p).ok().hash(&mut h);
-            files.push((p, h.finish()));
-        }
-    }
-    files.sort();
-    files
+    crate::tree::fingerprint(targets)
 }
 
 /// What went wrong in a failed attempt, written for the next attempt's
@@ -276,7 +259,9 @@ pub(super) fn run_check(
     let cmd = &render_shell(cmd, plan);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => {
-            let mut output = process::tail(&format!("{}{}", r.stdout, r.stderr), 600);
+            // As much as a retry is told (`attempt_feedback`): a compiler
+            // error or a reviewer's list of gaps rarely fits in less.
+            let mut output = process::tail(&format!("{}{}", r.stdout, r.stderr), 2000);
             // A killed check's output just stops: its last line must say why.
             if r.timed_out {
                 let limit = timeout.map_or(String::new(), |t| format!(" after {}s", t.as_secs()));

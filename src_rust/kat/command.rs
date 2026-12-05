@@ -47,9 +47,13 @@ pub fn check(file: &Path, roots: &[PathBuf], max_bytes: Option<usize>, json: boo
                     json!({"verdict": "refused", "reason": refused.reason, "notes": refused.notes});
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
-                println!("{} kat/1 refused: {}", term::red("✗"), refused.reason);
+                println!(
+                    "{} kat/1 refused: {}",
+                    term::red("✗"),
+                    term::plain(&refused.reason)
+                );
                 for n in &refused.notes {
-                    println!("  {}", term::muted(n));
+                    println!("  {}", term::muted(&term::plain(n)));
                 }
             }
             bail!("the packet was refused")
@@ -95,7 +99,7 @@ fn print_admitted(a: &Admitted, verdicts: &[Vec<Verdict>]) {
         a.hypotheses.len()
     );
     for (i, c) in a.claims.iter().enumerate() {
-        println!("  {}. {}", i + 1, c.claim);
+        println!("  {}. {}", i + 1, term::plain(&c.claim));
         for (j, e) in c.evidence.iter().enumerate() {
             let at = match e.lines {
                 Some((from, to)) if from == to => format!("{}:{from}", e.path),
@@ -118,10 +122,15 @@ fn print_admitted(a: &Admitted, verdicts: &[Vec<Verdict>]) {
                 None if e.matches > 1 => (term::gold("~"), String::new()),
                 None => (term::green("✓"), String::new()),
             };
-            println!("     {mark} {at}  {what}{many}{}", term::muted(&label));
+            println!(
+                "     {mark} {}  {}{many}{}",
+                term::plain(&at),
+                term::plain(&what),
+                term::muted(&term::plain(&label))
+            );
         }
     }
     for n in &a.notes {
-        println!("  {} {}", term::muted("·"), term::muted(n));
+        println!("  {} {}", term::muted("·"), term::muted(&term::plain(n)));
     }
 }

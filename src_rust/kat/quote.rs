@@ -93,8 +93,7 @@ pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>)
     if needle.is_empty() {
         return None;
     }
-    // Same length as `norm`, with line breaks as spaces: byte offsets agree.
-    let flat = norm.replace('\n', " ");
+    let (flat, at_norm) = flatten(norm);
     let starts: Vec<usize> = flat.match_indices(&needle).map(|(i, _)| i).collect();
     if starts.is_empty() {
         return None;
@@ -114,14 +113,38 @@ pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>)
     } else {
         (narrowed, false)
     };
-    let at = chosen[0];
-    let end = at + needle.len();
+    let at = at_norm[chosen[0]];
+    let end = at_norm[chosen[0] + needle.len() - 1] + 1;
     Some(Found {
         lines: (line_at(norm, at), line_at(norm, end.saturating_sub(1))),
         count: chosen.len(),
         context_ignored,
         span: (at, end),
     })
+}
+
+/// `norm` as one line: each run of line breaks becomes one space (lines are
+/// already trimmed, so a blank line between two others must not leave two
+/// spaces a quote can't match). With it, where each of its bytes is in
+/// `norm`, for line numbers and spans.
+fn flatten(norm: &str) -> (String, Vec<usize>) {
+    let mut flat = String::with_capacity(norm.len());
+    let mut at = Vec::with_capacity(norm.len());
+    let mut gap = false;
+    for (i, c) in norm.char_indices() {
+        if c == '\n' {
+            gap = true;
+            continue;
+        }
+        if gap && !flat.is_empty() {
+            flat.push(' ');
+            at.push(i - 1);
+        }
+        gap = false;
+        flat.push(c);
+        at.extend(i..i + c.len_utf8());
+    }
+    (flat, at)
 }
 
 /// The line (1-based) holding byte `offset` of a normalised text. Counts on
@@ -286,6 +309,23 @@ mod tests {
         let norm = normalise("menu\nle prix du café\nfin");
         let f = find(&norm, "le prix du café", None, None).unwrap();
         assert_eq!(f.lines, (2, 2));
+    }
+
+    #[test]
+    fn a_quote_across_a_blank_line_is_found_on_the_right_lines() {
+        let norm =
+            normalise("intro\nfirst paragraph ends here\n\n   \nsecond paragraph starts\nend");
+        let f = find(&norm, "ends here\n\nsecond paragraph", None, None).unwrap();
+        assert_eq!(f.lines, (2, 5));
+        assert_eq!(&norm[f.span.0..f.span.1], "ends here\n\n\nsecond paragraph");
+        let f = find(
+            &norm,
+            "second paragraph starts end",
+            Some("ends here"),
+            None,
+        )
+        .unwrap();
+        assert_eq!((f.lines, f.context_ignored), ((5, 6), false));
     }
 
     #[test]

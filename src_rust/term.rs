@@ -154,3 +154,12 @@ pub fn step_banner(index: usize, total: usize, label: &str) {
         );
     }
 }
+
+/// Text from an agent or a file, safe to print: every control character
+/// (escape sequences that could retitle the terminal, write the clipboard
+/// or move the cursor, and line breaks) becomes a space.
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}

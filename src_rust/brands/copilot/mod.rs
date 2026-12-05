@@ -90,7 +90,9 @@ const SUBCOMMAND_TOOLS: &[&str] = &[
 /// fixed subcommand (`git *`) still allows the whole tool. A pair Copilot
 /// doesn't recognise is refused, never widened.
 fn shell_rule(pattern: &str) -> String {
-    let mut words = pattern.split_whitespace();
+    // Leading `NAME=value` words set the environment; the program comes
+    // after them (`GAME_SMOKE=1 godot *` → `shell(godot)`).
+    let mut words = super::command_words(pattern);
     let head = words.next().unwrap_or(pattern);
     let sub = words
         .next()
@@ -119,6 +121,9 @@ mod tests {
         assert_eq!(shell_rule("git -C *"), "shell(git)");
         assert_eq!(shell_rule("python3 -I *check.py *"), "shell(python3)");
         assert_eq!(shell_rule("auto handover *"), "shell(auto)");
+        assert_eq!(shell_rule("GAME_SMOKE=1 godot *"), "shell(godot)");
+        assert_eq!(shell_rule("A=1 B_2=x cargo test*"), "shell(cargo test)");
+        assert_eq!(shell_rule("GAME_SHOT=* godot *"), "shell(godot)");
         let req = AgentRequest {
             allow_commands: vec!["git status*".into()],
             autonomy: Autonomy::Edits,

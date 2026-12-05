@@ -108,6 +108,10 @@ pub struct Checked {
     /// The file changed while the producing step ran.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed_during_step: bool,
+    /// `prefix`/`suffix` matched next to the quote when it was checked, so
+    /// on delivery the same quote elsewhere, without them, is not "moved".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_held: bool,
 }
 
 /// Why a packet may not travel.
@@ -286,6 +290,7 @@ fn check(e: &Evidence, ctx: &GateCtx) -> Result<Checked, String> {
         .ok_or_else(|| "the quote is not in the file".to_string())?;
     checked.lines = Some(found.lines);
     checked.matches = found.count;
+    checked.context_held = (e.prefix.is_some() || e.suffix.is_some()) && !found.context_ignored;
     checked.quoted = cut(&quote::lines(&norm, found.lines), 300);
     Ok(checked)
 }
@@ -317,11 +322,14 @@ const DELIVERY_RESERVE: usize = 120;
 
 /// Load-dependent detachment: over budget, leave out the least important
 /// parts (each named), in this order: what each quote shows, extra
-/// evidence, what wasn't examined, open questions, hypotheses, then claims
-/// from the end. Refused when even the summary and one claim don't fit.
+/// evidence, what wasn't examined, where to look, hypotheses, claims from
+/// the end (the first one stays), and only then open questions, each named.
+/// Open questions go last because they are short and a dropped one is a
+/// decision the next step makes without knowing it was open. Refused when
+/// even the summary and one claim don't fit.
 fn fit(a: &mut Admitted) -> Result<(), Refused> {
     let mut trimmed: Vec<String> = Vec::new();
-    let own_notes = a.notes.len();
+    let mut own_notes = a.notes.len();
     loop {
         // Measured with the "not included" note in place: it is delivered
         // too, so it counts against the budget.
@@ -354,13 +362,22 @@ fn fit(a: &mut Admitted) -> Result<(), Refused> {
             note_once(&mut trimmed, "parts of the not-examined list");
         } else if a.next_focus.pop().is_some() {
             note_once(&mut trimmed, "parts of the where-to-look list");
-        } else if a.open_questions.pop().is_some() {
-            note_once(&mut trimmed, "open questions");
         } else if let Some(h) = a.hypotheses.pop() {
             trimmed.push(format!("hypothesis \"{}\"", cut(h.claim(), 60)));
+        } else if own_notes > 1 {
+            // The gate's own notes (demotions, evidence left out) count
+            // too: one line instead of many before any claim goes.
+            a.notes.truncate(own_notes);
+            let n = own_notes;
+            a.notes = vec![format!(
+                "{n} notes from the gate (claims demoted to hypotheses, evidence left out) are not shown here; `auto kat check` on the saved reply lists them"
+            )];
+            own_notes = 1;
         } else if a.claims.len() > 1 {
             let c = a.claims.pop().unwrap_or_default();
             trimmed.push(format!("claim \"{}\"", cut(&c.claim, 60)));
+        } else if let Some(q) = a.open_questions.pop() {
+            trimmed.push(format!("open question \"{}\"", cut(&q, 60)));
         } else {
             return Err(Refused {
                 reason: format!(
