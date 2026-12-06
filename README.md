@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.1"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
-  <img alt="Version 0.3.1" src="https://img.shields.io/badge/version-0.3.1-debe80">
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.2"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=debe80&label=download"></a>
+  <img alt="Version 0.3.2" src="https://img.shields.io/badge/version-0.3.2-debe80">
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=2b2b2b"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-supported-2b2b2b?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-2b2b2b?logo=windows">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.1"><b>Download v0.3.1</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.2"><b>Download v0.3.2</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="#examples">Examples</a> ·
   <a href="docs/README.md">Docs</a> ·
@@ -305,19 +305,19 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex
 ```
 
-**Or download an installer** from [release v0.3.1](https://github.com/leondavi/auto/releases/tag/v0.3.1):
+**Or download an installer** from [release v0.3.2](https://github.com/leondavi/auto/releases/tag/v0.3.2):
 
 | Your computer | File |
 |---|---|
-| Mac, Apple Silicon | [auto_0.3.1_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_aarch64.dmg) |
-| Mac, Intel | [auto_0.3.1_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_x64.dmg) |
-| Windows | [auto_0.3.1_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_x64-setup.exe) |
-| Debian / Ubuntu | [auto_0.3.1_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_amd64.deb) or [auto_0.3.1_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.3.1/auto_0.3.1_arm64.deb) |
-| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.1/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.1/auto-aarch64-unknown-linux-gnu.tar.gz) |
+| Mac, Apple Silicon | [auto_0.3.2_aarch64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.2/auto_0.3.2_aarch64.dmg) |
+| Mac, Intel | [auto_0.3.2_x64.dmg](https://github.com/leondavi/auto/releases/download/v0.3.2/auto_0.3.2_x64.dmg) |
+| Windows | [auto_0.3.2_x64-setup.exe](https://github.com/leondavi/auto/releases/download/v0.3.2/auto_0.3.2_x64-setup.exe) |
+| Debian / Ubuntu | [auto_0.3.2_amd64.deb](https://github.com/leondavi/auto/releases/download/v0.3.2/auto_0.3.2_amd64.deb) or [auto_0.3.2_arm64.deb](https://github.com/leondavi/auto/releases/download/v0.3.2/auto_0.3.2_arm64.deb) |
+| Any Linux | [auto-x86_64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.2/auto-x86_64-unknown-linux-gnu.tar.gz) or [auto-aarch64-unknown-linux-gnu.tar.gz](https://github.com/leondavi/auto/releases/download/v0.3.2/auto-aarch64-unknown-linux-gnu.tar.gz) |
 
 **Or build from source** (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/leondavi/auto`
 
-Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.3.1/SHA256SUMS). `auto --version` tells you which auto you have.
+Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases/download/v0.3.2/SHA256SUMS). `auto --version` tells you which auto you have.
 
 ## Reference
 
@@ -328,7 +328,7 @@ Checksums for every file: [SHA256SUMS](https://github.com/leondavi/auto/releases
 | Write a flow by hand | `auto new <name>` | [Flow format](docs/technical/flow-format.md) |
 | Teach your agents auto's format | `auto teach --user` | [Creating flows](docs/guides/creating-flows.md#inside-your-agents-own-session) |
 | Run over many files, in parallel, with retries | `--each --jobs 4 --retries 1 --fallback codex` | [Automation and CI](docs/guides/automation-and-ci.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.1` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.2` | [Automation and CI](docs/guides/automation-and-ci.md#github-actions) |
 | Continue a failed run, keeping what worked | `auto resume`, `--note "…"`, `--recheck`, `--continue` | [Resuming a failed run](docs/guides/resuming.md) |
 | Add a note to a run while it works | `auto note "…"`, `--now`, `--hard` | [Live notes](docs/guides/live-notes.md) |
 | Chain flows, then resume if one breaks | `auto draft -p notes.md --then polish_docs`, or `c` in `auto ui`; `auto resume` | [Chains](docs/guides/chains.md) |
@@ -347,7 +347,33 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
 
-## What's new in 0.3.1
+## What's new in 0.3.2
+
+Fixes from a field review of a long build with KAT, and from a new benchmark of Opus at its lowest effort.
+
+- **Nothing a trim cuts is lost.** When a KAT packet is over its budget, auto now keeps the whole packet, checked the same way, beside the trimmed one. The next agent is told the `auto kat show` command that prints it, so a cut `shows` note or quote is a lookup away, not a second investigation. It travels through `auto resume` with the packet.
+- **Clearer rules for the agent writing findings.** The KAT instructions now:
+  - list the size caps (20 items per list, 5 quotes per claim) and the real trim order (the old text said "from the end");
+  - separate what a file shows ("the log stops after `swap: waiting`") from a conclusion ("the swap stalled"), which belongs in a hypothesis with a test;
+  - say that a quote from a review or earlier findings shows only what that document says.
+
+  The next agent is told the same.
+- **The exact prompts, as data: `--dry-run --json`.** A flow or chain run with `--dry-run --json` prints every step's whole prompt and skills text, the command auto would start, and the checks that must pass, as JSON. Before, `--dry-run` printed only a display you had to strip. `agent_start_here.md` now tells agents to run steps with auto rather than paste prompts into their own subagents, and to use this when a step really must run elsewhere.
+- **Fixed: work that couldn't be tested was reported as failed.** auto's honest-failure instruction made agents end with `AUTO_FAILED` when a headless run refused their own test command, even after a correct fix. That was 4 of 72 runs in the benchmark below, and it broke two chains. Work that is done but untested is now reported in the reply, not as a failure: testing is what a flow's `check` is for.
+- **Clearer: `must_edit` says what it checked.** "no target file was changed (checked: findings.md)". In a chain, a link gets the previous link's `outputs` as its targets, which the old message hid.
+- **A new benchmark: [context](docs/benchmarks/context/README.md).** 78 runs with every agent on Opus at low effort and the smallest auto-compact window (100k): one agent alone, a Claude Code subagent, an auto chain with a findings file, and an auto chain with KAT.
+  - No run came near the window: the peak was 36.8k tokens, with no compactions.
+  - One agent alone was cheapest.
+  - On the one long task, with three faults in one report, the KAT chain passed 5 of 6 runs; the prose chain passed 1 of 6. The prose findings named the missed fault every time, but as an aside.
+- **Agent guide:**
+  - `--check` is how a project adds its own tests to a shared flow or a skill's gate.
+  - The acceptance recipe looks at screenshots under the conditions that matter (season, screen shape, frame rate).
+  - A shared resource such as game windows is limited in the script that uses it.
+
+<details>
+<summary><b>Earlier releases</b></summary>
+
+### 0.3.1
 
 Fixes and small changes from building a 40,000-line game with auto and KAT, and from two reviews of the code.
 
@@ -376,9 +402,6 @@ Fixes and small changes from building a 40,000-line game with auto and KAT, and 
   - an independent acceptance check against the request;
   - decisions a person makes between links, kept in `DECISIONS.md`;
   - builders working at the same time, each in its own git worktree.
-
-<details>
-<summary><b>Earlier releases</b></summary>
 
 ### 0.3.0
 

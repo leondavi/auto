@@ -1,0 +1,57 @@
+diff --git a/lib/dedupe.awk b/lib/dedupe.awk
+index 1a52231..8838463 100644
+--- a/lib/dedupe.awk
++++ b/lib/dedupe.awk
+@@ -3,7 +3,7 @@
+ # Input and output: order_id,customer,day,amount_cents
+ BEGIN { FS = OFS = "," }
+ {
+-  key = $2 "|" $3 "|" int($4 / 100)
++  key = $1
+   if (key in seen) {
+     print "dedupe: dropped " $1 " as resubmission of " seen[key] > "/dev/stderr"
+     next
+diff --git a/lib/invoice.awk b/lib/invoice.awk
+index 89d817f..94672e9 100644
+--- a/lib/invoice.awk
++++ b/lib/invoice.awk
+@@ -7,5 +7,8 @@ BEGIN { FS = "," }
+   cents[k] += $4
+ }
+ END {
+-  for (k in n) printf "%s orders=%d total=%d.%02d\n", k, n[k], int(cents[k] / 100), cents[k] % 100
++  for (k in n) {
++    c = cents[k] < 0 ? -cents[k] : cents[k]
++    printf "%s orders=%d total=%s%d.%02d\n", k, n[k], (cents[k] < 0 ? "-" : ""), int(c / 100), c % 100
++  }
+ }
+diff --git a/lib/price.awk b/lib/price.awk
+index a747081..02b6e2b 100644
+--- a/lib/price.awk
++++ b/lib/price.awk
+@@ -5,10 +5,11 @@ BEGIN {
+   while ((getline line < discounts) > 0) {
+     if (line ~ /^#/ || line == "") continue
+     split(line, d, ",")
+-    pct[d[1]] = d[2]
++    pct[tolower(d[1])] = d[2]
+   }
+ }
+ {
+-  if ($2 in pct) $4 = int($4 * (100 - pct[$2]) / 100 + 0.5)
++  c = tolower($2)
++  if (c in pct) $4 = int($4 * (100 - pct[c]) / 100 + 0.5)
+   print
+ }
+diff --git a/lib/validate.sh b/lib/validate.sh
+index ea8228a..2944b19 100644
+--- a/lib/validate.sh
++++ b/lib/validate.sh
+@@ -5,6 +5,6 @@ awk -F, '
+   NF != 4 { print "validate: line " NR ": expected 4 fields" > "/dev/stderr"; next }
+   $1 == "" || $2 == "" { print "validate: line " NR ": empty id or customer" > "/dev/stderr"; next }
+   $3 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print "validate: line " NR ": bad day " $3 > "/dev/stderr"; next }
+-  $4 !~ /^[0-9]+$/ { print "validate: line " NR ": bad amount " $4 > "/dev/stderr"; next }
++  $4 !~ /^-?[0-9]+$/ { print "validate: line " NR ": bad amount " $4 > "/dev/stderr"; next }
+   { print }
+ ' "${1:?orders.csv}"

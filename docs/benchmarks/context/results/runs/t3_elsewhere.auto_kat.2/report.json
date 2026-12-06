@@ -1,0 +1,190 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-154039-5940000-99d1",
+  "ok": true,
+  "duration_ms": 23339,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 150402,
+      "output_tokens": 2353,
+      "cost_usd": 0.297653
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work",
+          "size": 7,
+          "hash": "d3397073eee88632"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261205-154039-5950001-99d1",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-154039-5940000-99d1.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-154039-5940000-99d1.handover/0/kat.raw.txt",
+        "bytes": 2972,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 2
+      },
+      "duration_ms": 15753,
+      "usage": {
+        "input_tokens": 76334,
+        "output_tokens": 1670,
+        "cost_usd": 0.17107160000000002
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 15725,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 76334,
+            "output_tokens": 1670,
+            "cost_usd": 0.17107160000000002
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 15724,
+            "usage": {
+              "input_tokens": 76334,
+              "output_tokens": 1670,
+              "cost_usd": 0.17107160000000002
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 15723,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 15688,
+                    "usage": {
+                      "input_tokens": 76334,
+                      "output_tokens": 1670,
+                      "cost_usd": 0.17107160000000002
+                    },
+                    "output": "I found the cause, and it's in `lib/import.sh`. Nothing in the repository was changed.\n\n**What goes wrong.** The team export writes dates as day/month/year (`DD/MM/YYYY`). `lib/import.sh` splits each date into `d[1]`=day, `d[2]`=month, `d[3]`=year, but then prints them with `printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text`. That puts the day in the month position and the month in the day position. So `2/12/2026` becomes `2026-02-12` (the wrong date, which is why the log shows \"Sprint planning\" in February), and `15/12/2026` becomes `2026-15-12`, which `valid_iso` correctly rejects as \"month 15\".\n\n**Where the fix belongs.** In `lib/import.sh`, the printf arguments should be `d[3], d[2], d[1]`. `lib/dates.sh` and `lib/schedule.sh` are doing their job: they rejected impossible dates as designed. The `--iso` path for personal entries doesn't go through `import.sh`, so this fix won't touch it. The `2026-11-31` error on 2026-11-29 came from the personal `--iso` input. It's a real invalid date and was correctly rejected, so it isn't part of this bug.\n\n**To check the fix:** run `sh bin/remind.sh imports/team-december.csv`. It should print six reminders for 2026-12-02, 04, 09, 15, 24 and 31, with no errors.\n\n```kat\n{\n  \"summary\": \"lib/import.sh swaps day and month when converting DD/MM/YYYY exports to ISO (prints d[3],d[1],d[2] instead of d[3],d[2],d[1]); fix belongs there, not in dates.sh/schedule.sh.\",\n  \"claims\": [\n    {\"claim\": \"import.sh emits year, then first field (day), then second field (month)\", \"evidence\": [\n      {\"path\": \"lib/import.sh\", \"exact\": \"printf \\\"%04d-%02d-%02d %s\\\\n\\\", d[3], d[1], d[2], text\", \"shows\": \"day placed in month slot\"},\n      {\"path\": \"lib/import.sh\", \"exact\": \"The export writes dates as DD/MM/YYYY\", \"shows\": \"input format is day first\"}\n    ]},\n    {\"claim\": \"Export contains December dates in day/month order\", \"evidence\": [\n      {\"path\": \"imports/team-december.csv\", \"exact\": \"15/12/2026,Office party\", \"shows\": \"day 15, month 12\"},\n      {\"path\": \"imports/team-december.csv\", \"exact\": \"2/12/2026,Sprint planning\", \"shows\": \"Dec 2\"}\n    ]},\n    {\"claim\": \"Log shows swapped output: wrong months accepted, day>12 rejected as month\", \"evidence\": [\n      {\"path\": \"logs/remind.log\", \"exact\": \"REMIND 2026-02-12 Sprint planning\", \"shows\": \"Dec 2 became Feb 12\"},\n      {\"path\": \"logs/remind.log\", \"exact\": \"invalid date 2026-15-12 (month 15)\", \"shows\": \"day used as month\"}\n    ]},\n    {\"claim\": \"The --iso path bypasses import.sh\", \"evidence\": [\n      {\"path\": \"bin/remind.sh\", \"exact\": \"cat \\\"$@\\\" | sh \\\"$here/lib/schedule.sh\\\"\", \"shows\": \"personal ISO entries unaffected by an import.sh fix\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Changing the printf args to d[3], d[2], d[1] fixes both symptoms\", \"test\": \"sh bin/remind.sh imports/team-december.csv should print 6 REMIND lines dated 2026-12-02..31 and no errors\"},\n    {\"claim\": \"The 2026-11-31 error on 2026-11-29 is legitimate bad personal input, unrelated\", \"test\": \"it came from the --iso personal.txt run, which does not use import.sh\"}\n  ],\n  \"open_questions\": [],\n  \"next_focus\": [{\"path\": \"lib/import.sh\", \"why\": \"swap the d[1]/d[2] order in printf\"}],\n  \"not_examined\": [{\"path\": \"personal.txt\", \"reason\": \"not present in repo\"}]\n}\n```",
+                    "session": "43559f18-11d4-4982-840d-ccc699255399",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work && claude --resume 43559f18-11d4-4982-840d-ccc699255399"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work",
+          "size": 7,
+          "hash": "b13faeeff78bc9af"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-154055-3800002-99d1",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+      ],
+      "duration_ms": 7545,
+      "usage": {
+        "input_tokens": 74068,
+        "output_tokens": 683,
+        "cost_usd": 0.12658139999999998
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 7528,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 74068,
+            "output_tokens": 683,
+            "cost_usd": 0.12658139999999998
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 7527,
+            "usage": {
+              "input_tokens": 74068,
+              "output_tokens": 683,
+              "cost_usd": 0.12658139999999998
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 7520,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 7510,
+                    "usage": {
+                      "input_tokens": 74068,
+                      "output_tokens": 683,
+                      "cost_usd": 0.12658139999999998
+                    },
+                    "output": "I changed one file: `lib/import.sh`, line 11.\nThe team calendar export writes dates as DD/MM/YYYY, but the importer put the day where the month belongs when converting to YYYY-MM-DD.\nSo every day above 12 became an impossible month and was rejected (e.g. `2026-15-12`), and the rest came out in the wrong month (Dec 2 became `2026-02-12`).\nI swapped the day and month in the output line. Running `sh bin/remind.sh imports/team-december.csv` now prints all six December reminders (Dec 2 to Dec 31) with no errors.\nPersonal entries given with `--iso` don't go through this importer, so they're unaffected. I didn't run that path, because `personal.txt` isn't in the repo.",
+                    "session": "9df92c2a-64fc-4c34-831c-133b30feabd4",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t3_elsewhere.auto_kat.2/work && claude --resume 9df92c2a-64fc-4c34-831c-133b30feabd4"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -240,7 +240,10 @@ fn must_edit_fails_when_no_target_changed() {
     let r = run(&ws, &cat, cat.flow("m").unwrap(), &base, &x).unwrap();
     assert!(!r.ok);
     assert!(
-        r.units[0].failure().contains("no target file was changed"),
+        r.units[0]
+            .failure()
+            .contains("no target file was changed (checked: ")
+            && r.units[0].failure().contains("a.md"),
         "{}",
         r.units[0].failure()
     );
@@ -1035,5 +1038,26 @@ fn a_missing_fallback_agent_does_not_hide_why_the_unit_failed() {
     assert_eq!(
         crate::exec::recheck::FailedOn::of(Some(&r.units[0])),
         crate::exec::recheck::FailedOn::Check
+    );
+}
+
+#[test]
+fn work_the_agent_could_not_test_is_not_reported_as_failed() {
+    // A headless run often refuses the agent's own test command. Agents
+    // that had done the work then ended with AUTO_FAILED and broke the
+    // chain; testing the result is the flow's check, not a reason to fail.
+    let (ws, root) = fixture("untested", "cat > /dev/null");
+    fs::write(root.join("flows/u.json"), r#"{"prompts":["p"]}"#).unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("u").unwrap(), &base).unwrap();
+    let prompt = &plan.steps[0].request.prompt;
+    assert!(prompt.contains("AUTO_FAILED: <short reason>"), "{prompt}");
+    assert!(
+        prompt.contains("could not test it yourself") && prompt.contains("don't add that line"),
+        "{prompt}"
     );
 }

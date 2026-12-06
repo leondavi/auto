@@ -401,3 +401,86 @@ fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
         .unwrap();
     assert!(file.contains(&new_id), "copied into the new run: {file}");
 }
+
+#[test]
+fn what_the_budget_cut_stays_readable_by_the_next_link() {
+    // 20 long hypotheses and 20 long open questions: over the 12 KB budget,
+    // so hypotheses are cut from the end. The next link is told where the
+    // whole packet is, and it holds what was cut.
+    let long = |what: &str, i: usize| format!("{what} {i}: {}", "x".repeat(380));
+    let hypotheses: Vec<String> = (1..=20).map(|i| long("hypothesis", i)).collect();
+    let questions: Vec<String> = (1..=20).map(|i| long("question", i)).collect();
+    let packet = format!(
+        "Done.\n\n```kat\n{}\n```\n",
+        serde_json::json!({
+            "summary": "Misalignment after restart.",
+            "claims": serde_json::from_str::<serde_json::Value>(GOOD).unwrap(),
+            "hypotheses": hypotheses,
+            "open_questions": questions,
+        })
+    );
+    let (ws, root) = fixture("whole", &packet);
+    let out = run(&ws, &root, Start::default());
+    assert!(out.ok, "{:?}", out.error);
+    let links = links_of(&ws, out.id.as_deref().unwrap());
+    let rec = links[0].findings.as_ref().unwrap();
+    assert_eq!(rec.verdict, "trimmed");
+    let whole = Path::new(rec.file.as_ref().unwrap()).with_file_name("kat.whole.json");
+    let kept = fs::read_to_string(&whole).unwrap();
+    assert!(kept.contains("hypothesis 20:"), "{kept}");
+    let prompt = seen(&root);
+    // Cut from the list (the trim note names it, shortened).
+    assert!(!prompt.contains("\n- hypothesis 20:"), "{prompt}");
+    assert!(prompt.contains("\n- hypothesis 1:"), "{prompt}");
+    assert!(
+        prompt.contains("What was cut is still there: `auto kat show "),
+        "{prompt}"
+    );
+    assert!(prompt.contains("kat.whole.json"), "{prompt}");
+    // The whole packet reads like any other (`auto kat show` takes it).
+    let whole_packet: crate::kat::gate::Admitted = serde_json::from_str(&kept).unwrap();
+    assert_eq!(whole_packet.hypotheses.len(), 20);
+    // The budget still holds with the pointer in it (a little room is kept).
+    let budget = rec.max_bytes;
+    let block = prompt
+        .split("# Findings from the previous step (KAT)")
+        .nth(1)
+        .unwrap();
+    assert!(block.len() <= budget + 400, "{} > {budget}", block.len());
+}
+
+#[test]
+fn a_json_dry_run_gives_every_links_whole_prompt() {
+    // For a launcher of its own (an agent's subagent, a script): the exact
+    // prompts auto would send, as data, with no display framing to strip.
+    let (ws, root) = fixture("dryjson", &reply(GOOD));
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("investigate").unwrap(), &["fix".to_string()]).unwrap();
+    let flows = check::flows(&cat, &chain).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/target.md").display().to_string()],
+        check: Some("test -s {{path}}".into()),
+        dry_run: true,
+        json: true,
+        ..FlowArgs::default()
+    };
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &flows, &args, 0, &args.paths, false).unwrap();
+    let v = output::dry_run_json(&ws, &chain, &flows, &ahead, &args).unwrap();
+    assert_eq!(v["kind"], "dry_run_chain");
+    let links = v["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2);
+    let producer = links[0]["steps"][0]["prompt"].as_str().unwrap();
+    assert!(producer.starts_with("Work on "), "{producer}");
+    assert!(producer.contains("# Findings for the next step (KAT)"));
+    assert_eq!(links[0]["kat"], 12 * 1024);
+    let consumer = links[1]["steps"][0]["prompt"].as_str().unwrap();
+    assert!(consumer.contains("will be placed here when the chain runs"));
+    // The run's --check belongs to the last link, its placeholder filled in.
+    assert!(links[0]["checks"].as_array().unwrap().is_empty());
+    let check = links[1]["checks"][0].as_str().unwrap();
+    assert!(
+        check.starts_with("test -s ") && check.contains("target.md"),
+        "{check}"
+    );
+    assert_eq!(links[1]["steps"][0]["command"]["program"], "sh");
+}

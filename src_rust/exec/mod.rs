@@ -39,7 +39,7 @@ pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
 pub use verify::FAILED_MARKER;
-use verify::{declared_failure, fingerprint, missing_outputs, run_check, NOT_PRODUCED, UNCHANGED};
+use verify::{declared_failure, fingerprint, missing_outputs, run_check, NOT_PRODUCED};
 
 /// How to execute; `None` fields fall back to the flow's own settings.
 #[derive(Debug, Clone, Default)]
@@ -745,9 +745,7 @@ fn run_attempt(
     // "Ok" with every target untouched is not ok for a flow that edits in place.
     if let (true, Some(before)) = (steps_ok && error.is_none(), &before) {
         if !plan.targets.is_empty() && *before == fingerprint(&plan.targets) {
-            error = Some(format!(
-                "{UNCHANGED} — this flow edits its targets in place"
-            ));
+            error = Some(verify::unchanged(&plan.targets));
         }
     }
     let check = if steps_ok && error.is_none() {
@@ -1209,6 +1207,49 @@ pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
         term::section("prompt", &req.prompt);
     }
     Ok(())
+}
+
+/// `--dry-run --json`: the plan as data, so another launcher (an agent
+/// handing a step to its own subagent, a CI script) can use exactly what
+/// auto would send. `prompt` is the step's prompt as composed (everything
+/// the flow, its skills, variables, targets and any KAT findings add);
+/// `command` is how auto itself would start the agent; `checks` are the
+/// commands that must pass afterwards, placeholders filled in.
+pub fn dry_run_json(ws: &Workspace, plan: &Plan, checks: &[String]) -> Result<serde_json::Value> {
+    let brand = brands::find(&ws.config, &plan.brand)
+        .with_context(|| format!("unknown brand '{}'", plan.brand))?;
+    let settings = ws.config.brand(brand.id());
+    let steps: Vec<serde_json::Value> = plan
+        .steps
+        .iter()
+        .map(|s| {
+            let req = live::dry_run_request(brand.as_ref(), plan, &s.request);
+            let inv = brand.invocation(&req, &settings);
+            serde_json::json!({
+                "label": s.label,
+                "model": s.request.model,
+                "prompt": s.request.prompt,
+                "system": s.request.system,
+                "command": {
+                    "program": inv.program,
+                    "args": inv.args,
+                    "prompt_on_stdin": inv.stdin.is_some(),
+                },
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "kind": "dry_run",
+        "flow": plan.flow,
+        "brand": plan.brand,
+        "workdir": plan.workdir,
+        "targets": plan.targets,
+        "outputs": plan.outputs,
+        "must_edit": plan.must_edit,
+        "checks": checks.iter().map(|c| verify::render_shell(c, plan)).collect::<Vec<_>>(),
+        "warnings": plan.warnings,
+        "steps": steps,
+    }))
 }
 
 /// The agent command line of each step (long arguments shortened).

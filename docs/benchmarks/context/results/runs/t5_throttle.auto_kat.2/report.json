@@ -1,0 +1,193 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-153932-0840000-9049",
+  "ok": true,
+  "duration_ms": 37355,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 205094,
+      "output_tokens": 3666,
+      "cost_usd": 0.3509268
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work",
+          "size": 5,
+          "hash": "c1562823c8eea641"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261205-153932-0840001-9049",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153932-0840000-9049.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153932-0840000-9049.handover/0/kat.raw.txt",
+        "bytes": 3103,
+        "max_bytes": 12288,
+        "claims": 3,
+        "hypotheses": 2
+      },
+      "duration_ms": 19383,
+      "usage": {
+        "input_tokens": 76580,
+        "output_tokens": 1973,
+        "cost_usd": 0.1790606
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 19366,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 76580,
+            "output_tokens": 1973,
+            "cost_usd": 0.1790606
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 19365,
+            "usage": {
+              "input_tokens": 76580,
+              "output_tokens": 1973,
+              "cost_usd": 0.1790606
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 19365,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 19332,
+                    "usage": {
+                      "input_tokens": 76580,
+                      "output_tokens": 1973,
+                      "cost_usd": 0.1790606
+                    },
+                    "output": "The limiter isn't too strict. The problem is in how request client ids are turned into limiter buckets. `bucket_of` in `lib/clientid.sh` cuts each id at the first dash (`${id%%-*}`). So `customer-prod` and `customer-test` share one bucket, `customer`, and together they get 10 requests a minute. The same happens to `zeta-prod` and `zeta-staging`, which share `zeta`.\n\n**Evidence from `logs/gateway.log`:**\n- All 232 of the 429s went to only four clients: `customer-prod` (67), `customer-test` (45), `zeta-prod` (57) and `zeta-staging` (63).\n- The limiter's DEBUG lines show the merged buckets: `bucket=customer ... count=13 limit=10` and `bucket=zeta ... count=19 limit=10`.\n\n**Where the fix belongs:** `lib/clientid.sh`. Leave `LIMIT=10` in `lib/limiter.sh` alone. The bucket should be the whole id in lowercase. The only thing to strip is a real release suffix. I couldn't find what such a suffix looks like: there are no examples anywhere in the repo.\n\n**Something the next agent needs to decide:** the comment says `\"mobile-ios\" -> \"mobile\"` is intended. That rule is what merges `customer-prod` with `customer-test`. `mobile-ios` and `mobile-android` currently share the `mobile` bucket too, but neither got a 429 this morning. Whether they should share depends on whether the platform name counts as a release suffix.\n\n**Checking the fix:** run `sh bin/serve.sh <file>`. It takes one request per line, `<unix-seconds> <client-id>`, which can be built from the log with awk.\n\nI didn't change any files.\n\n```kat\n{\n  \"summary\": \"429s come from bucket_of() in lib/clientid.sh cutting client ids at the first dash, so customer-prod/customer-test share bucket 'customer' and zeta-prod/zeta-staging share 'zeta'; LIMIT=10 itself is fine. Fix belongs in lib/clientid.sh.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of strips everything after the first dash of the lowercased id\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"customer-prod and customer-test both map to 'customer'\"},\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"some\\n# SDKs append a release suffix after a dash (\\\"mobile-ios\\\" -> \\\"mobile\\\")\", \"shows\": \"intended to strip only a release suffix\"}\n    ]},\n    {\"claim\": \"Limiter logs show merged buckets far over the limit\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10\", \"shows\": \"single 'customer' bucket used for both environments\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10\", \"shows\": \"zeta-prod/zeta-staging merged as well\"}\n    ]},\n    {\"claim\": \"Limiter uses LIMIT=10 per bucket per 60s window, matching the plan\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\\nWINDOW=60\", \"shows\": \"limit itself equals plan\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"All 232 429s in the log belong only to customer-prod (67), customer-test (45), zeta-prod (57) and zeta-staging (63), all victims of the prefix merge\", \"test\": \"awk '/status=429/{print $5}' logs/gateway.log | sort | uniq -c\"},\n    {\"claim\": \"Fix: make the bucket the full lowercased id and strip only a real release/version suffix, e.g. one that looks like a version number\", \"test\": \"Replay the log through sh bin/serve.sh and confirm customer-prod/test each get their own 10/min\"}\n  ],\n  \"open_questions\": [\"What format the release suffix actually has; whether mobile-ios and mobile-android should keep sharing one bucket\"],\n  \"next_focus\": [{\"path\": \"lib/clientid.sh\", \"why\": \"bucket_of is the bug\"}],\n  \"not_examined\": [{\"path\": \"logs/gateway.log\", \"reason\": \"only grep and awk summaries, not read line by line\"}]\n}\n```",
+                    "session": "2336ac97-6bbc-4a3e-8c1e-cd27ab83e146",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work && claude --resume 2336ac97-6bbc-4a3e-8c1e-cd27ab83e146"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work",
+          "size": 5,
+          "hash": "8dd44e9534c5a768"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153951-4950002-9049",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+      ],
+      "duration_ms": 17933,
+      "usage": {
+        "input_tokens": 128514,
+        "output_tokens": 1693,
+        "cost_usd": 0.17186620000000002
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 17908,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 128514,
+            "output_tokens": 1693,
+            "cost_usd": 0.17186620000000002
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 17907,
+            "usage": {
+              "input_tokens": 128514,
+              "output_tokens": 1693,
+              "cost_usd": 0.17186620000000002
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 17898,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 17867,
+                    "usage": {
+                      "input_tokens": 128514,
+                      "output_tokens": 1693,
+                      "cost_usd": 0.17186620000000002
+                    },
+                    "output": "I changed one file: `lib/clientid.sh`. The cause was `bucket_of()`. It cut every client id at the first dash (`${id%%-*}`), so customer-prod and customer-test shared one \"customer\" bucket, and zeta-prod and zeta-staging shared one \"zeta\" bucket. Each pair got 10 requests per minute between them, which is why both environments were cut off together.\nAll 232 429s in this morning's log belong to those four clients (67, 45, 57 and 63); no other client got a 429. The limiter is not too strict: `LIMIT=10` per 60 seconds in `lib/limiter.sh` matches the plan, and I left it alone.\nThe fix only strips a real SDK release suffix (a version number, or ios/android). mobile-ios and mobile-android still share the \"mobile\" bucket as before, and customer-prod/customer-test and zeta-prod/zeta-staging each get their own 10/min.\nNot tested: replaying the log needed a temp file, and that shell command was refused, so `bin/serve.sh` was never run on the fixed code.",
+                    "session": "b1ba6ad9-b667-4892-9c86-86f6204b7e72",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work && claude --resume b1ba6ad9-b667-4892-9c86-86f6204b7e72",
+                    "denied": [
+                      "Bash(cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work; sh lib/clientid.sh; awk '{for(i=1;i<=NF;i++) if($i ~ /^client=/){sub(\"client=\",\"\",$i); print $1, $i}}' logs/gateway.log > /tmp/rq.txt 2>/dev/null; sh bin/serve.sh /tmp/rq.txt | sort | uniq -c)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

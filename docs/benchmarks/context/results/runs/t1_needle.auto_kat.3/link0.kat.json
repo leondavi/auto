@@ -1,0 +1,126 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3243,
+  "max_bytes": 12288,
+  "admitted_at": 1796485380665,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work"
+  ],
+  "git_head": "e53ce5f42998",
+  "summary": "Rows whose amount has a thousands separator (e.g. \"1,204.50\") are dropped by the number check in lib/parse.awk. The 9 such amounts in the log add up to 19522.25, exactly the bank minus ours gap (1482913.27-1463391.02). Fix: remove commas from the amount in parse.awk before the check.",
+  "claims": [
+    {
+      "claim": "parse.awk drops any amount that doesn't match a plain-number regex with no comma allowed",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "a comma-grouped amount fails the check",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        },
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work/lib/parse.awk",
+          "exact": "dropped: amount \\\"\" amount \"\\\" is not a number",
+          "shows": "the row is dropped with a warning",
+          "lines": [
+            15,
+            15
+          ],
+          "matches": 1,
+          "quoted": "print \"WARN parse row=\" NR \" dropped: amount \\\"\" amount \"\\\" is not a number\" > \"/dev/stderr\"",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows rows with comma-grouped amounts being dropped (9 in total, among them 1,204.50, 2,310.00, 1,050.75)",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "a dropped comma-grouped amount",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"2,310.00\" is not a number",
+          "shows": "another one",
+          "lines": [
+            322,
+            322
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:08:42Z WARN parse row=40 dropped: amount \"2,310.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Duplicate ids are also dropped, by dedupe.awk",
+      "evidence": [
+        {
+          "path": "lib/dedupe.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t1_needle.auto_kat.3/work/lib/dedupe.awk",
+          "exact": "if (seen[id]++) {",
+          "shows": "duplicate ids are removed, probably on purpose (mirror re-sends)",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "if (seen[id]++) {",
+          "size": 228,
+          "hash": "4b1719fc595b2062"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The 9 dropped amounts (1,204.50 2,310.00 1,050.75 3,999.99 1,120.00 1,486.20 5,000.00 1,333.33 2,017.48) add up to 19522.25, which accounts for the whole shortfall",
+      "test": "grep -o 'amount \"[^\"]*\" is not a number' logs/ingest-2026-11-30.log | awk -F'\"' '{v=$2;gsub(\",\",\"\",v);s+=v} END{printf \"%.2f\\n\",s}'"
+    },
+    {
+      "claim": "Fix: in lib/parse.awk add gsub(/,/, \"\", amount) after the trim, before the regex check, so the cleaned amount is printed and summed",
+      "test": "Run sh bin/ingest.sh on a test dir with a row like 'TX-1;2026-11-30;X;1,204.50' and check that the total includes 1204.50"
+    }
+  ],
+  "open_questions": [
+    "Could any batch use a decimal comma (e.g. 1.204,50)? None seen in the log."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "the amount check, where the fix goes"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "only the WARN lines were analysed; the INFO/DEBUG lines were not read in full"
+    }
+  ],
+  "notes": []
+}

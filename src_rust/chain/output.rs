@@ -387,6 +387,41 @@ pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Res
     }
 }
 
+/// `--dry-run --json` for a chain: each link's plan as data (see
+/// [`exec::dry_run_json`]). A link after a KAT producer shows where the
+/// findings will go; the files a link receives are predicted, as in the
+/// human view. Reused links (a resume) are `null`.
+pub fn dry_run_json(
+    ws: &Workspace,
+    chain: &Chain,
+    flows: &[&crate::catalog::Flow],
+    ahead: &Ahead,
+    args: &FlowArgs,
+) -> Result<serde_json::Value> {
+    let mut links = Vec::new();
+    for (i, link) in chain.links.iter().enumerate() {
+        let Some(plan) = &ahead.plans[i] else {
+            links.push(serde_json::Value::Null);
+            continue;
+        };
+        // The run's own --check applies after the last link only.
+        let extra = (i + 1 == chain.links.len())
+            .then_some(args.check.as_deref())
+            .flatten();
+        let checks = exec::checks_of(flows[i].check.as_deref(), extra);
+        let mut value = exec::dry_run_json(ws, plan, &checks)?;
+        value["handover_check"] = serde_json::json!(link.check);
+        value["kat"] = serde_json::json!(super::findings::budget(chain, flows, i));
+        links.push(value);
+    }
+    Ok(serde_json::json!({
+        "kind": "dry_run_chain",
+        "chain": chain.name,
+        "links": links,
+        "warnings": ahead.warnings,
+    }))
+}
+
 fn names(files: &[PathBuf]) -> String {
     match files.len() {
         0 => "its default files".into(),

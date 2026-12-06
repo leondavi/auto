@@ -295,7 +295,12 @@ pub fn execute(
         start.input.is_some(),
     )?;
     if args.dry_run {
-        output::dry_run(ws, chain, &ahead, start.index)?;
+        if args.json {
+            let value = output::dry_run_json(ws, chain, &flows, &ahead, args)?;
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        } else {
+            output::dry_run(ws, chain, &ahead, start.index)?;
+        }
         return Ok(Outcome {
             id: None,
             ok: true,

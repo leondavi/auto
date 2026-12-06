@@ -1088,9 +1088,14 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
     }
     // Give the agent a way to fail the step honestly instead of reporting
     // success with nothing done.
+    // Work that is done but couldn't be tested by the agent is not a
+    // failure: checking the result is the flow's `check`, and a headless
+    // run often refuses the agent's own test command.
     text.push_str(&format!(
         "\n\nIf you could not complete the task (missing input, impossible request, a required step failed), \
-         end your reply with a final line `{} <short reason>` so the run is reported as failed.\n",
+         end your reply with a final line `{} <short reason>` so the run is reported as failed. \
+         If you did the work but could not test it yourself (for example, a command was refused), \
+         don't add that line: say in your reply what you could not test.\n",
         crate::exec::FAILED_MARKER
     ));
     text

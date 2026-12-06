@@ -25,6 +25,8 @@ use crate::kat::{self, fresh, gate, quote::Roots, render, HandoffChain, Held, Ka
 /// File names inside a link's history folder.
 const PACKET_FILE: &str = "kat.json";
 const RAW_FILE: &str = "kat.raw.txt";
+/// A trimmed packet's whole version, as checked (read with `auto kat show`).
+const WHOLE_FILE: &str = "kat.whole.json";
 
 /// The packet budget when link `i` hands findings on (`None`: it doesn't).
 /// The link's own `"kat"` wins over its flow's. The last link has nobody
@@ -82,7 +84,15 @@ pub fn deliver(file: &Path) -> Result<String, String> {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let verdicts = fresh::look_all(&admitted);
     let moved = fresh::code_moved(&admitted);
-    Ok(render::delivered(&admitted, &verdicts, Some(moved)))
+    let whole = file.with_file_name(WHOLE_FILE);
+    let whole =
+        (admitted.verdict == "trimmed" && whole.is_file()).then(|| whole.display().to_string());
+    Ok(render::delivered_with(
+        &admitted,
+        &verdicts,
+        Some(moved),
+        whole.as_deref(),
+    ))
 }
 
 /// What a producing link needs for its packet to be gated.
@@ -148,8 +158,15 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
         self_written: self_written(plan, &outcome.changed_files),
         step_started: Some(p.started),
     };
-    match gate::admit(&raw, &ctx) {
-        Ok(admitted) => {
+    match gate::admit_whole(&raw, &ctx) {
+        Ok(gate::Gated {
+            packet: admitted,
+            whole,
+        }) => {
+            if let Some(w) = whole {
+                let json = serde_json::to_string_pretty(&w).unwrap_or_default() + "\n";
+                save(&folder, WHOLE_FILE, &json);
+            }
             let json = serde_json::to_string_pretty(&admitted).unwrap_or_default() + "\n";
             match save(&folder, PACKET_FILE, &json) {
                 Some(file) => KatRecord {
@@ -193,7 +210,9 @@ pub fn resumed(
         };
         let copy = chain_id.and_then(|id| {
             let text = fs::read_to_string(&file).ok()?;
-            save(&kat::folder(home, id, i), PACKET_FILE, &text)
+            let folder = kat::folder(home, id, i);
+            copy_whole(&file, &folder);
+            save(&folder, PACKET_FILE, &text)
         });
         let file = match (copy, link.findings.as_mut()) {
             (Some(copy), Some(rec)) => {
@@ -233,6 +252,9 @@ pub fn carry(mut rec: KatRecord, home: &Path, chain_id: Option<&str>, index: usi
         return rec;
     };
     let folder = kat::folder(home, id, index);
+    if let Some(from) = rec.file.clone() {
+        copy_whole(Path::new(&from), &folder);
+    }
     if let Some(text) = rec.file.as_ref().and_then(|f| fs::read_to_string(f).ok()) {
         rec.file = save(&folder, PACKET_FILE, &text).or(rec.file.take());
     }
@@ -240,6 +262,15 @@ pub fn carry(mut rec: KatRecord, home: &Path, chain_id: Option<&str>, index: usi
         rec.raw = save(&folder, RAW_FILE, &text).or(rec.raw.take());
     }
     rec
+}
+
+/// A trimmed packet's whole version travels with it: from beside `packet`
+/// into `folder`, where the copied packet will be.
+fn copy_whole(packet: &Path, folder: &Path) {
+    let whole = packet.with_file_name(WHOLE_FILE);
+    if let Ok(text) = fs::read_to_string(&whole) {
+        save(folder, WHOLE_FILE, &text);
+    }
 }
 
 /// The agent's final message: the last step of the last attempt (the one
