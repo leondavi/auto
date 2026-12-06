@@ -1,0 +1,197 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-153551-7510000-7480",
+  "ok": true,
+  "duration_ms": 43542,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 290104,
+      "output_tokens": 4249,
+      "cost_usd": 0.3971226
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work",
+          "size": 5,
+          "hash": "150cb581093e9300"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261205-153551-7520001-7480",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153551-7510000-7480.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153551-7510000-7480.handover/0/kat.raw.txt",
+        "bytes": 3365,
+        "max_bytes": 12288,
+        "claims": 3,
+        "hypotheses": 3,
+        "notes": [
+          "demoted to a hypothesis: \"The dash stripping was meant for SDK release suffixes, and its own example maps …\" (lib/clientid.sh: the quote is not in the file)"
+        ]
+      },
+      "duration_ms": 21369,
+      "usage": {
+        "input_tokens": 107874,
+        "output_tokens": 2258,
+        "cost_usd": 0.2081948
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 21349,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 107874,
+            "output_tokens": 2258,
+            "cost_usd": 0.2081948
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 21349,
+            "usage": {
+              "input_tokens": 107874,
+              "output_tokens": 2258,
+              "cost_usd": 0.2081948
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 21348,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 21333,
+                    "usage": {
+                      "input_tokens": 107874,
+                      "output_tokens": 2258,
+                      "cost_usd": 0.2081948
+                    },
+                    "output": "I found the cause. The limiter itself is not too strict. The bug is in `lib/clientid.sh`, which turns a client id into the limiter's bucket name: `bucket_of` cuts everything after the first dash (`${id%%-*}`). So `customer-prod` and `customer-test` both land in one bucket, `customer`, and share a single limit of 10 per minute. `zeta-prod` and `zeta-staging` share `zeta` in the same way.\n\nWhat the log shows:\n- **Who gets 429s:** only these four clients — customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63.\n- **What the limiter counted:** its DEBUG lines are keyed by the merged buckets, e.g. `bucket=customer window=29939605 count=13 limit=10`.\n\n**Where the fix belongs:** `lib/clientid.sh`. Leave `lib/limiter.sh` as it is; `LIMIT=10` and the 60-second window already match the plan. The id should still be lower-cased, but a dashed part that names an environment must stay in the id. The comment in that file says the dash stripping was meant for \"release suffixes\" from some SDKs, and it gives `mobile-ios` → `mobile` as its example.\n\nOne thing I could not settle: what a real release suffix looks like. The file's own example (`mobile-ios` → `mobile`) is ambiguous, and `mobile-ios` and `mobile-android` would also share a bucket today. The next agent needs to decide which suffixes to strip — for example only version-like ones such as `-1.2.3` — or to stop stripping and only lower-case.\n\nI did not run the replay script: the log has more than just timestamps and client ids, so it can't be fed to `bin/serve.sh` without rewriting it first. There is also no repo history showing what changed on Tuesday (the only commit is `714f322`).\n\n```kat\n{\n  \"summary\": \"Excess 429s come from lib/clientid.sh bucket_of stripping everything after the first dash, so distinct clients (customer-prod/customer-test, zeta-prod/zeta-staging) share one 10/min bucket. The limiter (LIMIT=10, WINDOW=60) matches the plan; the fix belongs in clientid.sh.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of lowercases the id and drops everything from the first dash onward\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"customer-prod and customer-test both map to 'customer'\"}\n    ]},\n    {\"claim\": \"The dash stripping was meant for SDK release suffixes, and its own example maps mobile-ios to mobile\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"some SDKs append a release suffix after a dash (\\\"mobile-ios\\\" -> \\\"mobile\\\")\", \"shows\": \"stated intent of the stripping\"}\n    ]},\n    {\"claim\": \"Limiter logs show merged buckets over the limit\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"DEBUG limiter bucket=customer window=29939605 count=13 limit=10\", \"shows\": \"the bucket is 'customer', not a single environment\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"DEBUG limiter bucket=zeta window=29939605 count=19 limit=10\", \"shows\": \"zeta-prod and zeta-staging are merged too\"}\n    ]},\n    {\"claim\": \"The limiter limit and window match the plan of 10 per minute\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\\nWINDOW=60\", \"shows\": \"no loosening is needed\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Only customer-prod (67), customer-test (45), zeta-prod (57) and zeta-staging (63) got 429s, because each pair shares a bucket\", \"test\": \"grep 'status=429' logs/gateway.log | awk '{print $5}' | sort | uniq -c\"},\n    {\"claim\": \"A change on Tuesday made bucket_of strip any dash suffix instead of only release/version suffixes\", \"test\": \"check the deploy history, which is not in this repo (only commit 714f322)\"}\n  ],\n  \"open_questions\": [\"What real SDK release suffixes look like (e.g. a version such as -1.2.3), so the fix strips only those; whether mobile-ios and mobile-android should be separate clients\"],\n  \"next_focus\": [\n    {\"path\": \"lib/clientid.sh\", \"why\": \"fix bucket_of: keep lowercasing, keep the environment part of the id, strip only real release suffixes\"},\n    {\"path\": \"bin/serve.sh\", \"why\": \"replay harness to check the fix with a file of '<ts> <client>' lines\"}\n  ],\n  \"not_examined\": [{\"path\": \"logs/gateway.log\", \"reason\": \"only sampled with grep/awk; not converted into a replay input for bin/serve.sh\"}]\n}\n```",
+                    "session": "13bdd22b-b40f-42fa-89c2-92e10b0bac25",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work && claude --resume 13bdd22b-b40f-42fa-89c2-92e10b0bac25"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work",
+          "size": 5,
+          "hash": "23946cc0162c0a89"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153613-1530002-7480",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+      ],
+      "duration_ms": 22129,
+      "usage": {
+        "input_tokens": 182230,
+        "output_tokens": 1991,
+        "cost_usd": 0.1889278
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 22109,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 182230,
+            "output_tokens": 1991,
+            "cost_usd": 0.1889278
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 22109,
+            "usage": {
+              "input_tokens": 182230,
+              "output_tokens": 1991,
+              "cost_usd": 0.1889278
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 22099,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 22086,
+                    "usage": {
+                      "input_tokens": 182230,
+                      "output_tokens": 1991,
+                      "cost_usd": 0.1889278
+                    },
+                    "output": "I changed one file: `lib/clientid.sh`. The limiter itself (10 requests per 60 seconds, `lib/limiter.sh`) already matches the plan and is unchanged.\n\nThe cause: `bucket_of` cut every client id at its first dash. So `customer-prod` and `customer-test` shared one bucket called `customer`, and `zeta-prod` and `zeta-staging` shared `zeta`. Each pair split a single 10-per-minute allowance, and this morning's log shows only those four clients getting 429s (232 in total). Now only the `-ios`/`-android` suffix is stripped, as in the file's own `mobile-ios` → `mobile` example. Every other dash stays part of the id, and lowercasing is unchanged.\n\nNot run: the headless shell refused my replay of the log through `sh bin/serve.sh` (it needed `awk` writing to a temp file and output redirection), so the fix is checked only against the log and code.",
+                    "session": "9495378e-d1ac-4c72-8200-bfb6dcfc2655",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.1/work && claude --resume 9495378e-d1ac-4c72-8200-bfb6dcfc2655",
+                    "denied": [
+                      "Bash(cat > lib/clientid.sh <<'EOF'\n# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which\n# must not count as a separate client. Any other dash is part of the id\n# (\"customer-prod\" and \"customer-test\" are different clients).\nbucket_of() {\n  id=$(printf '%s' \"$1\" | tr 'A-Z' 'a-z')\n  case \"$id\" in\n    *-ios|*-android) id=${id%-*} ;;\n  esac\n  printf '%s' \"$id\"\n}\nEOF\n. lib/clientid.sh; for c in customer-prod Customer-Test mobile-ios mobile-android zeta-staging webapp; do echo \"$c -> $(bucket_of $c)\"; done)",
+                      "Bash(awk '{for(i=1;i<=NF;i++) if($i ~ /^client=/){sub(\"client=\",\"\",$i); print $1, $i}}' logs/gateway.log > /tmp/req.txt; sh bin/serve.sh /tmp/req.txt > /tmp/out.txt; awk 'NR==FNR{c[FNR]=$2;next} $1==429{n[c[FNR]]++} END{for(k in n) print k, n[k]}' /tmp/req.txt /tmp/out.txt)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

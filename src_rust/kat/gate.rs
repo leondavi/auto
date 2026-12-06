@@ -130,6 +130,19 @@ impl std::fmt::Display for Refused {
 /// Gating: check a packet (the text of a ```` ```kat ```` block, or a JSON
 /// file) and decide whether it may travel.
 pub fn admit(raw: &str, ctx: &GateCtx) -> Result<Admitted, Refused> {
+    admit_whole(raw, ctx).map(|g| g.packet)
+}
+
+/// What the gate let through, and (when it had to cut the packet to its
+/// budget) the whole packet as checked, so what was cut stays readable:
+/// the next step is told where (`auto kat show <file>`).
+pub struct Gated {
+    pub packet: Admitted,
+    pub whole: Option<Admitted>,
+}
+
+/// [`admit`], keeping the whole packet when it was trimmed.
+pub fn admit_whole(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
     let refuse = |reason: String| Refused {
         reason,
         notes: vec![],
@@ -236,8 +249,20 @@ pub fn admit(raw: &str, ctx: &GateCtx) -> Result<Admitted, Refused> {
         not_examined,
         notes,
     };
+    let mut whole = admitted.clone();
     fit(&mut admitted)?;
-    Ok(admitted)
+    let whole = (admitted.verdict == "trimmed").then(|| {
+        whole.bytes = rendered_bytes(&whole);
+        whole.notes.push(format!(
+            "the whole packet, before it was cut to the {} budget: every quote checked the same way",
+            size(whole.max_bytes)
+        ));
+        whole
+    });
+    Ok(Gated {
+        packet: admitted,
+        whole,
+    })
 }
 
 /// One piece of evidence: is it what it says?
@@ -310,10 +335,20 @@ fn changed_since(file: &Path, since: Option<SystemTime>) -> bool {
 /// [`super::render::WAS_NOW`] characters.)
 pub fn rendered_bytes(a: &Admitted) -> usize {
     let quotes: usize = a.claims.iter().map(|c| c.evidence.len()).sum();
+    let whole = if a.verdict == "trimmed" {
+        WHOLE_RESERVE
+    } else {
+        0
+    };
     super::render::delivered(a, &[], None).len()
         + DELIVERY_RESERVE_PER_QUOTE * quotes
         + DELIVERY_RESERVE
+        + whole
 }
+
+/// Room kept, in a trimmed packet, for the line that says where the whole
+/// packet is (a history path).
+const WHOLE_RESERVE: usize = 320;
 
 /// Room kept per quote for its freshness label.
 const DELIVERY_RESERVE_PER_QUOTE: usize = 72;

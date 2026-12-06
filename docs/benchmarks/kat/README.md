@@ -16,6 +16,8 @@ This folder holds the benchmark that answers that question for [KAT](../../archi
 - **Two harder tasks, the same picture.** On two tasks built to tempt a wrong fix, KAT findings again cut what the fixer read (134k tokens against 176k alone and 174k with prose), with the fewest tool calls, and every KAT run passed (12 of 12). No arm's success rate moved in a way the runs can show: the two failures were one fixer working alone that never actually saved its edit, and one prose investigator that didn't write its findings.
 - **The freshness marks were right.** When the code or the log changed before the fixer started, every quote was marked correctly (stale, grew, moved), and the fixer succeeded every time, reading 106k tokens against 171k with prose.
 
+**Since then:** the [context benchmark](../context/README.md) ran Opus at low effort with the smallest context window on these tasks and two new ones. One agent alone was cheapest everywhere, and no agent came near filling its window. On a new task with three faults in one report, the KAT chain passed 5 of 6 runs, against 1 of 6 for a prose chain and 1 of 3 each for one agent and a subagent. That is the first success-rate difference either benchmark has shown, on one task.
+
 **So:** KAT is a real way to stop the next agent redoing an investigation, and the only way auto has to tell it what changed since. It is not a way to make agents succeed more, it doesn't pay for itself when one cheap model can do the whole job, and a confident wrong claim travels further inside a packet than inside prose. Use it for investigate-then-act chains whose evidence is expensive to find, with a fixer strong enough to check what it's told.
 
 ## What was run

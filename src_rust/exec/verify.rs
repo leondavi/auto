@@ -41,6 +41,26 @@ pub(super) fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
     crate::tree::fingerprint(targets)
 }
 
+/// The `must_edit` failure, naming what was checked: a chain link that
+/// receives the previous link's `outputs` edits those, not the project, and
+/// an agent that fixed the code instead is otherwise hard to tell from one
+/// that did nothing.
+pub(super) fn unchanged(targets: &[PathBuf]) -> String {
+    const SHOWN: usize = 3;
+    let mut names: Vec<String> = targets
+        .iter()
+        .take(SHOWN)
+        .map(|p| p.display().to_string())
+        .collect();
+    if targets.len() > SHOWN {
+        names.push(format!("{} more", targets.len() - SHOWN));
+    }
+    format!(
+        "{UNCHANGED} (checked: {}) — this flow edits its targets in place",
+        names.join(", ")
+    )
+}
+
 /// What went wrong in a failed attempt, written for the next attempt's
 /// prompt: the check and its output, a missing output, an untouched
 /// target, or the agent's own reason. Capped so retries stay affordable.

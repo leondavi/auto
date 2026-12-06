@@ -403,6 +403,15 @@ mod tests {
     #[test]
     fn run_wizard_options_reach_the_launch() {
         let mut app = App::new(workspace());
+        // A plain flow (no chain, no required variable), whatever else the
+        // checkout's flows/ folder holds.
+        let plain = app
+            .catalog
+            .flows
+            .iter()
+            .position(|f| f.chain.is_empty() && f.vars.iter().all(|v| !v.required))
+            .expect("a flow without required variables");
+        app.select(plain);
         press(&mut app, KeyCode::Enter);
         assert!(matches!(app.mode, Mode::RunWizard(_)));
         focus(&mut app, &Row::Choice(Target::Files));

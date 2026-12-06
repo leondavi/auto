@@ -1,0 +1,194 @@
+{
+  "kind": "chain",
+  "chain": "chain_auto",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-153928-9040000-8f1b",
+  "ok": true,
+  "duration_ms": 70307,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 431405,
+      "output_tokens": 6751,
+      "cost_usd": 0.4965364
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_prose",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work",
+          "size": 6,
+          "hash": "bb683f321d5fba9a"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153928-9050001-8f1b",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+      ],
+      "duration_ms": 54293,
+      "usage": {
+        "input_tokens": 302066,
+        "output_tokens": 5330,
+        "cost_usd": 0.330772
+      },
+      "report": {
+        "flow": "investigate_prose",
+        "ok": true,
+        "duration_ms": 54252,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 302066,
+            "output_tokens": 5330,
+            "cost_usd": 0.330772
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 54250,
+            "usage": {
+              "input_tokens": 302066,
+              "output_tokens": 5330,
+              "cost_usd": 0.330772
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 54249,
+                "steps": [
+                  {
+                    "label": "investigate + write_findings",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 54190,
+                    "usage": {
+                      "input_tokens": 302066,
+                      "output_tokens": 5330,
+                      "cost_usd": 0.330772
+                    },
+                    "output": "The limiter isn't too strict. The problem is how client ids are turned into rate-limit buckets: separate clients end up sharing one bucket, so two environments split one 10-per-minute allowance between them. My findings are in `findings.md`. I didn't replay the log through the limiter (details below).\n\n- **Cause:** in `lib/clientid.sh:6`, `${id%%-*}` cuts each client id at the first dash. So `customer-prod` and `customer-test` both become `customer`, and `zeta-prod` and `zeta-staging` both become `zeta`.\n- **Evidence from the log:** every limiter debug line names only `bucket=customer` or `bucket=zeta`. All 429s go to those four clients; no other client gets one.\n- **Limiter is fine:** `lib/limiter.sh` is set to 10 requests per 60 seconds, matching the plan, and its counting logic looks correct. It shouldn't be loosened.\n- **Where the fix belongs:** `lib/clientid.sh`. Ids should still be lower-cased, but only a real release or version suffix should be stripped, not environment names like `-prod` or `-test`.\n- **Decision for the fix:** the code comment says `mobile-ios` should map to `mobile`. But the log suggests production keeps the mobile clients separate: combined they would go over the limit about 60 times this morning, yet they get no 429s. The next agent has to decide which rule to follow; `findings.md` covers this.\n\n**Not checked:** I couldn't replay the log through `bin/serve.sh`. Doing that means writing a request file (or piping awk's output into `sh bin/serve.sh`), and the sandbox refused the pipe while my only allowed file was `findings.md`. The figures above come from awk counts over `logs/gateway.log`.",
+                    "session": "9ef8e084-5da6-4229-bee2-d453d23db80d",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work && claude --resume 9ef8e084-5da6-4229-bee2-d453d23db80d",
+                    "denied": [
+                      "Bash(cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work; find . -type f -not -path './.git/*' | head -50; git log --stat | head; for f in $(find . -type f -not -path './.git/*' -not -name '*.log'); do echo \"== $f\"; cat -n $f; done; head -30 logs/gateway.log; wc -l logs/gateway.log)",
+                      "Bash(awk '/req=/{split($5,a,\"=\");c=a[2];w=int($1/60);n[c\" \"w]++; if(/status=429/)t[c]++; if(n[c\" \"w]>10)o[c]++} END{for(c in t)print \"429\",c,t[c]; for(c in o)print \"raw-over-10\",c,o[c]}' logs/gateway.log | sort; awk '/status=429/{print $1}' logs/gateway.log | sed -n '1p;$p'; grep -n -i 'deploy\\|config\\|version\\|clientid' logs/gateway.log | head)",
+                      "Bash(awk 'NR==FNR{if(/req=/){split($5,a,\"=\");print $1, a[2] > \"/dev/stderr\"};next}' logs/gateway.log 2>&1 >/dev/null | head -0; awk '/req=/{split($5,a,\"=\");split($7,s,\"=\");c[++n]=a[2];st[n]=s[2];print $1,a[2] | \"sh bin/serve.sh /dev/stdin > /tmp/t5out.txt\"} END{close(\"sh bin/serve.sh /dev/stdin > /tmp/t5out.txt\"); i=0; while((getline r < \"/tmp/t5out.txt\")>0){i++; if(r!=st[i])mm[c[i]\" log=\"st[i]\" sim=\"r]++; if(r==429)sim[c[i]]++} for(k in mm)print \"mismatch\",k,mm[k]; for(k in sim)print \"sim429\",k,sim[k]}' logs/gateway.log | sort)"
+                    ]
+                  }
+                ],
+                "check": {
+                  "command": "test -s findings.md",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": ""
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix_notes",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work",
+          "size": 6,
+          "hash": "388d593f4c9715a0"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-154023-2160002-8f1b",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+      ],
+      "duration_ms": 15986,
+      "usage": {
+        "input_tokens": 129339,
+        "output_tokens": 1421,
+        "cost_usd": 0.1657644
+      },
+      "report": {
+        "flow": "fix_notes",
+        "ok": true,
+        "duration_ms": 15963,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 129339,
+            "output_tokens": 1421,
+            "cost_usd": 0.1657644
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 15963,
+            "usage": {
+              "input_tokens": 129339,
+              "output_tokens": 1421,
+              "cost_usd": 0.1657644
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 15951,
+                "steps": [
+                  {
+                    "label": "read_findings + fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 15942,
+                    "usage": {
+                      "input_tokens": 129339,
+                      "output_tokens": 1421,
+                      "cost_usd": 0.1657644
+                    },
+                    "output": "I changed one file: `lib/clientid.sh`. The rate limiter (`lib/limiter.sh`, 10 requests per 60 seconds) was fine, and I left it alone.\nThe cause is `bucket_of`, which turns a client id into the limiter's bucket name. It cut everything from the first dash, so `customer-prod` and `customer-test` (and `zeta-prod`/`zeta-staging`) shared one 10/min quota. That's why both environments hit 429 at the same moment, and only those clients appear in the log's 429s and DEBUG bucket lines.\nNow ids are still lower-cased, but only a trailing version-like suffix (`-1.4.0`, `-v2`) is stripped, so each environment gets its own bucket of 10/min.\nNot tested: I couldn't create a test requests file for `sh bin/serve.sh`, so the change is unrun. One more thing: the old code comment's example (`mobile-ios` → `mobile`) merged platforms; I dropped that, since the log shows production keeps them separate.",
+                    "session": "0da6e14d-c3ab-4aa0-98fc-0663caf91804",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.2/work && claude --resume 0da6e14d-c3ab-4aa0-98fc-0663caf91804",
+                    "denied": [
+                      "Bash(cat > lib/clientid.sh <<'EOF'\n# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"sdk-1.4.0\", \"sdk-v2\" -> \"sdk\"),\n# which must not count as a separate client. Other dash parts (environments\n# such as \"customer-prod\" / \"customer-test\") are distinct clients.\nbucket_of() {\n  id=$(printf '%s' \"$1\" | tr 'A-Z' 'a-z')\n  case \"${id##*-}\" in\n    \"$id\") ;;\n    [0-9]*|v[0-9]*) id=${id%-*} ;;\n  esac\n  printf '%s' \"$id\"\n}\nEOF\n. lib/clientid.sh; for i in customer-prod Customer-Test sdk-1.2.0 app-v3 webapp; do bucket_of $i; echo; done)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

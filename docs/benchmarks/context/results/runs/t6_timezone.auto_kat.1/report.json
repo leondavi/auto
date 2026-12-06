@@ -1,0 +1,190 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-153635-7490000-7b54",
+  "ok": true,
+  "duration_ms": 25073,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 149517,
+      "output_tokens": 2413,
+      "cost_usd": 0.2948774
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work",
+          "size": 7,
+          "hash": "c15c64e6352d4068"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261205-153635-7500001-7b54",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153635-7490000-7b54.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//ctx-bench/history/20261205-153635-7490000-7b54.handover/0/kat.raw.txt",
+        "bytes": 3138,
+        "max_bytes": 12288,
+        "claims": 5,
+        "hypotheses": 1
+      },
+      "duration_ms": 16909,
+      "usage": {
+        "input_tokens": 75663,
+        "output_tokens": 1690,
+        "cost_usd": 0.1685918
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 16883,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 75663,
+            "output_tokens": 1690,
+            "cost_usd": 0.1685918
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 16883,
+            "usage": {
+              "input_tokens": 75663,
+              "output_tokens": 1690,
+              "cost_usd": 0.1685918
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 16882,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 16852,
+                    "usage": {
+                      "input_tokens": 75663,
+                      "output_tokens": 1690,
+                      "cost_usd": 0.1685918
+                    },
+                    "output": "The cause is a time-zone bug, not rounding. `lib/window.sh` reads each store's UTC offset but never uses it, so every store's day is counted from midnight UTC instead of its own local midnight.\n\n- **Where it goes wrong:** `day_window` sets `start=$2` and `end=$(( $2 + 86400 ))` straight from the UTC midnight. The `offset` it just read from `data/stores.tsv` is never used.\n- **Why Sydney is far off:** its offset is 39600 (UTC+11). Last night's log shows SYD counted over `start=1796256000 end=1796342400`, which is the UTC day. Sydney's local 2026-12-03 runs from 1796216400 to 1796302800. So the report drops the first 11 hours of Sydney's trading and adds 11 hours from the next day.\n- **Other stores:** New York (−18000) is wrong too, shifted by 5 hours. London (offset 0) is the only one unaffected.\n- **The fix belongs in `lib/window.sh`:** `start = utc_midnight - offset` and `end = start + 86400`. This matches the README: \"A store's day runs from its local midnight to the next one\". `bin/report.sh` can stay as it is.\n- **Rounding is a red herring:** `lib/sum.sh` adds floats and rounds once at the end. The drift warnings in the log are below a tenth of a cent, so they can't explain a large shortfall.\n\nI didn't change or run anything, so the corrected totals haven't been computed yet.\n\n```kat\n{\n  \"summary\": \"Root cause: lib/window.sh day_window reads the store's UTC offset but never applies it, so every store's day window is the UTC day rather than its local day. Fix belongs in lib/window.sh (start = utc_midnight - offset).\",\n  \"claims\": [\n    {\"claim\": \"day_window computes offset but builds the window from the raw UTC midnight, ignoring offset\", \"evidence\": [\n      {\"path\": \"lib/window.sh\", \"exact\": \"offset=$(awk -v s=\\\"$1\\\" '$1 == s { print $2 }' \\\"$3\\\")\", \"shows\": \"offset is read\"},\n      {\"path\": \"lib/window.sh\", \"exact\": \"end=$(( $2 + 86400 ))\", \"shows\": \"window is UTC day, offset unused\"}\n    ]},\n    {\"claim\": \"Sydney's offset is +11h (39600s); NYC is -18000\", \"evidence\": [\n      {\"path\": \"data/stores.tsv\", \"exact\": \"SYD\\t39600\", \"shows\": \"SYD offset\"}\n    ]},\n    {\"claim\": \"Last night's SYD run used the UTC-midnight window despite tz_offset=39600\", \"evidence\": [\n      {\"path\": \"logs/report.log\", \"exact\": \"window store=SYD start=1796256000 end=1796342400 tz_offset=39600\", \"shows\": \"window not shifted by offset\"}\n    ]},\n    {\"claim\": \"README specifies store day runs local midnight to local midnight\", \"evidence\": [\n      {\"path\": \"README.md\", \"exact\": \"A store's day runs from its local midnight to the next one\", \"shows\": \"intended semantics\"}\n    ]},\n    {\"claim\": \"Rounding is only summing floats then %.2f once; log drift warnings are sub-cent\", \"evidence\": [\n      {\"path\": \"lib/sum.sh\", \"exact\": \"awk '{ s += $1 } END { printf \\\"%.2f\\\\n\\\", s }'\", \"shows\": \"summing\"},\n      {\"path\": \"logs/report.log\", \"exact\": \"float drift 0.000477 in partial\", \"shows\": \"drift is tiny\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Correct window is start=utc_midnight-offset, end=start+86400; SYD 2026-12-03 becomes [1796216400,1796302800)\", \"test\": \"Edit day_window, run `sh bin/report.sh SYD 1796256000` and compare totals; LON should be unchanged\"}\n  ],\n  \"open_questions\": [\"Expected till totals are not in the repo, so the corrected numbers can't be checked against them\"],\n  \"next_focus\": [{\"path\": \"lib/window.sh\", \"why\": \"apply offset in day_window\"}],\n  \"not_examined\": [{\"path\": \"data/sales.tsv\", \"reason\": \"only the format was checked, not the full data\"}]\n}\n```",
+                    "session": "3bf0e1c8-be19-49a4-8c2b-a228539ff43b",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work && claude --resume 3bf0e1c8-be19-49a4-8c2b-a228539ff43b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work",
+          "size": 7,
+          "hash": "d73daa151d34da5f"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153652-6940002-7b54",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+      ],
+      "duration_ms": 8118,
+      "usage": {
+        "input_tokens": 73854,
+        "output_tokens": 723,
+        "cost_usd": 0.1262856
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 8095,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 73854,
+            "output_tokens": 723,
+            "cost_usd": 0.1262856
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 8094,
+            "usage": {
+              "input_tokens": 73854,
+              "output_tokens": 723,
+              "cost_usd": 0.1262856
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 8084,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 8063,
+                    "usage": {
+                      "input_tokens": 73854,
+                      "output_tokens": 723,
+                      "cost_usd": 0.1262856
+                    },
+                    "output": "I changed `lib/window.sh`. The cause was time zones, not rounding.\n`day_window` looked up each store's UTC offset but never used it, so every store's day ran from UTC midnight to UTC midnight, not its own local midnight to the next. For Sydney (+11h) that cut off the morning's sales and added some from the next day.\nThe window now starts at `utc_midnight - offset` and ends 86400 seconds later; stores at UTC+0 such as London get the same window as before.\nSydney's 2026-12-03 window is now [1796216400, 1796302800) and totals 2192.90. I couldn't compare that with the till, because the till figures aren't in the repo.\nThe cents aren't a rounding error: the float drift in the log is less than a cent.",
+                    "session": "a0538d24-9729-48d2-8301-e629e42b4cfe",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.1/work && claude --resume a0538d24-9729-48d2-8301-e629e42b4cfe"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

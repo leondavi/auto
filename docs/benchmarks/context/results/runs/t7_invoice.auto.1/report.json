@@ -1,0 +1,197 @@
+{
+  "kind": "chain",
+  "chain": "chain_auto",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261205-153432-7780000-6b80",
+  "ok": true,
+  "duration_ms": 54243,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 436059,
+      "output_tokens": 5376,
+      "cost_usd": 0.4571284
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_prose",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work",
+          "size": 15,
+          "hash": "5d364b3144a0eb71"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153432-7780001-6b80",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+      ],
+      "duration_ms": 38072,
+      "usage": {
+        "input_tokens": 252449,
+        "output_tokens": 3878,
+        "cost_usd": 0.2734322
+      },
+      "report": {
+        "flow": "investigate_prose",
+        "ok": true,
+        "duration_ms": 38045,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 252449,
+            "output_tokens": 3878,
+            "cost_usd": 0.2734322
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 38044,
+            "usage": {
+              "input_tokens": 252449,
+              "output_tokens": 3878,
+              "cost_usd": 0.2734322
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 38043,
+                "steps": [
+                  {
+                    "label": "investigate + write_findings",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 37986,
+                    "usage": {
+                      "input_tokens": 252449,
+                      "output_tokens": 3878,
+                      "cost_usd": 0.2734322
+                    },
+                    "output": "The missing orders come from a bug in the step that removes duplicate submissions, not from the queue timeouts. Raising the timeout wouldn't fix it. I wrote everything up in `findings.md` and didn't change any other file.\n\n- **Cause:** `lib/dedupe.awk:5` decides two submissions are the same order by customer, day and whole dollars (`int(amount/100)`), not by order id. So two different orders from one customer on the same day with the same dollar amount look like one, and the second is dropped.\n- **Northwind:** ORD-76312 ($12.40) and ORD-76315 ($12.90) both round down to 12 dollars. `logs/billing.log:653` shows ORD-76315 dropped \"as resubmission of ORD-76312\".\n- **Scope:** last night's billing run logged 620 drops. 613 were real resends of the same order. 7 log lines (6 different orders) wrongly dropped a different order. ORD-76487 (adventure) shows up twice in those 7, and both copies were dropped, so that order was never billed at all.\n- **The timeouts:** these are expected. When the queue times out, the worker resends the order with the same order id, and the dedupe step is meant to remove those resends. `docs/OPERATIONS.md` calls the timeouts harmless and warns against raising the timeout.\n- **Fix:** in `lib/dedupe.awk`, key on the order id only (`key = $1`). Leave `lib/queue.sh` alone.\n- **Check:** I haven't run the pipeline; the evidence comes from the logs. The next agent can rebuild the night with `sh bin/replay.sh logs/worker.log > /tmp/orders.csv`, then run `sh bin/nightly.sh /tmp/orders.csv`. After the fix, northwind's invoice should include both orders, and no dropped line should name two different order ids.\n\nThere is no `repro.sh` in the repo, even though it's on the allowed command list.",
+                    "session": "1fb8d483-c37a-4ac4-9420-e15558de465b",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work && claude --resume 1fb8d483-c37a-4ac4-9420-e15558de465b",
+                    "denied": [
+                      "Bash(cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work; awk '/dedupe: dropped/ && $6!=$10' logs/billing.log; sh bin/replay.sh logs/worker.log > /tmp/o.csv 2>/dev/null; sh bin/replay.sh logs/worker.log | awk -F, '{print $1}' | sort -u | wc -l; sh bin/replay.sh logs/worker.log | awk -f lib/dedupe.awk 2>&1 >/dev/null | awk '$4!=$8')",
+                      "Bash(cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work; grep -n \"customer=northwind.*attempt=1\" logs/worker.log | awk '{print $5, $8}' | sort -t= -k3 -n | head -5; grep -n \"northwind\\|76[0-9]*\" logs/billing.log | grep -i \"dropped\" | head -3)"
+                    ]
+                  }
+                ],
+                "check": {
+                  "command": "test -s findings.md",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": ""
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix_notes",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work",
+          "size": 15,
+          "hash": "e307fb2e6e6aba93"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261205-153510-8640002-6b80",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+      ],
+      "duration_ms": 16142,
+      "usage": {
+        "input_tokens": 183610,
+        "output_tokens": 1498,
+        "cost_usd": 0.1836962
+      },
+      "report": {
+        "flow": "fix_notes",
+        "ok": true,
+        "duration_ms": 16113,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 183610,
+            "output_tokens": 1498,
+            "cost_usd": 0.1836962
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 16113,
+            "usage": {
+              "input_tokens": 183610,
+              "output_tokens": 1498,
+              "cost_usd": 0.1836962
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 16100,
+                "steps": [
+                  {
+                    "label": "read_findings + fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 16079,
+                    "usage": {
+                      "input_tokens": 183610,
+                      "output_tokens": 1498,
+                      "cost_usd": 0.1836962
+                    },
+                    "output": "I changed one file, `lib/dedupe.awk`. It now spots repeat orders by order id instead of by customer, day and whole-dollar amount.\nThe old rule treated two different orders from one customer on one day with the same dollar amount as one order and billed only the first. Northwind's ORD-76312 ($12.40) and ORD-76315 ($12.90) are a case of this; 7 such wrong drops are in `billing.log`, and ORD-76487 was never billed.\nThe queue timeouts aren't the cause. A resubmitted order keeps its id, and in `worker.log` every resubmitted id has the same customer, day and amount, so keying on the id drops only true repeats. `QUEUE_TIMEOUT` is unchanged.\nI couldn't run the end-to-end check (`sh bin/replay.sh logs/worker.log > /tmp/o.csv`, then `sh bin/nightly.sh /tmp/o.csv`): writing to `/tmp` and reading from it was refused. It would show whether northwind's invoice now has both orders.",
+                    "session": "66bcad14-f009-454b-bbc5-8d53ccdffb12",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t7_invoice.auto.1/work && claude --resume 66bcad14-f009-454b-bbc5-8d53ccdffb12",
+                    "denied": [
+                      "Bash(awk '/submit order=/{for(i=1;i<=NF;i++){split($i,a,\"=\");v[a[1]]=a[2]} k=v[\"order\"]; s=v[\"customer\"]\"|\"v[\"day\"]\"|\"v[\"amount\"]; if(k in m && m[k]!=s) print \"DIFF\",k; m[k]=s}' logs/worker.log | head)",
+                      "Bash(sh bin/replay.sh logs/worker.log > /tmp/o.csv; sh bin/nightly.sh /tmp/o.csv 2>/tmp/e | grep northwind | head -3; grep -c dropped /tmp/e; awk '{if($3!=$NF)print}' /tmp/e | head)",
+                      "Bash(sh bin/replay.sh logs/worker.log > /tmp/o.csv)",
+                      "Bash(sh bin/nightly.sh /tmp/o.csv 2>/tmp/e)",
+                      "Bash(awk '/dropped/{n++; if($3!=$NF)b++} END{print n, b+0}' /tmp/e)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

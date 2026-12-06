@@ -1,0 +1,126 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3103,
+  "max_bytes": 12288,
+  "admitted_at": 1796485191472,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work"
+  ],
+  "git_head": "0d01f03f7b3b",
+  "summary": "429s come from bucket_of() in lib/clientid.sh cutting client ids at the first dash, so customer-prod/customer-test share bucket 'customer' and zeta-prod/zeta-staging share 'zeta'; LIMIT=10 itself is fine. Fix belongs in lib/clientid.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash of the lowercased id",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        },
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended to strip only a release suffix",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter logs show merged buckets far over the limit",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "single 'customer' bucket used for both environments",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "zeta-prod/zeta-staging merged as well",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter uses LIMIT=10 per bucket per 60s window, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "shows": "limit itself equals plan",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "All 232 429s in the log belong only to customer-prod (67), customer-test (45), zeta-prod (57) and zeta-staging (63), all victims of the prefix merge",
+      "test": "awk '/status=429/{print $5}' logs/gateway.log | sort | uniq -c"
+    },
+    {
+      "claim": "Fix: make the bucket the full lowercased id and strip only a real release/version suffix, e.g. one that looks like a version number",
+      "test": "Replay the log through sh bin/serve.sh and confirm customer-prod/test each get their own 10/min"
+    }
+  ],
+  "open_questions": [
+    "What format the release suffix actually has; whether mobile-ios and mobile-android should keep sharing one bucket"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the bug"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only grep and awk summaries, not read line by line"
+    }
+  ],
+  "notes": []
+}

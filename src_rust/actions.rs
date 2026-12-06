@@ -80,6 +80,12 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
 
     if args.dry_run {
         let plan = compose::plan(ws, &cat, flow, &base)?;
+        if args.json {
+            let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
+            let value = exec::dry_run_json(ws, &plan, &checks)?;
+            println!("{}", serde_json::to_string_pretty(&value)?);
+            return Ok(());
+        }
         return exec::dry_run(ws, &plan);
     }
 

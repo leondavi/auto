@@ -1,0 +1,155 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3122,
+  "max_bytes": 12288,
+  "admitted_at": 1796485226791,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work"
+  ],
+  "git_head": "9f3c15082011",
+  "summary": "The store's day window ignores the store's UTC offset: day_window reads the offset but returns [utc_midnight, utc_midnight+86400) for every store, so SYD (+39600) and NYC (-18000) are shifted. Fix belongs in lib/window.sh.",
+  "claims": [
+    {
+      "claim": "day_window computes offset but never uses it; start is the UTC midnight",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "window not adjusted by offset",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        },
+        {
+          "path": "lib/window.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/lib/window.sh",
+          "exact": ": \"${offset:=0}\"",
+          "shows": "offset is read then unused",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": ": \"${offset:=0}\"",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows SYD and NYC got identical UTC windows despite different offsets",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "SYD window equals UTC day",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        },
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/logs/report.log",
+          "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "shows": "NYC same window",
+          "lines": [
+            1654,
+            1654
+          ],
+          "matches": 1,
+          "quoted": "1796259566 INFO report window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "README specifies a store's day runs local midnight to local midnight, using offsets in stores.tsv",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended semantics",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        },
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "Sydney offset +11h",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "Float drift warnings are sub-cent",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t6_timezone.auto_kat.2/work/logs/report.log",
+          "exact": "float drift 0.000477 in partial",
+          "shows": "drift far smaller than reported discrepancy",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "1796256323 WARN sum float drift 0.000477 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: in day_window set start=$(( $2 - offset )) and end=$(( start + 86400 )); rounding is a red herring",
+      "test": "sh bin/report.sh SYD 1796256000 before/after; window start should become 1796216400"
+    }
+  ],
+  "open_questions": [
+    "No till totals are available to confirm the corrected figures; DST is not modelled by the fixed offsets"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "day_window ignores offset"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "only window/total lines and a sample of the noise were read"
+    }
+  ],
+  "notes": []
+}
