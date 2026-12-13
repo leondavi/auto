@@ -11,7 +11,23 @@ The four ways:
 | `auto` | An auto chain: an investigator writes `findings.md`, a second agent reads it and fixes. | 2, two sessions |
 | `auto_kat` | The same chain with `"kat": true`: the investigator's findings reach the fixer as a [KAT](../../architecture/kat.md) packet, every quote checked against its file. | 2, two sessions |
 
-## The short answer
+## Rerun with least-privilege tools (2026-12-13)
+
+The same 72 runs (6 tasks × 4 arms × 3 repeats), same model, effort, Claude Code version (2.1.319) and tasks. One change in the flows: each sets [`tools`](../../technical/flow-format.md) to the least its agent needs. A fixer gets `["read", "edit", "shell"]`, the KAT investigator `["read", "shell"]`, the subagent arm adds `"agents"`. Claude Code then loads only those tools, and none of its own installed skills or MCP servers. The auto build also has the clearer headless-shell guidance from the same change. Results: [results-tools/summary.md](results-tools/summary.md). The tables further down are the first run, with every tool loaded.
+
+| Arm | Passed | Cost per run | Fixer's first turn | Fixer peak | Tokens re-read, whole run | Refused tool calls (all runs) |
+|---|---|---|---|---|---|---|
+| single | 16/18 → **18/18** | $0.196 → **$0.113** (−42%) | 22.0k → 9.2k | 28.4k → 14.1k | 159k → 79k | 27 → 9 |
+| subagent | 16/18 → 16/18 | $0.345 → **$0.228** (−34%) | 22.2k → 11.7k | 28.8k → 15.7k | 292k → 168k | 49 → 17 |
+| auto | 16/18 → **18/18** | $0.438 → **$0.311** (−29%) | 22.2k → 9.4k | 28.4k → 14.2k | 366k → 197k | 54 → 10 |
+| auto_kat | 18/18 → 18/18 | $0.373 → **$0.288** (−23%) | 23.2k → 10.4k | 27.6k → 13.1k | 270k → 152k | 33 → 12 |
+
+- **Every agent starts about 13k tokens lighter.** Claude Code's own starting point fell from about 22k to about 9k. The tools it no longer loads were described in its context on every turn, and every turn re-sends the context, so the tokens re-read over a run roughly halved. Spend for the 72 runs fell from $24.32 to $16.92 (−30%).
+- **Fewer refusals, and more passes.** Refused tool calls fell from 163 to 48. With `read` the agent has Claude Code's `Grep` and `Glob` tools, which the default set in this Claude Code version doesn't load, so it no longer pipes `grep` and `awk` through a shell that refuses them. The long task, t8, passed 3 of 3 for one agent and for both chains (before: 1 of 3, 1 of 3, 3 of 3); the subagent arm still passed 1 of 3. Three runs per arm is too few to call the pass rates a difference, but nothing got worse.
+- **What it cost:** slightly more tool calls (the fixer alone: 6.4 → 8.9, `Grep` and `Read` calls in place of shell pipelines) and a few seconds of wall time (one agent: 17 s → 20 s).
+- **The ranking didn't change.** One agent alone is still the cheapest, and the KAT chain is still the cheapest of the two-agent ways and the leanest fixer.
+
+## The short answer (first run, every tool loaded)
 
 72 runs (6 tasks × 4 arms × 3 repeats), every agent Opus 5.5 at low effort with auto-compaction at 100k tokens, plus 6 replication runs. $24.32 of agent spend for the main runs.
 
@@ -135,4 +151,4 @@ sh docs/benchmarks/context/run.sh one t7_invoice auto_kat 1
 sh docs/benchmarks/context/summarize.sh       # results/runs.jsonl and results/summary.md
 ```
 
-You need Claude Code signed in and `jq`. `CTX_BENCH_CAP` sets `--max-cost` per run (default $5), `CTX_BENCH_WORK` the scratch folder. Each run's folder in `results/runs/` keeps auto's report, the diff, the check's output, the KAT packet or `findings.md`, and `agents.jsonl` with the measurements above. The harness also copies every agent's Claude Code transcript there (`*.transcript.jsonl`, about 33 MB for this benchmark). They aren't committed, but `sh remeasure.sh` measures a results folder again from them after a change to `measure.sh`.
+You need Claude Code signed in and `jq`. `CTX_BENCH_CAP` sets `--max-cost` per run (default $5), `CTX_BENCH_WORK` the scratch folder, `CTX_BENCH_RESULTS` the results folder (default `results`; the rerun used `results-tools`, then `sh summarize.sh results-tools`). The flows now set `tools`; the first run's flows are the same without it (commit `adb7ae5`). Each run's folder in `results/runs/` keeps auto's report, the diff, the check's output, the KAT packet or `findings.md`, and `agents.jsonl` with the measurements above. The harness also copies every agent's Claude Code transcript there (`*.transcript.jsonl`, about 33 MB for this benchmark). They aren't committed, but `sh remeasure.sh` measures a results folder again from them after a change to `measure.sh`.

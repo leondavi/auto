@@ -1,0 +1,38 @@
+{
+  "summary": "429s for customer-prod/customer-test and zeta-* come from the client-id bucketing in lib/clientid.sh, which maps every dash-suffixed id to one shared bucket. The limiter itself (LIMIT=10, 60 s window) matches the plan. The fix belongs in bucket_of, not in the limit.",
+  "claims": [
+    {"claim": "bucket_of truncates every client id at its first dash, so customer-prod and customer-test share the bucket 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after the first dash for all ids"},
+      {"path": "lib/clientid.sh", "exact": "(\"mobile-ios\" -> \"mobile\"), which", "shows": "intent: only SDK release suffixes should be stripped"}
+    ]},
+    {"claim": "The limiter logs the shared bucket 'customer' over the limit, with count 13 against limit 10.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "combined customer-* traffic exceeds the plan limit"}
+    ]},
+    {"claim": "The 429 for customer-test is a rejection of a request from a client whose own id is customer-test.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "429 returned to customer-test"}
+    ]},
+    {"claim": "The limiter sets the limit at 10 and uses a fixed 60 s window, matching the plan.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit is 10 per bucket"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "window is 60 s"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are also rejected under a shared 'zeta' bucket.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-* ids are throttled too"},
+      {"path": "logs/gateway.log", "exact": "limiter bucket=zeta", "shows": "zeta-* requests share one bucket"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Each customer environment alone is under 10 req/min; only their combined count exceeds the limit.", "test": "Count customer-prod and customer-test separately per 60 s window in logs/gateway.log, or replay with bin/serve.sh after changing bucket_of."},
+    {"claim": "The 'since Tuesday' start comes from a recent change to bucket_of or its callers.", "test": "git log -p -- lib/clientid.sh (repo has one commit, so the diff may not be available)."}
+  ],
+  "open_questions": [
+    "Which id shapes are real release suffixes (e.g. -ios, -v2) and which are environment names (-prod, -test, -staging)? The fix must keep the mobile-ios -> mobile merge and not merge environments.",
+    "Did the bucketing change recently, or has it always collapsed ids?"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; restrict stripping to release-suffix shapes."},
+    {"path": "bin/serve.sh", "why": "replay harness; use it to confirm the fix against the log's request sequence."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "261 KB; I read the start, the 429 region around lines 1500-1530, and grepped for statuses and buckets, not every line."}
+  ]
+}

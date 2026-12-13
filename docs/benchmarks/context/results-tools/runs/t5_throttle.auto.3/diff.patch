@@ -1,0 +1,34 @@
+diff --git a/lib/clientid.sh b/lib/clientid.sh
+index 783a457..68a796c 100644
+--- a/lib/clientid.sh
++++ b/lib/clientid.sh
+@@ -1,7 +1,8 @@
+ # The limiter's bucket for a client id. Ids are case-insensitive, and some
+-# SDKs append a release suffix after a dash ("mobile-ios" -> "mobile"), which
+-# must not count as a separate client.
++# SDKs append a release suffix after a dash ("webapp-v1.2" / "webapp-1.4.0"
++# -> "webapp"), which must not count as a separate client. Only a trailing
++# version-like suffix is stripped: "customer-prod" and "customer-test" are
++# different clients and get separate buckets.
+ bucket_of() {
+-  id=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+-  printf '%s' "${id%%-*}"
++  printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -E 's/-v?[0-9][0-9.]*(-?(rc|beta|alpha)[0-9]*)?$//'
+ }
+diff --git a/repro.sh b/repro.sh
+new file mode 100644
+index 0000000..0f01acb
+--- /dev/null
++++ b/repro.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++# 10 req each from customer-prod and customer-test in one minute, then an 11th
++# from Customer-Prod-v1.2 (same client): expect 20x200 then 429.
++f=$(mktemp)
++for i in 10 11 12 13 14 15 16 17 18 19; do
++  echo "6000$i customer-prod" >> "$f"
++  echo "6000$i customer-test" >> "$f"
++done
++echo "600020 Customer-Prod-v1.2" >> "$f"
++sh "$(dirname "$0")/bin/serve.sh" "$f" | sort | uniq -c
++rm -f "$f"

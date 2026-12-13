@@ -1,0 +1,45 @@
+{
+  "summary": "The calendar importer swaps day and month when it converts DD/MM/YYYY to ISO. Dates with day > 12 become invalid month values (rejected), and the rest come out with the wrong month. The fix belongs in lib/import.sh line 11; the validator and scheduler are behaving correctly on what they receive.",
+  "claims": [
+    {"claim": "The import prints the ISO date as year, day, month, although the input is DD/MM/YYYY (d[1]=day, d[2]=month, d[3]=year).", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order is year, d[1] (day), d[2] (month): swapped"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the script's own comment gives the correct order"}
+    ]},
+    {"claim": "The calendar export is DD/MM/YYYY, e.g. 2/12/2026 is 2 December 2026.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "day-first date for Sprint planning"},
+      {"path": "README.md", "exact": "writes dates the European", "shows": "README says the team calendar uses day/month/year"}
+    ]},
+    {"claim": "The December run reports 2026-02-12, 2026-04-12 and 2026-09-12 as REMIND lines, which are the swapped dates for 2 Dec, 4 Dec and 9 Dec.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12/2026 became 2026-02-12 (should be 2026-12-02)"},
+      {"path": "logs/remind.log", "exact": "REMIND 2026-04-12 Dentist", "shows": "4/12/2026 became 2026-04-12 (should be 2026-12-04)"}
+    ]},
+    {"claim": "Entries whose day is above 12 are rejected as invalid months: 15/12, 24/12 and 31/12 became months 15, 24 and 31.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12/2026 swapped, rejected by validator"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-31-12 (month 31)", "shows": "31/12/2026 swapped, rejected"}
+    ]},
+    {"claim": "dates.sh rejects any month above 12, so the rejections are correct behaviour for the swapped input. The validator is not the bug.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month range check"}
+    ]},
+    {"claim": "The --iso path bypasses import.sh and is unaffected by the import bug.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso feeds schedule.sh directly"}
+    ]},
+    {"claim": "Before the export was enabled, the run also logged an error for 2026-11-31 from a non-calendar input; this is separate from the import bug.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "pre-existing error on the personal.txt (--iso) run, not from the calendar import"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in lib/import.sh line 11 change the argument order to d[3], d[2], d[1]. With that, the six CSV rows become 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31, all valid.", "test": "Run sh bin/remind.sh imports/team-december.csv and check there are 6 REMIND lines with 2026-12-xx dates and no ERROR lines."},
+    {"claim": "The import comment and README already state DD/MM/YYYY, so the code is the only thing that disagrees; no other file needs changing.", "test": "Check that no other caller depends on the swapped order (only bin/remind.sh calls lib/import.sh)."}
+  ],
+  "open_questions": [
+    "Whether personal.txt (the --iso input) still exists; the file is not in the work folder, so the 2026-11-31 error cannot be checked against its source.",
+    "No test files exist, so the fix can only be verified by running the script."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: swap d[1] and d[2] in the printf so the output is year, month, day"}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "referenced in logs/remind.log but not present in the work folder"},
+    {"path": ".git history", "reason": "not inspected; not needed to locate the bug"}
+  ]
+}

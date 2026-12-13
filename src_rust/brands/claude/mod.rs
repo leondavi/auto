@@ -11,6 +11,7 @@
 mod export;
 
 use super::{push_opt, AgentRequest, Brand, Spec};
+use crate::catalog::Tool;
 use crate::config::Autonomy;
 use crate::export::{CommandDoc, NativeFile, NativeLayout};
 
@@ -55,6 +56,10 @@ impl Brand for Claude {
         })
     }
 
+    fn narrows_tools(&self) -> bool {
+        true
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string()];
         let mut stdin = req.prompt.clone();
@@ -85,6 +90,19 @@ impl Brand for Claude {
             args.push("--allowedTools".into());
             args.push(format!("Bash({pattern})"));
         }
+        // Only the flow's tools: `--tools` limits the built-in ones, and
+        // without "mcp" / "skills" its MCP servers and its own skills stay
+        // unloaded too (`--mcp-config` in extra_args still adds a server).
+        if let Some(tools) = &req.tools {
+            args.push("--tools".into());
+            args.push(tool_names(tools));
+            if !tools.contains(&Tool::Mcp) {
+                args.push("--strict-mcp-config".into());
+            }
+            if !tools.contains(&Tool::Skills) {
+                args.push("--disable-slash-commands".into());
+            }
+        }
         super::session::apply("claude", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
         Spec {
@@ -108,6 +126,26 @@ fn rule_path(dir: &std::path::Path) -> String {
         }
         _ => format!("/{text}"),
     }
+}
+
+/// Claude Code's names for a flow's tools, comma-separated ("" for none).
+/// Names it doesn't have are ignored (`PowerShell` outside Windows).
+fn tool_names(tools: &[Tool]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for tool in Tool::ALL.into_iter().filter(|t| tools.contains(t)) {
+        names.extend_from_slice(match tool {
+            Tool::Read => &["Read", "Glob", "Grep"],
+            Tool::Edit => &["Edit", "Write", "NotebookEdit"],
+            Tool::Shell => &["Bash", "PowerShell"],
+            Tool::Web => &["WebFetch", "WebSearch"],
+            Tool::Agents => &["Agent"],
+            Tool::Skills => &["Skill"],
+            // MCP servers' tools aren't built-in ones: kept by leaving out
+            // `--strict-mcp-config`.
+            Tool::Mcp => &[],
+        });
+    }
+    names.join(",")
 }
 
 /// Map auto's autonomy levels to Claude Code permission modes.
@@ -169,6 +207,37 @@ mod tests {
             rule_path(std::path::Path::new("C:\\Users\\a\\logs")),
             "//c/Users/a/logs"
         );
+    }
+
+    #[test]
+    fn tools_narrow_what_claude_loads() {
+        let args = |tools: Option<Vec<Tool>>| {
+            Claude
+                .build(&AgentRequest {
+                    tools,
+                    ..Default::default()
+                })
+                .args
+        };
+        let all = args(None);
+        assert!(!all
+            .iter()
+            .any(|a| a == "--tools" || a == "--strict-mcp-config"));
+        let narrow = args(Some(vec![Tool::Edit, Tool::Read]));
+        assert!(narrow
+            .windows(2)
+            .any(|w| w == ["--tools", "Read,Glob,Grep,Edit,Write,NotebookEdit"]));
+        assert!(narrow.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(narrow.iter().any(|a| a == "--disable-slash-commands"));
+        let open = args(Some(vec![Tool::Shell, Tool::Mcp, Tool::Skills]));
+        assert!(open
+            .windows(2)
+            .any(|w| w == ["--tools", "Bash,PowerShell,Skill"]));
+        assert!(!open
+            .iter()
+            .any(|a| a == "--strict-mcp-config" || a == "--disable-slash-commands"));
+        // An empty list loads no tools at all.
+        assert!(args(Some(vec![])).windows(2).any(|w| w == ["--tools", ""]));
     }
 
     #[test]

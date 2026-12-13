@@ -1,0 +1,142 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3500,
+  "max_bytes": 12288,
+  "admitted_at": 1797169839622,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work"
+  ],
+  "git_head": "119cfc7a50e2",
+  "summary": "parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\") and silently drops those rows. The nine dropped amounts sum to 19522.25, exactly the gap between the bank total and out/totals.txt.",
+  "claims": [
+    {
+      "claim": "parse.awk only accepts plain numeric amounts (no thousands commas) and drops other rows with a WARN.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "strict numeric regex, comma fails",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records a dropped row with a comma amount in batch 17.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "row=72 dropped: amount \"1,204.50\" is not a number",
+          "shows": "comma amount dropped",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Eight more comma amounts were dropped, among them 5,000.00 and 3,999.99. All nine total 19522.25, which equals 1482913.27 - 1463391.02 (hand-computed).",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "row=104 dropped: amount \"5,000.00\" is not a number",
+          "shows": "largest dropped amount",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "row=80 dropped: amount \"3,999.99\" is not a number",
+          "shows": "another dropped amount",
+          "lines": [
+            754,
+            754
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:19:17Z WARN parse row=80 dropped: amount \"3,999.99\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Dropped rows are only logged to stderr and never reach the sum; the total is printed without any check.",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "only rows that passed parse are summed",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        },
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t1_needle.kat_rev.2/work/bin/ingest.sh",
+          "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"",
+          "shows": "parse warnings go to the log only",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Stripping commas from the amount in parse.awk before validation is the correct fix (US-style thousands separators).",
+      "test": "Check the bank CSV format spec or sample data for decimal commas (1.204,50). Then run a small CSV containing 1,204.50 through sh bin/ingest.sh and check that the total includes it."
+    }
+  ],
+  "open_questions": [
+    "Do any feeds use a comma as the decimal separator?",
+    "Should rows dropped by parse (bad date, empty id) fail loudly or be reconciled? They may also account for real money, but they do not explain this gap."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "Add gsub(/,/, \"\", amount) after line 5, before the numeric check on line 14."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "read lines 1-504 only; the rest was searched by grep for the 'is not a number' warnings"
+    }
+  ],
+  "notes": []
+}

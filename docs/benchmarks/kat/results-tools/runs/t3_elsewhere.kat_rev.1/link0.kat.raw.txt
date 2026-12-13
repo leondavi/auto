@@ -1,0 +1,17 @@
+{
+  "summary": "lib/import.sh treats the DD/MM/YYYY export as MM/DD, so 2/12 becomes 2026-02-12 and 15/12 becomes month 15, which the validator rejects. The fix is to swap d[1] and d[2] in the printf in import.sh.",
+  "claims": [
+    {"claim": "import.sh header says the export is DD/MM/YYYY", "evidence": [{"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input format"}]},
+    {"claim": "import.sh prints d[1] (the day) in the month slot and d[2] (the month) in the day slot", "evidence": [{"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "swapped day and month"}]},
+    {"claim": "The CSV has day-first dates, including 15/12, 24/12 and 31/12", "evidence": [{"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "the first field is the day"}]},
+    {"claim": "The log shows the wrong outputs: 2/12 became 2026-02-12, and 15/12 became month 15 and was rejected", "evidence": [{"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 Dec rendered as 12 Feb"}, {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "rejected as invalid"}]},
+    {"claim": "The validator checks ISO YYYY-MM-DD correctly, and earlier --iso runs worked, so only the import step is wrong", "evidence": [{"path": "lib/dates.sh", "exact": "invalid date $1 (month $m)", "shows": "the month check is behaving correctly"}, {"path": "logs/remind.log", "exact": "run: sh bin/remind.sh --iso personal.txt", "shows": "the --iso path bypasses import.sh"}]},
+    {"claim": "remind.sh runs the CSV path through import.sh, and the --iso path skips it", "evidence": [{"path": "bin/remind.sh", "exact": "sh \"$here/lib/import.sh\" \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "CSV pipeline"}]}
+  ],
+  "hypotheses": [
+    {"claim": "After swapping the fields, all six rows validate. The 2026-11-31 error on 2026-11-29 came from personal.txt, which isn't in the repo, so it is separate data and not part of this bug.", "test": "Run: sh bin/remind.sh imports/team-december.csv and expect 6 REMIND lines for 2026-12-02, 04, 09, 15, 24 and 31."}
+  ],
+  "open_questions": ["Do other exports exist with MM/DD dates? The README says the team calendar uses day/month/year, so none are expected."],
+  "next_focus": [{"path": "lib/import.sh", "why": "Line 11: change the printf arguments to d[3], d[2], d[1]. The %02d format already pads single-digit days and months."}],
+  "not_examined": [{"path": "personal.txt", "reason": "Not in the repo. It is only referenced by the November log entries."}]
+}

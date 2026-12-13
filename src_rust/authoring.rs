@@ -60,6 +60,9 @@ pub struct FlowDraft {
     pub autonomy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
+    /// The only tools the flow's agent loads (see [`crate::catalog::Tool`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
 }
 
 /// Everything the agent proposes to create.
@@ -89,6 +92,7 @@ An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and d
   "files": ["docs/**/*.md"],
   "mode": "combined",
   "autonomy": "edits",
+  "tools": ["read", "edit"],
   "check": "npm test"
 }
 ```
@@ -97,6 +101,7 @@ An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and d
 - `skills`: names of `skills/<name>/SKILL.md` — reusable conventions/know-how loaded before the prompts.
 - `files`: default targets (paths or globs); users override with `--path`. Leave empty when the user should always choose.
 - `autonomy`: `plan` (read-only, e.g. reviews), `edits` (default; may edit files), `full` (may run any tool).
+- `tools`: always set it, to the least the agent needs (least privilege): any of `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own installed skills; the flow's `skills` arrive either way), `mcp`. A review needs `["read"]`, an edit `["read", "edit"]`; add `"shell"` only when the agent must run commands (list them in `allow_commands`), and the rest only when the task truly needs them. Without it the agent loads every tool, skill and MCP server it has, which costs context on every turn.
 - `check`: optional shell command that must pass afterwards (tests, lint). Omit unless clearly useful.
 - `chain` (instead of `prompts`): run existing flows one after another, e.g. `"chain": ["draft_report", {"flow": "polish_docs", "check": "…"}]`; each link works on the previous one's `outputs` (else the same files) and every handover is checked. Use it to combine flows that already exist rather than duplicating them.
 
@@ -171,7 +176,7 @@ fn drafting_prompt(
     }
     p.push_str(
         "\n## Your answer\n\nDo not create or edit any files. Reply with ONLY one JSON object:\n\
-         {\"flow\": {\"name\": …, \"description\": …, \"prompts\": […], \"skills\": […], \"files\": […], \"mode\": …},\n \
+         {\"flow\": {\"name\": …, \"description\": …, \"prompts\": […], \"skills\": […], \"files\": […], \"mode\": …, \"tools\": […]},\n \
          \"prompts\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
          \"skills\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
          \"notes\": \"2–3 sentences for the user: what the flow does and how to run it\"}\n\
@@ -255,6 +260,15 @@ pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
     for r in &p.flow.skills {
         if !p.skills.iter().any(|d| &d.name == r) && cat.skill(r).is_none() {
             out.push(format!("skill '{r}' is neither new nor existing"));
+        }
+    }
+    for t in p.flow.tools.iter().flatten() {
+        if !crate::catalog::Tool::ALL.iter().any(|k| k.label() == t) {
+            let known: Vec<&str> = crate::catalog::Tool::ALL
+                .iter()
+                .map(|k| k.label())
+                .collect();
+            out.push(format!("tool '{t}' is not one of {}", known.join(", ")));
         }
     }
     for d in &p.prompts {
@@ -396,7 +410,7 @@ pub fn new_template_to(ws: &Workspace, name: &str, place: &Place) -> Result<Vec<
         bail!("a flow named '{name}' already exists");
     }
     let flow = format!(
-        "{{\n  \"auto\": \"flow/1\",\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": []\n}}\n"
+        "{{\n  \"auto\": \"flow/1\",\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": [],\n  \"tools\": [\"read\", \"edit\"]\n}}\n"
     );
     let prompt = "---\ndescription: What this prompt asks for\n---\nDescribe the task for {{path}} here: what to change, what to keep,\nand how to report back.\n".to_string();
     let mut files = vec![
@@ -432,8 +446,11 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          a marker file exists, then `auto resume <id> --recheck`); a deterministic step is a link whose \
          agent runs your script via `allow_commands`. `auto guide` section 3 has the recipes.\n\
          3. Show the user the files you plan to write and get approval before writing.\n\
-         4. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
-         5. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n",
+         4. Give the flow the least privilege that does the job: the narrowest `tools` (a review `[\"read\"]`, an edit \
+         `[\"read\", \"edit\"]`, `\"shell\"` only with `allow_commands`), the lowest `autonomy`, and read-only `dirs` \
+         where the agent only reads.\n\
+         5. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
+         6. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n",
         dirs(DirKind::Flows),
         dirs(DirKind::Prompts),
         dirs(DirKind::Skills),

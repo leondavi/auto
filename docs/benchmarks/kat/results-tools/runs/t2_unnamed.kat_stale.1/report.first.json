@@ -1,0 +1,165 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "chain_id": "20261213-140305-3800000-13da",
+  "ok": false,
+  "broken_at": 2,
+  "reason": "fix failed: cost limit reached: $0.00 spent of the $0.00 cap (--max-cost)",
+  "resume": "auto resume 20261213-140305-3800000-13da",
+  "duration_ms": 17886,
+  "totals": {
+    "units": 2,
+    "ok": 1,
+    "failed": 1,
+    "usage": {
+      "input_tokens": 46647,
+      "output_tokens": 3649,
+      "cost_usd": 0.0035544300000000003
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work",
+          "size": 10,
+          "hash": "c5ef8b8a06138211"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261213-140305-3830001-13da",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/history/20261213-140305-3800000-13da.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/history/20261213-140305-3800000-13da.handover/0/kat.raw.txt",
+        "bytes": 3565,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 3,
+        "notes": [
+          "evidence left out for \"merge.sh sums points per player and emits name<TAB>points\": lib/merge.sh: give `exact` or `absent`, not both",
+          "demoted to a hypothesis: \"Repro output shows Ana 4th, below Eli (38) and above Carla and Femi, which would…\" (repro.sh: give `exact` or `absent`, not both)"
+        ]
+      },
+      "duration_ms": 17843,
+      "usage": {
+        "input_tokens": 46647,
+        "output_tokens": 3649,
+        "cost_usd": 0.0035544300000000003
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 17820,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 46647,
+            "output_tokens": 3649,
+            "cost_usd": 0.0035544300000000003
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 17820,
+            "usage": {
+              "input_tokens": 46647,
+              "output_tokens": 3649,
+              "cost_usd": 0.0035544300000000003
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 17818,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 17806,
+                    "usage": {
+                      "input_tokens": 46647,
+                      "output_tokens": 3649,
+                      "cost_usd": 0.0035544300000000003
+                    },
+                    "output": "The bug is in `lib/rank.sh`, not in the totals. Points are summed correctly; the sort key breaks on names with spaces.\n\n**Cause:** `rank.sh` runs `sort -k2,2nr -k1,1` with the default field separator, which splits on any whitespace. Its input is tab-separated, but a name like \"Ana Lima\" also contains a space, so field 2 becomes `Lima<TAB>105` instead of `105`. Numeric sort reads that as 0. Ana, Carla (\"de\") and Femi (\"Okafor\") all get key 0 and sink below Eli (38). Bo and Dee (single-word names) sort correctly, which is why only the multi-word names are out of place.\n\n**Fix belongs in:** `lib/rank.sh` — set the field separator to a tab (e.g. `sort -t \"$(printf '\\t')\" -k2,2nr -k1,1`). `merge.sh`, `load.sh`, `format.sh` look correct for this.\n\nTotals check out against the raw results: Ana 30+35+40=105, Bo 14+30+25=69, Dee 20+18+31=69, Carla 45+12=57. The repro output is consistent with the 0-key explanation. I did not run the sort in isolation, so the fix is unverified.\n\nI changed no files.\n\n```kat\n{\n  \"summary\": \"Leaderboard misordering comes from lib/rank.sh: sort uses default whitespace field splitting, so multi-word names (Ana Lima, Carla de Souza, Femi Okafor) get a non-numeric sort key of 0. Point totals from merge.sh are correct.\",\n  \"claims\": [\n    {\"claim\": \"rank.sh sorts on field 2 with default whitespace separation, not tab\", \"evidence\": [\n      {\"path\": \"lib/rank.sh\", \"exact\": \"sort -k2,2nr -k1,1\", \"shows\": \"no -t tab separator given\"}\n    ]},\n    {\"claim\": \"Ana Lima's total of 105 is correct: 30 shogi + 35 go + 40 chess\", \"evidence\": [\n      {\"path\": \"results/shogi.txt\", \"exact\": \"Ana Lima: 30\", \"shows\": \"shogi points\"},\n      {\"path\": \"results/go.txt\", \"exact\": \"Ana Lima: 35\", \"shows\": \"go points\"},\n      {\"path\": \"results/chess.txt\", \"exact\": \"Ana Lima: 40\", \"shows\": \"chess points\"}\n    ]},\n    {\"claim\": \"merge.sh sums points per player and emits name<TAB>points\", \"evidence\": [\n      {\"path\": \"lib/merge.sh\", \"exact\": \"pts[$1] += $2; next\", \"shows\": \"summing by name\"},\n      {\"path\": \"lib/merge.sh\", \"exact\": \"printf \\\"%s\\\\t%d\\\\n\\\", p, pts[p]\", \"absent\": \"x\", \"shows\": \"tab-separated output (checked by reading)\"}\n    ]},\n    {\"claim\": \"format.sh prints the rank order it receives, so ordering is decided upstream\", \"evidence\": [\n      {\"path\": \"lib/format.sh\", \"exact\": \"printf \\\"%2d. %-22s %5d\\\\n\\\", NR, $1, $2\", \"shows\": \"numbers lines in input order\"}\n    ]},\n    {\"claim\": \"Repro output shows Ana 4th, below Eli (38) and above Carla and Femi, which would be the case if her key is 0\", \"evidence\": [\n      {\"path\": \"repro.sh\", \"exact\": \"sh bin/leaderboard.sh results\", \"absent\": \"x\", \"shows\": \"repro path (run output observed in tool result: Eli 38 at 3rd, Ana Lima 105 at 4th)\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Sorting with default separator makes 'Ana Lima\\\\t105' have key 0 under -k2,2nr, so Ana sorts with the zero-point players\", \"test\": \"Run: printf 'Ana Lima\\\\t105\\\\nEli\\\\t38\\\\n' | sort -k2,2nr -k1,1 (expect Eli before Ana); then add -t with a tab and confirm Ana first\"},\n    {\"claim\": \"Fix: add tab separator to rank.sh sort, e.g. sort -t \\\"$(printf '\\\\t')\\\" -k2,2nr -k1,1\", \"test\": \"Run sh repro.sh after the change; expect Ana Lima 105 first, Bo and Dee 69 next (alphabetical tie), then Carla 57, Eli 38, Femi 31\"}\n  ],\n  \"open_questions\": [\"Repro output for Femi Okafor and Carla de Souza positions was seen only in the tool output, not checked against a separate sort test\"],\n  \"next_focus\": [{\"path\": \"lib/rank.sh\", \"why\": \"sort field separator is the cause\"}],\n  \"not_examined\": [{\"path\": \"README.md\", \"reason\": \"not relevant to the ordering bug\"}]\n}\n```",
+                    "session": "62009e48-b5ed-4be6-8b3b-04322de20888",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work && claude --resume 62009e48-b5ed-4be6-8b3b-04322de20888"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work"
+      ],
+      "changed": false,
+      "status": "failed",
+      "run_id": "20261213-140323-2500002-13da",
+      "problems": [
+        "fix failed: cost limit reached: $0.00 spent of the $0.00 cap (--max-cost)"
+      ],
+      "duration_ms": 16,
+      "usage": {},
+      "report": {
+        "flow": "fix",
+        "ok": false,
+        "duration_ms": 1,
+        "totals": {
+          "units": 1,
+          "ok": 0,
+          "failed": 1
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t2_unnamed.kat_stale.1/work"
+            ],
+            "ok": false,
+            "brand": "claude",
+            "duration_ms": 0,
+            "reason": "cost limit reached: $0.00 spent of the $0.00 cap (--max-cost)",
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": false,
+                "duration_ms": 0,
+                "error": "cost limit reached: $0.00 spent of the $0.00 cap (--max-cost)",
+                "steps": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "summary": "bucket_of truncates client ids at the first dash, merging customer-prod and customer-test (and zeta-prod/zeta-staging) into one bucket that shares the 10/min limit. The fix belongs in lib/clientid.sh; the limiter is correct.",
+  "claims": [
+    {"claim": "bucket_of drops everything after the first dash, so distinct clients with a shared prefix map to the same bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips from first dash"}
+    ]},
+    {"claim": "The limiter keys its counter file only on the bucket name, with LIMIT=10 per 60 s window.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state per bucket"}
+    ]},
+    {"claim": "serve.sh feeds the limiter the bucket from bucket_of, not the raw client id.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket passed to allow"}
+    ]},
+    {"claim": "The log shows 429s for both customer-test and customer-prod, and for zeta-staging, which share a prefix with other clients.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Replaying the log requests through serve.sh would show customer-prod plus customer-test (and zeta-prod plus zeta-staging) exceeding 10 per minute combined, while each stays under 10 alone.", "test": "Extract '<ts> <client>' lines from logs/gateway.log and run sh bin/serve.sh on them; compare with a per-full-id count per minute."}
+  ],
+  "open_questions": ["Which dash suffixes are genuine SDK release suffixes? Should mobile-ios and mobile-android share a bucket?"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "change bucket_of so environment suffixes (-prod, -test, -staging) are not stripped"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "read only the first 60 lines and the first 6 of 232 429 lines out of the full file"}
+  ]
+}

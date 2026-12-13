@@ -1,0 +1,29 @@
+{
+  "summary": "parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\") and silently drops those rows. The nine dropped amounts sum to 19522.25, exactly the gap between the bank total and out/totals.txt.",
+  "claims": [
+    {"claim": "parse.awk only accepts plain numeric amounts (no thousands commas) and drops other rows with a WARN.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "strict numeric regex, comma fails"}
+    ]},
+    {"claim": "The log records a dropped row with a comma amount in batch 17.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "row=72 dropped: amount \"1,204.50\" is not a number", "shows": "comma amount dropped"}
+    ]},
+    {"claim": "Eight more comma amounts were dropped, among them 5,000.00 and 3,999.99. All nine total 19522.25, which equals 1482913.27 - 1463391.02 (hand-computed).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "row=104 dropped: amount \"5,000.00\" is not a number", "shows": "largest dropped amount"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "row=80 dropped: amount \"3,999.99\" is not a number", "shows": "another dropped amount"}
+    ]},
+    {"claim": "Dropped rows are only logged to stderr and never reach the sum; the total is printed without any check.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "only rows that passed parse are summed"},
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"", "shows": "parse warnings go to the log only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from the amount in parse.awk before validation is the correct fix (US-style thousands separators).", "test": "Check the bank CSV format spec or sample data for decimal commas (1.204,50). Then run a small CSV containing 1,204.50 through sh bin/ingest.sh and check that the total includes it."}
+  ],
+  "open_questions": ["Do any feeds use a comma as the decimal separator?", "Should rows dropped by parse (bad date, empty id) fail loudly or be reconciled? They may also account for real money, but they do not explain this gap."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Add gsub(/,/, \"\", amount) after line 5, before the numeric check on line 14."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "read lines 1-504 only; the rest was searched by grep for the 'is not a number' warnings"}
+  ]
+}

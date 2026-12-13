@@ -128,6 +128,9 @@ pub fn ask(
         autonomy: crate::config::Autonomy::Plan,
         extra_args: settings.extra_args.clone(),
         structured: brand.supports_structured(),
+        // A question needs reading at most: no edits, commands, skills or
+        // MCP servers (each would cost context on every turn).
+        tools: Some(vec![crate::catalog::Tool::Read]),
         ..AgentRequest::default()
     };
     let inv = brand.invocation(&req, &settings);

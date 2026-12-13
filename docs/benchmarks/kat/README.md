@@ -4,7 +4,24 @@
 
 This folder holds the benchmark that answers that question for [KAT](../../architecture/kat.md), the checked findings one chain link hands to the next. It holds the tasks, the flows for each arm, the harness, every run's raw results, and what we learned. Bad results are reported next to good ones, and every run that was made is in `results/`.
 
-## The short answer
+## Rerun with least-privilege tools (2026-12-13)
+
+All 171 runs again, same tasks, arms, models and Claude Code version (2.1.319). One change in the flows: each sets [`tools`](../../technical/flow-format.md) to the least its agent needs (a fixer `["read", "edit", "shell"]`, the KAT investigator `["read", "shell"]`, the subagent arms add `"agents"`). Claude Code then loads only those tools, and none of its own installed skills or MCP servers. The auto build also has the clearer headless-shell guidance from the same change. Results: [results-tools/summary.md](results-tools/summary.md). Everything below this section is the first run, with every tool loaded.
+
+| Arm | Passed | Cost per run | Fixer input tokens | Fixer tool calls |
+|---|---|---|---|---|
+| alone (`cold`) | 17/18 → **18/18** | $0.090 → **$0.071** | 153k → **74k** | 5.6 → 9.0 |
+| prose findings | 18/18 → 18/18 | $0.108 → **$0.063** | 136k → **55k** | 6.3 → 7.3 |
+| Claude subagent | 18/18 → 18/18 | $0.113 → **$0.058** | 104k → **50k** | 6.1 → 4.2 |
+| KAT findings | 18/18 → 18/18 | $0.094 → **$0.049** | 107k → **40k** | 4.6 → 5.1 |
+
+- **Every fixer read about half as much**, in every arm, because every turn re-sends the tools' descriptions and there are far fewer of them. Spend for the 171 runs fell from $14.56 to $10.53 (−28%).
+- **KAT now pays for itself.** Before, a KAT chain cost what the fixer alone cost: the investigator ate the savings. With narrow tools, the KAT chain cost 31% less than the fixer alone ($0.049 against $0.071) and was the cheapest of the four. The KAT fixer read the least (40k).
+- **Nothing passed less.** The planted wrong claim again misled the cheap fixer once in 9 KAT runs (8/9, as before), and never the strong one. The stale arms passed 12 of 12.
+- **What it cost:** some arms make more tool calls (the fixer alone: 5.6 → 9.0, `Grep` and `Read` calls in place of shell pipelines), and the arms with a Sonnet investigator or subagent and a Haiku fixer (`kat_rev`, `subagent_rev`) cost more than before ($0.100 → $0.114, $0.087 → $0.109): their Sonnet agent made more calls.
+- **Harness fix:** the stale arms now resume with `--as-is`. Since 0.3.0, auto refuses to resume a chain whose handed-over folder changed unless told to continue with the files as they are. The stale arms change the code on purpose, so without it all six KAT stale runs stopped before the fixer ran. The first run predates that check.
+
+## The short answer (first run, every tool loaded)
 
 171 runs over six tasks, Claude models only:
 
@@ -16,7 +33,7 @@ This folder holds the benchmark that answers that question for [KAT](../../archi
 - **Two harder tasks, the same picture.** On two tasks built to tempt a wrong fix, KAT findings again cut what the fixer read (134k tokens against 176k alone and 174k with prose), with the fewest tool calls, and every KAT run passed (12 of 12). No arm's success rate moved in a way the runs can show: the two failures were one fixer working alone that never actually saved its edit, and one prose investigator that didn't write its findings.
 - **The freshness marks were right.** When the code or the log changed before the fixer started, every quote was marked correctly (stale, grew, moved), and the fixer succeeded every time, reading 106k tokens against 171k with prose.
 
-**Since then:** the [context benchmark](../context/README.md) ran Opus at low effort with the smallest context window on these tasks and two new ones. One agent alone was cheapest everywhere, and no agent came near filling its window. On a new task with three faults in one report, the KAT chain passed 5 of 6 runs, against 1 of 6 for a prose chain and 1 of 3 each for one agent and a subagent. That is the first success-rate difference either benchmark has shown, on one task.
+**Since then:** the [context benchmark](../context/README.md) ran Opus at low effort with the smallest context window on these tasks and two new ones. One agent alone was cheapest everywhere, and no agent came near filling its window. On a new task with three faults in one report, the KAT chain passed 5 of 6 runs, against 1 of 6 for a prose chain and 1 of 3 each for one agent and a subagent. That is the first success-rate difference either benchmark has shown, on one task. Both benchmarks were then run again with each flow's `tools` narrowed to what its agent needs: every agent started about 13k tokens lighter, and the main arms cost 21–49% less (see the rerun section above).
 
 **So:** KAT is a real way to stop the next agent redoing an investigation, and the only way auto has to tell it what changed since. It is not a way to make agents succeed more, it doesn't pay for itself when one cheap model can do the whole job, and a confident wrong claim travels further inside a packet than inside prose. Use it for investigate-then-act chains whose evidence is expensive to find, with a fixer strong enough to check what it's told.
 
@@ -158,7 +175,7 @@ sh docs/benchmarks/kat/run.sh one t1_needle kat 1
 sh docs/benchmarks/kat/summarize.sh         # results/runs.jsonl and results/summary.md
 ```
 
-You need Claude Code signed in and `jq`. Each run copies the task into a fresh git repository outside the checkout, runs the arm with auto (`--json --tag kat-bench --max-cost 2`, run history in its own folder via `AUTO_HISTORY_DIR`), then runs the hidden check. `KAT_BENCH_CAP` changes the cost cap, `KAT_BENCH_WORK` the scratch folder. Runs stopped by an account's usage limit are detected, listed in `results/not-run.txt` and left out (`plan3.txt` is the list that was re-run; `plan4.txt` is the subagent arm; `plan5.txt` the two harder tasks).
+You need Claude Code signed in and `jq`. Each run copies the task into a fresh git repository outside the checkout, runs the arm with auto (`--json --tag kat-bench --max-cost 2`, run history in its own folder via `AUTO_HISTORY_DIR`), then runs the hidden check. `KAT_BENCH_CAP` changes the cost cap, `KAT_BENCH_WORK` the scratch folder, `KAT_BENCH_RESULTS` the results folder (default `results`). The rerun with least-privilege tools was `KAT_BENCH_RESULTS=results-tools sh run.sh plan_tools.txt 6` (every run of the first five plans, once), then `sh summarize.sh results-tools`. The flows now set `tools`; the first run's flows are the same without it (commit `adb7ae5`). Runs stopped by an account's usage limit are detected, listed in `results/not-run.txt` and left out (`plan3.txt` is the list that was re-run; `plan4.txt` is the subagent arm; `plan5.txt` the two harder tasks).
 
 ## Field notes on auto
 

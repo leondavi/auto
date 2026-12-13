@@ -1,0 +1,35 @@
+{
+  "summary": "Per-player totals are correct; the ranking is wrong because lib/rank.sh sorts with default whitespace field splitting, so names with spaces (Ana Lima, Carla de Souza, Femi Okafor) have the wrong sort key. The fix belongs in lib/rank.sh.",
+  "claims": [
+    {"claim": "rank.sh sorts on field 2 with default whitespace splitting, and no explicit tab separator is set", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort key is field 2 with no -t tab separator"}
+    ]},
+    {"claim": "merge.sh emits name<TAB>points, so names with internal spaces stay in field 1 as a whole", "evidence": [
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "output uses a tab between name and total"}
+    ]},
+    {"claim": "Ana Lima's per-game scores sum to 105 across the three games", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess score 40"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go score 35"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi score 30; total 105"}
+    ]},
+    {"claim": "Bo and Dee each total 69 (25+30+14 and 31+18+20), so the tie-break by name should put Bo first", "evidence": [
+      {"path": "results/go.txt", "exact": "Bo: 30", "shows": "Bo go score"},
+      {"path": "results/shogi.txt", "exact": "Dee: 20", "shows": "Dee shogi score"}
+    ]},
+    {"claim": "Carla de Souza and Femi Okafor are multi-word names in the inputs", "evidence": [
+      {"path": "results/chess.txt", "exact": "Carla de Souza: 12", "shows": "name with spaces"},
+      {"path": "results/chess.txt", "exact": "Femi Okafor: 22", "shows": "name with spaces"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Ana Lima ranks 4th because sort splits 'Ana Lima<TAB>105' into fields 'Ana', 'Lima', '105', so the key is 'Lima' (non-numeric, 0). Carla and Femi get the same 0 key and fall alphabetically.", "test": "Run: printf 'Ana Lima\\t105\\nBo\\t69\\n' | sort -k2,2nr -k1,1 (expect Bo above Ana Lima), then with -t \"$(printf '\\t')\" and confirm Ana Lima moves to 1st"},
+    {"claim": "Fixing rank.sh to use an explicit tab separator gives the correct order: Ana Lima 105, Bo 69, Dee 69, Eli 38, Carla de Souza 57 -> Carla 57, Femi Okafor 31", "test": "After the fix, run sh repro.sh and check the order is Ana Lima, Bo, Dee, Carla de Souza, Eli, Femi Okafor"}
+  ],
+  "open_questions": [
+    "Whether the sort locale or GNU vs BSD sort changes the tie-break; the current macOS output matches the whitespace-split explanation."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "Line 3 sort has no tab separator; this is the cause and the fix site"}
+  ],
+  "not_examined": []
+}

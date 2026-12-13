@@ -62,6 +62,7 @@ creates `flows/release_notes.json` and `prompts/release_notes.md` for you to fil
 ## What makes a good flow
 
 - **One job per flow.** "Proofread" and "translate" are two flows.
+- **Least privilege: give it only the tools it needs.** `"tools": ["read"]` for a review, `["read", "edit"]` for a flow that edits, and `"shell"` only with `allow_commands`. What the agent doesn't load it can't misuse, and it costs no context: with Claude Code, every turn starts about 13k tokens lighter. `auto show <flow>` says *tools: all* when a flow doesn't set it. See [`tools`](../technical/flow-format.md).
 - **Conventions go in skills, tasks go in prompts.** A skill like `friendly-docs` can serve many flows.
 - **Say how to report back.** A prompt that ends with "reply with a three-bullet summary" gives you useful output in logs and CI.
 - **Use `sequential` mode for multi-pass work** — draft, then review, then polish — each pass sees the result of the previous one.

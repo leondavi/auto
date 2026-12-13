@@ -171,8 +171,8 @@ pub fn delivered_with(
     }
     if let Some(path) = whole {
         body.push_str(&format!(
-            "\nWhat was cut is still there: `auto kat show {}` prints the whole packet (its quotes were checked the same way). Read it when you need a cut part, instead of searching again.\n",
-            shell_word(&clean(path))
+            "\nWhat was cut is still there: the whole packet is `{}` (JSON; its quotes were checked the same way), in a folder you may read. Read it when you need a cut part, instead of searching again.\n",
+            clean(path)
         ));
     }
     let fence = "`".repeat(longest_run(&body, '`').max(2) + 1);
@@ -195,18 +195,6 @@ fn clean(s: &str) -> String {
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
         .collect::<String>()
         .replace('\n', " ")
-}
-
-/// `path` as one shell word (history folders can have spaces).
-fn shell_word(path: &str) -> String {
-    if path
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c))
-    {
-        path.to_string()
-    } else {
-        format!("'{}'", path.replace('\'', "'\\''"))
-    }
 }
 
 fn longest_run(s: &str, ch: char) -> usize {

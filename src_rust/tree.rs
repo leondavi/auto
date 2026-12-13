@@ -123,9 +123,29 @@ pub fn changed(before: &[(PathBuf, u64)], after: &[(PathBuf, u64)]) -> Vec<PathB
     out
 }
 
-/// FNV-1a over the file's bytes (stable across Rust versions); a fixed
-/// value for a file that can't be read.
+/// Files larger than this are fingerprinted by size and modification
+/// time instead of content: a run fingerprints its targets several times,
+/// and reading a folder of large assets whole each time costs seconds and
+/// the largest file's size in memory. Any write changes the time.
+const CONTENT_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// FNV-1a over the file's bytes (stable across Rust versions), or over its
+/// size and modification time when it is large; a fixed value for a file
+/// that can't be read.
 fn hash_file(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if meta.len() > CONTENT_LIMIT {
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let mut key = meta.len().to_le_bytes().to_vec();
+        key.extend_from_slice(&mtime.to_le_bytes());
+        return fnv(&key);
+    }
     match std::fs::read(path) {
         Ok(bytes) => fnv(&bytes),
         Err(_) => 0,
@@ -145,6 +165,32 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_large_file_is_fingerprinted_by_size_and_time() {
+        let dir = std::env::temp_dir().join(format!("auto-tree-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("asset.bin");
+        fs::write(&big, vec![0u8; (CONTENT_LIMIT + 1) as usize]).unwrap();
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let stamp = |t| {
+            fs::File::options()
+                .write(true)
+                .open(&big)
+                .unwrap()
+                .set_modified(t)
+                .unwrap()
+        };
+        stamp(when);
+        let before = fingerprint(std::slice::from_ref(&dir));
+        // Same size, same time: unchanged without reading it.
+        assert!(changed(&before, &fingerprint(std::slice::from_ref(&dir))).is_empty());
+        // A write moves the time: changed.
+        stamp(when + std::time::Duration::from_secs(1));
+        assert_eq!(changed(&before, &fingerprint(std::slice::from_ref(&dir))), vec![big]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn git(dir: &Path, args: &[&str]) -> bool {
         Command::new("git")

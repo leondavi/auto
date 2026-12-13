@@ -21,6 +21,52 @@ pub enum Mode {
     Sequential,
 }
 
+/// A kind of tool a flow's agent may load, brand-neutral (`"tools"`).
+/// Each agent maps these to its own tool names ([`crate::brands::Brand::narrows_tools`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    /// Read and search files.
+    Read,
+    /// Create and change files.
+    Edit,
+    /// Run shell commands (the ones the autonomy and `allow_commands` permit).
+    Shell,
+    /// Fetch pages and search the web.
+    Web,
+    /// Start subagents.
+    Agents,
+    /// The agent CLI's own installed skills and commands (a flow's
+    /// `skills` are delivered by auto either way).
+    Skills,
+    /// The agent CLI's configured MCP servers.
+    Mcp,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 7] = [
+        Tool::Read,
+        Tool::Edit,
+        Tool::Shell,
+        Tool::Web,
+        Tool::Agents,
+        Tool::Skills,
+        Tool::Mcp,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Read => "read",
+            Tool::Edit => "edit",
+            Tool::Shell => "shell",
+            Tool::Web => "web",
+            Tool::Agents => "agents",
+            Tool::Skills => "skills",
+            Tool::Mcp => "mcp",
+        }
+    }
+}
+
 /// A prompt reference: either the name of a file in `prompts/` or inline text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -108,6 +154,12 @@ pub struct Flow {
     /// own allow-list flag.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow_commands: Vec<String>,
+    /// The only tools the agent loads (least privilege): `["read", "edit"]`.
+    /// Unset: the agent's full tool set, plus its own skills and MCP
+    /// servers. Every tool an agent loads is described in its context on
+    /// every turn, so a narrow list also makes each turn cheaper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<Tool>>,
     /// Extra folders the agent may use besides its work folder (e.g. log
     /// folders), brand-neutral: each agent gets its own flag (`--add-dir`,
     /// `--include-directories=`). `{{placeholders}}` allowed; a relative

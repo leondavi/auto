@@ -1,0 +1,35 @@
+{
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one bucket and one 10/min limit. The limiter itself is correct; the fix belongs in clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of drops everything after the first dash, merging distinct clients.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncates at first dash"}
+    ]},
+    {"claim": "serve.sh uses bucket_of's output as the limiter bucket key.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket feeds allow"}
+    ]},
+    {"claim": "The limiter is a per-bucket fixed window with LIMIT=10 per 60s, matching the plan.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"}
+    ]},
+    {"claim": "Both customer environments get 429s in the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "Other dash-named clients are throttled too, with sibling ids in the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled, sibling zeta-prod"}
+    ]},
+    {"claim": "The clientid.sh comment says mobile-ios maps to mobile, which is the intent behind the truncation.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "(\"mobile-ios\" -> \"mobile\")", "shows": "intended suffix stripping"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Each individual client stays at or under 10 requests/min, so removing the merge removes the spurious 429s.", "test": "Count requests per full client id per 60s window in logs/gateway.log, or replay them via sh bin/serve.sh after the fix."},
+    {"claim": "The release suffix is a recognizable pattern, such as a version number, so it can be stripped without merging environments.", "test": "List the distinct client= values in the log and look for version-like suffixes."}
+  ],
+  "open_questions": ["What do real SDK release suffixes look like? The log only shows mobile-ios and mobile-android, which are platforms, not releases."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Change bucket_of to keep the full lowercased id, and strip only a true version suffix if one exists."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "Only grepped for client names and 429s; per-client per-minute counts not computed."}
+  ]
+}

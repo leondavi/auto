@@ -1,0 +1,34 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25 because lib/parse.awk drops every amount containing a thousands separator (nine rows, each logged as 'is not a number'). Fix belongs in parse.awk, before the numeric validation.",
+  "claims": [
+    {"claim": "The run's sum step reports total=1463391.02 over 48266 records, the figure that was reported as short.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "run total that was short"}
+    ]},
+    {"claim": "parse.awk rejects amounts containing commas, such as 1,204.50, as not a number, and drops the row.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "comma amount dropped by parse"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric check has no comma allowance"}
+    ]},
+    {"claim": "The log has nine comma-amount drops in total; their amounts sum to 19522.25, which equals 1482913.27 minus 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,310.00\" is not a number", "shows": "one of nine comma drops (others: 1,050.75; 3,999.99; 1,120.00; 1,486.20; 5,000.00; 1,333.33; 2,017.48; 1,204.50)"}
+    ]},
+    {"claim": "parse.awk trims whitespace from amount but never removes commas before validating it.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is stripped from amount"}
+    ]},
+    {"claim": "The README states transaction ids are unique across batches, and the dedupe step drops rows only by id.", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption for dedupe"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Adding gsub(/,/, \"\", amount) in parse.awk before the regex check would make comma amounts count and restore the missing 19522.25.", "test": "Build a synthetic batch with one comma amount, run sh bin/ingest.sh <dir> <out> with the fix, and confirm the total includes it; compare with the unfixed run."}
+  ],
+  "open_questions": [
+    "Whether dedupe drops are all genuine mirror re-sends: the reconciliation ties to the cent without them, so they do not explain the gap.",
+    "The batch files are deleted, so the fix cannot be re-run against the real 2026-11-30 input."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 trims amount but comma stripping is missing; line 14 is the numeric check that rejects comma amounts."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only lines 1-504 read in full; the remaining lines were searched by grep for drop reasons, progress and the sum line. Cache, mirror and upload warnings were not reviewed."}
+  ]
+}

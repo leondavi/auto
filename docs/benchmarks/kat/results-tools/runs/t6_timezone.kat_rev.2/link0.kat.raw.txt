@@ -1,0 +1,33 @@
+{
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but never applies it, so every store is summed over the UTC day. SYD (+39600) and NYC (-18000) are wrong; LON is unaffected. Rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window looks up the store offset but start/end are computed from the UTC midnight only, so the offset is unused", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2\n  end=$(( $2 + 86400 ))", "prefix": ": \"${offset:=0}\"\n  ", "shows": "offset ignored in window"}
+    ]},
+    {"claim": "stores.tsv gives SYD +39600 s and NYC -18000 s, so both are affected; LON is 0", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset"}
+    ]},
+    {"claim": "README says a store's day runs from its local midnight to the next one", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "report.sh filters sales by the window returned by day_window, with no other offset handling", "evidence": [
+      {"path": "bin/report.sh", "exact": "$2 == s && $1 >= a && $1 < b { print $3 }", "shows": "filter uses start/end only"}
+    ]},
+    {"claim": "Float drift in the log is tiny (about 0.001 or less), so it can't explain a large shortfall", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "typical drift size"}
+    ]},
+    {"claim": "sum_amounts adds floats and rounds once to two decimals at the end", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "sum implementation"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "After applying the offset, SYD's total for 2026-12-03 will match the till.", "test": "After the fix, run `sh bin/report.sh SYD 1796256000`. Check that stderr shows start=1796216400 end=1796302800, and compare the total with a manual awk sum over that range."}
+  ],
+  "open_questions": ["Whether the till's SYD figure for 2026-12-03 equals the sum over [1796216400, 1796302800). I have not seen that figure.", "Whether anything in the unread part of report.log (lines 743 to 2404) matters. The part I read has none of the SYD-specific errors."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "Change to start=$(( $2 - offset )); end=$(( start + 86400 )). The offset is already parsed above."}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "Read lines 1-742 of 2404. Only etl, sum and render lines seen."}
+  ]
+}

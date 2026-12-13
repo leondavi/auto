@@ -1,0 +1,45 @@
+{
+  "summary": "The report's day window ignores each store's UTC offset: day_window computes offset and never applies it, so Sydney and NYC are summed over UTC midnight to midnight. The fix belongs in lib/window.sh. The logged SYD total (141236.17) does not reproduce from data/sales.tsv (2106.81 for the same window), so that needs checking before the fix is judged by its numbers.",
+  "claims": [
+    {"claim": "day_window computes offset from stores.tsv but never uses it; the window is the UTC day for every store", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus 86400; offset is not applied"},
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is read from stores.tsv"}
+    ]},
+    {"claim": "stores.tsv gives SYD an offset of +39600 seconds and NYC -18000", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset from UTC in seconds"},
+      {"path": "data/stores.tsv", "exact": "NYC\t-18000", "shows": "NYC offset"}
+    ]},
+    {"claim": "The logged window for SYD on 2026-12-03 is the UTC day, 1796256000 to 1796342400, with tz_offset=39600 printed", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window is the UTC day despite the Sydney offset"}
+    ]},
+    {"claim": "The logged SYD total is 141236.17 over 48 rows", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged Sydney total; does not match the sales file (see open questions)"}
+    ]},
+    {"claim": "The current bin/report.sh prints only start and end in its window line, not tz_offset", "evidence": [
+      {"path": "bin/report.sh", "exact": "echo \"window store=$store start=$start end=$end\" >&2", "shows": "current script output format differs from the logged line"}
+    ]},
+    {"claim": "Sum rounding happens once at the end and the per-partial drift is about 0.0005, far too small to explain the gap", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift magnitude in the log"},
+      {"path": "lib/sum.sh", "exact": "printf \"%.2f\\n\", s", "shows": "sum is formatted to two decimals only at the end"}
+    ]},
+    {"claim": "Sales rows are stored as unix-seconds, store, amount, with Sydney amounts around tens of dollars", "evidence": [
+      {"path": "data/sales.tsv", "exact": "1796214489\tSYD\t22.54", "shows": "a Sydney row just before the local-day window; format and magnitude"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: day_window should set start = $2 - offset and end = start + 86400, so each store's day is its local midnight to the next. Sydney's Dec 3 local window would be [1796216400, 1796302800) and NYC's [1796274000, 1796360400).", "test": "Apply the change in lib/window.sh, then run sh bin/report.sh SYD 1796256000 and check the window line and that the sum matches an awk over data/sales.tsv for [1796216400, 1796302800)."},
+    {"claim": "The logged SYD total (141236.17) came from an older or different version of the script or data, so it cannot be compared with the current data file.", "test": "Rerun sh bin/report.sh SYD 1796256000 on the current files and compare with the log; check git history of bin/report.sh and lib/window.sh for the version that printed tz_offset."}
+  ],
+  "open_questions": [
+    "Why the logged SYD total (141236.17) does not reproduce from data/sales.tsv (2106.81 in the UTC window; 2192.90 in the local window). Rerunning the script will settle this.",
+    "Whether the finance team's 'far below' figure is the store till total, which the sales file does not show; the offset fix alone changes Sydney's total by about 86 for this day."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset it reads; this is where the fix belongs"},
+    {"path": "bin/report.sh", "why": "passes the UTC midnight and the window it prints; check how the day argument should map to local midnight"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "2404 lines; I read the first 742 and grepped for SYD/NYC window and total lines. Other stores' totals were not compared."},
+    {"path": "data/sales.tsv", "reason": "144 rows; I only summed Sydney rows in two windows with awk and did not check NYC or LON rows."}
+  ]
+}

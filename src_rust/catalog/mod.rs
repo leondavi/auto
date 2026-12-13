@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-pub use flow::{Flow, LinkRef, LinkSpec, Mode, PromptRef};
+pub use flow::{Flow, LinkRef, LinkSpec, Mode, PromptRef, Tool};
 
 use crate::config::{DirKind, Workspace};
 

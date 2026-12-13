@@ -1,0 +1,42 @@
+{
+  "summary": "Throttling comes from client-id bucketing: bucket_of strips everything after the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one 10/min budget. The limiter's LIMIT=10 matches the plan; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging distinct client ids into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash removed before the bucket is used"}
+    ]},
+    {"claim": "The limiter enforces LIMIT=10 per bucket per 60 s window, keyed only by bucket name", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state file keyed by bucket, not client id"}
+    ]},
+    {"claim": "customer-test requests are 429 while sharing bucket=customer", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "one shared bucket for customer ids, over limit"}
+    ]},
+    {"claim": "customer-prod requests are also 429 in the same bucket, so both environments are cut off together", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled in the same minute"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging also share one bucket (zeta) and are throttled", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta bucket over limit"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled"}
+    ]},
+    {"claim": "The log holds 580 lines mentioning customer-prod or customer-test and 237 lines with status=429 across all clients", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/orders status=200", "shows": "customer-test served 200 earlier, so the throttling starts mid-log"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Per id, customer-prod and customer-test each stay at or under 10 requests in window 29939605, so only the shared bucket causes the 429s", "test": "count requests per exact client id with timestamp/60 == 29939605 in logs/gateway.log; each id should be <=10 while bucket=customer exceeds 10"},
+    {"claim": "Splitting buckets on the full id will fix the customer and zeta cases", "test": "after changing bucket_of to keep the full lowercased id, replay the log's requests through bin/serve.sh: customer-prod and customer-test should each stay under 10 per minute"},
+    {"claim": "The change may have been introduced on Tuesday in the bucket_of suffix-stripping logic", "test": "git log -p -- lib/clientid.sh (not run: refused)"}
+  ],
+  "open_questions": [
+    "Should mobile-ios and mobile-android share a bucket with mobile (the comment only covers SDK release suffixes like mobile-ios -> mobile)? Stripping only known SDK version suffixes may be the correct fix.",
+    "Whether the intended fix is to key buckets on the full lowercased id, or only strip known SDK release suffixes",
+    "Whether any test or repro file exists for bucket_of; none found in the repo listing"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of: the suffix-stripping line is the root cause"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix against logs/gateway.log"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "261 KB; only the first 30 lines and grep matches were read, not the full file"}
+  ]
+}
