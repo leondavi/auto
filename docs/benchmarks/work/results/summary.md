@@ -97,11 +97,11 @@ Main agent: the session that got the task (its context is what the arms differ i
 
 | Task | Arm | Runs | Quality (each run) | Full marks | Main peak context | Main growth | Main tokens re-read | Main turns | Main compactions | Workers | Cost per run | Wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| x1_triage | inline | 10 | 100% (33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33) | 10/10 | 65.3k | 55.3k | 361k | 10.3 | 1.0 | 0.0 | $0.028 | 69 s |
-| x1_triage | subagent | 10 | 100% (33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33) | 10/10 | 31.1k | 18.5k | 249k | 9.9 | 0.0 | 10.0 | $0.046 | 43 s |
+| x1_triage | inline | 10 | 100% (33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33) | 10/10 | 64.0k | 54.0k | 343k | 9.6 | 1.0 | 0.0 | $0.027 | 67 s |
+| x1_triage | subagent | 10 | 91% (33/33 33/33 33/33 33/33 33/33 33/33 3/33 33/33 33/33 33/33) | 9/10 | 32.3k | 19.7k | 247k | 9.9 | 0.0 | 10.0 | $0.046 | 42 s |
 | x1_triage | auto | 10 | 100% (33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33 33/33) | 10/10 | 23.8k | 13.4k | 62k | 3.3 | 0.0 | 10.0 | $0.047 | 47 s |
-| x2_rollout | inline | 10 | 100% (22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22) | 10/10 | 32.0k | 21.9k | 248k | 11.1 | 0.0 | 5.0 | $0.040 | 105 s |
-| x2_rollout | subagent | 10 | 100% (22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22) | 10/10 | 29.1k | 16.5k | 257k | 10.8 | 0.0 | 10.0 | $0.048 | 38 s |
+| x2_rollout | inline | 10 | 100% (22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22) | 10/10 | 35.0k | 25.0k | 222k | 9.5 | 0.0 | 0.0 | $0.015 | 68 s |
+| x2_rollout | subagent | 10 | 100% (22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22) | 10/10 | 31.2k | 18.6k | 315k | 12.7 | 0.0 | 10.1 | $0.051 | 38 s |
 | x2_rollout | auto | 10 | 100% (22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22 22/22) | 10/10 | 22.1k | 11.7k | 65k | 4.0 | 0.0 | 10.0 | $0.064 | 52 s |
 
 ## Part 2 hypotheses (pre-registered in README.md)
@@ -112,15 +112,15 @@ Both tasks pooled, each weighing the same; same tests as Part 1. Holm: across th
 |---|---|---|---|---|---|
 | auto vs inline | quality | 0.0 pp | 0.0 to 0.0 | 1.000 | 1.000 |
 | auto vs inline | quality, 90% CI (equivalence, amendment 3) | | 0.0 to 0.0 | | equivalent within ±5 pp |
-| auto vs inline | main peak context | -25.7k tokens | -28.0 to -23.3 | 0.000 | 0.000 |
-| auto vs subagent | quality | 0.0 pp | 0.0 to 0.0 | 1.000 | 1.000 |
-| auto vs subagent | quality, 90% CI (equivalence, amendment 3) | | 0.0 to 0.0 | | equivalent within ±5 pp |
-| auto vs subagent | main peak context | -7.1k tokens | -8.9 to -5.3 | 0.000 | 0.000 |
-| subagent vs inline (secondary) | quality | 0.000 | 0.000 to 0.000 | 1.000 | - |
-| subagent vs inline (secondary) | main_ctx_peak | -18565.850 | -21490.100 to -15648.600 | 0.000 | - |
-| subagent vs inline (secondary) | cost | 0.013 | 0.006 to 0.020 | 0.003 | - |
-| auto vs inline (secondary) | cost | +$0.022 | 0.015 to 0.029 | 0.000 | - |
-| auto vs subagent (secondary) | cost | +$0.009 | 0.007 to 0.011 | 0.000 | - |
+| auto vs inline | main peak context | -26.6k tokens | -27.3 to -25.8 | 0.000 | 0.000 |
+| auto vs subagent | quality | +4.5 pp | 0.0 to 13.6 | 1.000 | 1.000 |
+| auto vs subagent | quality, 90% CI (equivalence, amendment 3) | | 0.0 to 13.6 | | not shown equivalent |
+| auto vs subagent | main peak context | -8.8k tokens | -10.1 to -7.3 | 0.000 | 0.000 |
+| subagent vs inline (secondary) | quality | -0.045 | -0.136 to 0.000 | 1.000 | - |
+| subagent vs inline (secondary) | main_ctx_peak | -17784.350 | -19357.650 to -16265.600 | 0.000 | - |
+| subagent vs inline (secondary) | cost | 0.028 | 0.026 to 0.029 | 0.000 | - |
+| auto vs inline (secondary) | cost | +$0.034 | 0.033 to 0.036 | 0.000 | - |
+| auto vs subagent (secondary) | cost | +$0.007 | 0.005 to 0.009 | 0.000 | - |
 
 ## Every run
 
@@ -326,16 +326,16 @@ Both tasks pooled, each weighing the same; same tests as Part 1. Holm: across th
 | a1_configs.auto.8 | 40/40 | $0.065 | 60 s | 40 | 123 | 40 | 0 |
 | a1_configs.auto.9 | 40/40 | $0.065 | 60 s | 40 | 124 | 40 | 0 |
 | a1_configs.auto.10 | 40/40 | $0.065 | 60 s | 40 | 124 | 40 | 0 |
-| x1_triage.subagent.1 | 33/33 | $0.051 | 42 s | 11 | 73 | 1 | 0 |
-| x1_triage.subagent.2 | 33/33 | $0.044 | 40 s | 11 | 61 | 1 | 0 |
-| x1_triage.subagent.3 | 33/33 | $0.052 | 43 s | 11 | 74 | 1 | 0 |
-| x1_triage.subagent.4 | 33/33 | $0.043 | 37 s | 11 | 73 | 1 | 0 |
-| x1_triage.subagent.5 | 33/33 | $0.048 | 42 s | 11 | 76 | 1 | 0 |
-| x1_triage.subagent.6 | 33/33 | $0.036 | 42 s | 11 | 64 | 1 | 0 |
-| x1_triage.subagent.7 | 33/33 | $0.049 | 47 s | 11 | 82 | 1 | 0 |
-| x1_triage.subagent.8 | 33/33 | $0.047 | 61 s | 11 | 75 | 1 | 0 |
-| x1_triage.subagent.9 | 33/33 | $0.037 | 35 s | 11 | 62 | 1 | 0 |
-| x1_triage.subagent.10 | 33/33 | $0.049 | 43 s | 11 | 75 | 1 | 0 |
+| x1_triage.subagent.1 | 33/33 | $0.041 | 37 s | 11 | 74 | 1 | 0 |
+| x1_triage.subagent.2 | 33/33 | $0.049 | 44 s | 11 | 71 | 1 | 0 |
+| x1_triage.subagent.3 | 33/33 | $0.045 | 43 s | 11 | 64 | 1 | 0 |
+| x1_triage.subagent.4 | 33/33 | $0.046 | 44 s | 11 | 66 | 1 | 0 |
+| x1_triage.subagent.5 | 33/33 | $0.051 | 43 s | 11 | 74 | 1 | 0 |
+| x1_triage.subagent.6 | 33/33 | $0.044 | 49 s | 11 | 73 | 1 | 0 |
+| x1_triage.subagent.7 | 3/33 | $0.047 | 28 s | 11 | 75 | 1 | 1 |
+| x1_triage.subagent.8 | 33/33 | $0.043 | 42 s | 11 | 64 | 1 | 0 |
+| x1_triage.subagent.9 | 33/33 | $0.048 | 42 s | 11 | 72 | 1 | 0 |
+| x1_triage.subagent.10 | 33/33 | $0.049 | 44 s | 11 | 81 | 1 | 0 |
 | x1_triage.auto.1 | 33/33 | $0.047 | 52 s | 11 | 62 | 1 | 0 |
 | x1_triage.auto.2 | 33/33 | $0.046 | 42 s | 11 | 58 | 1 | 0 |
 | x1_triage.auto.3 | 33/33 | $0.049 | 49 s | 11 | 59 | 1 | 0 |
@@ -346,26 +346,26 @@ Both tasks pooled, each weighing the same; same tests as Part 1. Holm: across th
 | x1_triage.auto.8 | 33/33 | $0.044 | 42 s | 11 | 54 | 1 | 0 |
 | x1_triage.auto.9 | 33/33 | $0.047 | 49 s | 11 | 61 | 1 | 0 |
 | x1_triage.auto.10 | 33/33 | $0.046 | 43 s | 11 | 58 | 1 | 0 |
-| x1_triage.inline.1 | 33/33 | $0.028 | 63 s | 1 | 10 | 1 | 0 |
-| x1_triage.inline.2 | 33/33 | $0.024 | 54 s | 1 | 7 | 1 | 0 |
-| x1_triage.inline.3 | 33/33 | $0.026 | 63 s | 1 | 9 | 1 | 0 |
-| x1_triage.inline.4 | 33/33 | $0.028 | 72 s | 1 | 12 | 1 | 0 |
-| x1_triage.inline.5 | 33/33 | $0.029 | 75 s | 1 | 11 | 1 | 0 |
-| x1_triage.inline.6 | 33/33 | $0.027 | 72 s | 1 | 8 | 1 | 0 |
-| x1_triage.inline.7 | 33/33 | $0.030 | 81 s | 1 | 14 | 1 | 0 |
-| x1_triage.inline.8 | 33/33 | $0.028 | 69 s | 1 | 12 | 1 | 0 |
-| x1_triage.inline.9 | 33/33 | $0.029 | 78 s | 1 | 10 | 1 | 0 |
-| x1_triage.inline.10 | 33/33 | $0.027 | 64 s | 1 | 10 | 1 | 0 |
-| x2_rollout.subagent.1 | 22/22 | $0.046 | 36 s | 11 | 73 | 1 | 0 |
-| x2_rollout.subagent.2 | 22/22 | $0.046 | 35 s | 11 | 72 | 1 | 0 |
-| x2_rollout.subagent.3 | 22/22 | $0.051 | 36 s | 11 | 77 | 1 | 0 |
-| x2_rollout.subagent.4 | 22/22 | $0.046 | 41 s | 11 | 69 | 1 | 0 |
-| x2_rollout.subagent.5 | 22/22 | $0.056 | 40 s | 11 | 87 | 1 | 0 |
-| x2_rollout.subagent.6 | 22/22 | $0.044 | 39 s | 11 | 66 | 1 | 0 |
-| x2_rollout.subagent.7 | 22/22 | $0.047 | 36 s | 11 | 64 | 1 | 0 |
-| x2_rollout.subagent.8 | 22/22 | $0.042 | 40 s | 11 | 68 | 1 | 0 |
-| x2_rollout.subagent.9 | 22/22 | $0.047 | 40 s | 11 | 77 | 1 | 0 |
-| x2_rollout.subagent.10 | 22/22 | $0.051 | 38 s | 11 | 74 | 1 | 0 |
+| x1_triage.inline.1 | 33/33 | $0.026 | 62 s | 1 | 8 | 1 | 0 |
+| x1_triage.inline.2 | 33/33 | $0.026 | 67 s | 1 | 7 | 1 | 0 |
+| x1_triage.inline.3 | 33/33 | $0.027 | 64 s | 1 | 11 | 1 | 0 |
+| x1_triage.inline.4 | 33/33 | $0.024 | 57 s | 1 | 7 | 1 | 0 |
+| x1_triage.inline.5 | 33/33 | $0.025 | 60 s | 1 | 8 | 1 | 0 |
+| x1_triage.inline.6 | 33/33 | $0.029 | 76 s | 1 | 11 | 1 | 0 |
+| x1_triage.inline.7 | 33/33 | $0.027 | 68 s | 1 | 10 | 1 | 0 |
+| x1_triage.inline.8 | 33/33 | $0.025 | 58 s | 1 | 8 | 1 | 0 |
+| x1_triage.inline.9 | 33/33 | $0.034 | 87 s | 1 | 17 | 1 | 0 |
+| x1_triage.inline.10 | 33/33 | $0.027 | 69 s | 1 | 9 | 1 | 0 |
+| x2_rollout.subagent.1 | 22/22 | $0.047 | 35 s | 11 | 72 | 1 | 0 |
+| x2_rollout.subagent.2 | 22/22 | $0.046 | 48 s | 11 | 65 | 1 | 0 |
+| x2_rollout.subagent.3 | 22/22 | $0.054 | 31 s | 11 | 55 | 1 | 0 |
+| x2_rollout.subagent.4 | 22/22 | $0.050 | 38 s | 11 | 81 | 1 | 0 |
+| x2_rollout.subagent.5 | 22/22 | $0.049 | 39 s | 11 | 72 | 1 | 0 |
+| x2_rollout.subagent.6 | 22/22 | $0.051 | 39 s | 11 | 73 | 1 | 0 |
+| x2_rollout.subagent.7 | 22/22 | $0.045 | 32 s | 11 | 63 | 1 | 0 |
+| x2_rollout.subagent.8 | 22/22 | $0.057 | 45 s | 12 | 84 | 1 | 0 |
+| x2_rollout.subagent.9 | 22/22 | $0.054 | 34 s | 11 | 57 | 1 | 0 |
+| x2_rollout.subagent.10 | 22/22 | $0.052 | 43 s | 11 | 69 | 1 | 0 |
 | x2_rollout.auto.1 | 22/22 | $0.065 | 53 s | 11 | 53 | 1 | 0 |
 | x2_rollout.auto.2 | 22/22 | $0.062 | 49 s | 11 | 51 | 1 | 0 |
 | x2_rollout.auto.3 | 22/22 | $0.066 | 56 s | 11 | 57 | 1 | 0 |
@@ -376,13 +376,13 @@ Both tasks pooled, each weighing the same; same tests as Part 1. Holm: across th
 | x2_rollout.auto.8 | 22/22 | $0.066 | 52 s | 11 | 57 | 1 | 0 |
 | x2_rollout.auto.9 | 22/22 | $0.061 | 50 s | 11 | 52 | 1 | 0 |
 | x2_rollout.auto.10 | 22/22 | $0.065 | 54 s | 11 | 52 | 1 | 0 |
-| x2_rollout.inline.1 | 22/22 | $0.064 | 157 s | 11 | 61 | 1 | 0 |
-| x2_rollout.inline.2 | 22/22 | $0.019 | 87 s | 1 | 14 | 1 | 0 |
-| x2_rollout.inline.3 | 22/22 | $0.017 | 76 s | 1 | 12 | 1 | 0 |
-| x2_rollout.inline.4 | 22/22 | $0.016 | 75 s | 1 | 9 | 1 | 0 |
-| x2_rollout.inline.5 | 22/22 | $0.057 | 78 s | 11 | 55 | 1 | 0 |
-| x2_rollout.inline.6 | 22/22 | $0.063 | 87 s | 11 | 64 | 1 | 0 |
-| x2_rollout.inline.7 | 22/22 | $0.068 | 165 s | 11 | 58 | 1 | 0 |
-| x2_rollout.inline.8 | 22/22 | $0.018 | 79 s | 1 | 13 | 1 | 1 |
-| x2_rollout.inline.9 | 22/22 | $0.058 | 159 s | 11 | 55 | 1 | 0 |
-| x2_rollout.inline.10 | 22/22 | $0.019 | 88 s | 1 | 15 | 1 | 0 |
+| x2_rollout.inline.1 | 22/22 | $0.016 | 73 s | 1 | 12 | 1 | 0 |
+| x2_rollout.inline.2 | 22/22 | $0.014 | 61 s | 1 | 7 | 1 | 0 |
+| x2_rollout.inline.3 | 22/22 | $0.014 | 64 s | 1 | 8 | 1 | 0 |
+| x2_rollout.inline.4 | 22/22 | $0.014 | 62 s | 1 | 8 | 1 | 0 |
+| x2_rollout.inline.5 | 22/22 | $0.015 | 67 s | 1 | 9 | 1 | 0 |
+| x2_rollout.inline.6 | 22/22 | $0.015 | 68 s | 1 | 11 | 1 | 0 |
+| x2_rollout.inline.7 | 22/22 | $0.016 | 75 s | 1 | 11 | 1 | 0 |
+| x2_rollout.inline.8 | 22/22 | $0.015 | 70 s | 1 | 9 | 1 | 0 |
+| x2_rollout.inline.9 | 22/22 | $0.014 | 66 s | 1 | 10 | 1 | 0 |
+| x2_rollout.inline.10 | 22/22 | $0.016 | 72 s | 1 | 10 | 1 | 0 |

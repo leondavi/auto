@@ -112,6 +112,7 @@ We measure auto on real agent runs, and publish every run, good and bad. The lat
 - **Narrow tools cut cost 21–49%.** Every Claude Code agent started about 13k tokens lighter, and nothing passed less.
 - **KAT findings cut what the next agent reads by nearly half.** The fixer read 40k tokens with KAT findings, against 74k on its own, and the KAT chain was the cheapest way to do the job.
 - **For a small job, one agent is cheapest.** Split work when the evidence is expensive to find, or when it crosses sessions or agents.
+- **auto keeps the main agent's context small, not its answers better.** Handing the parts of a long job to auto kept a main agent's context at 22–24k tokens instead of 35–64k. On work one agent already does well, auto's checks and chains were shown to make no difference to quality, at about twice the cost.
 
 The findings and their limits: [Benchmarks](docs/benchmarks/README.md).
 
