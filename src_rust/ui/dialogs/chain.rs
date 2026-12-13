@@ -237,12 +237,12 @@ fn link_lines(
     let found = view.is_some_and(|v| v.found);
     let name_style = match (found, selected) {
         (false, _) => theme::bad(),
-        (true, true) => theme::gold(),
+        (true, true) => theme::accent(),
         (true, false) => theme::silver().add_modifier(Modifier::BOLD),
     };
     let marker = if selected { "▌" } else { " " };
     let mut head = vec![
-        Span::styled(marker, theme::gold()),
+        Span::styled(marker, theme::accent()),
         Span::styled(format!(" {} ", i + 1), theme::key()),
         Span::styled(format!(" {}", link.flow), name_style),
     ];
@@ -288,12 +288,12 @@ fn add_row(selected: bool, count: usize) -> Vec<Line<'static>> {
         "add a flow"
     };
     let style = if selected {
-        theme::gold()
+        theme::accent()
     } else {
-        theme::champagne()
+        theme::accent_light()
     };
     vec![Line::from(vec![
-        Span::styled(marker, theme::gold()),
+        Span::styled(marker, theme::accent()),
         Span::styled(" + ", theme::button()),
         Span::styled(format!(" {what}"), style),
         Span::styled("  a", theme::faint()),
@@ -385,7 +385,7 @@ fn link_details(
     let Some(link) = b.link() else {
         let lines = vec![
             Line::from(""),
-            Line::styled(" Press a or enter to pick a flow.", theme::champagne()),
+            Line::styled(" Press a or enter to pick a flow.", theme::accent_light()),
             Line::from(""),
             Line::styled(
                 " A chain runs its links in order. Each link works on what the one before hands over: its outputs, or else the same files. auto checks every handover, and a broken chain can be resumed from the link that broke.",
@@ -416,7 +416,7 @@ fn link_details(
     };
     let mut lines = vec![Line::styled(
         format!(" {}", flow.map_or("not found", |f| f.description.as_str())),
-        theme::champagne(),
+        theme::accent_light(),
     )];
     lines.push(Line::from(""));
     option(&mut lines, "agent", &agent, "b");
@@ -470,7 +470,7 @@ fn option(lines: &mut Vec<Line<'static>>, name: &str, value: &str, k: &str) {
     lines.push(Line::from(vec![
         Span::styled(format!(" {k} "), theme::key()),
         Span::styled(format!(" {name:<7} "), theme::muted()),
-        Span::styled(value.to_string(), theme::champagne()),
+        Span::styled(value.to_string(), theme::accent_light()),
     ]));
 }
 
@@ -528,7 +528,7 @@ fn picker(frame: &mut Frame, hits: &mut Hits, p: &mut Picker, choices: &[(String
     let filter = if p.filter.is_empty() {
         Span::styled("type to filter", theme::faint())
     } else {
-        Span::styled(format!("{}▏", p.filter), theme::gold())
+        Span::styled(format!("{}▏", p.filter), theme::accent())
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
@@ -619,13 +619,16 @@ fn review(frame: &mut Frame, hits: &mut Hits, r: &Review) {
     let room = (head.width as usize).saturating_sub(9 + what.chars().count());
     let mut lines = vec![Line::from(vec![
         Span::styled(" Writes  ", theme::muted()),
-        Span::styled(shorten(&r.path.display().to_string(), room), theme::gold()),
+        Span::styled(
+            shorten(&r.path.display().to_string(), room),
+            theme::accent(),
+        ),
         Span::styled(what, theme::muted()),
     ])];
     if kept {
         lines.push(Line::from(vec![
             Span::styled(" Keeps   ", theme::muted()),
-            Span::styled(r.kept.join(", "), theme::champagne()),
+            Span::styled(r.kept.join(", "), theme::accent_light()),
             Span::styled("  as they are", theme::muted()),
         ]));
     }
@@ -633,7 +636,7 @@ fn review(frame: &mut Frame, hits: &mut Hits, r: &Review) {
     let text: Vec<Line> = r
         .text
         .lines()
-        .map(|l| Line::styled(format!(" {l}"), theme::champagne()))
+        .map(|l| Line::styled(format!(" {l}"), theme::accent_light()))
         .collect();
     frame.render_widget(
         Paragraph::new(text)

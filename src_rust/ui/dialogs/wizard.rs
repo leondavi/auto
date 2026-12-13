@@ -100,7 +100,7 @@ fn title(ctx: &Ctx) -> String {
 
 // ----- step bar and heading --------------------------------------------------------
 
-/// "1 What to work on › 2 Settings › 3 Review": the current step in gold,
+/// "1 What to work on › 2 Settings › 3 Review": the current step in the accent colour,
 /// steps already reached clickable; a chain's links on the right.
 fn step_bar(frame: &mut Frame, hits: &mut Hits, area: Rect, ctx: &Ctx, w: &RunWizard) {
     let long: u16 = Step::ALL
@@ -118,7 +118,7 @@ fn step_bar(frame: &mut Frame, hits: &mut Hits, area: Rect, ctx: &Ctx, w: &RunWi
         let style = if step == w.step {
             theme::key()
         } else if step <= w.reached {
-            theme::champagne()
+            theme::accent_light()
         } else {
             theme::faint()
         };
@@ -140,7 +140,7 @@ fn step_bar(frame: &mut Frame, hits: &mut Hits, area: Rect, ctx: &Ctx, w: &RunWi
         );
         let wide = links.chars().count() as u16;
         if x + 2 + wide <= area.right() {
-            put(frame, area, area.right() - wide, &links, theme::gold());
+            put(frame, area, area.right() - wide, &links, theme::accent());
         }
     }
 }
@@ -159,7 +159,7 @@ fn heading(view: &WizardView, w: &RunWizard) -> Line<'static> {
     match w.step {
         Step::What if w.browsing => Line::from(vec![
             Span::styled(" Marked: ", theme::muted()),
-            Span::styled(format!("{}", w.browser.marked.len()), theme::gold()),
+            Span::styled(format!("{}", w.browser.marked.len()), theme::accent()),
             Span::styled(
                 "  · space marks a file or folder, esc goes back to the choices",
                 theme::muted(),
@@ -174,10 +174,10 @@ fn heading(view: &WizardView, w: &RunWizard) -> Line<'static> {
             let style = if view.choices.target == Target::Unset {
                 theme::warn()
             } else {
-                theme::champagne()
+                theme::accent_light()
             };
             Line::from(vec![
-                Span::styled(" Working on: ", theme::gold()),
+                Span::styled(" Working on: ", theme::accent()),
                 Span::styled(rest, style),
             ])
         }
@@ -248,7 +248,7 @@ fn draw_items(
         if focused {
             let bar = Rect::new(rect.x, rect.y, 1, rect.height);
             let marks: Vec<Line> = (0..rect.height).map(|_| Line::from("▌")).collect();
-            frame.render_widget(Paragraph::new(marks).style(theme::gold()), bar);
+            frame.render_widget(Paragraph::new(marks).style(theme::accent()), bar);
             landed = Some(rect);
         }
         if let Some(row) = item.row {
@@ -287,9 +287,9 @@ fn choice_lines(target: Target, view: &WizardView, w: &RunWizard) -> Vec<Line<'s
     let chosen = view.choices.target == target;
     let (name, about) = choice_text(target, view.ctx, w.browser.marked.len());
     let (mark, style) = if chosen {
-        ("◉ ", theme::gold())
+        ("◉ ", theme::accent())
     } else {
-        ("○ ", theme::champagne().add_modifier(Modifier::BOLD))
+        ("○ ", theme::accent_light().add_modifier(Modifier::BOLD))
     };
     vec![
         Line::from(vec![
@@ -297,7 +297,7 @@ fn choice_lines(target: Target, view: &WizardView, w: &RunWizard) -> Vec<Line<'s
             Span::styled(
                 mark,
                 if chosen {
-                    theme::gold()
+                    theme::accent()
                 } else {
                     theme::faint()
                 },
@@ -316,8 +316,8 @@ fn each_line(choices: &RunChoices) -> Line<'static> {
         ("One run for all the files", "one run per file")
     };
     Line::from(vec![
-        Span::styled("  ⇄ ", theme::gold()),
-        Span::styled(now, theme::champagne()),
+        Span::styled("  ⇄ ", theme::accent()),
+        Span::styled(now, theme::accent_light()),
         Span::styled(format!("   enter: {other}"), theme::faint()),
     ])
 }
@@ -393,7 +393,7 @@ fn field_line(
     let (value, style, about) = match editing {
         Some((_, input)) => (
             visible_input(&input.value, input.cursor, value_w),
-            theme::champagne().add_modifier(Modifier::UNDERLINED),
+            theme::accent_light().add_modifier(Modifier::UNDERLINED),
             "enter keeps it · esc cancels".to_string(),
         ),
         None => {
@@ -406,7 +406,7 @@ fn field_line(
     let room = (area_width as usize).saturating_sub(label_w + 4 + value_w + 2);
     let about = fit(&about, room);
     let label_style = if editing.is_some() {
-        theme::gold()
+        theme::accent()
     } else {
         theme::text()
     };
@@ -426,7 +426,7 @@ fn visible_input(value: &str, cursor: usize, width: usize) -> String {
 
 fn tone_style(tone: Tone) -> Style {
     match tone {
-        Tone::Set => theme::champagne(),
+        Tone::Set => theme::accent_light(),
         Tone::Default => theme::silver(),
         Tone::Missing => theme::warn(),
         Tone::Unset => theme::muted(),
@@ -470,7 +470,7 @@ fn review_body(frame: &mut Frame, area: Rect, view: &WizardView, w: &RunWizard) 
     let args = view.choices.args(&targets, false);
     let command = Line::from(vec![
         Span::styled(format!("  {:<10}", "Command"), theme::muted()),
-        Span::styled(command_line(view.ctx, &args), theme::gold()),
+        Span::styled(command_line(view.ctx, &args), theme::accent()),
     ]);
     lines.push(Line::from(""));
     lines.extend(wrap::hanging(&command, width));
@@ -552,7 +552,7 @@ fn hint(w: &RunWizard) -> &'static str {
     }
 }
 
-/// The step's buttons, right-aligned: the focused one in gold, Next (or
+/// The step's buttons, right-aligned: the focused one in the accent colour, Next (or
 /// Run and Dry run) dimmed while something is missing.
 fn button_row(frame: &mut Frame, hits: &mut Hits, area: Rect, view: &WizardView, w: &RunWizard) {
     let rows = w.rows(view.ctx, view.choices);

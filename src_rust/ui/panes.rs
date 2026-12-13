@@ -191,7 +191,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         Line::from(""),
         Line::from(Span::styled(
             format!(" {}", flow.description),
-            theme::champagne(),
+            theme::accent_light(),
         )),
         Line::from(""),
     ];
@@ -315,7 +315,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::gold()),
+        Span::styled(run_command(cat, flow), theme::accent()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
@@ -353,7 +353,7 @@ fn last_run_line(app: &App, flow: &Flow) -> Option<Line<'static>> {
     ];
     if run.resumable() {
         spans.push(Span::styled(" · ", theme::faint()));
-        spans.push(Span::styled("R to continue", theme::gold()));
+        spans.push(Span::styled("R to continue", theme::accent()));
     }
     Some(Line::from(spans))
 }
@@ -425,7 +425,7 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::gold()),
+        Span::styled(run_command(cat, flow), theme::accent()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -542,7 +542,7 @@ fn composed_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!(" {header}"),
-                theme::gold(),
+                theme::accent(),
             )));
             lines.push(Line::from(Span::styled(
                 format!("   ✗ no flow named '{}'", spec.flow),
@@ -554,7 +554,7 @@ fn composed_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!(" {header}"),
-                theme::gold(),
+                theme::accent(),
             )));
             lines.push(Line::from(Span::styled(
                 "   a chain itself — select it to preview its links",
@@ -619,7 +619,7 @@ fn plan_lines(
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             format!(" {h}"),
-            theme::gold().add_modifier(Modifier::UNDERLINED),
+            theme::accent().add_modifier(Modifier::UNDERLINED),
         )));
     }
     let plan = match compose::plan(&app.ws, &app.catalog, flow, opts) {
@@ -640,7 +640,7 @@ fn plan_lines(
                 step.label,
                 plan.brand
             ),
-            theme::gold(),
+            theme::accent(),
         )));
         if let Some(system) = &step.request.system {
             block(&mut lines, "system / skills", system);
@@ -713,7 +713,7 @@ fn document_lines(path: &str, used_by: &[String], body: &str) -> Vec<Line<'stati
                 } else {
                     used_by.join(", ")
                 },
-                theme::champagne(),
+                theme::accent_light(),
             ),
         ]),
         Line::from(Span::styled(" ─".repeat(30), theme::faint())),
@@ -722,7 +722,7 @@ fn document_lines(path: &str, used_by: &[String], body: &str) -> Vec<Line<'stati
     lines
 }
 
-/// Light markdown styling: headings gold, bullets silver, code blue.
+/// Light markdown styling: headings in the accent colour, bullets silver, code cyan.
 fn markdown_lines(body: &str) -> Vec<Line<'static>> {
     let mut in_code = false;
     body.lines()
@@ -736,7 +736,7 @@ fn markdown_lines(body: &str) -> Vec<Line<'static>> {
             let style = if in_code {
                 theme::info()
             } else if raw.starts_with('#') {
-                theme::gold()
+                theme::accent()
             } else if trimmed.starts_with(['-', '*']) || trimmed.starts_with(char::is_numeric) {
                 theme::silver()
             } else {
@@ -759,7 +759,7 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
             Line::from(""),
             Line::from(Span::styled(
                 format!("  Scanning for agent CLIs{dots}"),
-                theme::champagne(),
+                theme::accent_light(),
             )),
         ])
         .block(theme::panel("Brands", true));
@@ -778,7 +778,7 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
                 ("○", theme::faint())
             };
             let star = if d.id == default {
-                Span::styled("  ★ default", theme::gold())
+                Span::styled("  ★ default", theme::accent())
             } else {
                 Span::raw("")
             };
@@ -818,7 +818,7 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             format!(" {}", d.name),
-            theme::gold(),
+            theme::accent(),
         )));
         lines.push(Line::from(""));
         kv(&mut lines, "id", &d.id);
@@ -977,14 +977,14 @@ fn directories_panel(
             } else {
                 " ".repeat(label_w + 2)
             };
-            let mut spans = vec![Span::styled(label, theme::gold())];
+            let mut spans = vec![Span::styled(label, theme::accent())];
             let count = count_in(app, kind, &app.ws.resolve(d));
             spans.extend(dir_status(&app.ws, d, count, &noun));
             lines.push(Line::from(spans));
         }
         if lines.is_empty() {
             lines.push(Line::from(vec![
-                Span::styled(format!("  {:<label_w$}", s.label), theme::gold()),
+                Span::styled(format!("  {:<label_w$}", s.label), theme::accent()),
                 Span::styled("no folders — enter to add", theme::bad()),
             ]));
         }
@@ -1006,7 +1006,7 @@ fn directories_panel(
     record_rows(&mut app.hits.items, panel, state.offset(), &rows);
 
     let mut spans = vec![
-        Span::styled("  enter", theme::gold()),
+        Span::styled("  enter", theme::accent()),
         Span::styled(
             " or click to manage folders — add · remove · reorder",
             theme::muted(),
@@ -1050,7 +1050,7 @@ fn other_settings(frame: &mut Frame, app: &mut App, area: Rect, dir_count: usize
             }
             items.push(ListItem::new(Line::from(Span::styled(
                 format!(" {group}"),
-                theme::gold(),
+                theme::accent(),
             ))));
             rows.push((1, None));
         }
@@ -1063,7 +1063,7 @@ fn other_settings(frame: &mut Frame, app: &mut App, area: Rect, dir_count: usize
         let value_style = if is_default {
             theme::muted()
         } else {
-            theme::champagne()
+            theme::accent_light()
         };
         items.push(ListItem::new(Line::from(vec![
             Span::styled(format!("   {:<label_w$}", s.label), theme::text()),
@@ -1086,7 +1086,7 @@ fn about_panel(frame: &mut Frame, app: &mut App, area: Rect) {
     if let Some(s) = app.current_setting().cloned() {
         lines.push(Line::from(Span::styled(
             format!(" {}", s.label),
-            theme::gold(),
+            theme::accent(),
         )));
         lines.push(Line::from(Span::styled(
             format!(" {}", s.key),
@@ -1184,7 +1184,10 @@ fn display_value(config: &Config, key: &str, value: &str, kind: &Kind) -> String
 // ----- small helpers ---------------------------------------------------------
 
 fn section(lines: &mut Vec<Line<'static>>, title: &str) {
-    lines.push(Line::from(Span::styled(format!(" {title}"), theme::gold())));
+    lines.push(Line::from(Span::styled(
+        format!(" {title}"),
+        theme::accent(),
+    )));
 }
 
 fn bullet(lines: &mut Vec<Line<'static>>, name: &str, desc: &str, ok: bool) {
@@ -1215,7 +1218,7 @@ fn kv_list(lines: &mut Vec<Line<'static>>, key: &str, values: &[String]) {
 }
 
 fn block(lines: &mut Vec<Line<'static>>, title: &str, body: &str) {
-    let edge = Style::new().fg(theme::BLUE);
+    let edge = Style::new().fg(theme::CYAN);
     lines.push(Line::from(Span::styled(format!(" ┌─ {title}"), edge)));
     for l in body.lines() {
         lines.push(Line::from(vec![

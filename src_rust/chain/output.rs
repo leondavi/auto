@@ -124,13 +124,13 @@ impl Printer {
         }
         let names = arrow(chain.links.iter().map(|l| l.flow.as_str()));
         if chain.name == names {
-            eprintln!("{} {} {names}", term::gold("◆"), term::gold("chain"));
+            eprintln!("{} {} {names}", term::accent("◆"), term::accent("chain"));
         } else {
             eprintln!(
                 "{} {} {} · {names}",
-                term::gold("◆"),
-                term::gold("chain"),
-                term::gold(&chain.name)
+                term::accent("◆"),
+                term::accent("chain"),
+                term::accent(&chain.name)
             );
         }
         if from > 0 {
@@ -158,10 +158,10 @@ impl Printer {
         }
         eprintln!(
             "\n{} link {}/{} · {}  {}",
-            term::gold("◆"),
+            term::accent("◆"),
             i + 1,
             self.links,
-            term::gold(&flow.name),
+            term::accent(&flow.name),
             term::muted(&format!("on {}", names(input)))
         );
     }
@@ -285,10 +285,10 @@ fn summary(r: &ChainReport) {
                     _ => format!(" (links 1–{} are kept)", n - 1),
                 };
                 eprintln!("\n  fix it, then continue from link {n}{kept}:");
-                eprintln!("    {}", term::gold(cmd));
+                eprintln!("    {}", term::accent(cmd));
                 if link.status == "broken" {
                     eprintln!("  {}", term::muted("or, if you fixed the files by hand, check them without re-running the agent:"));
-                    eprintln!("    {}", term::gold(&format!("{cmd} --recheck")));
+                    eprintln!("    {}", term::accent(&format!("{cmd} --recheck")));
                 }
             }
         }
@@ -337,7 +337,7 @@ fn markdown(r: &ChainReport) -> String {
 
 /// `--dry-run`: the links, what each receives, then the first link's prompt.
 pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Result<()> {
-    println!("{} chain {}", term::gold("◆"), term::gold(&chain.name));
+    println!("{} chain {}", term::accent("◆"), term::accent(&chain.name));
     for (i, link) in chain.links.iter().enumerate() {
         let Some(plan) = &ahead.plans[i] else {
             println!("  {}. {} {}", i + 1, link.flow, term::muted("(reused)"));
@@ -362,7 +362,7 @@ pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Res
         println!(
             "  {}. {}  {}",
             i + 1,
-            term::gold(&link.flow),
+            term::accent(&link.flow),
             term::muted(&format!("on {}{source} · {agent}", names(&plan.targets)))
         );
         if let Some(line) = exec::folders_line(plan) {

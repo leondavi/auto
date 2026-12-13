@@ -98,7 +98,7 @@ pub fn drive(ws: &Workspace, d: HandoverDrive) -> Result<()> {
     st.save(&repo)?;
     eprintln!(
         "{} handover {} · {} → {}",
-        term::gold("◆"),
+        term::accent("◆"),
         st.label(),
         source_label(&d, &st),
         target
@@ -171,7 +171,7 @@ fn release(
     };
     eprintln!(
         "{} release · {brand}{}",
-        term::gold("◆"),
+        term::accent("◆"),
         if matches!(sess, Session::New) {
             " writes the brief from the repository"
         } else {
@@ -247,7 +247,7 @@ fn accept(
     if let Some(task) = &d.task {
         eprintln!(
             "{} accept · {target} takes over (headless)",
-            term::gold("◆")
+            term::accent("◆")
         );
         let vars = vec![
             ("task".to_string(), task.clone()),
@@ -279,7 +279,7 @@ fn accept(
             to.resume = session::resume_line(target, id, &repo.display().to_string());
             cur.save(repo)?;
         }
-        eprintln!("{} accept · opening {target} — it reads the brief and accepts it; exit it when you're done", term::gold("◆"));
+        eprintln!("{} accept · opening {target} — it reads the brief and accepts it; exit it when you're done", term::accent("◆"));
         run_interactive(&exe, &args, repo)?;
     }
     *st = State::load(repo, &st.id)?;

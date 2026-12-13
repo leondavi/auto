@@ -172,7 +172,7 @@ pub fn show(ws: &Workspace, name: &str) -> Result<()> {
 }
 
 fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
-    println!("{} {}", term::gold("◆"), term::gold(&flow.name));
+    println!("{} {}", term::accent("◆"), term::accent(&flow.name));
     if !flow.description.is_empty() {
         println!("  {}\n", term::silver(&flow.description));
     }
@@ -290,7 +290,7 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     }
     term::kv("source", &flow.source.display().to_string());
     if !flow.vars.is_empty() {
-        println!("\n  {}", term::gold("Variables"));
+        println!("\n  {}", term::accent("Variables"));
         for v in &flow.vars {
             let need = if v.required {
                 term::red("required")
@@ -320,7 +320,7 @@ pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
     for d in &results {
         let pad = " ".repeat(width.saturating_sub(d.name.len()));
         let default = if d.id == ws.config.default_brand {
-            term::gold(" ★ default")
+            term::accent(" ★ default")
         } else {
             String::new()
         };
@@ -344,7 +344,7 @@ pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
     let found: Vec<_> = results.iter().filter(|d| d.found()).collect();
     println!(
         "\n  {} of {} agent CLIs available",
-        term::gold(&found.len().to_string()),
+        term::accent(&found.len().to_string()),
         results.len()
     );
 
@@ -440,7 +440,7 @@ pub fn init(ws: &Workspace) -> Result<()> {
     }
     println!(
         "\n  Next: {}",
-        term::gold("auto meeting_action_items --path <notes.md> --dry-run")
+        term::accent("auto meeting_action_items --path <notes.md> --dry-run")
     );
     Ok(())
 }
@@ -450,7 +450,7 @@ pub fn confirm(question: &str) -> Result<bool> {
     if !io::stdin().is_terminal() {
         bail!("refusing to continue without confirmation (pass --yes)");
     }
-    print!("{} {} [y/N] ", term::gold("?"), question);
+    print!("{} {} [y/N] ", term::accent("?"), question);
     io::stdout().flush()?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;
@@ -475,7 +475,7 @@ fn print_chain(cat: &Catalog, flow: &Flow) {
         println!(
             "  {}. {} {state}  {}",
             i + 1,
-            term::gold(&l.flow),
+            term::accent(&l.flow),
             term::muted(target.map_or("", |f| f.description.as_str()))
         );
         if let Some(f) = target.filter(|_| i + 1 < links.len()) {

@@ -53,7 +53,7 @@ pub fn takeover(ws: &Workspace, name: Option<&str>, json: bool) -> Result<()> {
     if !waiting.is_empty() {
         println!(
             "{} {} handovers are waiting here — ask the user which one to take over:",
-            term::gold("◆"),
+            term::accent("◆"),
             waiting.len()
         );
         for s in &waiting {
@@ -72,7 +72,7 @@ pub fn takeover(ws: &Workspace, name: Option<&str>, json: bool) -> Result<()> {
     }
     println!(
         "{} no handover is waiting to be taken over here ({})",
-        term::gold("◆"),
+        term::accent("◆"),
         repo.display()
     );
     for s in &drafts {
@@ -137,7 +137,7 @@ fn take(st: &State, repo: &std::path::Path, json: bool) -> Result<()> {
     } else {
         println!(
             "{} taking over {} · {} (from {})",
-            term::gold("◆"),
+            term::accent("◆"),
             st.label(),
             st.title,
             st.from.brand

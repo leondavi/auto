@@ -42,7 +42,7 @@ pub fn resume(
         when.push_str(&format!(" · in {}", shorten(&folder, 40)));
     }
     let paragraphs = [
-        (run.headline(), theme::champagne()),
+        (run.headline(), theme::accent_light()),
         (offer.plan(), theme::text()),
         (when, theme::faint()),
     ];

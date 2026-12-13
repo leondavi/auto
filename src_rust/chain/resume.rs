@@ -152,7 +152,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
     if !args.json {
         eprintln!(
             "{} resuming chain {} ({id}) at link {}/{n}",
-            term::gold("◆"),
+            term::accent("◆"),
             record.flow,
             index + 1
         );

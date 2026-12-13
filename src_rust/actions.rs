@@ -224,7 +224,7 @@ fn resume_hint(report: &exec::Report, cmd: &str, flow: &crate::catalog::Flow, ch
         n => format!(" (the {n} that worked are kept)"),
     };
     eprintln!("\n  fix it, then continue{kept}:");
-    eprintln!("    {}", term::gold(cmd));
+    eprintln!("    {}", term::accent(cmd));
     eprintln!(
         "  {}",
         term::muted("add --note \"…\" to tell the agent what to do differently")
@@ -236,7 +236,7 @@ fn resume_hint(report: &exec::Report, cmd: &str, flow: &crate::catalog::Flow, ch
                 "or, if you fixed the files by hand, check them without running the agent:"
             )
         );
-        eprintln!("    {}", term::gold(&format!("{cmd} --recheck")));
+        eprintln!("    {}", term::accent(&format!("{cmd} --recheck")));
     }
 }
 
@@ -355,8 +355,8 @@ pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool)
             println!(
                 "\n  {} your flows now also work inside the agents — e.g. {} in Claude Code, {} in Gemini CLI.",
                 term::green("✓"),
-                term::gold("/<flow> <file>"),
-                term::gold("/<flow> <file>")
+                term::accent("/<flow> <file>"),
+                term::accent("/<flow> <file>")
             );
         }
     }
@@ -371,7 +371,7 @@ pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
     println!(
         "\n  {} Now ask your agent, for example: {}",
         term::green("✓"),
-        term::gold("\"make an auto flow that turns meeting notes into action items\"")
+        term::accent("\"make an auto flow that turns meeting notes into action items\"")
     );
     Ok(())
 }
@@ -385,7 +385,7 @@ pub fn new_flow(ws: &Workspace, name: &str, to: Option<&Path>) -> Result<()> {
     if place.searched(ws) {
         println!(
             "\n  Fill in the prompt, then try {}",
-            term::gold(&format!("auto {name} --path <file> --dry-run"))
+            term::accent(&format!("auto {name} --path <file> --dry-run"))
         );
     } else {
         println!("\n  Fill in the prompt, then try it.");
@@ -414,7 +414,7 @@ pub fn create(
     loop {
         eprintln!(
             "{} asking {} to draft the flow… (read-only, nothing is written yet)",
-            term::gold("◆"),
+            term::accent("◆"),
             brand
         );
         let proposal = authoring::draft(
@@ -475,8 +475,8 @@ fn save(ws: &Workspace, proposal: &Proposal, to: &Place) -> Result<()> {
 fn show_proposal(place: &Place, p: &Proposal) {
     println!(
         "\n{} {}  {}",
-        term::gold("◆"),
-        term::gold(&p.flow.name),
+        term::accent("◆"),
+        term::accent(&p.flow.name),
         term::muted(&p.flow.description)
     );
     if !p.notes.trim().is_empty() {
@@ -517,7 +517,7 @@ fn show_proposal(place: &Place, p: &Proposal) {
 }
 
 fn ask(question: &str) -> Result<String> {
-    print!("\n{} {question} ", term::gold("?"));
+    print!("\n{} {question} ", term::accent("?"));
     io::stdout().flush()?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;

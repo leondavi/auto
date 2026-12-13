@@ -525,7 +525,7 @@ fn text_box(
     if !input.value.is_empty() {
         let lines: Vec<Line> = wrap_chars(&input.value, width)
             .into_iter()
-            .map(|l| Line::styled(l, theme::champagne()))
+            .map(|l| Line::styled(l, theme::accent_light()))
             .collect();
         frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
     }
@@ -620,7 +620,7 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
             Line::from(""),
             Line::from(vec![
                 Span::styled(" drafted by ", theme::muted()),
-                Span::styled(brand.clone(), theme::gold()),
+                Span::styled(brand.clone(), theme::accent()),
                 Span::styled("  (a or ctrl+b to change)", theme::faint()),
             ]),
         ]),
@@ -694,7 +694,7 @@ fn draw_right(frame: &mut Frame, app: &mut App, area: Rect) {
                     Line::from(""),
                     Line::styled(
                         format!(" {} is drafting your flow{dots}", app.create.brand),
-                        theme::champagne(),
+                        theme::accent_light(),
                     ),
                     Line::styled(format!(" {}s", started.elapsed().as_secs()), theme::muted()),
                     Line::from(""),
@@ -742,14 +742,14 @@ fn intro() -> Vec<Line<'static>> {
         step("4", "Approve, ask for changes, or discard."),
         Line::from(""),
         Line::styled(" Then run it with one short command:", theme::muted()),
-        Line::styled("   auto <flow> --path <file>", theme::gold()),
+        Line::styled("   auto <flow> --path <file>", theme::accent()),
         Line::from(""),
         Line::styled(
             " Already have the flows? Chain them instead: on the Flows tab, press c.",
             theme::muted(),
         ),
         Line::from(""),
-        Line::styled(" Ideas", theme::gold().add_modifier(Modifier::BOLD)),
+        Line::styled(" Ideas", theme::accent().add_modifier(Modifier::BOLD)),
     ];
     l.extend(
         EXAMPLES
@@ -767,7 +767,7 @@ fn proposal_lines(
 ) -> Vec<Line<'static>> {
     let mut l = vec![
         Line::from(""),
-        Line::styled(format!(" {}", p.flow.description), theme::champagne()),
+        Line::styled(format!(" {}", p.flow.description), theme::accent_light()),
     ];
     if !p.notes.trim().is_empty() {
         l.push(Line::from(""));

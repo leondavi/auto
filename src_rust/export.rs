@@ -671,13 +671,13 @@ pub fn print(written: &[Written], dry_run: bool) {
     let mut last = String::new();
     for w in written {
         if w.brand != last {
-            println!("\n{} {}", term::gold("◆"), term::gold(&w.brand));
+            println!("\n{} {}", term::accent("◆"), term::accent(&w.brand));
             last = w.brand.clone();
         }
         let mark = match w.status {
             "created" | "overwritten" | "copied" | "linked" => term::green("✓"),
             "out of date" | "missing" => term::red("✗"),
-            s if s.starts_with("would") => term::blue("○"),
+            s if s.starts_with("would") => term::cyan("○"),
             s if s.starts_with("skipped") => term::paint("!", term::palette::AMBER, true),
             _ => term::muted("="),
         };

@@ -16,8 +16,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-BOLD=$'\033[1m'; DIM=$'\033[2m'; GOLD=$'\033[38;2;222;190;128m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'; OFF=$'\033[0m'
-say()  { printf '%s◆%s %s\n' "$GOLD$BOLD" "$OFF" "$*"; }
+BOLD=$'\033[1m'; DIM=$'\033[2m'; ACCENT=$'\033[38;2;96;165;250m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'; OFF=$'\033[0m'
+say()  { printf '%s◆%s %s\n' "$ACCENT$BOLD" "$OFF" "$*"; }
 warn() { printf '%s warn%s %s\n' "$YELLOW" "$OFF" "$*"; }
 die()  { printf '%serror%s %s\n' "$RED" "$OFF" "$*" >&2; exit 1; }
 

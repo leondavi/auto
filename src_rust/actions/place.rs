@@ -27,13 +27,13 @@ pub fn print_how_to_run(ws: &Workspace, place: &Place, flow: &str) {
     match place.reach(ws) {
         Reach::Here => println!(
             "\n  Run it: {}   ·   preview: {}",
-            term::gold(&run("")),
-            term::gold(&format!("auto {flow} --dry-run --path <file>"))
+            term::accent(&run("")),
+            term::accent(&format!("auto {flow} --dry-run --path <file>"))
         ),
         Reach::From(dir) => println!(
             "\n  auto finds it when you run auto in {}:\n    {}",
             dir.display(),
-            term::gold(&run(&format!("cd {} && ", quoted(&dir))))
+            term::accent(&run(&format!("cd {} && ", quoted(&dir))))
         ),
         Reach::Home(dir) => {
             println!(
@@ -42,11 +42,11 @@ pub fn print_how_to_run(ws: &Workspace, place: &Place, flow: &str) {
                 ws.home.display()
             );
             for command in place.config_commands(ws) {
-                println!("    {}", term::gold(&command));
+                println!("    {}", term::accent(&command));
             }
             println!(
                 "  or run it with: {}",
-                term::gold(&format!(
+                term::accent(&format!(
                     "auto --home {} {flow} --path <file>",
                     quoted(&dir)
                 ))

@@ -911,7 +911,7 @@ fn continue_after_stop(
         let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
         eprintln!(
             "{} {}",
-            term::gold("◆"),
+            term::accent("◆"),
             term::muted(&format!("{} stopped for a note: {how}", brand.id()))
         );
     }
@@ -1139,7 +1139,7 @@ fn finish(
         };
         println!(
             "\n{mark} {} {}",
-            term::gold(label),
+            term::accent(label),
             term::muted(&format!("· {}", unit.brand.as_deref().unwrap_or("—")))
         );
         match unit.output() {
@@ -1163,7 +1163,7 @@ fn progress(ctx: &Ctx, index: usize, total: usize, label: &str, brand: &str, att
     };
     eprintln!(
         "{} {} {} {}{}",
-        term::gold("◆"),
+        term::accent("◆"),
         term::muted(&format!("[{index}/{total}]")),
         label,
         term::muted(&format!("via {brand}")),

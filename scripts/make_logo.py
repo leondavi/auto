@@ -35,13 +35,13 @@ def defs(p: str) -> str:
     """Gradients and filters; every id is prefixed with p."""
     return f"""
     <linearGradient id="{p}tile" x1="0" y1="0" x2="0.35" y2="1">
-      <stop offset="0" stop-color="#232c3d"/>
-      <stop offset="0.55" stop-color="#121722"/>
-      <stop offset="1" stop-color="#07090e"/>
+      <stop offset="0" stop-color="#1f2748"/>
+      <stop offset="0.55" stop-color="#11152b"/>
+      <stop offset="1" stop-color="#070810"/>
     </linearGradient>
     <radialGradient id="{p}glow" cx="0.5" cy="0.16" r="0.75">
-      <stop offset="0" stop-color="#5b6b88" stop-opacity="0.45"/>
-      <stop offset="0.6" stop-color="#5b6b88" stop-opacity="0"/>
+      <stop offset="0" stop-color="#6366f1" stop-opacity="0.42"/>
+      <stop offset="0.6" stop-color="#6366f1" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="{p}edge" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
@@ -71,10 +71,10 @@ def defs(p: str) -> str:
       <stop offset="0.7" stop-color="#8a93a0"/>
       <stop offset="1" stop-color="#dfe3e9"/>
     </linearGradient>
-    <linearGradient id="{p}gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f6e7c4"/>
-      <stop offset="0.5" stop-color="#cfae74"/>
-      <stop offset="1" stop-color="#9a7a45"/>
+    <linearGradient id="{p}accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#bfdbfe"/>
+      <stop offset="0.45" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
     </linearGradient>
     <radialGradient id="{p}disc" cx="0.45" cy="0.4" r="0.6">
       <stop offset="0" stop-color="#5a616d"/>
@@ -137,7 +137,7 @@ def spokes(p: str) -> str:
 
 
 def brake(p: str) -> str:
-    """Drilled disc and a gold caliper peeking between the spokes."""
+    """Drilled disc and a blue-violet caliper peeking between the spokes."""
     holes = " ".join(
         f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.6"/>'
         for ring, offset in ((92, 0), (104, 6))
@@ -151,11 +151,11 @@ def brake(p: str) -> str:
     return (f'<circle cx="{CX}" cy="{CY}" r="{BARREL_R}" fill="url(#{p}disc)"/>'
             f'<circle cx="{CX}" cy="{CY}" r="{BARREL_R - 4}" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="2"/>'
             f'<g fill="#161a21">{holes}</g>'
-            f'<path d="{poly(outer + inner)}" fill="url(#{p}gold)" stroke="#6e552c" stroke-width="1"/>')
+            f'<path d="{poly(outer + inner)}" fill="url(#{p}accent)" stroke="#312e81" stroke-width="1"/>')
 
 
 def hub(p: str) -> str:
-    """Centre cap with a gold ring, an 'A' monogram and five lug nuts."""
+    """Centre cap with a blue-violet ring, an 'A' monogram and five lug nuts."""
     lugs = "".join(
         f'<circle cx="{x:.2f}" cy="{y:.2f}" r="5.2" fill="url(#{p}chrome)" stroke="#2a2f38" stroke-width="1"/>'
         for k in range(SPOKES) for x, y in [pt(HUB_R + 14, k * 360 / SPOKES + 36)]
@@ -166,9 +166,9 @@ def hub(p: str) -> str:
             f'{lugs}'
             f'<circle cx="{CX}" cy="{CY}" r="{HUB_R}" fill="url(#{p}chrome)"/>'
             f'<circle cx="{CX}" cy="{CY}" r="{HUB_R - 4}" fill="url(#{p}cap)"/>'
-            f'<circle cx="{CX}" cy="{CY}" r="{HUB_R - 7}" fill="none" stroke="url(#{p}gold)" stroke-width="1.6"/>'
-            f'<path d="{a}" fill="url(#{p}gold)"/>'
-            f'<rect x="{CX - 1.6}" y="{CY + 5}" width="3.2" height="6" rx="1" fill="url(#{p}gold)"/>')
+            f'<circle cx="{CX}" cy="{CY}" r="{HUB_R - 7}" fill="none" stroke="url(#{p}accent)" stroke-width="1.6"/>'
+            f'<path d="{a}" fill="url(#{p}accent)"/>'
+            f'<rect x="{CX - 1.6}" y="{CY + 5}" width="3.2" height="6" rx="1" fill="url(#{p}accent)"/>')
 
 
 def tile(p: str) -> str:
@@ -190,8 +190,8 @@ def tile(p: str) -> str:
     <circle cx="{CX}" cy="{CY}" r="{TIRE_R}" fill="url(#{p}rubber)"/>
     {tread(p)}
     <circle cx="{CX}" cy="{CY}" r="{TIRE_R - 15}" fill="none" stroke="#000" stroke-opacity="0.5" stroke-width="2"/>
-    <!-- champagne sidewall pinstripe -->
-    <circle cx="{CX}" cy="{CY}" r="{(TIRE_R + RIM_R) / 2 + 4}" fill="none" stroke="url(#{p}gold)" stroke-width="2.2" opacity="0.9"/>
+    <!-- blue-violet sidewall pinstripe -->
+    <circle cx="{CX}" cy="{CY}" r="{(TIRE_R + RIM_R) / 2 + 4}" fill="none" stroke="url(#{p}accent)" stroke-width="2.2" opacity="0.9"/>
     <!-- glossy highlight on the top of the tyre -->
     <path d="M{CX - 150} {CY - 112} A{TIRE_R - 4} {TIRE_R - 4} 0 0 1 {CX + 150} {CY - 112}"
           fill="none" stroke="url(#{p}sheen)" stroke-width="14" stroke-linecap="round"/>
@@ -226,8 +226,9 @@ def wordmark() -> str:
       <stop offset="1" stop-color="#7c8594"/>
     </linearGradient>
     <linearGradient id="auto-wm-rule" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#c9a96e" stop-opacity="0.9"/>
-      <stop offset="1" stop-color="#c9a96e" stop-opacity="0"/>
+      <stop offset="0" stop-color="#60a5fa" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#a78bfa" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
     </linearGradient>
   </defs>
 
@@ -241,7 +242,7 @@ def wordmark() -> str:
         stroke-opacity="0.6">auto</text>
   <rect x="390" y="244" width="420" height="2" fill="url(#auto-wm-rule)"/>
   <text x="390" y="290" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="400"
-        font-size="27" letter-spacing="2.5" fill="#a88a58">Set the route once. auto drives the distance.</text>
+        font-size="27" letter-spacing="2.5" fill="#8fa9f6">Set the route once. auto drives the distance.</text>
 </svg>
 """
 

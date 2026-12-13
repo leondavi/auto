@@ -349,7 +349,7 @@ fn intro(record: &RunRecord, work: &Work, meta: &ResumeMeta) {
     };
     eprintln!(
         "{} resuming {} ({}): {} kept, {} {how}",
-        term::gold("◆"),
+        term::accent("◆"),
         record.flow,
         record.id,
         work.kept.len(),
