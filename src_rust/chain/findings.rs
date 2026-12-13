@@ -85,7 +85,7 @@ pub fn prepare(
 }
 
 /// A saved packet, looked at again and rendered for the next prompt.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn deliver(file: &Path) -> Result<String, String> {
     delivered(file).map(|(text, _)| text)
 }
