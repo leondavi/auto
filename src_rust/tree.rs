@@ -188,7 +188,10 @@ mod tests {
         assert!(changed(&before, &fingerprint(std::slice::from_ref(&dir))).is_empty());
         // A write moves the time: changed.
         stamp(when + std::time::Duration::from_secs(1));
-        assert_eq!(changed(&before, &fingerprint(std::slice::from_ref(&dir))), vec![big]);
+        assert_eq!(
+            changed(&before, &fingerprint(std::slice::from_ref(&dir))),
+            vec![big]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
