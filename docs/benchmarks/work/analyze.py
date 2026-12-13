@@ -106,7 +106,7 @@ def permutation_p(rows, tasks, a, b, key, n=20000, seed=1):
     return obs, (hits + 1) / (n + 1)
 
 
-def bootstrap_ci(rows, tasks, a, b, key, n=10000, seed=2):
+def bootstrap_ci(rows, tasks, a, b, key, n=10000, seed=2, level=0.95):
     rnd = random.Random(seed)
     cells = [(cell(rows, t, a, key), cell(rows, t, b, key)) for t in tasks]
     cells = [(x, y) for x, y in cells if x and y]
@@ -117,7 +117,17 @@ def bootstrap_ci(rows, tasks, a, b, key, n=10000, seed=2):
         ds = [mean([rnd.choice(x) for _ in x]) - mean([rnd.choice(y) for _ in y]) for x, y in cells]
         draws.append(mean(ds))
     draws.sort()
-    return draws[int(0.025 * n)], draws[int(0.975 * n) - 1]
+    tail = (1 - level) / 2
+    return draws[int(tail * n)], draws[int((1 - tail) * n) - 1]
+
+
+MARGIN = 0.05  # amendment 3: equivalence margin, 5 percentage points of quality
+
+
+def equivalence(rows, tasks, a, b):
+    """Amendment 3: equivalent if the 90% CI of the difference lies within +-MARGIN (TOST at 0.05)."""
+    lo, hi = bootstrap_ci(rows, tasks, a, b, "quality", level=0.90)
+    return lo, hi, (lo > -MARGIN and hi < MARGIN)
 
 
 def holm(ps):
@@ -184,12 +194,14 @@ def main():
         prim_p.append(p)
     adj = holm(prim_p)
     L.append("### Primary: quality, all tasks\n")
-    L.append("| Comparison | Difference | 95% CI | p | Holm p |")
-    L.append("|---|---|---|---|---|")
+    L.append("Equivalent (amendment 3): the 90% CI lies within ±5 pp.\n")
+    L.append("| Comparison | Difference | 95% CI | p | Holm p | 90% CI | Equivalent within ±5 pp |")
+    L.append("|---|---|---|---|---|---|---|")
     for (a, b), p, h in zip(primary, prim_p, adj):
         d = strat_diff(rows, TASKS, a, b, "quality")
         lo, hi = bootstrap_ci(rows, TASKS, a, b, "quality")
-        L.append(f"| {a} vs {b} | {sgn(d * 100, lambda x: f'{x:.1f}')} pp | {lo * 100:.1f} to {hi * 100:.1f} | {p:.3f} | {h:.3f} |")
+        elo, ehi, eq = equivalence(rows, TASKS, a, b)
+        L.append(f"| {a} vs {b} | {sgn(d * 100, lambda x: f'{x:.1f}')} pp | {lo * 100:.1f} to {hi * 100:.1f} | {p:.3f} | {h:.3f} | {elo * 100:.1f} to {ehi * 100:.1f} | {'yes' if eq else 'no'} |")
     L.append("")
     L.append("### By kind of work (quality)\n")
     L.append("| Group | Comparison | Difference | 95% CI | p |")
@@ -236,7 +248,9 @@ def main():
         for (a, b, k), p, h in zip(prim2, ps2, adj2):
             d = strat_diff(rows2, TASKS2, a, b, k); lo, hi = bootstrap_ci(rows2, TASKS2, a, b, k)
             if k == "quality":
+                elo, ehi, eq = equivalence(rows2, TASKS2, a, b)
                 L.append(f"| {a} vs {b} | quality | {sgn(d * 100, lambda x: f'{x:.1f}')} pp | {lo * 100:.1f} to {hi * 100:.1f} | {p:.3f} | {h:.3f} |")
+                L.append(f"| {a} vs {b} | quality, 90% CI (equivalence, amendment 3) | | {elo * 100:.1f} to {ehi * 100:.1f} | | {'equivalent within ±5 pp' if eq else 'not shown equivalent'} |")
             else:
                 L.append(f"| {a} vs {b} | main peak context | {sgn(d / 1000, lambda x: f'{x:.1f}')}k tokens | {lo / 1000:.1f} to {hi / 1000:.1f} | {p:.3f} | {h:.3f} |")
         for a, b in [("subagent", "inline")]:

@@ -147,6 +147,16 @@ Same decision rule as Part 1: supported only if the 95% interval excludes zero a
 
 10 runs per task and arm ([plan2.txt](plan2.txt), 60 runs), after a pilot of one run per task and arm. Same harness: `sh run.sh plan2.txt 4`.
 
+# Amendment 3: no more hardening; an equivalence test (after the second pilot, before the main runs)
+
+**What the pilot showed** (26 runs, [results/](results/) repeat 1). 23 of the 26 runs got full marks. In Part 1, `single` got full marks on all five harder tasks again, and the three misses were `auto_check` on `r1_vendor` (58/61), `subagent` on `a1_configs` (39/40) and `auto` on `c2_ledger` (15/18). In Part 2 every arm got full marks on `x1_triage` and `x2_rollout`, and the nested auto runs worked: the main agent's peak context on `x1_triage` was 23.6k tokens with `auto`, 34.2k with `subagent` and 67.9k `inline` (with one compaction).
+
+**A departure from amendment 1.** Amendment 1 said to make the tasks harder again if `single` still got full marks on most of them. We don't. After two rounds, tuning the tasks until some arm fails would choose tasks for the difference they produce: the bias pre-registration is meant to prevent. The tasks stay as amendment 2 left them, and the pilot is repeat 1.
+
+**An equivalence test, so that "no contribution" can be shown too.** For each primary quality comparison (Part 1's four, Part 2's two), the arms are called **equivalent** if the 90% confidence interval of the difference lies within ±5 percentage points. That is a two one-sided tests procedure at 0.05, with a margin of 5 points chosen as the smallest difference worth paying for. So each quality hypothesis ends in one of three verdicts: a difference (the amendment 1 decision rule), equivalence within ±5 points, or neither (inconclusive). [analyze.py](analyze.py) reports all of them.
+
+Everything else stands: tasks, arms, prompts, hypotheses, the decision rule for differences, 10 repeats ([plan.txt](plan.txt), [plan2.txt](plan2.txt)).
+
 ## Results
 
 Not run yet.
