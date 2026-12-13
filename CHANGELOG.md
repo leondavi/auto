@@ -2,6 +2,15 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+A new look: auto's champagne gold becomes **Aurora**, a blue-to-violet palette, across the terminal app (`auto ui`), command output, the web dashboard, the logo and icons, the README and the website.
+
+- **One palette everywhere.** Midnight surfaces, a blue accent (`#60A5FA`) and violet (`#A78BFA`), with a blue-to-violet gradient for the wordmark and highlights. The dashboard's light theme is cool white instead of ivory.
+- **Information reads as cyan.** Notes, code and `--dry-run` sections use cyan, so they never look like the accent. Ok, error and warning colours are unchanged.
+- **The banner** paints `a u t o` letter by letter from blue to violet.
+- **A shorter README.** Tables replace long paragraphs, and the benchmarks section reports results task by task.
+
 ## 0.3.3 (2026-12-13)
 
 Least privilege for flow agents ([#29](https://github.com/leondavi/auto/issues/29)), fewer refused commands, and faster runs on large repositories. Both benchmarks were rerun with it.

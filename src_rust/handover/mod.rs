@@ -144,7 +144,12 @@ pub fn check(
         v["recorded"] = json!(recorded);
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else {
-        println!("{} handover {} · {}", term::gold("◆"), st.label(), st.title);
+        println!(
+            "{} handover {} · {}",
+            term::accent("◆"),
+            st.label(),
+            st.title
+        );
         print!("{}", check::render(&steps));
         if ok {
             match st.stage {
@@ -337,7 +342,7 @@ fn print_status(s: &State, repo: &std::path::Path) {
     let to = s.to.as_ref().map_or("?".to_string(), |t| t.brand.clone());
     println!(
         "{} {} · {} → {} · {} · {}",
-        term::gold("◆"),
+        term::accent("◆"),
         s.id,
         s.from.brand,
         to,

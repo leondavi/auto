@@ -399,7 +399,7 @@ fn open_ui(mut ws: Workspace) -> Result<()> {
         };
         println!(
             "\n{} {}\n",
-            term::gold("◆"),
+            term::accent("◆"),
             term::silver(&launch.headline())
         );
         let result = match launch.continue_run.take() {
@@ -450,8 +450,8 @@ fn return_to_ui() -> Result<bool> {
     }
     print!(
         "\n{} {}  ",
-        term::gold("◆"),
-        term::gold("enter: back to auto ui · q: quit")
+        term::accent("◆"),
+        term::accent("enter: back to auto ui · q: quit")
     );
     std::io::stdout().flush()?;
     let back = match one_key() {

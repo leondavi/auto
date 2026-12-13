@@ -149,7 +149,7 @@ pub fn compare(
             .enumerate()
             .map(|(slot, (id, dir, copies))| {
                 scope.spawn(move || {
-                    eprintln!("{} {} started", term::gold("◆"), id);
+                    eprintln!("{} {} started", term::accent("◆"), id);
                     let observer = Slot {
                         inner: observer,
                         index: slot,
@@ -464,7 +464,7 @@ fn judge_results(
     prompt.push_str(
         "\nReply with ONLY JSON: {\"scores\": [{\"candidate\": \"A\", \"score\": 7, \"reason\": \"one sentence\"}, …]}",
     );
-    eprintln!("{} judging with {judge}…", term::gold("◆"));
+    eprintln!("{} judging with {judge}…", term::accent("◆"));
     let workdir = cmp.dir.clone();
     let (text, usage) = exec::ask(
         ws,
@@ -594,13 +594,13 @@ impl Comparison {
         };
         println!(
             "\n{} {}\n",
-            term::gold("◆"),
-            term::gold(&format!("{} — side by side", self.flow))
+            term::accent("◆"),
+            term::accent(&format!("{} — side by side", self.flow))
         );
         println!("  {}", term::muted(&line(&head.map(String::from))));
         for (row, e) in rows.iter().zip(&self.entries) {
             let star = if self.best.as_deref() == Some(&e.brand) {
-                term::gold(" ★")
+                term::accent(" ★")
             } else {
                 String::new()
             };
@@ -623,7 +623,7 @@ impl Comparison {
             }
         }
         if let Some(b) = &self.best {
-            println!("\n  {} best: {}", term::gold("★"), term::gold(b));
+            println!("\n  {} best: {}", term::accent("★"), term::accent(b));
         }
         println!("  {} {}", term::muted("results:"), self.dir.display());
     }

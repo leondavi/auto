@@ -26,7 +26,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'Programs\auto'
 $tmp = Join-Path $env:TEMP "auto-install-$PID"
 New-Item -ItemType Directory -Force -Path $dir, $tmp | Out-Null
 
-Write-Host "==> Downloading $asset ($version)" -ForegroundColor Yellow
+Write-Host "==> Downloading $asset ($version)" -ForegroundColor Cyan
 Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmp $asset) -UseBasicParsing
 Expand-Archive -Path (Join-Path $tmp $asset) -DestinationPath $tmp -Force
 Copy-Item (Join-Path $tmp 'auto.exe') $dir -Force
@@ -38,5 +38,5 @@ if ($userPath) { $parts = $userPath.Split(';') | Where-Object { $_ -and $_ -ne $
 [Environment]::SetEnvironmentVariable('Path', ((@($parts) + $dir) -join ';'), 'User')
 $env:Path = "$env:Path;$dir"
 
-Write-Host "==> Installed $(& (Join-Path $dir 'auto.exe') --version) to $dir" -ForegroundColor Yellow
+Write-Host "==> Installed $(& (Join-Path $dir 'auto.exe') --version) to $dir" -ForegroundColor Cyan
 Write-Host "`n  Next (in a new terminal):`n    auto --scan`n    auto ui`n"

@@ -119,7 +119,7 @@ fn print_admitted(a: &Admitted, verdicts: &[Vec<Verdict>]) {
             let (mark, label) = match verdicts.get(i).and_then(|v| v.get(j)) {
                 Some(v) if v.is_stale() => (term::red("✗"), format!(" [{}]", v.label())),
                 Some(v) => (term::green("✓"), format!(" [{}]", v.label())),
-                None if e.matches > 1 => (term::gold("~"), String::new()),
+                None if e.matches > 1 => (term::accent("~"), String::new()),
                 None => (term::green("✓"), String::new()),
             };
             println!(

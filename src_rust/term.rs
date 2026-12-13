@@ -1,6 +1,6 @@
 //! Styled terminal output for the plain (non-UI) commands.
 //!
-//! A small palette matching the logo (champagne gold on graphite) rendered
+//! A small palette matching the logo (blue and violet on midnight) rendered
 //! with 24-bit ANSI colours. Colour is disabled automatically when stdout is
 //! not a terminal or `NO_COLOR` is set.
 
@@ -11,13 +11,14 @@ use crate::compose::Plan;
 
 /// RGB colours of the auto palette.
 pub mod palette {
-    pub const GOLD: (u8, u8, u8) = (222, 190, 128);
-    pub const SILVER: (u8, u8, u8) = (206, 212, 222);
-    pub const MUTED: (u8, u8, u8) = (128, 136, 150);
+    pub const ACCENT: (u8, u8, u8) = (96, 165, 250);
+    pub const VIOLET: (u8, u8, u8) = (167, 139, 250);
+    pub const SILVER: (u8, u8, u8) = (212, 218, 234);
+    pub const MUTED: (u8, u8, u8) = (132, 140, 168);
     pub const GREEN: (u8, u8, u8) = (126, 214, 160);
     pub const RED: (u8, u8, u8) = (240, 120, 120);
     pub const AMBER: (u8, u8, u8) = (240, 190, 100);
-    pub const BLUE: (u8, u8, u8) = (130, 170, 240);
+    pub const CYAN: (u8, u8, u8) = (103, 212, 236);
 }
 
 fn color_enabled() -> bool {
@@ -48,8 +49,8 @@ pub fn paint(text: &str, (r, g, b): (u8, u8, u8), bold: bool) -> String {
     format!("\x1b[{weight}38;2;{r};{g};{b}m{text}\x1b[0m")
 }
 
-pub fn gold(t: &str) -> String {
-    paint(t, palette::GOLD, true)
+pub fn accent(t: &str) -> String {
+    paint(t, palette::ACCENT, true)
 }
 
 pub fn silver(t: &str) -> String {
@@ -68,23 +69,43 @@ pub fn red(t: &str) -> String {
     paint(t, palette::RED, true)
 }
 
-pub fn blue(t: &str) -> String {
-    paint(t, palette::BLUE, false)
+pub fn cyan(t: &str) -> String {
+    paint(t, palette::CYAN, false)
+}
+
+/// `text` painted letter by letter from the accent blue to violet, like
+/// the logo (plain text when colour is off).
+pub fn gradient(text: &str) -> String {
+    if !color_enabled() {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let last = chars.len().saturating_sub(1).max(1) as f32;
+    let (a, b) = (palette::ACCENT, palette::VIOLET);
+    let mix = |x: u8, y: u8, t: f32| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    let mut out = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        let t = i as f32 / last;
+        let (r, g, bl) = (mix(a.0, b.0, t), mix(a.1, b.1, t), mix(a.2, b.2, t));
+        out.push_str(&format!("\x1b[1;38;2;{r};{g};{bl}m{c}"));
+    }
+    out.push_str("\x1b[0m");
+    out
 }
 
 /// The compact wordmark used at the top of listings.
 pub fn banner() {
     println!(
         "{} {}  {}",
-        gold("◆"),
-        gold("a u t o"),
+        paint("◆", palette::VIOLET, true),
+        gradient("a u t o"),
         muted("Set the route once. auto drives the distance.")
     );
 }
 
 /// A section heading with a count.
 pub fn heading(title: &str, count: usize) {
-    println!("\n{} {}", gold(title), muted(&format!("({count})")));
+    println!("\n{} {}", accent(title), muted(&format!("({count})")));
 }
 
 /// A two-column row: highlighted name padded to `width`, then a description.
@@ -120,19 +141,19 @@ pub fn success(text: &str) {
 
 /// A titled, indented block of text (used by `--dry-run`).
 pub fn section(title: &str, body: &str) {
-    println!("\n  {}", blue(&format!("┌─ {title}")));
+    println!("\n  {}", cyan(&format!("┌─ {title}")));
     for line in body.lines() {
-        println!("  {} {}", blue("│"), line);
+        println!("  {} {}", cyan("│"), line);
     }
-    println!("  {}", blue("└─"));
+    println!("  {}", cyan("└─"));
 }
 
 /// Summary printed before a flow runs.
 pub fn plan_header(plan: &Plan) {
     println!(
         "{} {} {} {}",
-        gold("◆"),
-        gold(&plan.flow),
+        accent("◆"),
+        accent(&plan.flow),
         muted("via"),
         silver(&plan.brand)
     );
@@ -149,7 +170,7 @@ pub fn step_banner(index: usize, total: usize, label: &str) {
     if total > 1 {
         println!(
             "\n{} {}",
-            gold(&format!("[{index}/{total}]")),
+            accent(&format!("[{index}/{total}]")),
             silver(label)
         );
     }

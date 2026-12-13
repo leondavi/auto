@@ -144,8 +144,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Layout::horizontal([Constraint::Min(30), Constraint::Length(48)]).areas(area);
     const SLOGAN: &str = "   Set the route once. auto drives the distance.";
     let mut title = vec![
-        Span::styled("  ◆ ", theme::gold()),
-        Span::styled("a u t o", theme::gold()),
+        Span::styled("  ◆ ", theme::accent()),
+        Span::styled("a u t o", theme::accent()),
         Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
     ];
     // The slogan only where it fits whole beside the status chip.
@@ -171,7 +171,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(""),
         Line::from(vec![
             Span::styled(dot, dot_style),
-            Span::styled(format!(" {brand}"), theme::champagne()),
+            Span::styled(format!(" {brand}"), theme::accent_light()),
             Span::styled("  ·  ", theme::faint()),
             Span::styled(app.ws.config.autonomy.label(), theme::silver()),
             Span::styled("  ·  ", theme::faint()),
@@ -205,7 +205,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
         let width = label.chars().count();
         let active = *tab == app.tab;
         let (text_style, rule, rule_style) = if active {
-            (theme::gold(), "━", theme::gold())
+            (theme::accent(), "━", theme::accent())
         } else {
             (theme::muted(), "─", theme::faint())
         };
@@ -248,7 +248,7 @@ fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
     };
     let spans = vec![
         Span::styled(dot, dot_style),
-        Span::styled(label, theme::champagne()),
+        Span::styled(label, theme::accent_light()),
         Span::raw(" "),
         Span::styled(" w ", theme::key()),
         Span::raw("  "),

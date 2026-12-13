@@ -287,7 +287,7 @@ pub fn draw(
         .take(area.height as usize)
         .map(|r| Line::from(chars[r.start..r.end].iter().collect::<String>()))
         .collect();
-    frame.render_widget(Paragraph::new(lines).style(theme::champagne()), area);
+    frame.render_widget(Paragraph::new(lines).style(theme::accent_light()), area);
     let (row, col) = editor.position(area.width);
     if area.width > 0 && area.height > 0 && row >= top {
         let y = area.y + ((row - top) as u16).min(area.height - 1);

@@ -115,7 +115,7 @@ pub fn input_with(
     let skip = input.cursor.saturating_sub(width);
     let visible: String = input.value.chars().skip(skip).take(width + 1).collect();
     frame.render_widget(
-        Paragraph::new(visible).style(theme::champagne()),
+        Paragraph::new(visible).style(theme::accent_light()),
         field_inner,
     );
     frame.set_cursor_position((field_inner.x + (input.cursor - skip) as u16, field_inner.y));
@@ -152,7 +152,7 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
     .areas(inner);
     frame.render_widget(
         Paragraph::new(question)
-            .style(theme::champagne())
+            .style(theme::accent_light())
             .alignment(Alignment::Center)
             .wrap(Wrap { trim: true }),
         q,
@@ -251,7 +251,7 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
     let lines: Vec<Line> = std::iter::once(Line::from(""))
         .chain(rows.iter().map(|(k, v)| {
             Line::from(vec![
-                Span::styled(format!("  {k:<24}"), theme::gold()),
+                Span::styled(format!("  {k:<24}"), theme::accent()),
                 Span::styled(*v, theme::text()),
             ])
         }))
@@ -260,7 +260,7 @@ pub fn help(frame: &mut Frame, hits: &mut Hits) {
 }
 
 /// The browser listing inside a panel titled with the current folder;
-/// `focused`: it has the keyboard (gold border and selection).
+/// `focused`: it has the keyboard (accent border and selection).
 fn browser_list(
     frame: &mut Frame,
     hits: &mut Hits,
@@ -281,7 +281,7 @@ fn browser_list(
         .map(|e| {
             let marked = browser.is_marked(&e.path);
             let check = if marked {
-                Span::styled(" ● ", theme::gold())
+                Span::styled(" ● ", theme::accent())
             } else {
                 Span::styled(" ○ ", theme::faint())
             };
@@ -297,9 +297,9 @@ fn browser_list(
                     .map(|n| format!("  ({}/)", n.to_string_lossy()))
                     .unwrap_or_default();
                 let style = if marked {
-                    theme::gold()
+                    theme::accent()
                 } else {
-                    theme::champagne()
+                    theme::accent_light()
                 };
                 return ListItem::new(Line::from(vec![
                     check,
@@ -314,13 +314,17 @@ fn browser_list(
                 (
                     "▸ ",
                     format!("{}/", e.name),
-                    theme::champagne().add_modifier(Modifier::BOLD),
+                    theme::accent_light().add_modifier(Modifier::BOLD),
                 )
             } else {
                 (
                     "· ",
                     e.name.clone(),
-                    if marked { theme::gold() } else { theme::text() },
+                    if marked {
+                        theme::accent()
+                    } else {
+                        theme::text()
+                    },
                 )
             };
             ListItem::new(Line::from(vec![
@@ -405,7 +409,7 @@ pub fn save_folder(frame: &mut Frame, hits: &mut Hits, picker: &mut FileBrowser)
         .join(" ");
     let head = Line::from(vec![
         Span::styled(" Will save into  ", theme::muted()),
-        Span::styled(shorten(&pretty_path(&picker.dir), 50), theme::gold()),
+        Span::styled(shorten(&pretty_path(&picker.dir), 50), theme::accent()),
         Span::styled(format!("  ({kinds})"), theme::faint()),
     ]);
     folder_picker(frame, hits, "Save the flow in", head, picker);
@@ -420,7 +424,7 @@ pub fn dirs(frame: &mut Frame, hits: &mut Hits, ws: &Workspace, editor: &mut Dir
     if let Some(picker) = editor.picker.as_mut() {
         let head = Line::from(vec![
             Span::styled(" Will add  ", theme::muted()),
-            Span::styled(ws.storable(&picker.dir), theme::gold()),
+            Span::styled(ws.storable(&picker.dir), theme::accent()),
         ]);
         let title = format!("Add a {} folder", editor.kind.title().to_lowercase());
         folder_picker(frame, hits, &title, head, picker);
@@ -460,7 +464,7 @@ pub fn dirs(frame: &mut Frame, hits: &mut Hits, ws: &Workspace, editor: &mut Dir
             ListItem::new(Line::from(vec![
                 Span::styled(format!(" {}. ", i + 1), theme::faint()),
                 Span::styled(format!("{mark} "), style),
-                Span::styled(d.clone(), theme::champagne()),
+                Span::styled(d.clone(), theme::accent_light()),
                 Span::styled(note, theme::faint()),
             ]))
         })
@@ -517,7 +521,7 @@ pub fn dir_status(ws: &Workspace, raw: &str, count: usize, noun: &str) -> Vec<Sp
     };
     vec![
         Span::styled(mark, style),
-        Span::styled(raw.to_string(), theme::champagne()),
+        Span::styled(raw.to_string(), theme::accent_light()),
         Span::styled(detail, theme::muted()),
     ]
 }

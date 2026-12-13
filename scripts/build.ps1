@@ -26,7 +26,7 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
-function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Yellow }
+function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 
 try {
   if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {

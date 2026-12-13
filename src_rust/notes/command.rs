@@ -435,12 +435,12 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
         term::dim(&format!("run {} ({}) has no live notes", r.id, r.flow));
         return Ok(());
     }
-    println!("{} {} {}", term::gold("◆"), r.flow, term::muted(&r.id));
+    println!("{} {} {}", term::accent("◆"), r.flow, term::muted(&r.id));
     let now = history::now_ms();
     for n in &notes {
         println!(
             "\n  {} {} {}  {}",
-            term::gold(&format!("#{}", n.id)),
+            term::accent(&format!("#{}", n.id)),
             n.level.label(),
             status_mark(n.status),
             term::muted(&ago(n.added_at, now))
@@ -464,7 +464,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
 fn status_mark(s: Status) -> String {
     match s {
         Status::Delivered => term::green(s.label()),
-        Status::Waiting => term::gold(s.label()),
+        Status::Waiting => term::accent(s.label()),
         Status::NotDelivered => term::red(s.label()),
     }
 }

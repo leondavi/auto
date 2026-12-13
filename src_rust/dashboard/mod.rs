@@ -97,8 +97,8 @@ pub fn serve(ws: &Workspace, port: Option<u16>, open: bool) -> Result<()> {
             let url = url(port);
             println!(
                 "{} {}  {}",
-                term::gold("◆"),
-                term::gold("auto dashboard"),
+                term::accent("◆"),
+                term::accent("auto dashboard"),
                 url
             );
             term::dim(&format!(

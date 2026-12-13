@@ -139,7 +139,7 @@ impl Budget {
 fn ask(spent: f64, cap: f64, step: f64) -> Option<f64> {
     eprint!(
         "\n{} cost limit: this run has spent ${spent:.2} of its ${cap:.2} cap.\n  raise it by ${step:.2} to ${:.2}? [y = yes, an amount, or n = stop] ",
-        term::gold("◆"),
+        term::accent("◆"),
         cap + step
     );
     let _ = std::io::stderr().flush();

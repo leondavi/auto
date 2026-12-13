@@ -16,7 +16,7 @@ set -eu
 REPO="${AUTO_REPO:-leondavi/auto}"
 VERSION="${AUTO_VERSION:-latest}"
 
-say()  { printf '\033[1;38;2;222;190;128m◆\033[0m %s\n' "$*"; }
+say()  { printf '\033[1;38;2;96;165;250m◆\033[0m %s\n' "$*"; }
 die()  { printf '\033[31merror\033[0m %s\n' "$*" >&2; exit 1; }
 
 case "$(uname -s)" in

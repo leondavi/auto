@@ -148,7 +148,7 @@ pub fn draw(frame: &mut Frame, hits: &mut Hits, save: &SaveTo, area: Rect) {
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(" ▸ ", theme::muted()),
-            Span::styled("Browse…", theme::champagne()),
+            Span::styled("Browse…", theme::accent_light()),
             Span::styled("  b  any folder", theme::faint()),
         ])),
         row,
@@ -166,10 +166,10 @@ pub fn draw(frame: &mut Frame, hits: &mut Hits, save: &SaveTo, area: Rect) {
     }
 }
 
-/// One place: `● Label   ~/path`, the chosen one in gold.
+/// One place: `● Label   ~/path`, the chosen one in the accent colour.
 fn choice_line(c: &Place, chosen: bool, label_width: usize, width: u16) -> Line<'static> {
     let (mark, style) = if chosen {
-        (" ● ", theme::gold())
+        (" ● ", theme::accent())
     } else {
         (" ○ ", theme::faint())
     };
@@ -179,9 +179,9 @@ fn choice_line(c: &Place, chosen: bool, label_width: usize, width: u16) -> Line<
         Span::styled(
             format!("{:<label_width$}  ", c.label),
             if chosen {
-                theme::gold()
+                theme::accent()
             } else {
-                theme::champagne()
+                theme::accent_light()
             },
         ),
         Span::styled(shorten(&pretty_path(&c.base), room), theme::muted()),
@@ -193,7 +193,7 @@ fn choice_line(c: &Place, chosen: bool, label_width: usize, width: u16) -> Line<
 pub fn proposal_note(ws: &Workspace, place: &Place, p: &Proposal) -> Vec<Line<'static>> {
     let mut l = vec![Line::from(vec![
         Span::styled(" Saves to ", theme::muted()),
-        Span::styled(place.label.clone(), theme::gold()),
+        Span::styled(place.label.clone(), theme::accent()),
         Span::styled(format!("  {}", pretty_path(&place.base)), theme::muted()),
     ])];
     if !place.searched(ws) {
@@ -224,7 +224,7 @@ pub fn saved_lines(
         Line::styled(format!(" ✓ Saved flow {name}"), theme::ok()),
         Line::from(vec![
             Span::styled(" in ", theme::muted()),
-            Span::styled(place.label.clone(), theme::gold()),
+            Span::styled(place.label.clone(), theme::accent()),
             Span::styled(format!("  {}", pretty_path(&place.base)), theme::muted()),
         ]),
         Line::from(""),
@@ -252,7 +252,7 @@ pub fn saved_lines(
     };
     l.push(Line::from(vec![
         Span::styled(" Run it: ", theme::muted()),
-        Span::styled(command, theme::gold()),
+        Span::styled(command, theme::accent()),
     ]));
     l.push(Line::styled(after, theme::muted()));
     l
