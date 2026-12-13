@@ -1,0 +1,140 @@
+diff --git a/ledgerkit/__main__.py b/ledgerkit/__main__.py
+index 5af5adb..f34c189 100644
+--- a/ledgerkit/__main__.py
++++ b/ledgerkit/__main__.py
+@@ -14,7 +14,11 @@ def main(argv=None):
+     stmts = []
+     for spec in argv:
+         bank, _, path = spec.partition(":")
+-        stmts.append(read_statement(path, bank))
++        try:
++            stmts.append(read_statement(path, bank))
++        except ValueError as e:
++            print(f"error: {e}", file=sys.stderr)
++            return 1
+     for month, b in monthly(merge(stmts)).items():
+         print(f"{month}  in {b['in']:>10.2f}  out {b['out']:>10.2f}  ({b['count']} transactions)")
+     return 0
+diff --git a/ledgerkit/__pycache__/__init__.cpython-314.pyc b/ledgerkit/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..d78f525
+Binary files /dev/null and b/ledgerkit/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/__main__.cpython-314.pyc b/ledgerkit/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..47239ca
+Binary files /dev/null and b/ledgerkit/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/amounts.cpython-314.pyc b/ledgerkit/__pycache__/amounts.cpython-314.pyc
+new file mode 100644
+index 0000000..7471350
+Binary files /dev/null and b/ledgerkit/__pycache__/amounts.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/dates.cpython-314.pyc b/ledgerkit/__pycache__/dates.cpython-314.pyc
+new file mode 100644
+index 0000000..c6975f2
+Binary files /dev/null and b/ledgerkit/__pycache__/dates.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/merge.cpython-314.pyc b/ledgerkit/__pycache__/merge.cpython-314.pyc
+new file mode 100644
+index 0000000..bc346c9
+Binary files /dev/null and b/ledgerkit/__pycache__/merge.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/parse.cpython-314.pyc b/ledgerkit/__pycache__/parse.cpython-314.pyc
+new file mode 100644
+index 0000000..2303789
+Binary files /dev/null and b/ledgerkit/__pycache__/parse.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/summary.cpython-314.pyc b/ledgerkit/__pycache__/summary.cpython-314.pyc
+new file mode 100644
+index 0000000..50463f8
+Binary files /dev/null and b/ledgerkit/__pycache__/summary.cpython-314.pyc differ
+diff --git a/ledgerkit/amounts.py b/ledgerkit/amounts.py
+index f4ea9c9..389096f 100644
+--- a/ledgerkit/amounts.py
++++ b/ledgerkit/amounts.py
+@@ -3,11 +3,19 @@ from decimal import Decimal, InvalidOperation
+ 
+ 
+ def parse_amount(text):
+-    """'1234.50', '-12.00', '1.234,50' (European) -> Decimal."""
++    """'1234.50', '-1,234.50' (US), '1.234,50' and '-62,40' (European) -> Decimal."""
+     s = text.strip().replace(" ", "")
+-    if "," in s:
+-        # European style: '.' groups thousands, ',' is the decimal mark
+-        s = s.replace(".", "").replace(",", ".")
++    if "," in s and "." in s:
++        # whichever mark comes last is the decimal mark
++        if s.rfind(",") > s.rfind("."):
++            s = s.replace(".", "").replace(",", ".")
++        else:
++            s = s.replace(",", "")
++    elif "," in s:
++        if s.count(",") > 1:
++            s = s.replace(",", "")      # '1,234,567' -> thousands separators
++        else:
++            s = s.replace(",", ".")     # lone comma: decimal mark ('-62,40')
+     try:
+         return Decimal(s)
+     except InvalidOperation:
+diff --git a/ledgerkit/merge.py b/ledgerkit/merge.py
+index e55f929..6c05215 100644
+--- a/ledgerkit/merge.py
++++ b/ledgerkit/merge.py
+@@ -1,17 +1,23 @@
+ """Merge statements into one ledger, dropping transactions imported twice."""
++from collections import Counter
+ 
+ 
+ def key(t):
+-    return (t.source, t.date, t.amount, t.description, t.account)
++    return (t.date, t.amount, t.description, t.account)
+ 
+ 
+ def merge(statements):
+-    seen, out = set(), []
++    """A transaction already present in an earlier statement is dropped; identical
++    rows within one statement are genuine separate transactions and are kept."""
++    seen, out = Counter(), []
+     for stmt in statements:
++        local = Counter()
+         for t in stmt:
+             k = key(t)
+-            if k in seen:
++            local[k] += 1
++            if local[k] <= seen[k]:
+                 continue
+-            seen.add(k)
+             out.append(t)
++        for k, c in local.items():
++            seen[k] = max(seen[k], c)
+     return sorted(out, key=lambda t: (t.date, t.account, t.description))
+diff --git a/ledgerkit/parse.py b/ledgerkit/parse.py
+index 57e4476..27f0052 100644
+--- a/ledgerkit/parse.py
++++ b/ledgerkit/parse.py
+@@ -30,13 +30,21 @@ def read_statement(path, bank):
+         rows = list(csv.DictReader(f))
+     if not rows:
+         return []
+-    order = detect_order([r[cols["date"]] for r in rows])
++    order = cfg.get("date_order") or detect_order([r[cols["date"]] for r in rows])
+     out = []
+-    for r in rows:
+-        d = parse_date(r[cols["date"]], order)
++    for n, r in enumerate(rows, start=2):   # line 1 is the header
++        where = f"{os.path.basename(path)} line {n}"
++        try:
++            d = parse_date(r[cols["date"]], order)
++        except (ValueError, AttributeError):
++            d = None
+         if d is None:
+-            continue
++            raise ValueError(f"{where}: cannot read date {r.get(cols['date'])!r} (expected {order})")
++        try:
++            amount = parse_amount(r[cols["amount"]])
++        except (ValueError, AttributeError) as e:
++            raise ValueError(f"{where}: {e}") from None
+         ref = r.get(cols["ref"]) if "ref" in cols else None
+-        out.append(Transaction(d, r[cols["description"]].strip(), parse_amount(r[cols["amount"]]), bank,
++        out.append(Transaction(d, r[cols["description"]].strip(), amount, bank,
+                                (ref or "").strip() or None, os.path.basename(path)))
+     return out
+diff --git a/tests/__pycache__/test_ledgerkit.cpython-314.pyc b/tests/__pycache__/test_ledgerkit.cpython-314.pyc
+new file mode 100644
+index 0000000..492527e
+Binary files /dev/null and b/tests/__pycache__/test_ledgerkit.cpython-314.pyc differ
