@@ -1,0 +1,41 @@
+# Benchmarks
+
+auto's benchmarks measure real agent runs on small bug-fixing repositories, each with a hidden check the agents never see. Every run is kept, and bad results are reported next to good ones.
+
+| Benchmark | The question | Runs |
+|---|---|---|
+| [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 171, Claude Haiku and Sonnet |
+| [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 (+6 replications), Claude Opus |
+
+Both were run twice (most recently 2026-12-13, Claude Code 2.1.319): first with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/benchmark-cost-dark.svg">
+  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run before and after least-privilege tools. Context benchmark: one agent $0.196 to $0.113, subagent $0.345 to $0.228, auto chain $0.438 to $0.311, auto with KAT $0.373 to $0.288. KAT benchmark: fixer alone $0.090 to $0.071, prose findings $0.108 to $0.063, subagent $0.113 to $0.058, KAT findings $0.094 to $0.049." width="820">
+</picture>
+
+## What we found
+
+- **Narrow tools are the cheapest win.** Each tool's description is in the agent's context on every turn. With only the tools each flow needs, every Claude Code agent started about 13k tokens lighter (22k → 9k), and the cost per run fell 21–49% across the main arms. Refused tool calls in the context benchmark fell from 163 to 48, and no arm passed less.
+- **For a small job, one agent alone is cheapest.** In the context benchmark one agent cost $0.11 a run. Every split (subagent, chain) costs more turns and money. No agent came near its context window: the peak was 36.8k tokens of 100k, with no compactions.
+- **KAT findings cut what the next agent reads.** In the KAT benchmark the fixing agent read 40k tokens with KAT findings, against 74k alone and 55k with a prose findings file. With narrow tools, the KAT chain was the cheapest of the four ways, 31% less than one agent alone.
+- **KAT kept the fixer on the task.** On the one long task, with three faults in one report, the KAT chain passed 5 of 6 runs, against 1 of 6 for a prose chain (first run, every tool loaded). Prose findings named the missed fault as an aside; KAT findings named it as a hypothesis with a place to look. One task, so a lead, not proof.
+- **A confident wrong claim travels further inside a packet.** A planted wrong claim, backed by a real quote, misled a cheap fixer once in 9 KAT runs, and never a strong one.
+
+## What it means for you
+
+| Your job | Do this |
+|---|---|
+| Any flow | Set `tools` to the least its agent needs. |
+| A small job one agent can do | One flow. Don't split it. |
+| Investigate, then act, when the evidence is expensive to find | A chain with `"kat": true` on the investigating link, and a fixer strong enough to check what it's told. |
+| Work that crosses sessions, agents or hours | A chain or a handover: the findings are checked again when they arrive. |
+| Many files | `--each`: a fresh, small context per file. |
+
+## What these benchmarks can't tell you
+
+The tasks are small and within reach of one model, so they can't show much difference in success rate. Only Claude models ran, because only Claude Code was signed in on the benchmark machine. Three runs per arm on a task is a lead, not a statistic. Each benchmark's README lists its own limits.
+
+## Run them yourself
+
+Each benchmark folder has its tasks, flows, harness (`run.sh`, POSIX sh and `jq`), and every run's results: [KAT](kat/README.md#run-it-yourself) · [Context](context/README.md#run-it-yourself).

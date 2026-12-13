@@ -11,7 +11,10 @@ Download the installer for your computer from the [latest release](https://githu
 | Mac (Apple Silicon) | `auto_x.y.z_aarch64.dmg` |
 | Mac (Intel) | `auto_x.y.z_x64.dmg` |
 | Windows | `auto_x.y.z_x64-setup.exe` |
-| Debian / Ubuntu | `auto_x.y.z_amd64.deb` |
+| Debian / Ubuntu | `auto_x.y.z_amd64.deb` or `auto_x.y.z_arm64.deb` |
+| Any Linux | `auto-x86_64-unknown-linux-gnu.tar.gz` or `auto-aarch64-unknown-linux-gnu.tar.gz` |
+
+Each release also has `SHA256SUMS`, the checksums for every file. `auto --version` tells you which auto you have.
 
 Or use one line in a terminal:
 
