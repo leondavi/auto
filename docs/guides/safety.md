@@ -1,0 +1,98 @@
+# Safety and permissions
+
+auto starts an agent that can read, edit and run things without anyone watching. This page covers what that agent can reach, what it may do, what it costs, and where auto's protections end.
+
+The short version: give every flow the least it needs, preview with `--dry-run`, and cap the spend with `--max-cost`.
+
+## Preview before anything runs
+
+```bash
+auto <flow> --path notes.md --dry-run          # the exact prompt, agent command, folders and checks
+auto <flow> --path notes.md --dry-run --json   # the same, as data
+```
+
+A dry run starts no agent and costs nothing. It also lists warnings, such as a read-only folder an agent can't enforce, or a `tools` list that leaves out something the flow needs.
+
+## Folders: only what the job needs
+
+An agent can reach:
+
+- its work folder;
+- the folders of the files you point it at (`--path`);
+- the folders the flow lists in `dirs`, or that you add with `--dir`.
+
+auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh` and `~/.aws`, even if a flow asks for one.
+
+**Read-only folders.** `{"path": "../data", "read_only": true}` in `dirs` (or `--read-dir ../data`) gives a folder the agent may read but not change. Claude Code blocks file edits there, and Codex's sandbox keeps it read-only. Gemini and Copilot have no such setting: the agent is only told, and auto warns.
+
+## Tools: only what the job needs
+
+`tools` lists the only tools a flow's agent loads:
+
+| Name | What the agent gets |
+|---|---|
+| `read` | read files, and search them (with Claude Code: `Read`, `Glob`, `Grep`) |
+| `edit` | change and create files |
+| `shell` | run commands (still limited by `allow_commands`, below) |
+| `web` | fetch pages and search the web |
+| `agents` | start subagents |
+| `skills` | the agent CLI's own installed skills (the flow's `skills` arrive either way) |
+| `mcp` | the agent CLI's MCP servers |
+
+```json
+{ "tools": ["read", "edit"] }
+```
+
+A review needs `["read"]`, and a flow that edits files `["read", "edit"]`. Add `shell` only when the prompt or `allow_commands` runs commands.
+
+Narrow tools are also cheaper: every tool's description is in the agent's context on every turn. With Claude Code, `["read", "edit"]` starts each turn at about 9k tokens instead of 22k. In both benchmarks, narrowing the flows cut the cost per run by 21–49% ([benchmarks](../benchmarks/README.md)).
+
+- **Without `tools`**, the agent loads everything it has: every tool, installed skill and MCP server. `auto show <flow>` then says *tools: all*.
+- **auto warns** when the list leaves out something the flow needs: `shell` when `allow_commands` is set, or `edit` when the flow writes `outputs` or uses `must_edit`.
+- **Only Claude Code can be narrowed** today. Other agents load their full tool set, and auto says so.
+
+## Commands: headless means refused unless allowed
+
+Nobody is there to approve a command in a headless run. With the default autonomy (`edits`), auto allows only the commands the flow lists in `allow_commands`, and refuses the rest:
+
+```json
+{ "tools": ["read", "edit", "shell"], "allow_commands": ["python -m pytest *"] }
+```
+
+- **The agent is told up front** which commands it may run, and to use its file tools to read and search instead of `cat`, `grep` or `find`.
+- **Keep entries narrow.** `git -C * log *`, not `git *`, which would also allow `git push`.
+- **Joined commands** with `&&`, `;` or `|` need every part allowed. So do `$(…)`, variables and loops. Redirects outside the allowed folders are refused, `/tmp` included.
+- **Refused calls are reported** as `denied` in the JSON report. When a run was refused a command, auto suggests the narrowest `allow_commands` entry that would allow it.
+
+| Autonomy | What the agent may do |
+|---|---|
+| `plan` | read only |
+| `edits` (the default) | read and edit within its folders; run only `allow_commands` |
+| `full` | anything its tools allow. Avoid it outside a sandbox. |
+
+## Limits you set
+
+- `--max-cost 2.00` (or `"max_cost"` in the flow) caps what a run may spend. auto checks it before each step. In a terminal it asks whether to raise the cap; without one, it stops.
+- `--timeout 600` (or `"timeout"`) stops a stuck agent step.
+- **Nesting is limited.** An agent that runs auto again is one level deeper, and auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`).
+- **Live notes** let a person steer or stop a run while it works ([Live notes](live-notes.md)). A flow can refuse them with `"live_notes": false`.
+
+## Honest results
+
+- `"must_edit": true` fails a run that changed nothing, and `"outputs"` fails one that didn't produce its files.
+- `"check"` runs any command after the agent, such as tests, a linter or a schema check. If it fails, the run fails.
+- An agent that can't finish says `AUTO_FAILED: <reason>`, and auto reports that reason.
+- A failed run can be continued with `auto resume`, keeping the work that succeeded ([Resuming](resuming.md)).
+
+## Where the protections end
+
+- **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one.
+- **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, and auto warns.
+- **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
+- **auto uses your agent's own sign-in.** No API key goes through auto, and auto sends nothing anywhere itself. What the agent sends to its own provider is between you and that provider.
+
+## Nothing behind your back
+
+auto asks before it creates its folder. It never changes your settings, flows, prompts or skills unless you ask.
+
+See also: [Flow format](../technical/flow-format.md) for every field · [Configuration](../technical/configuration.md) · [Agent guide](../../agent_start_here.md).

@@ -1,0 +1,174 @@
+# Changelog
+
+What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
+
+## 0.3.3 (2026-12-13)
+
+Least privilege for flow agents ([#29](https://github.com/leondavi/auto/issues/29)), fewer refused commands, and faster runs on large repositories. Both benchmarks were rerun with it.
+
+- **Least privilege: `tools`.** A flow can list the only tools its agent loads: `"tools": ["read", "edit"]`, from `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own installed skills) and `mcp` (its MCP servers). Claude Code then gets `--tools`, `--strict-mcp-config` and `--disable-slash-commands`, so nothing else is loaded or described to the model. That is safer, and cheaper on every turn: in both benchmarks, rerun with narrowed flows, every agent started about 13k tokens lighter (22k → 9k), the fixing agent read about half as much, and costs fell by 21–49% in the main arms ([context](docs/benchmarks/context/README.md#rerun-with-least-privilege-tools-2026-12-13), [KAT](docs/benchmarks/kat/README.md#rerun-with-least-privilege-tools-2026-12-13)). Other agents have no such setting yet: they load everything, and auto warns. auto also warns when the list leaves out what the flow needs (`shell` for `allow_commands`, `edit` for `outputs` or `must_edit`).
+- **Agents are told to use it.** The agent guide (`auto guide`), the drafting prompt behind `auto create`, and the skill `auto teach` installs tell agents to give every flow the narrowest `tools`, `autonomy`, `allow_commands` and `dirs`. `auto new` writes `"tools": ["read", "edit"]`, `auto show` says *tools: all* for a flow that doesn't set it, and the example flows set it. auto's own one-off questions (drafting a flow, judging a comparison) only read.
+- **Fewer refused commands.** The headless prompt now names what Claude Code refuses (pipes, `$(…)`, variables, loops, redirects to `/tmp`) and tells the agent to read and search with its file tools. With `read` in `tools`, Claude Code also gets its `Grep` and `Glob` tools. In the context benchmark, refused tool calls fell from 163 to 48.
+- **Large files don't slow a run down.** auto fingerprints a run's targets several times (for `must_edit` and chain handovers). Files over 8 MB are now compared by size and modification time instead of being read whole each time: on a 1.1 GB repository, a two-link chain spent 6.5 s doing this.
+- **Fixed: a trimmed KAT packet pointed at a file the next agent couldn't open.** The whole packet's folder (that handover's only) is now given to the agent read-only, and the prompt tells it to read the file.
+
+## 0.3.2 (2026-12-06)
+
+Fixes from a field review of a long build with KAT, and from a new benchmark of Opus at its lowest effort.
+
+- **Nothing a trim cuts is lost.** When a KAT packet is over its budget, auto now keeps the whole packet, checked the same way, beside the trimmed one. The next agent is told the `auto kat show` command that prints it, so a cut `shows` note or quote is a lookup away, not a second investigation. It travels through `auto resume` with the packet.
+- **Clearer rules for the agent writing findings.** The KAT instructions now:
+  - list the size caps (20 items per list, 5 quotes per claim) and the real trim order (the old text said "from the end");
+  - separate what a file shows ("the log stops after `swap: waiting`") from a conclusion ("the swap stalled"), which belongs in a hypothesis with a test;
+  - say that a quote from a review or earlier findings shows only what that document says.
+
+  The next agent is told the same.
+- **The exact prompts, as data: `--dry-run --json`.** A flow or chain run with `--dry-run --json` prints every step's whole prompt and skills text, the command auto would start, and the checks that must pass, as JSON. Before, `--dry-run` printed only a display you had to strip. `agent_start_here.md` now tells agents to run steps with auto rather than paste prompts into their own subagents, and to use this when a step really must run elsewhere.
+- **Fixed: work that couldn't be tested was reported as failed.** auto's honest-failure instruction made agents end with `AUTO_FAILED` when a headless run refused their own test command, even after a correct fix. That was 4 of 72 runs in the benchmark below, and it broke two chains. Work that is done but untested is now reported in the reply, not as a failure: testing is what a flow's `check` is for.
+- **Clearer: `must_edit` says what it checked.** "no target file was changed (checked: findings.md)". In a chain, a link gets the previous link's `outputs` as its targets, which the old message hid.
+- **A new benchmark: [context](docs/benchmarks/context/README.md).** 78 runs with every agent on Opus at low effort and the smallest auto-compact window (100k): one agent alone, a Claude Code subagent, an auto chain with a findings file, and an auto chain with KAT.
+  - No run came near the window: the peak was 36.8k tokens, with no compactions.
+  - One agent alone was cheapest.
+  - On the one long task, with three faults in one report, the KAT chain passed 5 of 6 runs; the prose chain passed 1 of 6. The prose findings named the missed fault every time, but as an aside.
+- **Agent guide:**
+  - `--check` is how a project adds its own tests to a shared flow or a skill's gate.
+  - The acceptance recipe looks at screenshots under the conditions that matter (season, screen shape, frame rate).
+  - A shared resource such as game windows is limited in the script that uses it.
+
+## 0.3.1 (2026-12-05)
+
+Fixes and small changes from building a 40,000-line game with auto and KAT, and from two reviews of the code.
+
+- **KAT findings wait at an approval gate.** A KAT link that breaks on its own `check` (a gate waiting for a person to answer its open questions) now keeps its findings. After `auto resume <id> --recheck`, the next link receives them. Before, they were lost. See [Waiting for a person](docs/guides/chains.md#waiting-for-a-person).
+- **Open questions are never trimmed before claims.** Over its budget, a packet now drops hypotheses and claims (all but the first) before any open question, and names each question it drops. A dropped question is a decision the next agent makes without knowing it was open.
+- **Fixed: evidence in read-only folders.** Quotes from a folder given with `--read-dir` (or `"read_only": true`) were always demoted to hypotheses as "outside the allowed folders". They are checked now.
+- **Fixed: a project folder as the target.**
+  - With `--path <project>`, a KAT link could cite a file it had just written; now each changed file in the folder counts as its own.
+  - `must_edit` no longer counts a build or `git status` as an edit, and no longer misses edits in a large repository. In a git repository, files git ignores are left out; elsewhere, `.git`, `node_modules` and `target`.
+  - Resuming a chain whose handed-over folder changed since the handover now stops and says so (pass `--as-is`), instead of quietly continuing on half-edited files.
+- **Fixed: retries are judged on the whole unit.** A retry that keeps the previous attempt's edit and only fixes what the check complained about no longer fails with "no target file was changed". An output written by an earlier attempt still counts.
+- **Fixed: KAT quotes and freshness.**
+  - A quote copied across a blank line is found.
+  - A repeated log line whose quoted copy changed is reported as changed, not "moved".
+  - A cited file swapped for a link to another file is stale, not read.
+  - An `absent` quote in a log that grew past 8 MB is stale, not "holds".
+  - Many demoted claims no longer get a packet refused.
+  - Packet text is cleaned of terminal escape codes before it is printed.
+- **Fixed: allowed commands with environment settings.** `GAME_SMOKE=1 godot *` became `shell(GAME_SMOKE=1)` for Copilot and `run_shell_command(GAME_SMOKE=1)` for Gemini. Now it is `godot`.
+- **Smaller fixes and changes:**
+  - Skills can name their own folder: `{{skill_dir:<name>}}` is filled in inside skill text, as in prompts and checks.
+  - `auto show --json` lists each chain link's `kat`.
+  - A retry sees the last 2,000 characters of a failed check's output (was 600).
+  - A fallback agent that isn't installed no longer hides why the unit failed.
+- **New recipes** in [agent_start_here.md](agent_start_here.md), built from parts auto already has:
+  - an independent acceptance check against the request;
+  - decisions a person makes between links, kept in `DECISIONS.md`;
+  - builders working at the same time, each in its own git worktree.
+
+## 0.3.0 (2026-12-04)
+
+- **Findings that carry their evidence: KAT.** In a chain, the link that investigates can now hand the next link its findings, next to its files, so the next agent doesn't read the same logs again. Turn it on with `"kat": true` on that link.
+  - Each claim quotes a file or log line word for word. auto finds every quote in its file before the findings travel, and works out the line numbers itself.
+  - A claim auto can't back, or one that cites a file the same link wrote, becomes a hypothesis: kept, but never passed off as fact.
+  - When the next link starts, or when you `auto resume` hours later, auto looks again and marks each quote fresh, moved, changed or stale, and says if the repository has new commits.
+  - The findings have a size budget (12 KB unless you set `{"max_bytes": N}`). A link asked for findings that writes none, or writes one that is refused, fails that attempt with the reason, so its `retries` and fallback get another try (a retry by the same agent continues its own conversation, so only the block is rewritten, not the investigation); if they run out, the chain breaks there, like a missing output file.
+  - `auto kat show` shows what a link handed over, and `auto kat check` tests findings yourself. See [Findings (KAT)](docs/guides/chains.md#findings-kat) and [how it works](docs/architecture/kat.md). In [the benchmark](docs/benchmarks/kat/README.md) (171 runs over six tasks, Claude models) the next agent read about a third less with findings than when it started cold, and a fifth less than with a prose findings file, at about the same cost as working alone (inside one session, a Claude Code subagent saves about as much; KAT is for findings that leave the session); it didn't change success rates, and a planted wrong claim misled a cheap fixer once in 9 runs. Good results and bad are both there.
+- **Changed: `--check` now runs in addition to a flow's own `check`.** Before, `--check "…"` (and a chain's final check) replaced the flow's `check`, so the flow's own gate was skipped. Now both run, and the run passes only when both pass. `auto resume --recheck` also runs the flow's own check, for flows and chains. If you used `--check` to stand in for a flow's check, the flow's check now runs too.
+- **Flow files say what they are.** New flows start with `"auto": "flow/1"`. `auto new`, `auto create` and the chain builder write it, and the shipped flows carry it. Flows without it load exactly as before. A flow written for a newer auto says so plainly instead of half-loading, and a KAT note saved in a flows folder isn't mistaken for a flow.
+- **Fixed: agent handover checks the right process.** When a brief says a job is still running, a process with the same program name used to be enough, so a reused process id running a different script passed. Now the arguments must match too, and quoted arguments in a brief are understood.
+- **Clearer: an agent out of usage says so.** When an agent CLI stops because its account reached a usage limit, the failure now says exactly that, with the agent's own words about when it resets, instead of an exit code and a page of JSON. Continue later with `auto resume`, or switch agents with `--brand` or `--fallback`.
+
+## 0.2.5 (2026-12-03)
+
+- **Steer a run while it works: `auto note`.** Add a note to a run in progress, and the agent gets it without stopping.
+  - With Claude Code, a note arrives right after the agent's next tool call, or just before it finishes.
+  - `--now` refuses the agent's next action with your note as the reason, so it changes course at once.
+  - `--hard` stops the agent and continues the same conversation with your note, for an agent stuck in one long step. auto shows what that costs first.
+  - Other agents get notes at the next natural pause: the next step, link, file or retry.
+  - `auto note --list` shows where each note went. Flows that must not be steered set `"live_notes": false`. See [Live notes](docs/guides/live-notes.md).
+- **A Run wizard in `auto ui`.** Running a flow is three steps you can move back and forth through:
+  1. *What to work on*: This folder, choose files or folders, no files, or the flow's own files.
+  2. *Settings*: each variable as its own field, a note, the agent, autonomy, cost cap and tags.
+  3. *Review*: what will run, on what, and the equivalent command, then Dry run or Run.
+
+  A step that's missing something says what and how to fix it. `ctrl+r` still runs straight away.
+- **Choose where a new flow is saved.** After approving a draft in the Create tab, pick *This auto home*, *Your personal flows* (`~/.auto`), *This project*, another configured folder, or *Browse…* for any folder. You see which files go where before anything is written. If auto wouldn't find them from here, it offers to add the folder. On the command line: `auto create "…" --to DIR` and `auto new NAME --to DIR`.
+
+## 0.2.4 (2026-12-03)
+
+- **Running from `auto ui` just works.** The Run dialog checks that a run can start before leaving the UI. If something is missing, it says so in the dialog with the key that fixes it (*mark a target, or press . to use this folder*; a variable: ctrl+v), instead of leaving the UI to fail. You can pick **this folder** as the target. A **Run** button is reachable with Tab and Enter (ctrl+r still works). After a run, one key takes you back: *enter: back to auto ui · q: quit*.
+- **Notes in the UI.** Add a note to any run (ctrl+n in the Run dialog) or to a resume. The note editor wraps, shows every line, takes several lines (alt+enter), and pasting multi-line text no longer submits it halfway.
+- **Chain flows from the UI.** Press `c` on a flow to build a chain: add, remove and reorder links, give a link its own agent, model, check or variables, and see what each link hands to the next as you build. Save it (you see the file before it's written) or run it once. `c` on a saved chain edits it, and keeps whatever the builder doesn't show.
+- **Fixed: `--var` values that only look like paths.** `--var base=origin/main` used to reach the prompt as `<your folder>/origin/main`, and `"path": false` was ignored. Now `"path": true` or `false` decides. Without either, a value is taken for a path only with evidence (`./a`, `~/a`, `out/report.md`, or a folder that exists), and auto says when it guessed.
+- **A run where no agent started isn't offered a resume.** It says "no agent ran: fix the cause above, then run the flow again".
+- **Smaller UI fixes:** the resume dialog is left-aligned and plainly worded, and wrapped lines in the details pane keep their indent.
+
+## 0.2.3 (2026-12-03)
+
+- **Continue a failed run instead of starting over.** `auto resume` now works on flow runs, not only chains. The files that worked are kept (not run or paid for again), and each failed one runs again, told why it failed. Add `--note "…"` to say what to do differently, `--recheck` to accept a fix you made by hand without running an agent, or `--continue` to send each failed file back into its own agent conversation. A failed run ends by printing the command, and `--json` reports carry `run_id` and `resume`. See [Resuming a failed run](docs/guides/resuming.md).
+- **Interrupted runs resume straight away.** Runs record their units and their process, so after Ctrl+C `auto resume` knows which files were done, which were mid-way (and says so to the agent), and which never started. A run whose process is still alive is never resumed under it.
+- **Agents know which commands they may run.** Under `edits`, the prompt lists the flow's `allow_commands`, so a Claude Code, Copilot or Gemini agent doesn't spend its calls on refusals.
+- **Safer advice for refused commands.** The suggestion keeps the subcommand (`git -C * log *`, `gh run list *`) and never offers a bare `git *` or `gh *` that would also allow a push. It skips shell keywords such as `for` or `cd`, and points out entries that can change or delete things.
+- **Honest read-only folders.** Claude Code blocks file edits in a read-only folder, but not the commands a flow allows. auto now warns when an allowed command could still change one, and `--dry-run` says *file edits blocked; allowed commands aren't checked*.
+- **In the dashboard:** a failed run shows *Continue this run* with every resume option, and resumed runs link to where they came from. Kept units aren't counted twice. The re-run command now keeps `--dir`, `--read-dir`, `--note` and the arguments after `--`.
+- **In `auto ui`:** when a run fails, the UI offers to continue it (Enter to resume, `n` for a note, `k` to recheck, `c` to continue the conversation), and `R` on the Flows tab brings the offer back. Flow files with errors are listed with the reason instead of disappearing. The details pane shows variables, checks, cost caps, folders and chain links. The Run dialog sets autonomy, a cost cap and tags, asks for a chain's required variables, and keeps your marked files after a dry run.
+- **Fixed:** `--note` on `auto resume` now adds to a chain's note instead of replacing it, and `auto resume -j 1` can lower a run's parallelism.
+
+## 0.2.2 (2026-12-03)
+
+- **Read-only folders.** Give an agent a folder it may read but not change: `"dirs": [{"path": "../data", "read_only": true}]` in a flow or chain, or `--read-dir ../data` for one run. Claude Code and Codex enforce it. Gemini and Copilot can't keep a single folder read-only, so auto tells the agent and warns you. `--dry-run` shows which applies, and `auto resume` keeps it.
+- **Contradictions caught before you pay.** A read-only folder that contains the work folder, a declared output or a target the flow must edit stops the run before any agent starts.
+- **Old failed runs say why too.** Runs recorded before 0.2.0 now show a reason in the dashboard and the run list, worked out from their attempts, or "no reason recorded" when there is nothing to go on. A check stopped by `--timeout` now says "timed out after Ns", and an agent killed by a signal names it.
+- **Safer checks.** A `{{placeholder}}` inside `$( … )` or backticks within double quotes is now quoted as one argument, so an unusual file name can never run as a command.
+- **Private run history.** Run records hold prompts, variables and agent replies, so they are now readable by you only (`0600`, in a `0700` folder). The agent's temporary skills folder is new and private every time, so another user on a shared machine can't tamper with it.
+- **`plan` is truly read-only.** In a `--autonomy plan` run, the flow's `allow_commands` are no longer given to the agent, because an allowed script could still change files. auto warns when it leaves them out.
+- **Narrower Copilot permissions.** An allowed `git status*` now becomes Copilot's `shell(git status)` instead of `shell(git)`, so `git push` stays refused. The same applies to `gh`, `npm`, `cargo` and the other tools Copilot matches by subcommand.
+- **A friendlier README,** with three complete examples: a first flow in two minutes, a test-suite migration across 60 files, and a bug-to-fix chain with an approval gate.
+
+## 0.2.1 (2026-12-03)
+
+- **`dirs`: give the agent the folders a job needs.** Log folders, shared data, anything outside the work folder: declare them once in a flow or chain (`"dirs": ["../logs"]`), or add them for one run with `--dir` (also `--add-dir` / `--include-directories`). Each agent gets its own flag, so the same flow works with Claude Code, Codex, Copilot and Gemini, in every link of a chain, and `auto resume` keeps them.
+- **Credential folders are never shared.** `~/.ssh`, `~/.aws`, `~/.gnupg` and other credential stores (and folders that contain them) are refused, like the root and home folders already were. A folder you name explicitly stops the run instead of being skipped quietly.
+- **Clearer refusals.** When a headless agent is refused a command joined with `&&`, `;` or `|`, auto explains that every part needs allowing and names the exact `allow_commands` entries to add. A refused file outside the work folder points you to `dirs`, with the folder to add.
+- **A chain's `--dry-run` shows every link:** its folders and its agent command, not just the first link's.
+- **Fixed:** a folder whose name contains a comma could be split in two when handed to Gemini.
+
+## 0.2.0 (2026-12-03)
+
+- **Every failed run says why.** A failed run's error used to say only how many units failed ("1 of 1 runs failed"). The reason was in the record, but three levels down. Now the summary carries it: `2 of 5 runs failed; notes.md: no target file was changed`. The dashboard's *Needs attention* list, the run search and anyone reading the run files see it straight away.
+- **A `reason` on every failed unit,** in the JSON report (`--json`, `--report`, the GitHub Action) and in the run history. It's the same one-line reason the terminal prints.
+- **Comparisons name each agent's failure** (`failed: codex: exit code 1: …; gemini: timed out`), not just the agents' names.
+- **Interrupted runs get a reason too.** A run stopped by Ctrl+C, a closed terminal or a crash can't record anything itself, so its record now says that.
+
+## 0.1.9 (2026-12-02)
+
+- **Agents learn to compose.** The agent guide (`auto guide`) and the `auto-flows` skill show how flows, chains, checks and `auto resume --recheck` combine into setup steps, validators, schema checks, approval gates, blind grading and spot checks. Agents build these from what's there instead of scripting around auto. The guide also lists what isn't built in yet.
+- **Safer checks.** A placeholder inside a quoted string in a check (`test -s "{{out}}/index.json"`) now works. Before, it broke the path, and a folder name containing `$( )` could run as a command.
+- **Variable defaults can use placeholders.** `"out": {"default": "{{path}}.review.md"}` and defaults that refer to other variables now work. Before, the placeholder stayed literal.
+- **No crash on a closed pipe.** `auto … | head` stops quietly instead of panicking.
+- **Cleaner test suite.** Tests no longer read your own `~/.auto` or start the agent CLIs installed on your computer.
+
+## 0.1.7 (2026-12-01)
+
+- **Blocked commands are reported.** In `edits` mode an agent can't get approval for a shell command that isn't in `allow_commands`, because nobody is there to approve it in a headless run. auto now warns about every refused call, suggests the `allow_commands` entry that fixes it, and lists the calls under `denied` in the JSON report and the Markdown summary.
+- **Clearer chain error.** A one-link chain is still refused, and the error now says how to gate a single flow: give it a `check`.
+
+## 0.1.6 (2026-12-01)
+
+- **Agent handover.** Hand work from one agent session to another, same brand or across Claude, Codex, Gemini and Copilot, with every step checked against the repository and the running processes. See [Agent handover](docs/guides/agent-handover.md).
+- **Never lose the resume line.** Every agent run prints its conversation (`conversation: cd ~/proj && claude --resume <id>`), and the dashboard shows it with a copy button.
+- **Handovers on the dashboard,** and exported commands pre-approve their tools in Claude Code.
+
+## 0.1.5 (2026-12-01)
+
+- **Run tags.** Label runs with `--tag weekly` (or `AUTO_TAGS=ci` in CI), then find and filter them on the dashboard.
+- **A richer dashboard,** and fixes from a full code review.
+
+## 0.1.4 (2026-12-01, since 0.1.1)
+
+- **First launch asks first,** and agents only get the folders of the files they work on.
+- **Retries learn from failures,** and results are honest (`must_edit`, failing checks shown).
+- **Chains** with checked handovers and `auto resume`, and **cost limits** with `--max-cost`.
+- **The dashboard in the background,** with accurate numbers per agent.
+
+All releases: [releases page](https://github.com/leondavi/auto/releases).
