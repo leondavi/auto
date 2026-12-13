@@ -1,0 +1,154 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3488,
+  "max_bytes": 12288,
+  "admitted_at": 1797170453276,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work"
+  ],
+  "git_head": "7f3e19557e1d",
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but never applies it, so every store is summed over the UTC day. SYD (+39600) and NYC (-18000) are wrong; LON is unaffected. Rounding is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window looks up the store offset but start/end are computed from the UTC midnight only, so the offset is unused",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/lib/window.sh",
+          "exact": "start=$2\n  end=$(( $2 + 86400 ))",
+          "prefix": ": \"${offset:=0}\"\n  ",
+          "shows": "offset ignored in window",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "stores.tsv gives SYD +39600 s and NYC -18000 s, so both are affected; LON is 0",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "SYD offset",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "README says a store's day runs from its local midnight to the next one",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended semantics",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    },
+    {
+      "claim": "report.sh filters sales by the window returned by day_window, with no other offset handling",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/bin/report.sh",
+          "exact": "$2 == s && $1 >= a && $1 < b { print $3 }",
+          "shows": "filter uses start/end only",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\" '$2 == s && $1 >= a && $1 < b { print $3 }' \"$sales\" | sum_amounts)",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    },
+    {
+      "claim": "Float drift in the log is tiny (about 0.001 or less), so it can't explain a large shortfall",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/logs/report.log",
+          "exact": "float drift 0.000477 in partial (rounded at end)",
+          "shows": "typical drift size",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "1796256323 WARN sum float drift 0.000477 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "sum_amounts adds floats and rounds once to two decimals at the end",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.2/work/lib/sum.sh",
+          "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "shows": "sum implementation",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "After applying the offset, SYD's total for 2026-12-03 will match the till.",
+      "test": "After the fix, run `sh bin/report.sh SYD 1796256000`. Check that stderr shows start=1796216400 end=1796302800, and compare the total with a manual awk sum over that range."
+    }
+  ],
+  "open_questions": [
+    "Whether the till's SYD figure for 2026-12-03 equals the sum over [1796216400, 1796302800). I have not seen that figure.",
+    "Whether anything in the unread part of report.log (lines 743 to 2404) matters. The part I read has none of the SYD-specific errors."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "Change to start=$(( $2 - offset )); end=$(( start + 86400 )). The offset is already parsed above."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "Read lines 1-742 of 2404. Only etl, sum and render lines seen."
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,122 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 2856,
+  "max_bytes": 12288,
+  "admitted_at": 1797169491097,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+  ],
+  "git_head": "33cf29cea0b5",
+  "summary": "429s come from bucket_of() in lib/clientid.sh: it cuts the id at the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix bucket_of, not the limiter.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash of the lowercased id",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says the dash-stripping is meant for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash",
+          "prefix": "Ids are case-insensitive, and",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed window of LIMIT=10 per bucket per 60s, keyed by bucket",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "matches the plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "Log contains 429s for customer-test (and, by awk count, only for customer-prod, customer-test, zeta-prod, zeta-staging; never billing-svc, mobile-android, webapp)",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Clients that share a prefix before the first dash share one rate-limit bucket. That is the whole cause.",
+      "test": "source lib/clientid.sh; bucket_of customer-prod; bucket_of customer-test -> both 'customer'"
+    }
+  ],
+  "open_questions": [
+    "Which suffixes are real SDK release suffixes? Decide whether to whitelist them or drop the stripping entirely.",
+    "bin/serve.sh and the README were not read; check how serve.sh calls bucket_of and allow"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of: fix here, without touching LIMIT"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "caller; check for a test or replay path"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "not needed to find the cause"
+    },
+    {
+      "path": "README.md",
+      "reason": "not read"
+    }
+  ],
+  "notes": []
+}

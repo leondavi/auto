@@ -1,0 +1,39 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25 because lib/parse.awk drops 9 rows whose amounts contain thousands separators (e.g. \"1,204.50\"); the fix belongs in parse.awk, normalising the amount before validation.",
+  "claims": [
+    {"claim": "The run's final sum is 1463391.02 over 48266 records, with 48685 rows read.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "reported total and accepted count"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "rows read; 419 not counted", "prefix": "INFO  "}
+    ]},
+    {"claim": "Nine rows were dropped because their amount contains a comma thousands separator.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "first of nine comma-amount drops"}
+    ]},
+    {"claim": "The nine comma-amount drops sum to 19522.25, which equals the reported gap 1482913.27 - 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,310.00\" is not a number", "shows": "one of the other dropped amounts; the nine together sum to 19522.25"}
+    ]},
+    {"claim": "parse.awk accepts only plain decimal amounts, so comma-formatted amounts are rejected.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "validation regex has no comma handling"}
+    ]},
+    {"claim": "No stage normalises the amount before parse.awk; clean.awk only strips CR and header/blank lines.", "evidence": [
+      {"path": "lib/clean.awk", "exact": "{ sub(/\\r$/, \"\") }", "shows": "clean stage does not touch amounts"},
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"", "shows": "parse.awk is the only amount check before summing"}
+    ]},
+    {"claim": "Duplicate-id drops (374) and the ERROR cache/upload lines do not account for the gap; the 374 dedupe drops are not verifiable here.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "ERROR cache   stale entry evicted key=batch-0002 age=3963s", "shows": "cache error only; no row is dropped by it"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing parse.awk to strip commas before the regex will make the 2026-11-30 total equal the bank's 1482913.27 when rerun on the same batches.", "test": "Re-run the pipeline on the archived batches (if available) or confirm via the bank statement that the 9 rows' amounts were 1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48."},
+    {"claim": "Other formatted amounts (currency symbols, parentheses for negatives) may also be silently dropped in other runs.", "test": "Grep future logs for 'is not a number' and check the amount formats in the batch files."}
+  ],
+  "open_questions": [
+    "The batch files are deleted, so the 374 duplicate-id drops cannot be checked against the source.",
+    "The log shows only 9 comma-amount drops; the ones truncated from the first 504 lines of the 2771-line log were not individually read, but the totals match exactly."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 14 rejects comma amounts; normalise amount (e.g. gsub(/,/, \"\", amount)) before this check."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only the first 504 lines and grep matches were read; the rest is repetitive per-batch logging."}
+  ]
+}

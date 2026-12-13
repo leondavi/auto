@@ -64,9 +64,16 @@ pub fn prepare(
         base.kat_produce = Some(render::producer(max_bytes));
     }
     let packet = held.for_link(i)?;
-    match deliver(&packet.file) {
-        Ok(text) => {
+    match delivered(&packet.file) {
+        Ok((text, whole)) => {
             base.kat_findings = Some(text);
+            // The prompt points at the whole packet: its folder (this
+            // handover's own, nothing else) must be readable by the agent.
+            if let Some(dir) = whole.as_deref().and_then(Path::parent) {
+                base.dirs.push(crate::dirspec::DirSpec::read_only(
+                    dir.display().to_string(),
+                ));
+            }
             None
         }
         Err(why) => Some(format!(
@@ -78,21 +85,23 @@ pub fn prepare(
 }
 
 /// A saved packet, looked at again and rendered for the next prompt.
+#[cfg(test)]
 pub fn deliver(file: &Path) -> Result<String, String> {
+    delivered(file).map(|(text, _)| text)
+}
+
+/// [`deliver`], plus the whole packet's file when the packet was trimmed.
+fn delivered(file: &Path) -> Result<(String, Option<std::path::PathBuf>), String> {
     let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let admitted: gate::Admitted =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let verdicts = fresh::look_all(&admitted);
     let moved = fresh::code_moved(&admitted);
     let whole = file.with_file_name(WHOLE_FILE);
-    let whole =
-        (admitted.verdict == "trimmed" && whole.is_file()).then(|| whole.display().to_string());
-    Ok(render::delivered_with(
-        &admitted,
-        &verdicts,
-        Some(moved),
-        whole.as_deref(),
-    ))
+    let whole = (admitted.verdict == "trimmed" && whole.is_file()).then_some(whole);
+    let shown = whole.as_ref().map(|w| w.display().to_string());
+    let text = render::delivered_with(&admitted, &verdicts, Some(moved), shown.as_deref());
+    Ok((text, whole))
 }
 
 /// What a producing link needs for its packet to be gated.

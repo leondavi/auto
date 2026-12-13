@@ -26,7 +26,8 @@ src_rust/brands/<agent>/
    - `req.prompt` / `req.full_prompt()` → stdin (keep prompts off the command line),
    - `req.model`, `req.add_dirs`, `req.extra_args`,
    - `req.autonomy` (`plan` / `edits` / `full`) → the CLI's permission flags,
-   - `req.structured` → the CLI's JSON output flag (and return `true` from `supports_structured`).
+   - `req.structured` → the CLI's JSON output flag (and return `true` from `supports_structured`),
+   - `req.tools` (a flow's `tools`: `read`, `edit`, `shell`, `web`, `agents`, `skills`, `mcp`; `None` means everything) → the CLI's setting for which tools the model sees at all, if it has one. Return `true` from `narrows_tools` only when the CLI really hides the rest; otherwise auto warns that the agent loads its full tool set.
 2. **`native_layout()` / `render_command()`** — where the CLI keeps commands and skills, and how a flow looks as one of its commands. Use `CommandDoc::body_with(path_syntax, files_syntax)` to map placeholders.
 3. **Conversations (optional)** — so runs print a resume line and the agent can take part in [handovers](../guides/agent-handover.md): add the CLI to `brands/session.rs` — `caps()` (can auto choose a new conversation's id? resume headless? fork into a copy?), `args()` (the flags for `Session::Assign` / `Resume` / `Last`), `resume_line()` (what a person types to get back in) and `interactive()` (open it with a first message) — and call `session::apply(id, req, &mut args)` in `build`. If the CLI reports its conversation id in JSON output, `usage::parse` picks up `session_id` / `sessionId` / `thread_id`.
 4. Register the type in `brands::registry` (`brands/mod.rs`).

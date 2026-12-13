@@ -433,10 +433,14 @@ fn what_the_budget_cut_stays_readable_by_the_next_link() {
     assert!(!prompt.contains("\n- hypothesis 20:"), "{prompt}");
     assert!(prompt.contains("\n- hypothesis 1:"), "{prompt}");
     assert!(
-        prompt.contains("What was cut is still there: `auto kat show "),
+        prompt.contains("What was cut is still there: the whole packet is `"),
         "{prompt}"
     );
     assert!(prompt.contains("kat.whole.json"), "{prompt}");
+    // ... in a folder the agent is given to read (and only read).
+    let folder = whole.parent().unwrap().display().to_string();
+    let listed = prompt.split("# Read-only folders").nth(1).unwrap_or("");
+    assert!(listed.contains(&folder), "{prompt}");
     // The whole packet reads like any other (`auto kat show` takes it).
     let whole_packet: crate::kat::gate::Admitted = serde_json::from_str(&kept).unwrap();
     assert_eq!(whole_packet.hypotheses.len(), 20);

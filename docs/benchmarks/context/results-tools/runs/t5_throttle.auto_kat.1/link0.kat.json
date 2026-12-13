@@ -1,0 +1,146 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3323,
+  "max_bytes": 12288,
+  "admitted_at": 1797168981979,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work"
+  ],
+  "git_head": "f686d876f94f",
+  "summary": "The extra 429s come from bucket_of in lib/clientid.sh, which cuts each client id at the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one 10/min bucket. The limiter is correct; the fix belongs in bucket_of.",
+  "claims": [
+    {
+      "claim": "bucket_of returns the lowercased id cut at the first dash",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod -> customer",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the dash suffix is an SDK release suffix, with the example mobile-ios -> mobile",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended reason for stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter allows LIMIT=10 per bucket per 60 s window, as the plan says",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh passes bucket_of(client) to allow as the limiter key",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Both customer environments appear as separate client ids in the log",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=200",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 122,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 134,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "All status=429 lines in the log come from customer-prod (67), customer-test (45), zeta-prod (57) and zeta-staging (63), i.e. clients whose prefix before the dash is shared with another client",
+      "test": "awk '/status=429/{split($5,a,\"=\");c[a[2]]++} END{for(k in c)print k,c[k]}' logs/gateway.log"
+    },
+    {
+      "claim": "Using the full lowercased id as the bucket removes the false 429s without loosening the 10/min limit",
+      "test": "Change bucket_of, then replay with sh bin/serve.sh <file of 'ts client' lines> built from the log via awk"
+    }
+  ],
+  "open_questions": [
+    "What do real SDK release suffixes look like, and do they need stripping at all? mobile-ios/mobile-android look like separate clients."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the fix belongs"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "README.md",
+      "reason": "not read"
+    }
+  ],
+  "notes": []
+}

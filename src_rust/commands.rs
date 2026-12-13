@@ -134,6 +134,7 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "timeout": f.timeout,
         "check": f.check,
         "allow_commands": f.allow_commands,
+        "tools": f.tools,
         "dirs": f.dirs,
         "outputs": f.outputs,
         "must_edit": f.must_edit,
@@ -242,6 +243,21 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     }
     if !flow.allow_commands.is_empty() {
         term::kv("may run", &flow.allow_commands.join(", "));
+    }
+    if !flow.is_chain() {
+        let tools = match &flow.tools {
+            Some(list) if list.is_empty() => "none".to_string(),
+            Some(list) => list
+                .iter()
+                .map(|t| t.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => format!(
+                "all {}",
+                term::muted("(set \"tools\" to load only what it needs)")
+            ),
+        };
+        term::kv("tools", &tools);
     }
     // How a run is judged and recovered — shown only when the flow sets it.
     if let Some(check) = &flow.check {

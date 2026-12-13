@@ -1,0 +1,30 @@
+{
+  "summary": "lib/parse.awk rejects amounts containing thousands-separator commas (e.g. \"1,204.50\"), dropping 9 rows whose amounts sum to 19522.25, exactly the gap between the bank total (1482913.27) and out/totals.txt (1463391.02). Fix belongs in lib/parse.awk: normalize commas out of the amount before validation.",
+  "claims": [
+    {"claim": "parse.awk validates amount with a regex that allows only digits and an optional decimal part, so a comma-formatted amount fails and the row is dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "strict numeric regex, no commas"}
+    ]},
+    {"claim": "The log shows rows dropped for comma-formatted amounts, e.g. 1,204.50 in batch 17.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "first of 9 such drops"}
+    ]},
+    {"claim": "Another dropped amount in the log is 5,000.00, the largest of the 9 (the others: 2,310.00; 1,050.75; 3,999.99; 1,120.00; 1,486.20; 1,333.33; 2,017.48). They sum to 19522.25, equal to bank 1482913.27 minus reported 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "largest dropped amount"}
+    ]},
+    {"claim": "Parse warnings go only to the log; the pipeline still writes totals.txt without failing, so the loss was silent.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\"", "shows": "stderr of parse goes to the log only"}
+    ]},
+    {"claim": "sum.awk adds $3 directly, so a value with a comma would be truncated by awk numeric conversion (1,204.50 -> 1) if it reached it. Cleaning must happen in parse.awk (or earlier) so the number is right.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "plain numeric add"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Source CSVs use US-style thousands separators (comma) in the amount field, with ';' as field separator, so stripping commas is the right normalization.", "test": "Add a test CSV row like 'TX-1;2026-11-30;Acme;1,204.50' and run sh bin/ingest.sh on a temp dir; total should include 1204.50 after the fix."}
+  ],
+  "open_questions": ["Do any other amount formats occur (e.g. European 1.204,50, currency symbols)? Batch files are gone, so only the 9 comma cases are evidenced.", "I read only log lines 1-504 plus the grep for 'not a number'; other drop reasons (bad date, empty id) in the rest were not checked for wrongly dropped rows."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip thousands commas from amount (e.g. gsub(/,/, \"\", amount) next to the existing trim at line 5) before the regex check at line 14."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "2771 lines; read only lines 1-504, searched the rest by grep for 'not a number'"}
+  ]
+}

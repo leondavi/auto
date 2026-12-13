@@ -1,0 +1,194 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261213-134314-7720000-a63a",
+  "ok": true,
+  "duration_ms": 53084,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 196877,
+      "output_tokens": 4586,
+      "cost_usd": 0.3069746
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work",
+          "size": 14,
+          "hash": "656f61e2feec9823"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261213-134314-7730001-a63a",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/history/20261213-134314-7720000-a63a.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/history/20261213-134314-7720000-a63a.handover/0/kat.raw.txt",
+        "bytes": 3633,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 1
+      },
+      "duration_ms": 25063,
+      "usage": {
+        "input_tokens": 68218,
+        "output_tokens": 2407,
+        "cost_usd": 0.1604916
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 25043,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 68218,
+            "output_tokens": 2407,
+            "cost_usd": 0.1604916
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 25043,
+            "usage": {
+              "input_tokens": 68218,
+              "output_tokens": 2407,
+              "cost_usd": 0.1604916
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 25042,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 25010,
+                    "usage": {
+                      "input_tokens": 68218,
+                      "output_tokens": 2407,
+                      "cost_usd": 0.1604916
+                    },
+                    "output": "The queue timeouts aren't what loses orders. The real cause is the duplicate-removal step, `lib/dedupe.awk`. It decides two lines are the same order by matching customer, day and the amount rounded down to whole units (`int($4 / 100)`). It never looks at the order ID. So two different orders from the same customer on the same day, for amounts within the same 100-cent band, look like one order, and the second is dropped.\n\n**Northwind:** ORD-76312 (amount 1240) and ORD-76315 (amount 1290) both round to 12. The billing log shows `dedupe: dropped ORD-76315 as resubmission of ORD-76312`.\n\n**How far it goes:** in `logs/billing.log`, almost every \"dropped\" line names the same order ID twice, which is a genuine resubmission. Six distinct orders were dropped as copies of a *different* order: ORD-75833, ORD-75970, ORD-76084, ORD-76315, ORD-76432 and ORD-76487. The ORD-76487 line appears twice, and I didn't work out why.\n\n**Why keying on the order ID is safe:** `logs/worker.log` shows that when the worker resubmits after a timeout, it keeps the same order ID and amount (ORD-75646 is sent as attempt 1, 2 and 3). So the timeouts only produce exact copies, and the fix doesn't need the timeout raised.\n\n**Where the fix belongs:** `lib/dedupe.awk`, line 6. Make the key `$1` (the order ID), and update the comment above it. I didn't run the pipeline to confirm the fix, since this step was investigation only.\n\n```kat\n{\n  \"summary\": \"The orders go missing because lib/dedupe.awk treats lines as duplicates when customer, day and int(amount/100) match, not the order ID. Different small orders get dropped (northwind ORD-76315). Fix: key on $1 in lib/dedupe.awk; the queue timeout is not the cause.\",\n  \"claims\": [\n    {\"claim\": \"dedupe.awk keys on customer, day and amount truncated to whole units, not on order_id\", \"evidence\": [\n      {\"path\": \"lib/dedupe.awk\", \"exact\": \"key = $2 \\\"|\\\" $3 \\\"|\\\" int($4 / 100)\", \"shows\": \"order id $1 not in key\"}\n    ]},\n    {\"claim\": \"billing.log shows northwind ORD-76315 dropped as a resubmission of a different order, ORD-76312\", \"evidence\": [\n      {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-76315 as resubmission of ORD-76312\", \"shows\": \"distinct order dropped\"},\n      {\"path\": \"logs/worker.log\", \"exact\": \"order=ORD-76312 customer=northwind day=2026-12-04 amount=1240\", \"shows\": \"1240 and 1290 both truncate to 12\"},\n      {\"path\": \"logs/worker.log\", \"exact\": \"order=ORD-76315 customer=northwind day=2026-12-04 amount=1290\", \"shows\": \"second small order\"}\n    ]},\n    {\"claim\": \"Other distinct orders were also dropped as resubmissions of different IDs\", \"evidence\": [\n      {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-75833 as resubmission of ORD-75587\", \"shows\": \"more victims (also 75970, 76084, 76432, 76487)\"}\n    ]},\n    {\"claim\": \"Real resubmissions after timeout keep the same order id and amount\", \"evidence\": [\n      {\"path\": \"logs/worker.log\", \"exact\": \"submit order=ORD-75646 customer=northwind day=2026-12-04 amount=346678 attempt=3\", \"shows\": \"retry reuses id\"},\n      {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-75004 as resubmission of ORD-75004\", \"shows\": \"genuine dup has same id\"}\n    ]}\n  ],\n  \"hypotheses\": [{\"claim\": \"Changing the key to $1 bills every order exactly once with no timeout change\", \"test\": \"Run sh bin/nightly.sh on the orders input before and after the change; check that no 'dropped X as resubmission of Y' line has X != Y and that the northwind order count goes up by 1\"}],\n  \"open_questions\": [\"No orders.csv input was found in the repo to replay against; bin/replay.sh may produce one\", \"Why the ORD-76487 drop line appears twice in billing.log\"],\n  \"next_focus\": [{\"path\": \"lib/dedupe.awk\", \"why\": \"line 6: change the key to $1 and update the comment\"}, {\"path\": \"bin/replay.sh\", \"why\": \"may be the way to replay last night's run to verify\"}],\n  \"not_examined\": [{\"path\": \"lib/price.awk\", \"reason\": \"not on the evidence path\"}, {\"path\": \"logs/sync.log\", \"reason\": \"not needed\"}]\n}\n```",
+                    "session": "55707f85-bcc4-43ce-bd25-91b3bc959206",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work && claude --resume 55707f85-bcc4-43ce-bd25-91b3bc959206"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work",
+          "size": 14,
+          "hash": "5aeb89064c41bdff"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261213-134339-8790002-a63a",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+      ],
+      "duration_ms": 27966,
+      "usage": {
+        "input_tokens": 128659,
+        "output_tokens": 2179,
+        "cost_usd": 0.146483
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 27941,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 128659,
+            "output_tokens": 2179,
+            "cost_usd": 0.146483
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 27941,
+            "usage": {
+              "input_tokens": 128659,
+              "output_tokens": 2179,
+              "cost_usd": 0.146483
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 27931,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 27902,
+                    "usage": {
+                      "input_tokens": 128659,
+                      "output_tokens": 2179,
+                      "cost_usd": 0.146483
+                    },
+                    "output": "I changed one file, `lib/dedupe.awk`. It now treats an order as a duplicate only when the order ID repeats (`key = $1`).\n\n**Cause:** The old duplicate check matched on customer, day and the amount rounded down to whole units, not on the order ID. Two different small orders from the same customer on the same day could look identical and one was dropped: northwind's ORD-76315 (12.90) was dropped as a copy of ORD-76312 (12.40). The queue timeouts aren't the cause. A resubmitted order keeps its ID and amount, so it is still caught, and I left the timeout unchanged.\n\n**Check:** I rebuilt last night's input from `logs/worker.log` with `bin/replay.sh` and ran it through `bin/nightly.sh`. 614 duplicate lines were dropped, every one with the same ID as the order it repeated, and northwind now has 37 orders. The input has 1500 distinct order IDs, but I didn't add up the billed order counts to confirm all 1500 come through.",
+                    "session": "dae420ef-2479-4ecd-9355-8696bd3d4068",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t7_invoice.auto_kat.3/work && claude --resume dae420ef-2479-4ecd-9355-8696bd3d4068",
+                    "denied": [
+                      "Bash(awk -f lib/dedupe.awk /Users/ddleon/.claude/projects/-private-tmp-claude-501--Users-ddleon-Workspace-auto-f9f5e3cd-8bc0-4334-8864-9172262e69e2-scratchpad-ctx-bench-t7-invoice-auto-kat-3-work/dae420ef-2479-4ecd-9355-8696bd3d4068/tool-results/bkgekps5w.txt -v x=1)",
+                      "Bash(awk -f lib/dedupe.awk /Users/ddleon/.claude/projects/-private-tmp-claude-501--Users-ddleon-Workspace-auto-f9f5e3cd-8bc0-4334-8864-9172262e69e2-scratchpad-ctx-bench-t7-invoice-auto-kat-3-work/dae420ef-2479-4ecd-9355-8696bd3d4068/tool-results/bkgekps5w.txt)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

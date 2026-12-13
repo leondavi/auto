@@ -1,0 +1,150 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3388,
+  "max_bytes": 12288,
+  "admitted_at": 1797170448276,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work"
+  ],
+  "git_head": "7d1f1145575f",
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but never applies it, so every store's day is the UTC day. SYD (+39600) and NYC (-18000) get wrong windows, and rounding is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window reads the store offset but start/end ignore it: start is the UTC midnight and end is start+86400.",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/lib/window.sh",
+          "exact": "start=$2",
+          "shows": "start ignores offset",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "start=$2",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        },
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/lib/window.sh",
+          "exact": "end=$(( $2 + 86400 ))",
+          "shows": "end ignores offset",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "end=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "Sydney's offset is +11h (39600s); LON is 0, so LON is unaffected; NYC is -18000.",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "SYD offset",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "report.sh takes the window from day_window and filters sales by [start,end), so the wrong window directly changes the total.",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/bin/report.sh",
+          "exact": "$2 == s && $1 >= a && $1 < b",
+          "shows": "window filter",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\" '$2 == s && $1 >= a && $1 < b { print $3 }' \"$sales\" | sum_amounts)",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    },
+    {
+      "claim": "The README says a store's day runs from its local midnight to the next one, which day_window does not implement.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended semantics",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    },
+    {
+      "claim": "The summing is float-based with a single final rounding. This is a minor source of drift, not a large shortfall.",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/kat-bench/t6_timezone.kat_rev.1/work/lib/sum.sh",
+          "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "shows": "float sum",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Changing day_window to start=$(( $2 - offset )); end=$(( start + 86400 )) fixes SYD, NYC and LON.",
+      "test": "Run `sh bin/report.sh SYD 1796256000` before and after. The stderr window line should show start=1796216400 end=1796302800 after the fix, and the total should change."
+    }
+  ],
+  "open_questions": [
+    "I did not see a per-store total for SYD 2026-12-03 in the 742 of 2404 log lines I read, so I could not compare it with the till figure. The rest of logs/report.log was not read."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "Apply the offset to start and end here (the only code change needed)."
+    },
+    {
+      "path": "lib/sum.sh",
+      "why": "Optional: sum in integer cents to remove float drift."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "Only lines 1-742 of 2404 read; they hold etl/sum noise, no totals."
+    }
+  ],
+  "notes": []
+}

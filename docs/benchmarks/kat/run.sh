@@ -22,7 +22,7 @@ root=$(cd "$bench/../../.." && pwd)
 AUTO=${AUTO:-$root/target/release/auto}
 work=${KAT_BENCH_WORK:-${TMPDIR:-/tmp}/kat-bench}
 cap=${KAT_BENCH_CAP:-2}
-results="$bench/results/runs"
+results="${KAT_BENCH_RESULTS:-$bench/results}/runs"
 
 if [ "${1:-}" != "one" ]; then
   plan=${1:-$bench/plan.txt}
@@ -94,7 +94,8 @@ case "$arm" in
     cp "$out/report.json" "$out/report.first.json"
     chain=$(jq -r '.chain_id // empty' "$out/report.first.json")
     sh "$t/stale.sh" "$w" > "$out/stale.txt" 2>&1
-    ( cd "$w" && "$AUTO" --home "$bench" resume "$chain" --json --max-cost "$cap" ) \
+    # --as-is: the files changed on purpose (auto refuses otherwise, since 0.3.0).
+    ( cd "$w" && "$AUTO" --home "$bench" resume "$chain" --as-is --json --max-cost "$cap" ) \
       > "$out/report.json" 2> "$out/stderr.resume.txt"
     resume_code=$?
     ;;

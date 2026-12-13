@@ -1,0 +1,40 @@
+{
+  "summary": "The 2026-11-30 total was short by 19522.25 because lib/parse.awk drops amounts with thousands separators (e.g. \"1,204.50\"). The nine such rows sum exactly to the gap. The fix belongs in parse.awk, before the numeric check.",
+  "claims": [
+    {"claim": "The run summary reports a total of 1463391.02 over 48266 records, while 48685 rows were read.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "ledger total and accepted count"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "419 rows not accepted"}
+    ]},
+    {"claim": "parse.awk rejects any amount that is not plain digits with an optional decimal, so a comma is a rejection.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric check has no comma allowance"},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is stripped; commas are not"}
+    ]},
+    {"claim": "Amounts with thousands separators are dropped at parse with a WARN line and never reach the sum.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "row=72 dropped: amount \"1,204.50\" is not a number", "shows": "a valid amount dropped as non-numeric"}
+    ]},
+    {"claim": "Nine rows were dropped for comma amounts; their values sum to 19522.25, which equals the reported gap (1482913.27 - 1463391.02).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "1204.50"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "5000.00"}
+    ]},
+    {"claim": "Other drop reasons are duplicate-id (374), bad-date or empty-id (36), and comma amounts (9); together 419, matching rows_read minus records.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: duplicate id", "shows": "dedupe drops, 374 occurrences"}
+    ]},
+    {"claim": "The cache, upload and mirror messages have no counterpart in the ingest code.", "evidence": [
+      {"path": "bin/ingest.sh", "absent": "cache", "shows": "no cache step in the pipeline"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from amount in parse.awk before the regex will restore the 19522.25 and fix future runs.", "test": "Run sh bin/ingest.sh on a sample batch containing '1,204.50' and check that the sum includes 1204.50."},
+    {"claim": "The stale cache, 503 and mirror-timeout messages are unrelated to the total.", "test": "Confirm the record counts are the same with and without those lines; the 19522.25 match already points to parse.awk."}
+  ],
+  "open_questions": [
+    "Batch files for that night are deleted, so the fix cannot be checked against the original data.",
+    "Whether dedupe.awk's id-only dedupe is correct across batches; the README says ids are unique, and the 374 duplicate drops were not examined further."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 strips whitespace only; the numeric check on line 14 rejects commas. Fix goes here."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Lines 505-2767 were only searched with grep, not read in full."}
+  ]
+}

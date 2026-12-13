@@ -119,6 +119,7 @@ Before you script around auto or ask for a new feature, map the need onto these 
 | **chain** (`"chain": [...]`) | Flows in order. Each link works on what the previous one handed over, and auto checks every handover. |
 | **`check`** (on a flow or a chain link) | Any shell command. It runs after the agent, and a non-zero exit fails the run or breaks the chain at that link. Use it as a validator, a schema check, a scorer, a post-step, or a gate. |
 | **`"kat": true`** (on a chain link) | The link hands the next one checked findings: claims quoting files, hypotheses, where to look. auto checks every quote before it travels and again on delivery. For diagnose then fix, triage then act. |
+| **`tools`** | Each link's agent loads only its own flow's tools: an investigator `["read"]` (plus `"shell"` if it runs scripts), a fixer `["read", "edit"]`. Narrow links are cheaper links. |
 | **`allow_commands`** | Lets the link's agent run your helper script (e.g. `"python3 -I *prep.py*"`). That gives you a deterministic step inside the chain. |
 | **per-link `model` / `brand` / `vars`** | A cheap model for mechanical links and a strong one for judgment. The same flow can be reused with different settings. |
 | **`auto resume <id> --recheck`** | Re-runs a broken link's checks without paying for its agent again, then continues the chain. This is how a chain waits for a person. |
@@ -156,6 +157,7 @@ If something you need is on that list or has no recipe, tell the user. Don't bui
   - `auto dashboard` serves until stopped — tell the user to run it themselves. Only if they ask, use `auto dashboard --background --no-open`: it returns at once, serves for up to 4 hours, and `auto dashboard --stop` ends it;
   - `auto create` asks for approval unless you pass `--yes`.
 - **Nesting is limited.** An agent started by auto that runs auto again is one level deeper (`AUTO_DEPTH`). auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`). If you are already running inside an auto flow (`AUTO_FLOW` is set), prefer doing the work yourself over starting another flow.
+- **Least privilege.** When you write or change a flow, give it the narrowest `tools`, `autonomy`, `allow_commands` and `dirs` that do the job (read-only folders where it only reads). When you run a flow, prefer one that already does; if `auto show <flow>` says *tools: all*, suggest narrowing it to the user.
 - **Don't change settings** (`auto config set …`, `auto.config.json`) unless the user asks.
 - **Never overwrite** an existing flow, prompt or skill file without the user's approval.
 
@@ -176,12 +178,14 @@ If no flow fits and the task will be repeated, offer to make one. Write the file
   "vars": { "out": { "required": true, "description": "where to write the result" } },
   "mode": "combined",
   "autonomy": "edits",
+  "tools": ["read", "edit"],
   "check": "optional shell command that must pass, e.g. npm test"
 }
 ```
 
 - `mode: "sequential"` runs each prompt as its own pass (draft → review → polish).
 - `autonomy`: `plan` (read-only), `edits` (the default), `full` (any tool; avoid).
+- `tools`: **always set it, to the least the agent needs.** It is the only tools the flow's agent loads: `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own installed skills; the flow's `skills` arrive either way), `mcp` (its MCP servers). A review needs `["read"]`; a flow that edits files `["read", "edit"]`; add `"shell"` only when the prompt or `allow_commands` runs commands, and `web`, `agents`, `skills` or `mcp` only when the task truly needs them. Without it the agent loads every tool, skill and MCP server it has: more it could misuse, and with Claude Code about 13k more tokens of context on every turn (22k instead of 9k), paid again on each one. auto warns when the list leaves out what the flow needs (`shell` for `allow_commands`, `edit` for `outputs` or `must_edit`) and when an agent can't be narrowed (only Claude Code can; others load everything). `auto show <flow>` lists the tools.
 - `allow_commands: ["python3 *check.py *"]` lets the agent run specific commands without `full`. Under `edits` every other shell command is refused, because nobody can approve it in a headless run; the prompt lists the allowed ones, so the agent knows before it tries. If the flow's agent needs to run a script, list it here. Keep entries narrow: `git -C * log *`, not `git *` (which also allows `git push`). A command joined with `&&`, `;` or `|` needs every part allowed (read-only ones such as `grep` pass on their own). auto reports refused calls as `denied` in the JSON report.
 - `vars`: give a variable that holds a file or folder `"path": true` (it's made absolute and reachable), and one that only looks like a path, such as a git ref (`origin/main`) or `owner/repo`, `"path": false`, so it's passed as written.
 - `dirs: ["../logs"]` gives the agent folders outside its work folder (log folders, shared data), for every agent and every link of a chain. Declare the folders a job always needs here, so nobody has to remember to pass them; `--dir` adds more for one run. Root, top-level, home and credential folders (`~/.ssh`, `~/.aws`…) are refused. `{"path": "../data", "read_only": true}` is a folder the agent may only read: Claude Code blocks file edits there and Codex's sandbox keeps it read-only; for Gemini and Copilot auto warns and the agent is only told. Commands in `allow_commands` aren't checked against it (an allowed `git -C *` could still reset it), and auto warns when that applies. `--dry-run` says which.

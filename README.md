@@ -114,9 +114,12 @@ Then tell the flow, `flows/add_docstrings.json`, that a successful run must chan
 {
   "description": "Add missing docstrings to a Python file",
   "prompts": ["add_docstrings"],
+  "tools": ["read", "edit"],
   "must_edit": true
 }
 ```
+
+`tools` is the least the agent needs: it can read and edit files, and loads nothing else (no shell, web, subagents, or your MCP servers). That's safer, and with Claude Code each turn starts about 13k tokens lighter.
 
 Preview it, then run it:
 
@@ -144,6 +147,7 @@ That's a reusable command. Run it on a whole folder with `--path 'src/**/*.py' -
   "skills": ["our-testing-style"],
   "files": ["tests/**/test_*.py"],
   "must_edit": true,
+  "tools": ["read", "edit", "shell"],
   "allow_commands": ["python -m pytest *"],
   "check": "python -m pytest -q {{path}}",
   "retries": 1,
@@ -287,6 +291,7 @@ auto compare review_rust -b claude,codex,gemini --judge claude
 - **Preview first.** `--dry-run` prints the exact prompt and agent command without running anything.
 - **Only the folders it needs.** An agent can reach its work folder, the folders of the files you point it at, and the folders you list in `dirs`. Mark a folder read-only and the agent can read it but not edit it (enforced by Claude Code and Codex; auto warns when an agent can't, or when a command you allowed could still change it). Never the filesystem root, your home folder, or credential folders such as `~/.ssh` and `~/.aws`.
 - **Limits you set.** `--max-cost` caps the spend, `--timeout` stops a stuck agent, and agents can't start agents endlessly.
+- **Only the tools it needs.** `"tools": ["read", "edit"]` and the flow's agent loads just those: no shell, web, subagents, installed skills or MCP servers unless the flow lists them. With Claude Code that also takes about 13k tokens off every turn. auto warns when the list leaves out something the flow needs, and when an agent can't be narrowed.
 - **Headless means no surprises.** Without a person to approve them, commands outside `allow_commands` are refused. The agent is told up front which commands it may run, and when it's refused one anyway, auto suggests the narrowest entry that would allow it (`git -C * log *`, never a bare `git *`).
 - **A failure isn't the end of the road.** `auto resume` continues a failed run, keeping the work that succeeded and telling the agent what went wrong.
 - **Nothing behind your back.** auto asks before creating its folder, and never changes your settings or flows unless you ask.
@@ -346,6 +351,14 @@ Under the hood: [architecture](docs/architecture/overview.md) · [flow format](d
 ## For AI agents
 
 Agents use auto too. They find flows (`auto list --json`), preview and run them, read the JSON reports, and compose new flows and chains. Point your agent at [agent_start_here.md](agent_start_here.md), or have it run `auto guide`.
+
+## What's new (unreleased)
+
+- **Least privilege: `tools`.** A flow can list the only tools its agent loads: `"tools": ["read", "edit"]`, from `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own installed skills) and `mcp` (its MCP servers). Claude Code then gets `--tools`, `--strict-mcp-config` and `--disable-slash-commands`, so nothing else is loaded or described to the model. That is safer, and cheaper on every turn: in both benchmarks, rerun with narrowed flows, every agent started about 13k tokens lighter (22k → 9k), the fixing agent read about half as much, and costs fell by 21–49% in the main arms ([context](docs/benchmarks/context/README.md#rerun-with-least-privilege-tools-2026-12-13), [KAT](docs/benchmarks/kat/README.md#rerun-with-least-privilege-tools-2026-12-13)). Other agents have no such setting yet: they load everything, and auto warns. auto also warns when the list leaves out what the flow needs (`shell` for `allow_commands`, `edit` for `outputs` or `must_edit`).
+- **Agents are told to use it.** The agent guide (`auto guide`), the drafting prompt behind `auto create`, and the skill `auto teach` installs tell agents to give every flow the narrowest `tools`, `autonomy`, `allow_commands` and `dirs`. `auto new` writes `"tools": ["read", "edit"]`, `auto show` says *tools: all* for a flow that doesn't set it, and the example flows set it. auto's own one-off questions (drafting a flow, judging a comparison) only read.
+- **Fewer refused commands.** The headless prompt now names what Claude Code refuses (pipes, `$(…)`, variables, loops, redirects to `/tmp`) and tells the agent to read and search with its file tools. With `read` in `tools`, Claude Code also gets its `Grep` and `Glob` tools. In the context benchmark, refused tool calls fell from 163 to 48.
+- **Large files don't slow a run down.** auto fingerprints a run's targets several times (for `must_edit` and chain handovers). Files over 8 MB are now compared by size and modification time instead of being read whole each time: on a 1.1 GB repository, a two-link chain spent 6.5 s doing this.
+- **Fixed: a trimmed KAT packet pointed at a file the next agent couldn't open.** The whole packet's folder (that handover's only) is now given to the agent read-only, and the prompt tells it to read the file.
 
 ## What's new in 0.3.2
 

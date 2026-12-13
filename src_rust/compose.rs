@@ -252,6 +252,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         system_file: None,
         structured: false,
         allow_commands,
+        tools: flow.tools.clone(),
         targets: targets.clone(),
         session: opts.session.clone().unwrap_or_default(),
         prompt: String::new(),
@@ -470,6 +471,21 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         && read_only.iter().any(|d| !unenforced.contains(d));
     if commands_unchecked {
         warnings.push(commands_reach_read_only(&base.allow_commands));
+    }
+    if let Some(tools) = &base.tools {
+        warnings.extend(tool_gaps(
+            tools,
+            &base.allow_commands,
+            !outputs.is_empty() || flow.must_edit,
+            autonomy,
+        ));
+        match &adapter {
+            Some(a) if !a.narrows_tools() => warnings.push(format!(
+                "{} has no setting that limits its tools: it loads its full tool set, not just the flow's \"tools\"",
+                a.display_name()
+            )),
+            _ => {}
+        }
     }
     let extras = Extras {
         note: opts.note.as_deref(),
@@ -999,6 +1015,33 @@ struct Extras<'a> {
     produce: Option<&'a str>,
 }
 
+/// What a flow's `tools` leave out that the rest of the flow needs.
+pub(crate) fn tool_gaps(
+    tools: &[crate::catalog::Tool],
+    allow_commands: &[String],
+    writes: bool,
+    autonomy: Autonomy,
+) -> Vec<String> {
+    use crate::catalog::Tool;
+    let mut out = Vec::new();
+    if !allow_commands.is_empty() && !tools.contains(&Tool::Shell) {
+        out.push(format!(
+            "the flow's allow_commands ({}) need the \"shell\" tool, which its \"tools\" leave out — add \"shell\" or drop them",
+            allow_commands.join(", ")
+        ));
+    }
+    if writes
+        && autonomy != Autonomy::Plan
+        && !tools.contains(&Tool::Edit)
+        && !tools.contains(&Tool::Shell)
+    {
+        out.push(
+            "the flow must write files (outputs or must_edit), but its \"tools\" leave out \"edit\" — add it".into(),
+        );
+    }
+    out
+}
+
 /// The `allow_commands` warning for a flow with read-only folders.
 pub(crate) fn commands_reach_read_only(allowed: &[String]) -> String {
     format!(
@@ -1056,7 +1099,11 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
     if let Some(allowed) = commands {
         text.push_str(
             "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
-             isn't allowed is refused. Read-only commands such as `ls`, `cat` or `grep` usually work.",
+             isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
+             tools, not `cat`, `grep` or `find`. Run one plain command per call: a command with `|`, `;`, \
+             `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
+             to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
+             commands such as `ls` or `wc` usually work.",
         );
         if allowed.is_empty() {
             text.push_str(" No other commands are allowed.\n");
@@ -1182,6 +1229,20 @@ mod tests {
             ..Extras::default()
         };
         assert!(finish_prompt("x", &[], &none).contains("No other commands are allowed"));
+    }
+
+    #[test]
+    fn tools_that_leave_out_what_the_flow_needs_are_warned_about() {
+        use crate::catalog::Tool;
+        let cmds = vec!["python3 *check.py *".to_string()];
+        let gaps = tool_gaps(&[Tool::Read, Tool::Edit], &cmds, true, Autonomy::Edits);
+        assert_eq!(gaps.len(), 1);
+        assert!(gaps[0].contains("\"shell\""));
+        let gaps = tool_gaps(&[Tool::Read], &[], true, Autonomy::Edits);
+        assert!(gaps[0].contains("\"edit\""));
+        // A read-only run that writes nothing needs neither.
+        assert!(tool_gaps(&[Tool::Read], &[], false, Autonomy::Plan).is_empty());
+        assert!(tool_gaps(&[Tool::Read, Tool::Shell], &cmds, true, Autonomy::Edits).is_empty());
     }
 
     #[test]

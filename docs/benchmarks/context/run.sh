@@ -25,7 +25,7 @@ root=$(cd "$bench/../../.." && pwd)
 AUTO=${AUTO:-$root/target/release/auto}
 work=${CTX_BENCH_WORK:-${TMPDIR:-/tmp}/ctx-bench}
 cap=${CTX_BENCH_CAP:-5}
-results="$bench/results/runs"
+results="${CTX_BENCH_RESULTS:-$bench/results}/runs"
 
 if [ "${1:-}" != "one" ]; then
   plan=${1:-$bench/plan.txt}

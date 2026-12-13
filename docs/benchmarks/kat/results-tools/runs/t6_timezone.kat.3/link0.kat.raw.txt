@@ -1,0 +1,47 @@
+{
+  "summary": "lib/window.sh reads each store's UTC offset but never applies it, so every store's day is UTC midnight to UTC midnight. Sydney (+39600) loses its first 11 hours of sales for the day, and NYC (-18000) is shifted the other way. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the offset but does not use it; start is the raw UTC midnight and end is start + 86400.", "evidence": [
+      {"path": "lib/window.sh", "exact": "  end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus one day; offset is unused"},
+      {"path": "lib/window.sh", "exact": "  offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is read from stores.tsv and then not applied"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, and that the offset is in seconds.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "the intended behaviour the code does not implement"}
+    ]},
+    {"claim": "The log shows the SYD window starting at UTC midnight (1796256000) despite tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start is unshifted UTC midnight for an offset of +11h"}
+    ]},
+    {"claim": "NYC's logged window is also unshifted despite offset -18000.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000", "shows": "NYC is also wrong, in the other direction"}
+    ]},
+    {"claim": "Store offsets: SYD is 39600, LON is 0, NYC is -18000.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "NYC", "shows": "store list; offsets are tab-separated and in seconds per README"}
+    ]},
+    {"claim": "sum_amounts adds floats and rounds once with %.2f; the TODO asks finance to check rounding.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "{ s += $1 } END { printf \"%.2f\\n\", s }", "shows": "single final rounding, floats summed"},
+      {"path": "lib/sum.sh", "exact": "TODO(finance): check rounding", "shows": "rounding flagged but not confirmed as a bug"}
+    ]},
+    {"claim": "The log's float drift warnings are around 1e-4 to 1e-3 per partial sum, which is far below a cent.", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift magnitude is negligible against a multi-thousand total"}
+    ]},
+    {"claim": "The SYD report line total for the run is 141236.17 over 48 rows, using the unshifted window.", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "the wrong total that finance sees"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Applying the offset (start = UTC midnight - offset, end = start + 86400) fixes SYD and NYC; LON is unchanged.", "test": "Fix day_window, then run sh bin/report.sh SYD 1796256000 and compare with the till figure; check that LON is unchanged."},
+    {"claim": "The log comes from a different revision of window.sh, since the current file does not log tz_offset.", "test": "Check git history for window.sh and see whether an older version logged the window line and applied the offset."}
+  ],
+  "open_questions": [
+    "The expected correct SYD total for 2026-12-03 is not known from these files; the till figure is needed to confirm the fix.",
+    "Whether the offset sign convention (+39600 meaning UTC+11) is right for stores.tsv; the README says offset from UTC in seconds, which fits this reading."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores offset; this is where the fix goes"},
+    {"path": "bin/report.sh", "why": "passes the window into the awk filter; confirm the bounds are used as expected after the fix"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "2404 lines; I read the first 742 and the lines around the SYD and NYC window entries, and searched the rest for Sydney and window lines only"},
+    {"path": "data/sales.tsv", "reason": "144 lines; not summed, so the correct total is not computed"}
+  ]
+}

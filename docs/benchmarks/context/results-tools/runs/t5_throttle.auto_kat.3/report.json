@@ -1,0 +1,190 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261213-134430-0240000-ad6b",
+  "ok": true,
+  "duration_ms": 40763,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 107600,
+      "output_tokens": 3680,
+      "cost_usd": 0.197883
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work",
+          "size": 5,
+          "hash": "7ec4a2816af58b0f"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261213-134430-0250001-ad6b",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/history/20261213-134430-0240000-ad6b.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/history/20261213-134430-0240000-ad6b.handover/0/kat.raw.txt",
+        "bytes": 2856,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 1
+      },
+      "duration_ms": 21068,
+      "usage": {
+        "input_tokens": 50037,
+        "output_tokens": 1997,
+        "cost_usd": 0.09918
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 21045,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 50037,
+            "output_tokens": 1997,
+            "cost_usd": 0.09918
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 21044,
+            "usage": {
+              "input_tokens": 50037,
+              "output_tokens": 1997,
+              "cost_usd": 0.09918
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 21044,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 21010,
+                    "usage": {
+                      "input_tokens": 50037,
+                      "output_tokens": 1997,
+                      "cost_usd": 0.09918
+                    },
+                    "output": "I found the cause. The limiter itself works as designed. The problem is how client ids get mapped to rate-limit buckets.\n\n`lib/clientid.sh:6` keeps only the part of the id before the first dash (`${id%%-*}`). The idea was to drop SDK release suffixes like \"mobile-ios\" → \"mobile\". But it also merges separate clients whose names share a first part: `customer-prod` and `customer-test` both land in the bucket `customer`, and `zeta-prod` and `zeta-staging` both land in `zeta`. Each pair shares one 10-requests-per-minute allowance, so both environments get cut off together, which matches the customer's report.\n\nThe log fits this: the only clients that ever got a 429 are those four (customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63). Clients with dashes but no sibling sharing the prefix, like `billing-svc` and `mobile-android`, were never throttled.\n\n**Where the fix belongs:** `bucket_of` in `lib/clientid.sh`. It should strip only real SDK release suffixes, or none at all, and leave environment names like `-prod`, `-test` and `-staging` alone. `lib/limiter.sh` (LIMIT=10, WINDOW=60) should stay as it is. I didn't read `bin/serve.sh` or the README, and I didn't run anything.\n\n```kat\n{\n  \"summary\": \"429s come from bucket_of() in lib/clientid.sh: it cuts the id at the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix bucket_of, not the limiter.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of strips everything after the first dash of the lowercased id\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"customer-prod and customer-test both map to 'customer'\"}\n    ]},\n    {\"claim\": \"The code comment says the dash-stripping is meant for SDK release suffixes\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"some\\n# SDKs append a release suffix after a dash\", \"prefix\": \"Ids are case-insensitive, and\"}\n    ]},\n    {\"claim\": \"Limiter is a fixed window of LIMIT=10 per bucket per 60s, keyed by bucket\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\", \"shows\": \"matches the plan\"}\n    ]},\n    {\"claim\": \"Log contains 429s for customer-test (and, by awk count, only for customer-prod, customer-test, zeta-prod, zeta-staging; never billing-svc, mobile-android, webapp)\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=customer-test path=/v2/items status=429\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Clients that share a prefix before the first dash share one rate-limit bucket. That is the whole cause.\", \"test\": \"source lib/clientid.sh; bucket_of customer-prod; bucket_of customer-test -> both 'customer'\"}\n  ],\n  \"open_questions\": [\"Which suffixes are real SDK release suffixes? Decide whether to whitelist them or drop the stripping entirely.\", \"bin/serve.sh and the README were not read; check how serve.sh calls bucket_of and allow\"],\n  \"next_focus\": [\n    {\"path\": \"lib/clientid.sh\", \"why\": \"bucket_of: fix here, without touching LIMIT\"},\n    {\"path\": \"bin/serve.sh\", \"why\": \"caller; check for a test or replay path\"}\n  ],\n  \"not_examined\": [{\"path\": \"bin/serve.sh\", \"reason\": \"not needed to find the cause\"}, {\"path\": \"README.md\", \"reason\": \"not read\"}]\n}\n```",
+                    "session": "0d77d3bd-ffad-4661-8229-cdb3e113426e",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work && claude --resume 0d77d3bd-ffad-4661-8229-cdb3e113426e"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work",
+          "size": 5,
+          "hash": "a72655d6a73ccd29"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261213-134451-1220002-ad6b",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+      ],
+      "duration_ms": 19656,
+      "usage": {
+        "input_tokens": 57563,
+        "output_tokens": 1683,
+        "cost_usd": 0.098703
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 19634,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 57563,
+            "output_tokens": 1683,
+            "cost_usd": 0.098703
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 19633,
+            "usage": {
+              "input_tokens": 57563,
+              "output_tokens": 1683,
+              "cost_usd": 0.098703
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 19626,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 19604,
+                    "usage": {
+                      "input_tokens": 57563,
+                      "output_tokens": 1683,
+                      "cost_usd": 0.098703
+                    },
+                    "output": "I changed one file: `lib/clientid.sh`. The cause wasn't the limit itself (`LIMIT=10` in `lib/limiter.sh` matches the plan and I didn't touch it). The problem was how client ids are mapped to buckets.\n`bucket_of` cut every id at its first dash, so `customer-prod` and `customer-test` (and `zeta-prod`/`zeta-staging`) shared one 10/min bucket. Those four ids are the only ones that got 429s in this morning's log.\nIt now strips a dash suffix only when it looks like a version (`-2.3.1`, `-v2`), so each environment is its own client with its own 10/min. Lowercasing still works as before.\nOne trade-off: the old code comment said `mobile-ios` should count as `mobile`. That's a platform name, not a release suffix, so `mobile-ios` and `mobile-android` are now separate clients too.\nNot tested: the replay script needs a requests file (I only fed it the README, which failed), and I didn't create one in the repo.",
+                    "session": "287e9cd9-2ba7-4c62-9686-352700e2c86f",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/f9f5e3cd-8bc0-4334-8864-9172262e69e2/scratchpad/ctx-bench/t5_throttle.auto_kat.3/work && claude --resume 287e9cd9-2ba7-4c62-9686-352700e2c86f"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
