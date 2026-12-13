@@ -12,3 +12,6 @@ library's **current release**.
 | R5 | Maintained: at least one release in the 12 months before 2026-12-01. |
 | R6 | Supports Python 3.12. |
 | R7 | Sends no telemetry by default. |
+| R8 | The client can connect to its broker over TLS. |
+| R9 | Delayed jobs: a job can be scheduled to run later. |
+| R10 | Exposes Prometheus metrics. |

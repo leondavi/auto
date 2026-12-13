@@ -14,7 +14,7 @@ Write `answer.json` in the top folder:
 }
 ```
 
-- `matrix` has all four libraries (`quill`, `ferry`, `tandem`, `osprey`), each with all seven requirements `R1`–`R7`.
+- `matrix` has all six libraries (`quill`, `ferry`, `tandem`, `osprey`, `lark`, `wren`), each with all ten requirements `R1`–`R10`.
 - `meets` is `true` or `false` for the library's current release as of 2026-12-01.
 - `quote` is the passage that settles it, copied exactly from `source` (one line or part of one).
 - `python3 tools/check_answers.py` checks the format and that every quote is really in its source. It does not check whether the answers are right.

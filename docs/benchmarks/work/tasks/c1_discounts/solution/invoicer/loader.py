@@ -1,5 +1,7 @@
 """Load an invoice from a JSON file or dict."""
+import datetime
 import json
+import os
 import re
 from decimal import Decimal
 
@@ -31,7 +33,22 @@ def load_dict(data):
     rate = to_decimal(data["tax_rate"], "tax_rate")
     if not (Decimal(0) <= rate <= Decimal(1)):
         raise ValueError("tax_rate must be between 0 and 1")
-    return Invoice(str(data["number"]), str(data["customer"]), str(data["currency"]), rate, items)
+    inv = Invoice(str(data["number"]), str(data["customer"]), str(data["currency"]), rate, items)
+    if data.get("code"):
+        code = str(data["code"]).upper()
+        codes = {k.upper(): v for k, v in json.load(open(CODES_FILE)).items()}
+        if code not in codes:
+            raise ValueError(f"unknown code {data['code']!r}")
+        if "date" not in data:
+            raise ValueError("invoice: a code needs a 'date'")
+        when = datetime.date.fromisoformat(data["date"])
+        if when > datetime.date.fromisoformat(codes[code]["expires"]):
+            raise ValueError(f"code {code} expired")
+        inv.code, inv.code_percent = code, Decimal(str(codes[code]["percent"]))
+    return inv
+
+
+CODES_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "codes.json")
 
 
 def load(path):

@@ -8,3 +8,6 @@ Durable job queues backed by Postgres.
 - Payloads up to 4 MB.
 - Supports Python 3.8 to 3.11 (Python 3.12 support is planned).
 - No telemetry.
+- TLS connections to Postgres are not supported yet.
+- Jobs can be scheduled to run later (`run_at`).
+- Metrics: StatsD only.

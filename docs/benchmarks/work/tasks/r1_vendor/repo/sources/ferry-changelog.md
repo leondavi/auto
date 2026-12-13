@@ -12,6 +12,7 @@ All notable changes, newest first.
 ## 4.0.0 (2026-06-03)
 
 - **Breaking:** Windows is no longer supported. The last release that runs on Windows is 3.9.4.
+- **Removed:** delayed jobs (`delay=`); schedule jobs with an external scheduler instead.
 - Requires Python 3.10 or later.
 - New metric: consumer_lag_seconds.
 - Fixed priority ordering when two messages share a timestamp.
@@ -43,5 +44,6 @@ All notable changes, newest first.
 
 ## 3.6.0 (2025-02-10)
 
+- TLS connections to the broker (`tls_ca_file`).
 - Fixed a reconnect loop when the broker restarts during a long poll.
 - Fixed a leak of file descriptors in the local test broker.

@@ -7,7 +7,7 @@ try:
     a = json.load(open("answers.json"))
 except Exception as e:
     print(f"answers.json: {e}"); sys.exit(1)
-for i in range(1, 9):
+for i in range(1, 17):
     q = f"q{i}"
     c = a.get(q)
     if not isinstance(c, dict):

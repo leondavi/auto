@@ -89,6 +89,27 @@ class Merging(unittest.TestCase):
         self.assertEqual(len(merge([read_statement(n, "northbank"), read_statement(w, "westcoop")])), 3)
 
 
+class Amendment2(unittest.TestCase):
+    def test_15_parentheses_are_negative(self):
+        self.assertEqual(parse_amount("(35.00)"), Decimal("-35.00"))
+        self.assertEqual(parse_amount("(1,022.50)"), Decimal("-1022.50"))
+
+    def test_16_westcoop_march_imports(self):
+        t = read_statement(os.path.join(S, "westcoop-2026-03.csv"), "westcoop")
+        self.assertEqual([x.amount for x in t], [Decimal("-35.00"), Decimal("-1022.50"), Decimal("12.40")])
+
+    def test_17_empty_months_are_listed(self):
+        jan = read_statement(os.path.join(S, "westcoop-2026-01.csv"), "westcoop")
+        mar = read_statement(os.path.join(S, "westcoop-2026-03.csv"), "westcoop")
+        m = monthly(merge([jan, mar]))
+        self.assertEqual(list(m), ["2026-01", "2026-02", "2026-03"])
+        self.assertEqual((m["2026-02"]["in"], m["2026-02"]["out"], m["2026-02"]["count"]), (Decimal("0"), Decimal("0"), 0))
+
+    def test_18_empty_months_across_a_year_end(self):
+        p = csvfile("date,memo,amount\n11/30/2026,A,-1.00\n02/01/2027,B,-2.00\n")
+        self.assertEqual(list(monthly(read_statement(p, "westcoop"))), ["2026-11", "2026-12", "2027-01", "2027-02"])
+
+
 class EndToEnd(unittest.TestCase):
     def test_13_monthly_summary(self):
         d = tempfile.mkdtemp()

@@ -86,6 +86,67 @@ python3 docs/benchmarks/work/analyze.py                                # results
 
 **Procedure from here.** A Haiku pilot of 20 runs, as before. If `single` still gets full marks on most tasks, the tasks are made harder, described in a second amendment, and the pilot runs again. Otherwise the Haiku pilot is repeat 1 and `plan.txt` repeats 2–5 follow. The Sonnet pilot is kept as its own result: five tasks, one run per arm, no tests.
 
+## Amendment 2: harder tasks, lowest effort, ten repeats (after the Haiku pilot, before any other run)
+
+**What the Haiku pilot showed.** 19 of 20 runs got full marks, again including every `single` run ([results-pilot-haiku/summary.md](results-pilot-haiku/summary.md)). The only miss was an `auto` run on `c2_ledger` (13/14). Per amendment 1, the tasks are made harder.
+
+**Harder tasks.** The same kinds of work, with more of it and more of the same kinds of traps:
+
+| Task | Before | Now | Full marks |
+|---|---|---|---|
+| `r1_vendor` | 4 libraries x 7 requirements, 14 documents | 6 x 10, 19 documents. The new requirements (TLS, delayed jobs, Prometheus metrics) and libraries each have a current document that contradicts an older one: a library whose README promises monthly releases but last released in March 2025, one reviewed as at-least-once that is now at-most-once, and delayed jobs a website still lists after 4.0 removed them. | 61 |
+| `r2_decisions` | 8 questions, 67 notes and emails | 16 questions, 104. Each new question has an initial decision, a rejected proposal, a draft or an email that looks like a decision, and a later decision that reverses the first. | 32 |
+| `c1_discounts` | Line discounts | Plus discount codes (a codes file, case-insensitive matching, expiry by the invoice's date, tax after the code) and currencies without cents (JPY, KRW: whole units, no decimals, in every output). | 24 hidden tests |
+| `c2_ledger` | 3 complaints | 5: plus amounts in parentheses, and months with no transactions missing from the summary (including across a year end). | 18 hidden tests |
+| `a1_configs` | 16 configs | 40: the 16, and 24 generated with random combinations of the same edge cases. Each generated config's expected output is built from the values it was generated from, and must equal the reference converter's output: two independent derivations. | 40 |
+
+Each check was confirmed again at both ends: a reference solution gets full marks, and the original repository, an empty attempt or the stale answers do not (`r1_vendor` 58/61 when the three new traps are believed; `r2_decisions` 28/32 with four reversed decisions taken at their first value; `c1_discounts` 1/24; `c2_ledger` 5/18; `a1_configs` 0/40).
+
+**Lowest effort.** Every agent runs at Claude Code's lowest effort, `--effort low`, at the user's request. Auto-compaction is set to the smallest window Claude Code allows, `--autocompact 100000` ([auto.config.json](auto.config.json)).
+
+**Ten repeats.** 10 runs per task and arm instead of 5, since a low-effort Haiku run costs about two cents: [plan.txt](plan.txt), 200 runs. The pilot is repeat 1 unless a task changes again.
+
+Nothing else changes: the arms, prompts, hypotheses and decision rule above stand.
+
+# Part 2: the main agent's context
+
+**Does auto keep the main agent's context small, and does that make its work better?** A main agent gets a long job of many similar parts: ten service logs to triage, or ten large modules to migrate. It either does the whole job in its own context, or hands each part to a worker and keeps only the worker's short reply. Added with amendment 2, and designed and committed before any of its runs.
+
+## Arms
+
+| Arm | The per-part work is done by |
+|---|---|
+| `inline` | The main agent itself: every log or module passes through its context. |
+| `subagent` | One Claude Code subagent per part, started with its Agent tool. Only each subagent's report enters the main context. |
+| `auto` | One auto agent per part: the main agent runs one command (`auto triage_log --path 'logs/*.log' --each --jobs 4 --json`, or `auto migrate_module ... --each`) and reads the JSON report. For the migration, each module is checked by the repository's checker, with one retry. |
+
+The subagents and the auto agents get the same instruction text, word for word ([prompts/](prompts/)), ending with a one-line result (`SERVICE=… CAUSE=… FIRST_FAILURE_UTC=…`, or `MODULE=… CALL_SITES=…`). Every agent is Claude Haiku at `--effort low` with auto-compaction at 100k, and every arm of a task gets the same repository, task text, allowed commands and timeout. Every arm also gets a 10-minute limit for one shell command, since a nested auto run takes minutes and Claude Code's default limit is 2.
+
+## Tasks
+
+| Task | The job | Graded by (hidden) | What tests the main context |
+|---|---|---|---|
+| `x1_triage` | Ten services had an outage. Their logs total 3 MB, in four formats and two time zones. Find each one's root cause and first permanent failure as a runbook defines them, apply the runbook's config change per cause, and write a report by conventions given at the start (exact header, alphabetical order, UTC times, actions copied exactly). | 33 points: cause (10), time in UTC (10), config right (10), conventions (3). | The conventions and the runbook's rules come first; ten logs of evidence come after. |
+| `x2_rollout` | Migrate ten modules (9,200 lines) to a new pricing API, in four call shapes. Rules given first: leave `shop/legacy/` untouched, start each migrated module with `# prices: v2`. Then write a report with each module's exact number of call sites. | 22 points: each module migrated exactly (10), each legacy module untouched (2), each count right (10). | The two rules come first; reading all ten modules fills a 100k context. |
+
+The checks were confirmed with a reference solution (33/33, 22/22) and against the original repository (3/33, 2/22). `x1_triage`'s truth was confirmed by re-deriving every cause and time from the logs with an independent script.
+
+## What is measured
+
+Quality, as in Part 1. The **main agent's context**, from its own Claude Code transcript: its peak context, its growth past the first turn, the tokens it re-read over all its turns, and its compactions (full and micro). Cost includes every worker, the nested auto runs included.
+
+## Hypotheses
+
+- **C1:** the main agent's peak context is smaller with `auto` than `inline`.
+- **C2:** `auto` scores higher than `inline`.
+- **C3:** `auto` against `subagent`, for quality and for the main agent's peak context: no direction predicted (two-sided).
+
+Same decision rule as Part 1: supported only if the 95% interval excludes zero and the Holm-corrected p (across these four comparisons) is below 0.05. Each task weighs the same.
+
+## Procedure
+
+10 runs per task and arm ([plan2.txt](plan2.txt), 60 runs), after a pilot of one run per task and arm. Same harness: `sh run.sh plan2.txt 4`.
+
 ## Results
 
 Not run yet.

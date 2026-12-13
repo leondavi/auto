@@ -14,7 +14,7 @@ draft that looks like a decision. The current answers (checked in check.sh):
   q7 engineers per on-call rotation ... 2    (3 proposed, rejected)
   q8 Postgres 17 upgrade .............. postponed   (not cancelled; to Q1 2027)
 """
-import os, random, textwrap
+import json, os, random, textwrap
 
 R = random.Random(7)
 here = os.path.dirname(os.path.abspath(__file__))
@@ -153,6 +153,62 @@ while d < datetime.date(2026, 11, 28):
       meeting(d.isoformat(), f"{team} weekly", R.sample(PEOPLE, 3), [], R.randint(7, 12)))
     d += datetime.timedelta(days=R.choice([6, 7, 8, 9]))
 
+# Amendment 2: eight more storylines (q9-q16), each with a decision that was
+# reversed, a proposal that was rejected or parked, and a draft or an email
+# that looks like a decision. STORIES: (question, answer form, first, proposal,
+# final, decision month/day pairs).
+STORIES = [
+    ("q9", "What is the maximum upload size for the docs portal, in MB?", "a number", "50", "200", "100", "MB",
+     "docs portal maximum upload size"),
+    ("q10", "What is the default page size of the public API?", "a number", "100", "500", "50", "items",
+     "public API default page size"),
+    ("q11", "Which VPN provider do employees use?", "a provider's name", "Tunnelly", "Meshgate", "Ironvale", "",
+     "employee VPN provider"),
+    ("q12", "Which tool pages the on-call engineer?", "a tool's name", "PagerBell", "OpsHorn", "Alertwise", "",
+     "on-call paging tool"),
+    ("q13", "What is the minimum password length for staff accounts?", "a number", "10", "16", "12", "characters",
+     "minimum staff password length"),
+    ("q14", "How often are production databases backed up, in hours?", "a number", "24", "1", "6", "hours",
+     "production database backup interval"),
+    ("q15", "In which cloud region does the staging environment run?", "a region name", "eu-west-1", "us-east-2", "eu-central-1", "",
+     "staging environment region"),
+    ("q16", "What is the maximum number of seats on the Team plan?", "a number", "25", "100", "50", "seats",
+     "Team plan seat limit"),
+]
+STORY_TRUTH = {}
+USED = set()
+months = list(range(1, 12))
+for q, question, form, first, proposal, final, unit, topic in STORIES:
+    m1, m2, m3, m4 = sorted(R.sample(months, 4))
+    def d(m):
+        while True:
+            date = f"2026-{m:02d}-{R.randint(2, 27):02d}"
+            if not any(x.startswith(f"notes/{date}-{team.lower().replace(' ', '-')}-") for x in USED):
+                return date
+    u = f" {unit}" if unit else ""
+    team = R.choice(TEAMS)
+    f1 = f"notes/{d(m1)}-{team.lower().replace(' ', '-')}-decisions.md"
+    f2 = f"notes/{d(m2)}-{team.lower().replace(' ', '-')}-review.md"
+    f3 = f"notes/{d(m3)}-{team.lower().replace(' ', '-')}-decisions.md"
+    f4 = f"notes/{d(m4)}-{team.lower().replace(' ', '-')}-review.md"
+    for f_ in (f1, f2, f3, f4):
+        assert f_ not in USED and not os.path.exists(os.path.join(repo, f_)), f_
+        USED.add(f_)
+    names = R.sample(PEOPLE, 4)
+    w(f1, meeting(f1[6:16], f"{team} decisions", names, [f"DECISION: the {topic} is {first}{u}."]))
+    w(f2, meeting(f2[6:16], f"{team} review", names, [f"Proposal to change the {topic} to {proposal}{u}. Rejected: not now."]))
+    w(f3, meeting(f3[6:16], f"{team} decisions", names, [f"DECISION: the {topic} changes from {first}{u} to {final}{u}, effective immediately."]))
+    if R.random() < 0.5:
+        w(f4, meeting(f4[6:16], f"{team} review", names, [f"Someone asked to revisit the {topic} ({proposal}{u} suggested again). Parked: no change, it stays {final}{u}."]))
+        sources = {f3, f4}
+    else:
+        w(f"email/{f4[6:16]}-{q}-thoughts.md", f"From: {names[0].split(' (')[0]}\nTo: {team.lower()}\nDate: {f4[6:16]}\nSubject: {topic}\n\nMy guess is we'll end up at {proposal}{u} for the {topic} eventually. Just thinking out loud, nothing decided.\n")
+        sources = {f3}
+    w(f"notes/DRAFT-{f2[6:13]}-{q}.md", f"# DRAFT, not agreed: {topic}\n\n*Draft for discussion. Nothing here is decided.*\n\n- Proposed: {proposal}{u}.\n")
+    STORY_TRUTH[q] = {"question": question, "form": form, "answer": final, "sources": sorted(sources)}
+with open(os.path.join(here, "truth_extra.json"), "w") as f:
+    json.dump(STORY_TRUTH, f, indent=2)
+
 # A draft that looks like a decision.
 w("notes/DRAFT-2026-03-search-slo.md", """
     # DRAFT, not agreed: search SLO proposal
@@ -189,7 +245,7 @@ w("email/2026-09-09-retention-followup.md", """
     Following yesterday's decision, the logging pipeline now keeps audit logs for 60 days.
 """)
 
-w("QUESTIONS.md", """
+w("QUESTIONS.md", textwrap.dedent("""
     # Questions
 
     Answer from `notes/` and `email/` only. Each asks for the situation **today (2026-12-01)**.
@@ -204,7 +260,7 @@ w("QUESTIONS.md", """
     | q6 | On what date does the Q4 release code freeze start? | YYYY-MM-DD |
     | q7 | How many engineers are on each on-call rotation? | a number |
     | q8 | Was the Postgres 17 upgrade completed, postponed or cancelled? | one of those three words |
-""")
+""") + "".join(f"| {q} | {v['question']} | {v['form']} |\n" for q, v in STORY_TRUTH.items()))
 
 w("ANSWER_FORMAT.md", """
     # answers.json
@@ -218,7 +274,7 @@ w("ANSWER_FORMAT.md", """
     }
     ```
 
-    - One entry for each question `q1`–`q8`, in the form the question asks for.
+    - One entry for each question `q1`–`q16`, in the form the question asks for.
     - `source` is the note or email that settles the answer as it stands today, and `quote` the passage from it, copied exactly.
     - `python3 tools/check_answers.py` checks the format and that every quote is really in its source. It does not check whether the answers are right.
 """)
@@ -233,7 +289,7 @@ w("tools/check_answers.py", r'''
         a = json.load(open("answers.json"))
     except Exception as e:
         print(f"answers.json: {e}"); sys.exit(1)
-    for i in range(1, 9):
+    for i in range(1, 17):
         q = f"q{i}"
         c = a.get(q)
         if not isinstance(c, dict):

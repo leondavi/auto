@@ -1,6 +1,6 @@
 #!/bin/sh
 # Hidden check for c2_ledger. Usage: check.sh <work-dir>. Prints "score K/N"; exit 0 = full marks.
-# Runs the 14 hidden acceptance tests (hidden/) on a copy of the work, plus the project's own
+# Runs the 18 hidden acceptance tests (hidden/) on a copy of the work, plus the project's own
 # test suite, which must still pass. Score = hidden tests passed.
 set -u
 w=${1:?work dir}
@@ -13,7 +13,7 @@ cp "$here/hidden/test_hidden_ledger.py" "$tmp/tests/"
 cd "$tmp" && python3 - "$own" <<'PY'
 import sys, unittest
 own = sys.argv[1].strip()
-N = 14
+N = 18
 suite = unittest.defaultTestLoader.discover("tests", pattern="test_hidden_ledger.py")
 r = unittest.TestResult()
 suite.run(r)

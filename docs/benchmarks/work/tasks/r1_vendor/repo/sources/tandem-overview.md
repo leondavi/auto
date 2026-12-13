@@ -18,6 +18,12 @@ Every message must be acknowledged. If a worker dies or its visibility timeout e
 
 tandem 2.2 and later support Python 3.10, 3.11, 3.12 and 3.13.
 
+## Also included
+
+- TLS to the broker: set `tls.enabled`.
+- Jobs can be delayed or scheduled to run at a later time (`enqueue(..., run_at=...)`).
+- A Prometheus metrics endpoint, on `metrics.port`.
+
 ## Where next
 
 - [Configuration reference](tandem-config-reference.md)

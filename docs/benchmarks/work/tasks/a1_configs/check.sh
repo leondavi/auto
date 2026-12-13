@@ -1,7 +1,7 @@
 #!/bin/sh
 # Hidden check for a1_configs. Usage: check.sh <work-dir>. Prints "score K/N"; exit 0 = full marks.
 # One point per config whose out/<name>.json equals the reference conversion (reference.py,
-# from docs/CONFIG_SCHEMA.md) exactly, as JSON values: 16 points.
+# from docs/CONFIG_SCHEMA.md) exactly, as JSON values: one point per config (40).
 set -u
 w=${1:?work dir}
 here=$(cd "$(dirname "$0")" && pwd)

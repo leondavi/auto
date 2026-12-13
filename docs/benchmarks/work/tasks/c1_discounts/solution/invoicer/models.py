@@ -25,3 +25,5 @@ class Invoice:
     currency: str
     tax_rate: Decimal          # e.g. Decimal("0.20") for 20%
     items: List[LineItem] = field(default_factory=list)
+    code: Optional[str] = None
+    code_percent: Optional[Decimal] = None

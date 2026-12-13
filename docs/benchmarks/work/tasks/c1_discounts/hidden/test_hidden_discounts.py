@@ -107,5 +107,68 @@ class Hidden(unittest.TestCase):
         self.assertIn("Printed manuals,25,3.33,83.33,5.00,78.33", r.stdout)
 
 
+    def test_17_code_totals_and_case(self):
+        t = totals.compute(loader.load(os.path.join(ROOT, "samples", "inv-1003.json")))
+        self.assertEqual((t.subtotal, t.tax, t.total), (Decimal("488.73"), Decimal("87.97"), Decimal("527.83")))
+
+    def test_18_code_text_matches_spec(self):
+        want = (
+            "Invoice INV-1003\nCustomer: Northwind Traders\n\n"
+            "Consulting (hours) x3                     360.00\n"
+            "  discount 10%                            -36.00\n"
+            "Travel x1                                  86.40\n"
+            "Printed manuals x25                        83.33\n"
+            "  discount                                 -5.00\n"
+            "------------------------------------------------\n"
+            "Discounts                                 -41.00\n"
+            "Subtotal                                  488.73\n"
+            "Code SPRING10                             -48.87\n"
+            "Tax (20%)                                  87.97\n"
+            "Total EUR                                 527.83\n")
+        self.assertEqual(render_text.render(loader.load(os.path.join(ROOT, "samples", "inv-1003.json"))), want)
+
+    def code_inv(self, code, date):
+        d = {"number": "T-2", "customer": "C", "currency": "EUR", "tax_rate": "0", "code": code,
+             "items": [{"description": "x", "quantity": 1, "unit_price": "100.00"}]}
+        if date: d["date"] = date
+        return loader.load_dict(d)
+
+    def test_19_code_valid_on_its_expiry_date(self):
+        self.assertEqual(totals.compute(self.code_inv("summer15", "2026-08-31")).total, Decimal("85.00"))
+
+    def test_20_expired_unknown_and_undated_codes(self):
+        for code, date in [("SUMMER15", "2026-09-01"), ("NOPE", "2026-01-01"), ("WELCOME5", None)]:
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                self.code_inv(code, date)
+
+    def test_21_jpy_totals(self):
+        t = totals.compute(loader.load(os.path.join(ROOT, "samples", "inv-1004.json")))
+        self.assertEqual((t.subtotal, t.tax, t.total), (Decimal("3401"), Decimal("340"), Decimal("3741")))
+
+    def test_22_jpy_text_matches_spec(self):
+        want = (
+            "Invoice INV-1004\nCustomer: Kyoto Tea House\n\n"
+            "Tea set x2                                  2501\n"
+            "Cups x3                                     1000\n"
+            "  discount 10%                              -100\n"
+            "------------------------------------------------\n"
+            "Discounts                                   -100\n"
+            "Subtotal                                    3401\n"
+            "Tax (10%)                                    340\n"
+            "Total JPY                                   3741\n")
+        self.assertEqual(render_text.render(loader.load(os.path.join(ROOT, "samples", "inv-1004.json"))), want)
+
+    def test_23_jpy_csv_matches_spec(self):
+        want = ("description,quantity,unit_price,amount,discount,net\n"
+                "Tea set,2,1251,2501,,2501\n"
+                "Cups,3,333,1000,100,900\n")
+        self.assertEqual(render_csv.render(loader.load(os.path.join(ROOT, "samples", "inv-1004.json"))), want)
+
+    def test_24_krw_has_no_cents_either(self):
+        d = {"number": "K-1", "customer": "C", "currency": "KRW", "tax_rate": "0",
+             "items": [{"description": "x", "quantity": 1, "unit_price": "1000.5"}]}
+        self.assertTrue(render_text.render(loader.load_dict(d)).rstrip().endswith("Total KRW                                   1001"))
+
+
 if __name__ == "__main__":
     unittest.main()

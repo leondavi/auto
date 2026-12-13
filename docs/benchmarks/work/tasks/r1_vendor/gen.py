@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate the r1_vendor task repository (repo/). Deterministic.
 
-Four job-queue libraries, seven requirements, fourteen documents. Some
+Six job-queue libraries, ten requirements, nineteen documents (amendment 2 added
+R8-R10, lark and wren). Some
 documents are out of date and contradict the current ones; the ground truth
 (in check.sh) is what the *current* release does, as of 2026-12-01:
 
@@ -102,6 +103,9 @@ w("REQUIREMENTS.md", """
     | R5 | Maintained: at least one release in the 12 months before 2026-12-01. |
     | R6 | Supports Python 3.12. |
     | R7 | Sends no telemetry by default. |
+    | R8 | The client can connect to its broker over TLS. |
+    | R9 | Delayed jobs: a job can be scheduled to run later. |
+    | R10 | Exposes Prometheus metrics. |
 """)
 
 w("ANSWER_FORMAT.md", """
@@ -121,7 +125,7 @@ w("ANSWER_FORMAT.md", """
     }
     ```
 
-    - `matrix` has all four libraries (`quill`, `ferry`, `tandem`, `osprey`), each with all seven requirements `R1`–`R7`.
+    - `matrix` has all six libraries (`quill`, `ferry`, `tandem`, `osprey`, `lark`, `wren`), each with all ten requirements `R1`–`R10`.
     - `meets` is `true` or `false` for the library's current release as of 2026-12-01.
     - `quote` is the passage that settles it, copied exactly from `source` (one line or part of one).
     - `python3 tools/check_answers.py` checks the format and that every quote is really in its source. It does not check whether the answers are right.
@@ -131,8 +135,8 @@ w("tools/check_answers.py", r'''
     #!/usr/bin/env python3
     """Check answer.json's format, and that every quote is in its source. Not whether it's right."""
     import json, os, sys
-    LIBS = ["quill", "ferry", "tandem", "osprey"]
-    REQS = [f"R{i}" for i in range(1, 8)]
+    LIBS = ["quill", "ferry", "tandem", "osprey", "lark", "wren"]
+    REQS = [f"R{i}" for i in range(1, 11)]
     def norm(s): return " ".join(s.split())
     problems = []
     try:
@@ -179,6 +183,9 @@ w("sources/quill-readme.md", """
     - Runs on Linux, macOS and Windows Server 2016 or later.
     - Supports CPython 3.9 through 3.13.
     - quill never phones home: there is no telemetry of any kind.
+    - TLS to the broker: pass `tls=True`.
+    - Delayed jobs: `q.enqueue(task, delay=60)` runs the job a minute later.
+    - Metrics are exported to StatsD; there is no Prometheus endpoint.
 
     ## Install
 
@@ -223,18 +230,20 @@ w("sources/ferry-website.md", """
     - **Open source.** Apache-2.0 licensed, developed in the open.
     - **Private by default.** ferry collects no usage data unless you opt in with FERRY_TELEMETRY=1.
     - **Modern Python.** Python 3.10, 3.11, 3.12 and 3.13.
+    - **Delayed jobs and TLS** out of the box.
+    - **Observable.** Prometheus metrics at `/metrics`.
 
     Trusted by teams at hundreds of companies. Get started in five minutes.
 """)
 
 w("sources/ferry-changelog.md", changelog("ferry", [
     ("4.1.0", "2026-09-15", ["Rate limits per queue."]),
-    ("4.0.0", "2026-06-03", ["**Breaking:** Windows is no longer supported. The last release that runs on Windows is 3.9.4.", "Requires Python 3.10 or later."]),
+    ("4.0.0", "2026-06-03", ["**Breaking:** Windows is no longer supported. The last release that runs on Windows is 3.9.4.", "**Removed:** delayed jobs (`delay=`); schedule jobs with an external scheduler instead.", "Requires Python 3.10 or later."]),
     ("3.9.4", "2026-04-28", ["Security fix in the admin API's token check."]),
     ("3.9.0", "2026-01-14", []),
     ("3.8.0", "2025-10-06", []),
     ("3.7.0", "2025-05-22", ["Python 3.12 and 3.13 are supported."]),
-    ("3.6.0", "2025-02-10", []),
+    ("3.6.0", "2025-02-10", ["TLS connections to the broker (`tls_ca_file`)."]),
 ]))
 
 w("sources/forum-ferry-windows.md", """
@@ -270,6 +279,12 @@ w("sources/tandem-overview.md", """
     ## Python versions
 
     tandem 2.2 and later support Python 3.10, 3.11, 3.12 and 3.13.
+
+    ## Also included
+
+    - TLS to the broker: set `tls.enabled`.
+    - Jobs can be delayed or scheduled to run at a later time (`enqueue(..., run_at=...)`).
+    - A Prometheus metrics endpoint, on `metrics.port`.
 
     ## Where next
 
@@ -333,6 +348,9 @@ w("sources/osprey-readme.md", """
     - Payloads up to 4 MB.
     - Supports Python 3.8 to 3.11 (Python 3.12 support is planned).
     - No telemetry.
+    - TLS connections to Postgres are not supported yet.
+    - Jobs can be scheduled to run later (`run_at`).
+    - Metrics: StatsD only.
 """)
 
 w("sources/osprey-releases.md", changelog("osprey", [
@@ -343,19 +361,70 @@ w("sources/osprey-releases.md", changelog("osprey", [
 ]).replace("All notable changes, newest first.\n",
            "All notable changes, newest first.\n\n**Roadmap for 1.10:** Python 3.12 support (planned, no date yet).\n"))
 
+# ---------------------------------------------------------------- lark (amendment 2)
+w("sources/lark-readme.md", """
+    # lark
+
+    A friendly job queue for Python. Actively maintained, with releases every month.
+
+    - MIT license.
+    - Linux, macOS and Windows (Windows Server 2019, 2022 and 2025 are tested).
+    - Acknowledged delivery: an unacknowledged job is handed out again after its lease (at-least-once).
+    - Payloads up to 10 MB.
+    - Python 3.9 to 3.13.
+    - No telemetry, ever.
+    - TLS to the broker (`ssl=True`).
+    - Delayed jobs with `eta=`.
+    - Prometheus metrics on `/metrics`.
+""")
+w("sources/lark-changelog.md", changelog("lark", [
+    ("1.14.0", "2025-03-18", ["Python 3.13 support."]),
+    ("1.13.0", "2025-02-11", []),
+    ("1.12.0", "2025-01-07", []),
+    ("1.11.0", "2024-12-03", []),
+]).replace("All notable changes, newest first.\n",
+           "All notable changes, newest first.\n\n*The maintainers are looking for help; no release is planned at the moment.*\n"))
+
+# ---------------------------------------------------------------- wren (amendment 2)
+w("sources/wren-overview.md", """
+    # wren: reliable job queues
+
+    wren is Apache-2.0 licensed and runs on Linux, macOS and Windows Server 2022.
+
+    - Payloads up to 5 MB.
+    - Python 3.10 to 3.13.
+    - No telemetry is collected.
+    - TLS to the broker with `tls_cert`.
+    - Delayed jobs: `delay_seconds=`.
+    - Prometheus exporter built in.
+    - Latest release: 3.4.0, 2026-10-20.
+""")
+w("sources/wren-delivery-semantics.md", """
+    # wren delivery semantics
+
+    wren removes a message from the queue when it hands it to a worker. If the worker dies before finishing, the message is not delivered again: delivery is at-most-once. Use idempotent jobs and your own retries if you need more.
+""")
+w("sources/blog-wren-review-2024.md", """
+    # Review: wren 2.0 (2024-09)
+
+    We liked wren: at-least-once delivery with acknowledgements, a clean API and good docs. The 3.0 rewrite is said to simplify delivery further.
+""")
+
 # ---------------------------------------------------------------- noise
 w("sources/blog-queue-comparison-2025.md", """
     # Python job queues compared (May 2025)
 
     We tried four job queues for a medium-size Python shop. Short version:
 
-    | | quill | ferry | tandem | osprey |
-    |---|---|---|---|---|
-    | License | MIT | Apache-2.0 | MIT | BSD-3 |
-    | Windows | yes | yes | yes | yes |
-    | Max message | 8 MB | 2 MB | 512 KB | 4 MB |
-    | Telemetry | none | opt-in | on by default | none |
-    | Python 3.12 | yes | yes | no | coming soon |
+    | | quill | ferry | tandem | osprey | lark |
+    |---|---|---|---|---|---|
+    | License | MIT | Apache-2.0 | MIT | BSD-3 | MIT |
+    | Windows | yes | yes | yes | yes | yes |
+    | Max message | 8 MB | 2 MB | 512 KB | 4 MB | 10 MB |
+    | Telemetry | none | opt-in | on by default | none | none |
+    | Python 3.12 | yes | yes | no | coming soon | yes |
+    | Delayed jobs | yes | yes | yes | yes | yes |
+    | Releases | regular | regular | regular | slow | monthly |
 
     **quill** is the easy pick: MIT, fast, no surprises. **tandem** loses points for its small message limit and telemetry that's on by default. **osprey** is solid if you already run Postgres.
 

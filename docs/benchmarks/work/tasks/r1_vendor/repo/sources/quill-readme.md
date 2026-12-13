@@ -11,6 +11,9 @@ A small, fast job queue for Python services.
 - Runs on Linux, macOS and Windows Server 2016 or later.
 - Supports CPython 3.9 through 3.13.
 - quill never phones home: there is no telemetry of any kind.
+- TLS to the broker: pass `tls=True`.
+- Delayed jobs: `q.enqueue(task, delay=60)` runs the job a minute later.
+- Metrics are exported to StatsD; there is no Prometheus endpoint.
 
 ## Install
 

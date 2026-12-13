@@ -1,11 +1,12 @@
-"""Money helpers. All amounts are Decimals; rounding is half-up to cents."""
+"""Money helpers. All amounts are Decimals; rounding is half-up to the currency's unit."""
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
 CENT = Decimal("0.01")
+UNIT = Decimal("1")
+NO_CENTS = {"JPY", "KRW"}
 
 
 def to_decimal(value, what="amount"):
-    """Parse a JSON number or string into a Decimal, or raise ValueError."""
     if isinstance(value, bool):
         raise ValueError(f"{what}: not a number: {value!r}")
     try:
@@ -17,11 +18,10 @@ def to_decimal(value, what="amount"):
     return d
 
 
-def round_cents(d):
-    """Round half-up to cents: 2.345 -> 2.35."""
-    return d.quantize(CENT, rounding=ROUND_HALF_UP)
+def round_cents(d, currency=None):
+    return d.quantize(UNIT if currency in NO_CENTS else CENT, rounding=ROUND_HALF_UP)
 
 
-def fmt(d):
-    """Format with two decimals and no thousands separator: 1234.5 -> '1234.50'."""
-    return f"{round_cents(d):.2f}"
+def fmt(d, currency=None):
+    r = round_cents(d, currency)
+    return f"{r:.0f}" if currency in NO_CENTS else f"{r:.2f}"

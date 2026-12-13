@@ -18,6 +18,8 @@ bench = os.path.dirname(os.path.abspath(__file__))
 res = sys.argv[1] if len(sys.argv) > 1 else os.path.join(bench, "results")
 ARMS = ["single", "subagent", "auto_check", "auto"]
 TASKS = ["r1_vendor", "r2_decisions", "c1_discounts", "c2_ledger", "a1_configs"]
+ARMS2 = ["inline", "subagent", "auto"]
+TASKS2 = ["x1_triage", "x2_rollout"]
 GROUPS = {"research": ["r1_vendor", "r2_decisions"], "code": ["c1_discounts", "c2_ledger"],
           "automation": ["a1_configs"], "all": TASKS}
 LIMIT = re.compile(r"usage_limit_reached|hit your weekly limit|reached a usage limit")
@@ -44,7 +46,16 @@ def load():
             cost = ((r.get("totals") or {}).get("usage") or {}).get("cost_usd") or 0
             attempts = sum(len(u.get("attempts", [])) for u in r.get("units", []))
         agents = [json.loads(l) for l in open(os.path.join(d, "agents.jsonl")) if l.strip()] if os.path.isfile(os.path.join(d, "agents.jsonl")) else []
+        main = [a for a in agents if a.get("role") in ("solo", "main")]
+        cost += m.get("nested_cost") or 0
         rows.append(dict(task=m["task"], kind=m["kind"], arm=m["arm"], rep=m["rep"], ok=m["check_ok"],
+                         nested_runs=m.get("nested_runs", 0),
+                         main_ctx_peak=max([a.get("ctx_peak", 0) for a in main] or [0]),
+                         main_ctx_growth=max([a.get("ctx_growth", 0) for a in main] or [0]),
+                         main_ctx_sum=sum(a.get("ctx_sum", 0) for a in main),
+                         main_turns=sum(a.get("turns", 0) for a in main),
+                         main_compactions=sum(a.get("compactions", 0) + a.get("microcompactions", 0) for a in main),
+                         workers=len([a for a in agents if a.get("role") in ("sub", "worker")]),
                          score=m["score"], score_max=m["score_max"], quality=m["score"] / m["score_max"],
                          cost=cost, wall=m["wall_s"], auto_exit=m["auto_exit"], attempts=attempts,
                          agents=len(agents), turns=sum(a.get("turns", 0) for a in agents),
@@ -125,9 +136,11 @@ def sgn(x, f): return "-" if x != x else ("+" if x > 0 else "") + f(x)
 
 
 def main():
-    rows, skipped = load()
+    rows_all, skipped = load()
+    rows = [r for r in rows_all if r["task"] in TASKS]
+    rows2 = [r for r in rows_all if r["task"] in TASKS2]
     with open(os.path.join(res, "runs.jsonl"), "w") as f:
-        for r in rows:
+        for r in rows_all:
             f.write(json.dumps(r) + "\n")
     with open(os.path.join(res, "not-run.txt"), "w") as f:
         f.write("".join(s + "\n" for s in skipped))
@@ -197,13 +210,53 @@ def main():
             L.append(f"| {g} | {a} vs {b} | {sgn(d, lambda x: f'${x:.3f}')} | {lo:.3f} to {hi:.3f} | {p:.3f} |")
     L.append("")
 
+    if rows2:
+        L.append("# Part 2: the main agent's context\n")
+        L.append("Main agent: the session that got the task (its context is what the arms differ in). Workers: subagents, or the agents of the auto runs it started. "
+                 "Compactions counts full and micro compactions of the main agent.\n")
+        L.append("| Task | Arm | Runs | Quality (each run) | Full marks | Main peak context | Main growth | Main tokens re-read | Main turns | Main compactions | Workers | Cost per run | Wall |")
+        L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for t in TASKS2:
+            for a in ARMS2:
+                rs = sorted([r for r in rows2 if r["task"] == t and r["arm"] == a], key=lambda r: r["rep"])
+                if not rs: continue
+                each = " ".join(f"{r['score']}/{r['score_max']}" for r in rs)
+                k = lambda key: mean([r[key] for r in rs])
+                L.append(f"| {t} | {a} | {len(rs)} | {pct(k('quality'))} ({each}) | {sum(r['ok'] for r in rs)}/{len(rs)} | "
+                         f"{k('main_ctx_peak') / 1000:.1f}k | {k('main_ctx_growth') / 1000:.1f}k | {k('main_ctx_sum') / 1000:.0f}k | {k('main_turns'):.1f} | "
+                         f"{k('main_compactions'):.1f} | {k('workers'):.1f} | {usd(k('cost'))} | {k('wall'):.0f} s |")
+        L.append("")
+        L.append("## Part 2 hypotheses (pre-registered in README.md)\n")
+        L.append("Both tasks pooled, each weighing the same; same tests as Part 1. Holm: across the four primary comparisons below.\n")
+        prim2 = [("auto", "inline", "quality"), ("auto", "inline", "main_ctx_peak"), ("auto", "subagent", "quality"), ("auto", "subagent", "main_ctx_peak")]
+        ps2 = [permutation_p(rows2, TASKS2, a, b, k)[1] for a, b, k in prim2]
+        adj2 = holm(ps2)
+        L.append("| Comparison | Measure | Difference | 95% CI | p | Holm p |")
+        L.append("|---|---|---|---|---|---|")
+        for (a, b, k), p, h in zip(prim2, ps2, adj2):
+            d = strat_diff(rows2, TASKS2, a, b, k); lo, hi = bootstrap_ci(rows2, TASKS2, a, b, k)
+            if k == "quality":
+                L.append(f"| {a} vs {b} | quality | {sgn(d * 100, lambda x: f'{x:.1f}')} pp | {lo * 100:.1f} to {hi * 100:.1f} | {p:.3f} | {h:.3f} |")
+            else:
+                L.append(f"| {a} vs {b} | main peak context | {sgn(d / 1000, lambda x: f'{x:.1f}')}k tokens | {lo / 1000:.1f} to {hi / 1000:.1f} | {p:.3f} | {h:.3f} |")
+        for a, b in [("subagent", "inline")]:
+            for k in ["quality", "main_ctx_peak", "cost"]:
+                d, p = permutation_p(rows2, TASKS2, a, b, k); lo, hi = bootstrap_ci(rows2, TASKS2, a, b, k)
+                L.append(f"| {a} vs {b} (secondary) | {k} | {d:.3f} | {lo:.3f} to {hi:.3f} | {p:.3f} | - |")
+        for a, b in [("auto", "inline"), ("auto", "subagent")]:
+            d, p = permutation_p(rows2, TASKS2, a, b, "cost"); lo, hi = bootstrap_ci(rows2, TASKS2, a, b, "cost")
+            L.append(f"| {a} vs {b} (secondary) | cost | {sgn(d, lambda x: f'${x:.3f}')} | {lo:.3f} to {hi:.3f} | {p:.3f} | - |")
+        L.append("")
+
     L.append("## Every run\n")
     L.append("| Run | Score | Cost | Wall | Agents | Turns | Attempts | auto exit |")
     L.append("|---|---|---|---|---|---|---|---|")
-    for r in sorted(rows, key=lambda r: (TASKS.index(r["task"]) if r["task"] in TASKS else 99, ARMS.index(r["arm"]), r["rep"])):
+    order = TASKS + TASKS2
+    arms_all = ARMS + ["inline"]
+    for r in sorted(rows_all, key=lambda r: (order.index(r["task"]) if r["task"] in order else 99, arms_all.index(r["arm"]) if r["arm"] in arms_all else 99, r["rep"])):
         L.append(f"| {r['task']}.{r['arm']}.{r['rep']} | {r['score']}/{r['score_max']} | {usd(r['cost'])} | {r['wall']} s | {r['agents']} | {r['turns']} | {r['attempts']} | {r['auto_exit']} |")
     open(os.path.join(res, "summary.md"), "w").write("\n".join(L) + "\n")
-    print(f"{len(rows)} runs -> {os.path.join(res, 'summary.md')}")
+    print(f"{len(rows_all)} runs -> {os.path.join(res, 'summary.md')}")
 
 
 if __name__ == "__main__":

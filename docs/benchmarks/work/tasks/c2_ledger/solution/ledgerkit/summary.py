@@ -14,4 +14,14 @@ def monthly(transactions):
         else:
             b["out"] += -t.amount
         b["count"] += 1
+    if m:
+        keys = sorted(m)
+        y, mo = map(int, keys[0].split("-"))
+        last = keys[-1]
+        while True:
+            k = f"{y:04d}-{mo:02d}"
+            m.setdefault(k, {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
+            if k == last:
+                break
+            y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
     return OrderedDict(sorted(m.items()))

@@ -9,6 +9,6 @@ Write `answers.json` in the top folder:
 }
 ```
 
-- One entry for each question `q1`–`q8`, in the form the question asks for.
+- One entry for each question `q1`–`q16`, in the form the question asks for.
 - `source` is the note or email that settles the answer as it stands today, and `quote` the passage from it, copied exactly.
 - `python3 tools/check_answers.py` checks the format and that every quote is really in its source. It does not check whether the answers are right.

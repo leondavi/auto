@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check answer.json's format, and that every quote is in its source. Not whether it's right."""
 import json, os, sys
-LIBS = ["quill", "ferry", "tandem", "osprey"]
-REQS = [f"R{i}" for i in range(1, 8)]
+LIBS = ["quill", "ferry", "tandem", "osprey", "lark", "wren"]
+REQS = [f"R{i}" for i in range(1, 11)]
 def norm(s): return " ".join(s.split())
 problems = []
 try:

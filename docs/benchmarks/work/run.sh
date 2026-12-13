@@ -4,8 +4,9 @@
 #   sh run.sh [plan.txt] [jobs]        # every line of the plan, 4 at a time
 #   sh run.sh one <task> <arm> <rep>   # one run
 #
-# Arms: single, subagent, auto_check, auto. Every agent is Claude Sonnet
-# (auto.config.json); every arm of a task gets the same repository, task text,
+# Part 1 arms: single, subagent, auto_check, auto. Part 2 (the main agent's
+# context) arms: inline, subagent, auto. Every agent is set in
+# auto.config.json; every arm of a task gets the same repository, task text,
 # allowed commands, tools and timeout. Only how the work is organised differs.
 #
 # A run copies the task's repository into a fresh git repository outside this
@@ -53,7 +54,7 @@ git -C "$w" add -A
 git -C "$w" -c user.email=bench@example.com -c user.name=bench commit -q -m "task $task"
 
 case "$arm" in
-  single|subagent|auto) flow="${kind}_$arm" ;;
+  single|subagent|auto|inline) flow="${kind}_$arm" ;;
   auto_check) flow="${kind}_check" ;;
   *) echo "unknown arm $arm" >&2; exit 2 ;;
 esac
@@ -65,6 +66,10 @@ else
   set -- --path .
 fi
 export AUTO_HISTORY_DIR="$hist"
+# A main agent that runs auto itself (Part 2, arm auto) finds this benchmark's
+# flows through AUTO_HOME. Every arm gets the same 10-minute limit on one shell
+# command (Claude Code's default is 2), since a nested auto run takes minutes.
+export AUTO_HOME="$bench" BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=1200000
 task_text=$(cat "$t/task.txt")
 
 started=$(date +%s)
@@ -99,7 +104,7 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
   tr="$proj/$session.jsonl"
   [ -f "$tr" ] || continue
   case "$arm:$link" in
-    auto:0) role=first; [ "$kind" = batch ] && role=unit ;;
+    auto:0) case "$kind" in batch) role=unit ;; triage|rollout) role=main ;; *) role=first ;; esac ;;
     auto:*) role=second ;;
     subagent:*) role=main ;;
     *) role=solo ;;
@@ -118,12 +123,37 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
   done
 done
 
+# Runs a main agent started with auto itself (Part 2): every other record in
+# the run's history folder. Their agents are measured as "worker"s, and their
+# cost is added to the run's.
+top=$(jq -r '.run_id // empty' "$out/report.json" 2>/dev/null)
+nested_cost=0 nested_runs=0
+for rec in "$hist"/*.json; do
+  [ -f "$rec" ] || continue
+  rid=$(jq -r '.id // empty' "$rec" 2>/dev/null)
+  [ -n "$rid" ] && [ "$rid" != "$top" ] || continue
+  case "$(jq -r '.flow // empty' "$rec")" in triage_log|migrate_module) ;; *) continue ;; esac
+  nested_runs=$((nested_runs + 1))
+  nested_cost=$(jq -n --argjson a "$nested_cost" --argjson b "$(jq '.usage.cost_usd // 0' "$rec")" '$a + $b')
+  jq -r '.units[]? | .attempts[]? as $a | $a.steps[]? | select(.session) | "\($a.attempt) \(.session)"' "$rec" | sort -u \
+  | while read -r attempt session; do
+    tr="$proj/$session.jsonl"
+    [ -f "$tr" ] || continue
+    cp "$tr" "$out/nested.a$attempt.$session.transcript.jsonl"
+    sh "$bench/measure.sh" "$tr" "$rel" \
+      | jq -c --argjson attempt "$attempt" --arg session "$session" \
+          '{role: "worker", link: 0, attempt: $attempt, session: $session} + .' >> "$out/agents.jsonl"
+  done
+done
+
 set -- $score
 jq -n --arg task "$task" --arg kind "$kind" --arg arm "$arm" --argjson rep "$rep" --arg flow "$flow" \
   --argjson wall "$((ended - started))" --argjson exit "$code" \
   --argjson check_ok "$([ $check = 0 ] && echo true || echo false)" \
   --argjson score "${1:-0}" --argjson score_max "${2:-1}" \
   --argjson changed "$changed" --arg work "$w" \
+  --argjson nested_cost "$nested_cost" --argjson nested_runs "$nested_runs" \
   '{task: $task, kind: $kind, arm: $arm, rep: $rep, flow: $flow, wall_s: $wall, auto_exit: $exit,
-    check_ok: $check_ok, score: $score, score_max: $score_max, changed_files: $changed, work: $work}' > "$out/meta.json"
+    check_ok: $check_ok, score: $score, score_max: $score_max, changed_files: $changed, work: $work,
+    nested_runs: $nested_runs, nested_cost: $nested_cost}' > "$out/meta.json"
 echo "$id: $([ $check = 0 ] && echo PASS || echo FAIL) score ${1:-?}/${2:-?} · auto exit $code · $((ended - started))s"
