@@ -1,0 +1,320 @@
+diff --git a/ledgerkit/__main__.py b/ledgerkit/__main__.py
+index 5af5adb..f34c189 100644
+--- a/ledgerkit/__main__.py
++++ b/ledgerkit/__main__.py
+@@ -14,7 +14,11 @@ def main(argv=None):
+     stmts = []
+     for spec in argv:
+         bank, _, path = spec.partition(":")
+-        stmts.append(read_statement(path, bank))
++        try:
++            stmts.append(read_statement(path, bank))
++        except ValueError as e:
++            print(f"error: {e}", file=sys.stderr)
++            return 1
+     for month, b in monthly(merge(stmts)).items():
+         print(f"{month}  in {b['in']:>10.2f}  out {b['out']:>10.2f}  ({b['count']} transactions)")
+     return 0
+diff --git a/ledgerkit/__pycache__/__init__.cpython-314.pyc b/ledgerkit/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..f6cc203
+Binary files /dev/null and b/ledgerkit/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/__main__.cpython-314.pyc b/ledgerkit/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..8920979
+Binary files /dev/null and b/ledgerkit/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/amounts.cpython-314.pyc b/ledgerkit/__pycache__/amounts.cpython-314.pyc
+new file mode 100644
+index 0000000..9c99a89
+Binary files /dev/null and b/ledgerkit/__pycache__/amounts.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/dates.cpython-314.pyc b/ledgerkit/__pycache__/dates.cpython-314.pyc
+new file mode 100644
+index 0000000..798d53f
+Binary files /dev/null and b/ledgerkit/__pycache__/dates.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/merge.cpython-314.pyc b/ledgerkit/__pycache__/merge.cpython-314.pyc
+new file mode 100644
+index 0000000..759b90a
+Binary files /dev/null and b/ledgerkit/__pycache__/merge.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/parse.cpython-314.pyc b/ledgerkit/__pycache__/parse.cpython-314.pyc
+new file mode 100644
+index 0000000..17ad149
+Binary files /dev/null and b/ledgerkit/__pycache__/parse.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/summary.cpython-314.pyc b/ledgerkit/__pycache__/summary.cpython-314.pyc
+new file mode 100644
+index 0000000..fc5cee7
+Binary files /dev/null and b/ledgerkit/__pycache__/summary.cpython-314.pyc differ
+diff --git a/ledgerkit/amounts.py b/ledgerkit/amounts.py
+index f4ea9c9..8f05e2d 100644
+--- a/ledgerkit/amounts.py
++++ b/ledgerkit/amounts.py
+@@ -2,13 +2,27 @@
+ from decimal import Decimal, InvalidOperation
+ 
+ 
+-def parse_amount(text):
+-    """'1234.50', '-12.00', '1.234,50' (European) -> Decimal."""
++def parse_amount(text, decimal=None):
++    """Return a Decimal from a bank's amount text.
++
++    decimal: the bank's decimal mark, '.' (1,234.50) or ',' (1.234,50).
++    If None, falls back to guessing from a comma ('-62,40' -> -62.40).
++    Parentheses mean negative: '(35.00)' -> -35.00.
++    """
+     s = text.strip().replace(" ", "")
+-    if "," in s:
+-        # European style: '.' groups thousands, ',' is the decimal mark
++    negative = False
++    if s.startswith("(") and s.endswith(")"):
++        negative = True
++        s = s[1:-1]
++    if decimal == ",":
++        s = s.replace(".", "").replace(",", ".")
++    elif decimal == ".":
++        s = s.replace(",", "")
++    elif "," in s:
++        # no bank setting: European style, '.' groups thousands, ',' is the decimal mark
+         s = s.replace(".", "").replace(",", ".")
+     try:
+-        return Decimal(s)
++        value = Decimal(s)
+     except InvalidOperation:
+         raise ValueError(f"bad amount: {text!r}")
++    return -value if negative else value
+diff --git a/ledgerkit/banks.json b/ledgerkit/banks.json
+index 452972b..64b7f3b 100644
+--- a/ledgerkit/banks.json
++++ b/ledgerkit/banks.json
+@@ -1,5 +1,5 @@
+ {
+-  "northbank": {"date_order": "MDY", "columns": {"date": "Date", "description": "Payee", "amount": "Amount", "ref": "Reference"}},
+-  "eastbank":  {"date_order": "DMY", "columns": {"date": "Booking date", "description": "Text", "amount": "Value", "ref": "Transaction ID"}},
+-  "westcoop":  {"date_order": "MDY", "columns": {"date": "date", "description": "memo", "amount": "amount"}}
++  "northbank": {"date_order": "MDY", "decimal": ".", "columns": {"date": "Date", "description": "Payee", "amount": "Amount", "ref": "Reference"}},
++  "eastbank":  {"date_order": "DMY", "decimal": ",", "columns": {"date": "Booking date", "description": "Text", "amount": "Value", "ref": "Transaction ID"}},
++  "westcoop":  {"date_order": "MDY", "decimal": ".", "columns": {"date": "date", "description": "memo", "amount": "amount"}}
+ }
+diff --git a/ledgerkit/dates.py b/ledgerkit/dates.py
+index 8704f64..0b91366 100644
+--- a/ledgerkit/dates.py
++++ b/ledgerkit/dates.py
+@@ -1,19 +1,12 @@
+-"""Parse statement dates: 'MM/DD/YYYY' or 'DD/MM/YYYY'."""
+-import datetime
+-
++"""Parse statement dates: 'MM/DD/YYYY' or 'DD/MM/YYYY'.
+ 
+-def detect_order(samples):
+-    """Guess whether dates are month-first or day-first from the first one."""
+-    first = samples[0].split("/")
+-    if int(first[0]) > 12:
+-        return "DMY"
+-    return "MDY"
++The order comes from the bank's "date_order" setting in banks.json; it is not guessed.
++"""
++import datetime
+ 
+ 
+ def parse_date(text, order):
++    """Return a date. Raises ValueError if the text is not a valid date in that order."""
+     a, b, y = (int(x) for x in text.strip().split("/"))
+     month, day = (a, b) if order == "MDY" else (b, a)
+-    try:
+-        return datetime.date(y, month, day)
+-    except ValueError:
+-        return None
++    return datetime.date(y, month, day)
+diff --git a/ledgerkit/merge.py b/ledgerkit/merge.py
+index e55f929..ce60d81 100644
+--- a/ledgerkit/merge.py
++++ b/ledgerkit/merge.py
+@@ -1,15 +1,24 @@
+-"""Merge statements into one ledger, dropping transactions imported twice."""
++"""Merge statements into one ledger, dropping transactions imported twice.
+ 
+-
+-def key(t):
+-    return (t.source, t.date, t.amount, t.description, t.account)
++A transaction is identified by its bank reference when the export has one, so a
++renamed copy of the same download ("x (1).csv") is recognised. Without a reference,
++the key is the content plus its occurrence number within the statement, so two
++genuinely identical rows in one file are both kept.
++"""
++from collections import Counter
+ 
+ 
+ def merge(statements):
+     seen, out = set(), []
+     for stmt in statements:
++        occurrences = Counter()
+         for t in stmt:
+-            k = key(t)
++            if t.ref:
++                k = (t.account, "ref", t.ref)
++            else:
++                base = (t.account, t.date, t.amount, t.description)
++                occurrences[base] += 1
++                k = base + (occurrences[base],)
+             if k in seen:
+                 continue
+             seen.add(k)
+diff --git a/ledgerkit/parse.py b/ledgerkit/parse.py
+index 57e4476..cbf005b 100644
+--- a/ledgerkit/parse.py
++++ b/ledgerkit/parse.py
+@@ -8,7 +8,7 @@ from decimal import Decimal
+ from typing import Optional
+ 
+ from .amounts import parse_amount
+-from .dates import detect_order, parse_date
++from .dates import parse_date
+ 
+ BANKS = json.load(open(os.path.join(os.path.dirname(__file__), "banks.json")))
+ 
+@@ -24,19 +24,20 @@ class Transaction:
+ 
+ 
+ def read_statement(path, bank):
++    """Read a statement. Raises ValueError naming the file and line of any row it cannot read."""
+     cfg = BANKS[bank]
+     cols = cfg["columns"]
+     with open(path, newline="") as f:
+         rows = list(csv.DictReader(f))
+-    if not rows:
+-        return []
+-    order = detect_order([r[cols["date"]] for r in rows])
+     out = []
+-    for r in rows:
+-        d = parse_date(r[cols["date"]], order)
+-        if d is None:
+-            continue
++    # line 1 is the header, so data row i is on line i + 2
++    for line, r in enumerate(rows, start=2):
++        try:
++            d = parse_date(r[cols["date"]], cfg["date_order"])
++            amount = parse_amount(r[cols["amount"]], cfg.get("decimal"))
++        except (ValueError, KeyError) as e:
++            raise ValueError(f"{path}, line {line}: cannot read row ({e})") from e
+         ref = r.get(cols["ref"]) if "ref" in cols else None
+-        out.append(Transaction(d, r[cols["description"]].strip(), parse_amount(r[cols["amount"]]), bank,
++        out.append(Transaction(d, r[cols["description"]].strip(), amount, bank,
+                                (ref or "").strip() or None, os.path.basename(path)))
+     return out
+diff --git a/ledgerkit/summary.py b/ledgerkit/summary.py
+index e8697cc..8c3310a 100644
+--- a/ledgerkit/summary.py
++++ b/ledgerkit/summary.py
+@@ -4,7 +4,11 @@ from decimal import Decimal
+ 
+ 
+ def monthly(transactions):
+-    """{'2026-01': {'in': Decimal, 'out': Decimal, 'count': int}, ...} in month order."""
++    """{'2026-01': {'in': Decimal, 'out': Decimal, 'count': int}, ...} in month order.
++
++    Every month from the first to the last transaction is included; months with
++    no transactions have zero totals.
++    """
+     m = {}
+     for t in transactions:
+         k = f"{t.date.year:04d}-{t.date.month:02d}"
+@@ -14,4 +18,15 @@ def monthly(transactions):
+         else:
+             b["out"] += -t.amount
+         b["count"] += 1
+-    return OrderedDict(sorted(m.items()))
++    if not m:
++        return OrderedDict()
++    first, last = min(m), max(m)
++    y, mo = int(first[:4]), int(first[5:])
++    out = OrderedDict()
++    while f"{y:04d}-{mo:02d}" <= last:
++        k = f"{y:04d}-{mo:02d}"
++        out[k] = m.get(k, {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
++        mo += 1
++        if mo > 12:
++            y, mo = y + 1, 1
++    return out
+diff --git a/tests/__pycache__/test_ledgerkit.cpython-314.pyc b/tests/__pycache__/test_ledgerkit.cpython-314.pyc
+new file mode 100644
+index 0000000..00f40bc
+Binary files /dev/null and b/tests/__pycache__/test_ledgerkit.cpython-314.pyc differ
+diff --git a/tests/test_ledgerkit.py b/tests/test_ledgerkit.py
+index b2c028d..1454f81 100644
+--- a/tests/test_ledgerkit.py
++++ b/tests/test_ledgerkit.py
+@@ -1,5 +1,7 @@
+ import datetime
+ import os
++import shutil
++import tempfile
+ import unittest
+ from decimal import Decimal
+ 
+@@ -26,17 +28,68 @@ class TestParse(unittest.TestCase):
+         self.assertIsNone(t[0].ref)
+ 
+ 
++class TestNewFormats(unittest.TestCase):
++    def test_northbank_thousands_with_dot_decimal(self):
++        t = read_statement(os.path.join(S, "northbank-2026-01.csv"), "northbank")
++        self.assertEqual(t[3].amount, Decimal("-1234.50"))
++
++    def test_eastbank_day_first_and_european_amounts(self):
++        t = read_statement(os.path.join(S, "eastbank-2026-01.csv"), "eastbank")
++        self.assertEqual([x.date.month for x in t], [1, 1, 1, 1])
++        self.assertEqual(t[0].date, datetime.date(2026, 1, 5))
++        self.assertEqual(t[3].amount, Decimal("-1084.10"))
++        self.assertEqual(t[2].amount, Decimal("49.99"))
++
++    def test_westcoop_parentheses_are_negative(self):
++        t = read_statement(os.path.join(S, "westcoop-2026-03.csv"), "westcoop")
++        self.assertEqual([x.amount for x in t], [Decimal("-35.00"), Decimal("-1022.50"), Decimal("12.40")])
++
++    def test_parse_amount_parentheses(self):
++        self.assertEqual(parse_amount("(1,022.50)", "."), Decimal("-1022.50"))
++
++    def test_unreadable_row_names_the_line(self):
++        with tempfile.TemporaryDirectory() as d:
++            p = os.path.join(d, "bad.csv")
++            with open(p, "w", newline="") as f:
++                f.write("Booking date,Text,Value,Transaction ID\n05/01/2026,Ok,-1,00,EB-1\n32/01/2026,Bad,-1,00,EB-2\n")
++            with self.assertRaises(ValueError) as cm:
++                read_statement(p, "eastbank")
++            self.assertIn("line 3", str(cm.exception))
++
++
+ class TestMerge(unittest.TestCase):
+     def test_same_file_twice(self):
+         t = read_statement(os.path.join(S, "westcoop-2026-01.csv"), "westcoop")
+         self.assertEqual(len(merge([t, t])), 2)
+ 
++    def test_renamed_copy_is_not_counted_twice(self):
++        with tempfile.TemporaryDirectory() as d:
++            copy = os.path.join(d, "eastbank-2026-01 (1).csv")
++            shutil.copy(os.path.join(S, "eastbank-2026-01.csv"), copy)
++            a = read_statement(os.path.join(S, "eastbank-2026-01.csv"), "eastbank")
++            b = read_statement(copy, "eastbank")
++            self.assertEqual(len(merge([a, b])), 4)
++
++    def test_identical_rows_in_one_file_are_kept(self):
++        with tempfile.TemporaryDirectory() as d:
++            p = os.path.join(d, "w.csv")
++            with open(p, "w", newline="") as f:
++                f.write("date,memo,amount\n01/05/2026,Coffee,-2.00\n01/05/2026,Coffee,-2.00\n")
++            t = read_statement(p, "westcoop")
++            self.assertEqual(len(merge([t])), 2)
++
+ 
+ class TestSummary(unittest.TestCase):
+     def test_westcoop_month(self):
+         m = monthly(read_statement(os.path.join(S, "westcoop-2026-01.csv"), "westcoop"))
+         self.assertEqual(m["2026-01"]["out"], Decimal("57.50"))
+ 
++    def test_empty_months_are_included_with_zero_totals(self):
++        m = monthly(read_statement(os.path.join(S, "westcoop-2026-01.csv"), "westcoop")
++                    + read_statement(os.path.join(S, "westcoop-2026-03.csv"), "westcoop"))
++        self.assertEqual(list(m), ["2026-01", "2026-02", "2026-03"])
++        self.assertEqual(m["2026-02"], {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

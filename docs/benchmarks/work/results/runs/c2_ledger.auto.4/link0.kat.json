@@ -1,0 +1,267 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5759,
+  "max_bytes": 12288,
+  "admitted_at": 1797182760432,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work"
+  ],
+  "git_head": "03e21fd6af48",
+  "summary": "All five complaints trace to five specific functions: parse_amount (Northbank and Westcoop amounts), detect_order/read_statement (Eastbank dates and silent row drops), merge key (duplicate downloads), and monthly (missing empty months). The existing 5 tests pass; the CLI crashes on the Westcoop sample before reaching the other symptoms.",
+  "claims": [
+    {
+      "claim": "parse_amount treats any comma as the European decimal mark, so 1,234.50 becomes 1.23450",
+      "evidence": [
+        {
+          "path": "ledgerkit/amounts.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/amounts.py",
+          "exact": "if \",\" in s:",
+          "shows": "comma presence alone selects European style",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "if \",\" in s:",
+          "size": 468,
+          "hash": "401537dcb3b8adf1"
+        },
+        {
+          "path": "samples/northbank-2026-01.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/samples/northbank-2026-01.csv",
+          "exact": "\"-1,234.50\"",
+          "shows": "US-style amount with comma thousands separator",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "01/30/2026,Laptop Store,\"-1,234.50\",NB-1004",
+          "size": 183,
+          "hash": "95f9e1c4d5aca700"
+        }
+      ]
+    },
+    {
+      "claim": "parse_amount has no parenthesis handling, so Westcoop negatives crash the import",
+      "evidence": [
+        {
+          "path": "samples/westcoop-2026-03.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/samples/westcoop-2026-03.csv",
+          "exact": "03/02/2026,Gym,(35.00)",
+          "shows": "parenthesised negative amount",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "03/02/2026,Gym,(35.00)",
+          "size": 100,
+          "hash": "447f3ab6549e52d7"
+        },
+        {
+          "path": "ledgerkit/amounts.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/amounts.py",
+          "exact": "raise ValueError(f\"bad amount: {text!r}\")",
+          "shows": "unparseable amounts raise instead of being handled",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "raise ValueError(f\"bad amount: {text!r}\")",
+          "size": 468,
+          "hash": "401537dcb3b8adf1"
+        }
+      ]
+    },
+    {
+      "claim": "Eastbank dates are read with the wrong order because detect_order guesses from the first row, ignoring the configured date_order",
+      "evidence": [
+        {
+          "path": "ledgerkit/dates.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/dates.py",
+          "exact": "if int(first[0]) > 12:",
+          "shows": "order guessed from first sample only",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "if int(first[0]) > 12:",
+          "size": 519,
+          "hash": "1c0e0ff6d011957d"
+        },
+        {
+          "path": "ledgerkit/banks.json",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/banks.json",
+          "exact": "\"date_order\": \"DMY\"",
+          "shows": "eastbank config says DMY, which read_statement never uses",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "\"eastbank\": {\"date_order\": \"DMY\", \"columns\": {\"date\": \"Booking date\", \"description\": \"Text\", \"amount\": \"Value\", \"ref\": \"Transaction ID\"}},",
+          "size": 386,
+          "hash": "37b0c21d03332676"
+        },
+        {
+          "path": "samples/eastbank-2026-01.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/samples/eastbank-2026-01.csv",
+          "exact": "05/01/2026,Supermarket",
+          "shows": "day-first date whose first part is <=12, so it is read as MDY (May)",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "05/01/2026,Supermarket,\"-62,40\",EB-77001",
+          "size": 203,
+          "hash": "d6cd036185d7f5e8"
+        }
+      ]
+    },
+    {
+      "claim": "read_statement silently skips rows whose date fails to parse, which drops the Eastbank refund and electricity rows",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/parse.py",
+          "exact": "if d is None:",
+          "shows": "rows with unparseable dates are skipped with no message",
+          "lines": [
+            37,
+            37
+          ],
+          "matches": 1,
+          "quoted": "if d is None:",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        },
+        {
+          "path": "ledgerkit/dates.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/dates.py",
+          "exact": "except ValueError:",
+          "shows": "invalid dates return None instead of raising",
+          "lines": [
+            18,
+            18
+          ],
+          "matches": 1,
+          "quoted": "except ValueError:",
+          "size": 519,
+          "hash": "1c0e0ff6d011957d"
+        },
+        {
+          "path": "samples/eastbank-2026-01.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/samples/eastbank-2026-01.csv",
+          "exact": "20/01/2026,Refund Shoes",
+          "shows": "row whose day-first date is invalid under MDY, so it is dropped",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "20/01/2026,Refund Shoes,\"49,99\",EB-77003",
+          "size": 203,
+          "hash": "d6cd036185d7f5e8"
+        }
+      ]
+    },
+    {
+      "claim": "The merge dedupe key includes the source filename, so a second download with a different name is never matched",
+      "evidence": [
+        {
+          "path": "ledgerkit/merge.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/merge.py",
+          "exact": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "shows": "source basename is part of the dedupe key",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "size": 457,
+          "hash": "97f468b10656aaee"
+        },
+        {
+          "path": "tests/test_ledgerkit.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/tests/test_ledgerkit.py",
+          "exact": "self.assertEqual(len(merge([t, t])), 2)",
+          "shows": "existing test reuses the same object, so it does not cover separately named files",
+          "lines": [
+            32,
+            32
+          ],
+          "matches": 1,
+          "quoted": "self.assertEqual(len(merge([t, t])), 2)",
+          "size": 1286,
+          "hash": "20cd84c94c2b8e06"
+        }
+      ]
+    },
+    {
+      "claim": "monthly only emits months that have transactions, so empty months between first and last are missing",
+      "evidence": [
+        {
+          "path": "ledgerkit/summary.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.4/work/ledgerkit/summary.py",
+          "exact": "return OrderedDict(sorted(m.items()))",
+          "shows": "output is built only from months seen in the data",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "return OrderedDict(sorted(m.items()))",
+          "size": 550,
+          "hash": "90b538b5c1c4d476"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Using the bank's reference for dedupe (eastbank and northbank have one) would also stop collapsing genuinely identical rows within one file",
+      "test": "Add two identical same-day rows with distinct refs to one file and check both survive merge"
+    },
+    {
+      "claim": "Westcoop rows lack a reference, so dedupe for Westcoop needs a fallback key, such as date+amount+description+occurrence count",
+      "test": "Merge westcoop-2026-01 with a renamed copy and check the count stays the same"
+    }
+  ],
+  "open_questions": [
+    "Whether the Eastbank and Northbank exports are consistent in date format for every row, not only the first (only the samples were read)",
+    "Expected behaviour for negative numbers in parentheses with a European-style comma, such as (1.022,50)",
+    "Whether empty-month rows should appear for months before the first transaction, or only between first and last"
+  ],
+  "next_focus": [
+    {
+      "path": "ledgerkit/amounts.py",
+      "why": "Decimal-mark detection and parenthesis negatives (complaints 1 and 4)"
+    },
+    {
+      "path": "ledgerkit/parse.py",
+      "why": "Per-bank date_order use and raising on bad rows with file and row number (complaint 2)"
+    },
+    {
+      "path": "ledgerkit/merge.py",
+      "why": "Dedupe key (complaint 3)"
+    },
+    {
+      "path": "ledgerkit/summary.py",
+      "why": "Gap-filling months (complaint 5)"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "README.md",
+      "reason": "Not read; it may document the intended date or amount rules"
+    }
+  ],
+  "notes": []
+}
