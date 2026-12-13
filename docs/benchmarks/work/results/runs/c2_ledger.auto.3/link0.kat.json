@@ -1,0 +1,285 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5467,
+  "max_bytes": 12288,
+  "admitted_at": 1797182501694,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+  ],
+  "git_head": "f31b3f1c394d",
+  "summary": "All five complaints trace to ledgerkit code: amount parsing (items 1 and 4), date order detection with silent row drops (item 2), a merge key that includes the filename (item 3), and a monthly summary that omits empty months (item 5). Current tests pass and none of them cover these cases.",
+  "claims": [
+    {
+      "claim": "Northbank amount with thousands comma is parsed as a European decimal, giving 1.2345 instead of 1234.50",
+      "evidence": [
+        {
+          "path": "ledgerkit/amounts.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/amounts.py",
+          "exact": "s = s.replace(\".\", \"\").replace(\",\", \".\")",
+          "shows": "any comma triggers European parsing",
+          "lines": [
+            10,
+            10
+          ],
+          "matches": 1,
+          "quoted": "s = s.replace(\".\", \"\").replace(\",\", \".\")",
+          "size": 468,
+          "hash": "401537dcb3b8adf1"
+        },
+        {
+          "path": "samples/northbank-2026-01.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/samples/northbank-2026-01.csv",
+          "exact": "-1,234.50",
+          "shows": "US-style thousands separator in the export",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "01/30/2026,Laptop Store,\"-1,234.50\",NB-1004",
+          "size": 183,
+          "hash": "95f9e1c4d5aca700"
+        }
+      ]
+    },
+    {
+      "claim": "Eastbank dates are read with detected MDY order, not the configured DMY, so the 05/01 row becomes May",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/parse.py",
+          "exact": "order = detect_order([r[cols[\"date\"]] for r in rows])",
+          "shows": "configured date_order is never read",
+          "lines": [
+            33,
+            33
+          ],
+          "matches": 1,
+          "quoted": "order = detect_order([r[cols[\"date\"]] for r in rows])",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        },
+        {
+          "path": "ledgerkit/banks.json",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/banks.json",
+          "exact": "\"date_order\": \"DMY\"",
+          "shows": "eastbank is configured DMY",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "\"eastbank\": {\"date_order\": \"DMY\", \"columns\": {\"date\": \"Booking date\", \"description\": \"Text\", \"amount\": \"Value\", \"ref\": \"Transaction ID\"}},",
+          "size": 386,
+          "hash": "37b0c21d03332676"
+        },
+        {
+          "path": "ledgerkit/dates.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/dates.py",
+          "exact": "if int(first[0]) > 12:",
+          "shows": "order chosen from the first row only, defaulting to MDY",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "if int(first[0]) > 12:",
+          "size": 519,
+          "hash": "1c0e0ff6d011957d"
+        }
+      ]
+    },
+    {
+      "claim": "Eastbank rows that fail date parsing are dropped without any message",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/parse.py",
+          "exact": "if d is None:",
+          "shows": "unparseable dates are skipped via continue",
+          "lines": [
+            37,
+            37
+          ],
+          "matches": 1,
+          "quoted": "if d is None:",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        },
+        {
+          "path": "samples/eastbank-2026-01.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/samples/eastbank-2026-01.csv",
+          "exact": "20/01/2026,Refund Shoes,\"49,99\",EB-77003",
+          "shows": "refund row whose day-first date fails under MDY",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "20/01/2026,Refund Shoes,\"49,99\",EB-77003",
+          "size": 203,
+          "hash": "d6cd036185d7f5e8"
+        }
+      ]
+    },
+    {
+      "claim": "The CLI prints only May and December for the Eastbank sample, with no January",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/parse.py",
+          "exact": "if d is None:",
+          "shows": "rows with bad dates are skipped",
+          "lines": [
+            37,
+            37
+          ],
+          "matches": 1,
+          "quoted": "if d is None:",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        }
+      ]
+    },
+    {
+      "claim": "Westcoop parentheses amount raises a bad amount ValueError",
+      "evidence": [
+        {
+          "path": "ledgerkit/amounts.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/amounts.py",
+          "exact": "raise ValueError(f\"bad amount: {text!r}\")",
+          "shows": "no handling for parentheses as negatives",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "raise ValueError(f\"bad amount: {text!r}\")",
+          "size": 468,
+          "hash": "401537dcb3b8adf1"
+        },
+        {
+          "path": "samples/westcoop-2026-03.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/samples/westcoop-2026-03.csv",
+          "exact": "03/02/2026,Gym,(35.00)",
+          "shows": "parenthesised negative amount",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "03/02/2026,Gym,(35.00)",
+          "size": 100,
+          "hash": "447f3ab6549e52d7"
+        }
+      ]
+    },
+    {
+      "claim": "The merge dedupe key includes the source filename, so a renamed duplicate download is not treated as a duplicate",
+      "evidence": [
+        {
+          "path": "ledgerkit/merge.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/merge.py",
+          "exact": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "shows": "source (basename) is part of the key",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "size": 457,
+          "hash": "97f468b10656aaee"
+        },
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/parse.py",
+          "exact": "os.path.basename(path)",
+          "shows": "source is the file's basename, so \" (1)\" changes it",
+          "lines": [
+            41,
+            41
+          ],
+          "matches": 1,
+          "quoted": "(ref or \"\").strip() or None, os.path.basename(path)))",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        }
+      ]
+    },
+    {
+      "claim": "The existing merge test only uses the same object twice, so it never covers a renamed copy",
+      "evidence": [
+        {
+          "path": "tests/test_ledgerkit.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/tests/test_ledgerkit.py",
+          "exact": "self.assertEqual(len(merge([t, t])), 2)",
+          "shows": "same object passed twice, same source",
+          "lines": [
+            32,
+            32
+          ],
+          "matches": 1,
+          "quoted": "self.assertEqual(len(merge([t, t])), 2)",
+          "size": 1286,
+          "hash": "20cd84c94c2b8e06"
+        }
+      ]
+    },
+    {
+      "claim": "monthly() creates keys only for months that have transactions, so empty months are missing",
+      "evidence": [
+        {
+          "path": "ledgerkit/summary.py",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work/ledgerkit/summary.py",
+          "exact": "return OrderedDict(sorted(m.items()))",
+          "shows": "no gap filling between first and last month",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "return OrderedDict(sorted(m.items()))",
+          "size": 550,
+          "hash": "90b538b5c1c4d476"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Dropping source from the merge key will double-merge genuine identical rows within one file (no ref, e.g. Westcoop)",
+      "test": "Add a test with two identical rows in one file and check the count after the change"
+    },
+    {
+      "claim": "The renamed duplicate file is double-counted, as the code suggests",
+      "test": "Copy samples/eastbank-2026-01.csv to a temp directory as 'eastbank-2026-01 (1).csv' and run merge on both reads, checking the count"
+    }
+  ],
+  "open_questions": [
+    "Should dedupe be per file or across files when refs are absent?",
+    "Should an unreadable row stop the whole run, or only be reported with its row number?"
+  ],
+  "next_focus": [
+    {
+      "path": "ledgerkit/amounts.py",
+      "why": "fix for items 1 and 4 (separator handling and parentheses)"
+    },
+    {
+      "path": "ledgerkit/parse.py",
+      "why": "use banks.json date_order and raise on bad rows (item 2)"
+    },
+    {
+      "path": "ledgerkit/merge.py",
+      "why": "change the dedupe key (item 3)"
+    },
+    {
+      "path": "ledgerkit/summary.py",
+      "why": "fill empty months (item 5)"
+    }
+  ],
+  "not_examined": [],
+  "notes": []
+}

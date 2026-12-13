@@ -1,0 +1,552 @@
+diff --git a/invoicer/__pycache__/__init__.cpython-314.pyc b/invoicer/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..7e65904
+Binary files /dev/null and b/invoicer/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/loader.cpython-314.pyc b/invoicer/__pycache__/loader.cpython-314.pyc
+new file mode 100644
+index 0000000..dd9a75e
+Binary files /dev/null and b/invoicer/__pycache__/loader.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/models.cpython-314.pyc b/invoicer/__pycache__/models.cpython-314.pyc
+new file mode 100644
+index 0000000..5c36763
+Binary files /dev/null and b/invoicer/__pycache__/models.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/money.cpython-314.pyc b/invoicer/__pycache__/money.cpython-314.pyc
+new file mode 100644
+index 0000000..2f67ec0
+Binary files /dev/null and b/invoicer/__pycache__/money.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/render_csv.cpython-314.pyc b/invoicer/__pycache__/render_csv.cpython-314.pyc
+new file mode 100644
+index 0000000..c41d3b1
+Binary files /dev/null and b/invoicer/__pycache__/render_csv.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/render_text.cpython-314.pyc b/invoicer/__pycache__/render_text.cpython-314.pyc
+new file mode 100644
+index 0000000..1f9ba6d
+Binary files /dev/null and b/invoicer/__pycache__/render_text.cpython-314.pyc differ
+diff --git a/invoicer/__pycache__/totals.cpython-314.pyc b/invoicer/__pycache__/totals.cpython-314.pyc
+new file mode 100644
+index 0000000..094501f
+Binary files /dev/null and b/invoicer/__pycache__/totals.cpython-314.pyc differ
+diff --git a/invoicer/loader.py b/invoicer/loader.py
+index c37dde1..1cf2035 100644
+--- a/invoicer/loader.py
++++ b/invoicer/loader.py
+@@ -1,17 +1,77 @@
+ """Load an invoice from a JSON file or dict."""
++import datetime
+ import json
++import os
++import re
+ from decimal import Decimal
+ 
+-from .models import Invoice, LineItem
+-from .money import to_decimal
++from .models import Discount, Invoice, LineItem
++from .money import round_money, to_decimal
+ 
+ REQUIRED = ("number", "customer", "currency", "tax_rate", "items")
++PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++CODES_PATH = os.path.join(PROJECT_ROOT, "codes.json")
++PERCENT_RE = re.compile(r"[0-9]+(\.[0-9]{1,2})?%")
++FIXED_RE = re.compile(r"[0-9]+(\.[0-9]{1,2})?")
+ 
+ 
+-def load_dict(data):
++def load_codes(path=CODES_PATH):
++    """Discount codes table, keys in upper case."""
++    with open(path) as f:
++        return {str(k).upper(): v for k, v in json.load(f).items()}
++
++
++def parse_discount(raw, item_no, amount, currency):
++    """Parse a line's "discount" value into a Discount, or raise ValueError."""
++    where = f"item {item_no}"
++    if isinstance(raw, bool):
++        raise ValueError(f"{where}: bad discount {raw!r}")
++    if isinstance(raw, (int, float)):
++        text, kind = str(raw), "fixed"
++    elif isinstance(raw, str) and PERCENT_RE.fullmatch(raw):
++        text, kind = raw[:-1], "percent"
++    elif isinstance(raw, str) and FIXED_RE.fullmatch(raw):
++        text, kind = raw, "fixed"
++    else:
++        raise ValueError(f"{where}: bad discount {raw!r}")
++    value = to_decimal(text, f"{where} discount")
++    if kind == "percent":
++        if value > 100:
++            raise ValueError(f"{where}: discount over 100%")
++    elif value > round_money(amount, currency):
++        raise ValueError(f"{where}: discount larger than the line amount")
++    return Discount(kind, value)
++
++
++def parse_code(data, codes, currency):
++    """Return (code, percent) for the invoice's discount code, or (None, None)."""
++    if data.get("code") is None:
++        return None, None
++    code = str(data["code"]).upper()
++    if "date" not in data:
++        raise ValueError("invoice: a discount code needs a 'date'")
++    try:
++        inv_date = datetime.date.fromisoformat(str(data["date"]))
++    except ValueError:
++        raise ValueError(f"invoice: bad date {data['date']!r}")
++    table = codes if codes is not None else load_codes()
++    entry = {str(k).upper(): v for k, v in table.items()}.get(code)
++    if entry is None:
++        raise ValueError(f"invoice: unknown discount code {code!r}")
++    expires = datetime.date.fromisoformat(str(entry["expires"]))
++    if inv_date > expires:
++        raise ValueError(f"invoice: discount code {code} expired on {expires.isoformat()}")
++    percent = to_decimal(entry["percent"], f"code {code} percent")
++    if not (Decimal(0) <= percent <= Decimal(100)):
++        raise ValueError(f"code {code}: percent must be between 0 and 100")
++    return code, percent
++
++
++def load_dict(data, codes=None):
+     for key in REQUIRED:
+         if key not in data:
+             raise ValueError(f"invoice: missing {key!r}")
++    currency = str(data["currency"])
+     items = []
+     for i, raw in enumerate(data["items"], 1):
+         for key in ("description", "quantity", "unit_price"):
+@@ -23,13 +83,18 @@ def load_dict(data):
+             raise ValueError(f"item {i}: quantity must be positive")
+         if price < 0:
+             raise ValueError(f"item {i}: unit_price must not be negative")
+-        items.append(LineItem(str(raw["description"]), qty, price))
++        item = LineItem(str(raw["description"]), qty, price)
++        if raw.get("discount") is not None:
++            item.discount = parse_discount(raw["discount"], i, item.amount, currency)
++        items.append(item)
+     rate = to_decimal(data["tax_rate"], "tax_rate")
+     if not (Decimal(0) <= rate <= Decimal(1)):
+         raise ValueError("tax_rate must be between 0 and 1")
+-    return Invoice(str(data["number"]), str(data["customer"]), str(data["currency"]), rate, items)
++    code, code_percent = parse_code(data, codes, currency)
++    return Invoice(str(data["number"]), str(data["customer"]), currency, rate, items,
++                   code, code_percent)
+ 
+ 
+-def load(path):
++def load(path, codes=None):
+     with open(path) as f:
+-        return load_dict(json.load(f))
++        return load_dict(json.load(f), codes)
+diff --git a/invoicer/models.py b/invoicer/models.py
+index c152dd5..167c280 100644
+--- a/invoicer/models.py
++++ b/invoicer/models.py
+@@ -1,7 +1,13 @@
+ """Invoice and line item."""
+ from dataclasses import dataclass, field
+ from decimal import Decimal
+-from typing import List
++from typing import List, Optional
++
++
++@dataclass
++class Discount:
++    kind: str        # "percent" or "fixed"
++    value: Decimal   # the percentage (e.g. Decimal("10")) or the fixed amount
+ 
+ 
+ @dataclass
+@@ -9,6 +15,7 @@ class LineItem:
+     description: str
+     quantity: Decimal
+     unit_price: Decimal
++    discount: Optional[Discount] = None
+ 
+     @property
+     def amount(self) -> Decimal:
+@@ -23,3 +30,5 @@ class Invoice:
+     currency: str
+     tax_rate: Decimal          # e.g. Decimal("0.20") for 20%
+     items: List[LineItem] = field(default_factory=list)
++    code: Optional[str] = None             # discount code, upper case, e.g. "SPRING10"
++    code_percent: Optional[Decimal] = None  # the code's percentage, e.g. Decimal("10")
+diff --git a/invoicer/money.py b/invoicer/money.py
+index cbcd0b3..d83fde3 100644
+--- a/invoicer/money.py
++++ b/invoicer/money.py
+@@ -1,7 +1,10 @@
+-"""Money helpers. All amounts are Decimals; rounding is half-up to cents."""
++"""Money helpers. All amounts are Decimals; rounding is half-up to cents (or to whole units
++for currencies without cents)."""
+ from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
+ 
+ CENT = Decimal("0.01")
++UNIT = Decimal("1")
++ZERO_DECIMAL = frozenset({"JPY", "KRW"})
+ 
+ 
+ def to_decimal(value, what="amount"):
+@@ -22,6 +25,27 @@ def round_cents(d):
+     return d.quantize(CENT, rounding=ROUND_HALF_UP)
+ 
+ 
++def round_money(d, currency=None):
++    """Round half-up to the currency's minor unit: cents, or whole units for JPY/KRW."""
++    if is_zero_decimal(currency):
++        return d.quantize(UNIT, rounding=ROUND_HALF_UP)
++    return round_cents(d)
++
++
++def is_zero_decimal(currency):
++    return currency is not None and str(currency).upper() in ZERO_DECIMAL
++
++
+ def fmt(d):
+     """Format with two decimals and no thousands separator: 1234.5 -> '1234.50'."""
+     return f"{round_cents(d):.2f}"
++
++
++def fmt_amount(d, currency=None):
++    """Like fmt, but whole units (no decimals) for currencies without cents."""
++    r = round_money(d, currency)
++    if r == 0:
++        r = abs(r)  # never print -0
++    if is_zero_decimal(currency):
++        return f"{r:.0f}"
++    return f"{r:.2f}"
+diff --git a/invoicer/render_csv.py b/invoicer/render_csv.py
+index 04f3d49..1f44930 100644
+--- a/invoicer/render_csv.py
++++ b/invoicer/render_csv.py
+@@ -2,16 +2,25 @@
+ import csv
+ import io
+ 
+-from .money import fmt
+-from .totals import line_amount
++from .money import fmt_amount
++from .totals import line_amount, line_discount, line_net
+ 
+-HEADER = ["description", "quantity", "unit_price", "amount"]
++HEADER = ["description", "quantity", "unit_price", "amount", "discount", "net"]
+ 
+ 
+ def render(invoice):
+     buf = io.StringIO()
+     wr = csv.writer(buf, lineterminator="\n")
+     wr.writerow(HEADER)
++    cur = invoice.currency
+     for item in invoice.items:
+-        wr.writerow([item.description, f"{item.quantity.normalize():f}", fmt(item.unit_price), fmt(line_amount(item))])
++        disc = fmt_amount(line_discount(item, cur), cur) if item.discount is not None else ""
++        wr.writerow([
++            item.description,
++            f"{item.quantity.normalize():f}",
++            fmt_amount(item.unit_price, cur),
++            fmt_amount(line_amount(item, cur), cur),
++            disc,
++            fmt_amount(line_net(item, cur), cur),
++        ])
+     return buf.getvalue()
+diff --git a/invoicer/render_text.py b/invoicer/render_text.py
+index b003bc6..227fd00 100644
+--- a/invoicer/render_text.py
++++ b/invoicer/render_text.py
+@@ -1,19 +1,32 @@
+ """Render an invoice as plain text."""
+-from .money import fmt
+-from .totals import compute, line_amount
++from decimal import Decimal
++
++from .money import fmt_amount
++from .totals import compute, line_amount, line_discount
+ 
+ WIDTH = 48
+ 
+ 
+ def render(invoice):
+     t = compute(invoice)
++    cur = invoice.currency
+     out = [f"Invoice {invoice.number}", f"Customer: {invoice.customer}", ""]
+     for item in invoice.items:
+         left = f"{item.description} x{item.quantity.normalize():f}"
+-        out.append(f"{left:<36}{fmt(line_amount(item)):>12}")
++        out.append(f"{left:<36}{fmt_amount(line_amount(item, cur), cur):>12}")
++        if item.discount is not None:
++            label = "  discount"
++            if item.discount.kind == "percent":
++                label += f" {item.discount.value.normalize():f}%"
++            neg = Decimal(0) - line_discount(item, cur)
++            out.append(f"{label:<36}{fmt_amount(neg, cur):>12}")
+     out.append("-" * WIDTH)
++    if any(i.discount is not None for i in invoice.items):
++        out.append(f"{'Discounts':<36}{fmt_amount(Decimal(0) - t.discounts, cur):>12}")
+     pct = (invoice.tax_rate * 100).normalize()
+-    out.append(f"{'Subtotal':<36}{fmt(t.subtotal):>12}")
+-    out.append(f"{f'Tax ({pct:f}%)':<36}{fmt(t.tax):>12}")
+-    out.append(f"{'Total ' + invoice.currency:<36}{fmt(t.total):>12}")
++    out.append(f"{'Subtotal':<36}{fmt_amount(t.subtotal, cur):>12}")
++    if invoice.code is not None:
++        out.append(f"{'Code ' + invoice.code:<36}{fmt_amount(Decimal(0) - t.code_discount, cur):>12}")
++    out.append(f"{f'Tax ({pct:f}%)':<36}{fmt_amount(t.tax, cur):>12}")
++    out.append(f"{'Total ' + cur:<36}{fmt_amount(t.total, cur):>12}")
+     return "\n".join(out) + "\n"
+diff --git a/invoicer/totals.py b/invoicer/totals.py
+index d1adcd3..99144c2 100644
+--- a/invoicer/totals.py
++++ b/invoicer/totals.py
+@@ -2,22 +2,47 @@
+ from dataclasses import dataclass
+ from decimal import Decimal
+ 
+-from .money import round_cents
++from .money import round_money
++
++ZERO = Decimal("0.00")
+ 
+ 
+ @dataclass
+ class Totals:
+-    subtotal: Decimal   # sum of the rounded line amounts
+-    tax: Decimal        # subtotal x tax rate, rounded once
++    subtotal: Decimal        # sum of the line nets (after line discounts)
++    tax: Decimal             # (subtotal - code discount) x tax rate, rounded once
+     total: Decimal
++    discounts: Decimal = ZERO       # sum of the line discounts (positive)
++    code_discount: Decimal = ZERO   # discount code amount (positive)
++
++
++def line_amount(item, currency=None):
++    """A line's amount, rounded to the currency's minor unit."""
++    return round_money(item.amount, currency)
++
++
++def line_discount(item, currency=None):
++    """A line's discount (positive), rounded. Zero when the line has none."""
++    d = item.discount
++    if d is None:
++        return ZERO
++    if d.kind == "percent":
++        return round_money(item.amount * d.value / 100, currency)
++    return round_money(d.value, currency)
+ 
+ 
+-def line_amount(item):
+-    """A line's amount, rounded to cents."""
+-    return round_cents(item.amount)
++def line_net(item, currency=None):
++    return line_amount(item, currency) - line_discount(item, currency)
+ 
+ 
+ def compute(invoice):
+-    subtotal = sum((line_amount(i) for i in invoice.items), Decimal("0.00"))
+-    tax = round_cents(subtotal * invoice.tax_rate)
+-    return Totals(subtotal, tax, subtotal + tax)
++    cur = invoice.currency
++    subtotal = sum((line_net(i, cur) for i in invoice.items), ZERO)
++    discounts = sum((line_discount(i, cur) for i in invoice.items), ZERO)
++    if invoice.code_percent is not None:
++        code_discount = round_money(subtotal * invoice.code_percent / 100, cur)
++    else:
++        code_discount = ZERO
++    taxable = subtotal - code_discount
++    tax = round_money(taxable * invoice.tax_rate, cur)
++    return Totals(subtotal, tax, taxable + tax, discounts, code_discount)
+diff --git a/tests/__pycache__/test_invoicer.cpython-314.pyc b/tests/__pycache__/test_invoicer.cpython-314.pyc
+new file mode 100644
+index 0000000..0b900e8
+Binary files /dev/null and b/tests/__pycache__/test_invoicer.cpython-314.pyc differ
+diff --git a/tests/test_invoicer.py b/tests/test_invoicer.py
+index c0f78b8..044808a 100644
+--- a/tests/test_invoicer.py
++++ b/tests/test_invoicer.py
+@@ -3,10 +3,20 @@ import unittest
+ from decimal import Decimal
+ 
+ from invoicer import loader, render_csv, render_text, totals
+-from invoicer.money import round_cents
++from invoicer.money import fmt_amount, round_cents
+ 
+ HERE = os.path.dirname(__file__)
+-SAMPLE = os.path.join(HERE, "..", "samples", "inv-1001.json")
++SAMPLES = os.path.join(HERE, "..", "samples")
++SAMPLE = os.path.join(SAMPLES, "inv-1001.json")
++CODES = {"SPRING10": {"percent": "10", "expires": "2026-12-31"},
++         "SUMMER15": {"percent": "15", "expires": "2026-08-31"}}
++
++
++def base(**extra):
++    d = {"number": "1", "customer": "c", "currency": "EUR", "tax_rate": "0.20",
++         "items": [{"description": "x", "quantity": 1, "unit_price": "10.25"}]}
++    d.update(extra)
++    return d
+ 
+ 
+ class TestMoney(unittest.TestCase):
+@@ -14,6 +24,11 @@ class TestMoney(unittest.TestCase):
+         self.assertEqual(round_cents(Decimal("2.345")), Decimal("2.35"))
+         self.assertEqual(round_cents(Decimal("2.344")), Decimal("2.34"))
+ 
++    def test_whole_units_for_jpy(self):
++        self.assertEqual(fmt_amount(Decimal("1250.5"), "JPY"), "1251")
++        self.assertEqual(fmt_amount(Decimal("-100"), "JPY"), "-100")
++        self.assertEqual(fmt_amount(Decimal("-0.00"), "EUR"), "0.00")
++
+ 
+ class TestLoader(unittest.TestCase):
+     def test_loads_sample(self):
+@@ -26,6 +41,58 @@ class TestLoader(unittest.TestCase):
+             loader.load_dict({"number": "1", "customer": "c", "currency": "EUR", "tax_rate": "0.1",
+                               "items": [{"description": "x", "quantity": 1, "unit_price": "-1"}]})
+ 
++    def test_percent_and_fixed_discounts(self):
++        inv = loader.load_dict(base(items=[
++            {"description": "a", "quantity": 1, "unit_price": "10", "discount": "12.5%"},
++            {"description": "b", "quantity": 1, "unit_price": "10", "discount": "2.50"},
++            {"description": "c", "quantity": 1, "unit_price": "10", "discount": 2.5},
++            {"description": "d", "quantity": 1, "unit_price": "10"},
++        ]))
++        self.assertEqual((inv.items[0].discount.kind, inv.items[0].discount.value), ("percent", Decimal("12.5")))
++        self.assertEqual((inv.items[1].discount.kind, inv.items[1].discount.value), ("fixed", Decimal("2.50")))
++        self.assertEqual(inv.items[2].discount.kind, "fixed")
++        self.assertIsNone(inv.items[3].discount)
++
++    def test_bad_discounts_raise_with_item_name(self):
++        bad = ["10 %", "abc", "-5", "5.555", "101%", 1000, True]
++        for value in bad:
++            with self.subTest(value=value):
++                with self.assertRaises(ValueError) as cm:
++                    loader.load_dict(base(items=[
++                        {"description": "x", "quantity": 1, "unit_price": "10", "discount": value},
++                    ]))
++                self.assertIn("item 1", str(cm.exception))
++
++    def test_fixed_discount_larger_than_line_is_error(self):
++        with self.assertRaises(ValueError):
++            loader.load_dict(base(items=[
++                {"description": "a", "quantity": 1, "unit_price": "10"},
++                {"description": "b", "quantity": 2, "unit_price": "5", "discount": "10.01"},
++            ]))
++
++    def test_code_loads_and_is_case_insensitive(self):
++        inv = loader.load_dict(base(code="spring10", date="2026-12-05"), CODES)
++        self.assertEqual(inv.code, "SPRING10")
++        self.assertEqual(inv.code_percent, Decimal("10"))
++
++    def test_code_errors(self):
++        cases = [
++            base(code="SPRING10"),                              # no date
++            base(code="NOPE", date="2026-12-05"),               # unknown
++            base(code="SUMMER15", date="2026-08-31"),           # valid on expiry date
++        ]
++        loader.load_dict(cases[2], CODES)
++        for data in cases[:2]:
++            with self.subTest(data=data.get("code")):
++                with self.assertRaises(ValueError):
++                    loader.load_dict(data, CODES)
++        with self.assertRaises(ValueError):
++            loader.load_dict(base(code="SUMMER15", date="2026-09-01"), CODES)  # expired
++
++    def test_code_table_loaded_from_project(self):
++        inv = loader.load(os.path.join(SAMPLES, "inv-1003.json"))
++        self.assertEqual(inv.code, "SPRING10")
++
+ 
+ class TestTotals(unittest.TestCase):
+     def test_sample_totals(self):
+@@ -34,16 +101,97 @@ class TestTotals(unittest.TestCase):
+         self.assertEqual(t.tax, Decimal("105.95"))
+         self.assertEqual(t.total, Decimal("635.68"))
+ 
++    def test_half_up_line_discount(self):
++        inv = loader.load_dict(base(items=[
++            {"description": "x", "quantity": 1, "unit_price": "10.25", "discount": "50%"}]))
++        t = totals.compute(inv)
++        self.assertEqual(t.discounts, Decimal("5.13"))
++        self.assertEqual(t.subtotal, Decimal("5.12"))
++
++    def test_inv_1002(self):
++        t = totals.compute(loader.load(os.path.join(SAMPLES, "inv-1002.json")))
++        self.assertEqual((t.discounts, t.subtotal, t.tax, t.total),
++                         (Decimal("41.00"), Decimal("488.73"), Decimal("97.75"), Decimal("586.48")))
++
++    def test_inv_1003_code(self):
++        t = totals.compute(loader.load(os.path.join(SAMPLES, "inv-1003.json")))
++        self.assertEqual((t.subtotal, t.code_discount, t.tax, t.total),
++                         (Decimal("488.73"), Decimal("48.87"), Decimal("87.97"), Decimal("527.83")))
++
++    def test_inv_1004_jpy(self):
++        t = totals.compute(loader.load(os.path.join(SAMPLES, "inv-1004.json")))
++        self.assertEqual((t.discounts, t.subtotal, t.tax, t.total),
++                         (Decimal("100"), Decimal("3401"), Decimal("340"), Decimal("3741")))
++
+ 
+ class TestRender(unittest.TestCase):
+     def test_text(self):
+         out = render_text.render(loader.load(SAMPLE))
+         self.assertIn("Subtotal", out)
++        self.assertNotIn("Discounts", out)
+         self.assertTrue(out.rstrip().endswith("635.68"))
+ 
+     def test_csv_header(self):
+         out = render_csv.render(loader.load(SAMPLE))
+-        self.assertEqual(out.splitlines()[0], "description,quantity,unit_price,amount")
++        self.assertEqual(out.splitlines()[0], "description,quantity,unit_price,amount,discount,net")
++        self.assertEqual(out.splitlines()[1], "Consulting (hours),3,120.00,360.00,,360.00")
++
++    def test_text_inv_1002(self):
++        out = render_text.render(loader.load(os.path.join(SAMPLES, "inv-1002.json")))
++        self.assertEqual(out, "\n".join([
++            "Invoice INV-1002",
++            "Customer: Northwind Traders",
++            "",
++            "Consulting (hours) x3                     360.00",
++            "  discount 10%                            -36.00",
++            "Travel x1                                  86.40",
++            "Printed manuals x25                        83.33",
++            "  discount                                 -5.00",
++            "------------------------------------------------",
++            "Discounts                                 -41.00",
++            "Subtotal                                  488.73",
++            "Tax (20%)                                  97.75",
++            "Total EUR                                 586.48",
++        ]) + "\n")
++
++    def test_text_inv_1003_code(self):
++        out = render_text.render(loader.load(os.path.join(SAMPLES, "inv-1003.json")))
++        self.assertIn("Subtotal                                  488.73\nCode SPRING10"
++                      "                             -48.87\nTax (20%)", out)
++        self.assertTrue(out.endswith("Total EUR                                 527.83\n"))
++
++    def test_text_inv_1004_jpy(self):
++        out = render_text.render(loader.load(os.path.join(SAMPLES, "inv-1004.json")))
++        self.assertEqual(out, "\n".join([
++            "Invoice INV-1004",
++            "Customer: Kyoto Tea House",
++            "",
++            "Tea set x2                                  2501",
++            "Cups x3                                     1000",
++            "  discount 10%                              -100",
++            "------------------------------------------------",
++            "Discounts                                   -100",
++            "Subtotal                                    3401",
++            "Tax (10%)                                    340",
++            "Total JPY                                   3741",
++        ]) + "\n")
++
++    def test_csv_inv_1002(self):
++        out = render_csv.render(loader.load(os.path.join(SAMPLES, "inv-1002.json")))
++        self.assertEqual(out.splitlines(), [
++            "description,quantity,unit_price,amount,discount,net",
++            "Consulting (hours),3,120.00,360.00,36.00,324.00",
++            "Travel,1,86.40,86.40,,86.40",
++            "Printed manuals,25,3.33,83.33,5.00,78.33",
++        ])
++
++    def test_csv_inv_1004_jpy(self):
++        out = render_csv.render(loader.load(os.path.join(SAMPLES, "inv-1004.json")))
++        self.assertEqual(out.splitlines(), [
++            "description,quantity,unit_price,amount,discount,net",
++            "Tea set,2,1251,2501,,2501",
++            "Cups,3,333,1000,100,900",
++        ])
+ 
+ 
+ if __name__ == "__main__":

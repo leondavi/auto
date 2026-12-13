@@ -1,0 +1,236 @@
+# Work benchmark
+
+**On everyday agent work, does auto make the result better, and what does it cost? Compared with one agent working alone and with one agent that delegates to Claude Code subagents.**
+
+Five tasks of three kinds: two research tasks, two code tasks and one automation task. Each has a hidden check that grades the result on a scale, not just pass or fail. Four ways of doing each task (arms), five runs of each: 100 runs.
+
+The design, the hypotheses and the decision rule below were written and committed before any run was made. Results are added after the runs, next to them, and nothing above the results section was changed after the runs.
+
+## Arms
+
+| Arm | What runs | What it isolates |
+|---|---|---|
+| `single` | One Claude Code session does the task. | The baseline. |
+| `subagent` | One Claude Code session that delegates part of the task to Claude Code subagents (its Agent tool), in the same pattern as `auto`. | The same organisation, done inside one session. |
+| `auto_check` | One session, as `single`, plus auto's `check` (the task's own validator or test suite) and one retry that is told why the check failed. | What verification alone adds. |
+| `auto` | auto's recommended setup for this kind of job (below). | What auto adds as a whole. |
+
+`auto`, per kind of work:
+
+| Kind | `auto` | `subagent` (same pattern, one session) |
+|---|---|---|
+| Research | A chain: an agent gathers the evidence and hands it on as a [KAT](../../architecture/kat.md) packet (every quote checked against its file); a second agent writes the answer, with the format check and one retry. | A subagent gathers the evidence; the session writes the answer. |
+| Feature | A chain: an agent implements (tests as the check, one retry); a fresh agent reviews the change against the request and fixes gaps (tests as the check, one retry). | The session implements; a subagent reviews; the session fixes. |
+| Bug fix | A chain: an agent investigates and hands on a KAT packet; a second agent fixes (tests as the check, one retry). | A subagent investigates; the session fixes. |
+| Automation | One agent per file (`--each --jobs 4`), each output checked by the validator, one retry. | Four subagents, a quarter of the files each; the session checks them all. |
+
+**Everything else is the same in every arm:** the repository, the task text, the model (Claude Sonnet, Claude Code's default effort), the allowed commands, the tools and the timeout. Every arm is started by auto (`--json`), so all are measured the same way. `single` and `subagent` use none of auto's features: auto runs `claude -p` once, with the same headless instructions every arm gets. The validators and test suites are in each repository and named in the task text, so every arm can run them. `auto` and `auto_check` differ only in that auto runs them, and retries when they fail.
+
+## Tasks
+
+| Task | Kind | The job | Graded by (hidden) | What makes it hard |
+|---|---|---|---|---|
+| `r1_vendor` | Research | Check four job-queue libraries against seven requirements, from 14 documents, and pick the one that meets them all. Write `answer.json` with a quote for every cell. | 29 points: each of the 28 cells, and the choice. | Four documents are out of date and contradict the current ones (a license changed, Windows support dropped, a size limit raised, telemetry made opt-in), and a 2025 comparison blog repeats all of them. |
+| `r2_decisions` | Research | Answer eight questions about what a company decided, from 67 meeting notes and emails over a year. Cite the note that settles each. | 16 points: each answer, and each source. | Every answer changed during the year, or has a proposal, a draft or an email that looks like a decision. |
+| `c1_discounts` | Feature | Add discounts on invoice lines to a small Python package, from a spec: parsing, rounding, totals, text and CSV output. | 16 hidden acceptance tests. The package's own tests must still pass. | Exact rounding and output formats, error cases, and a visible test the spec makes out of date. |
+| `c2_ledger` | Bug fix | Three complaints about a bank-statement tool: wrong amounts, dates in the wrong month, duplicates. | 14 hidden tests. The package's own tests must still pass. | Each complaint has a tempting fix that passes the visible tests and fails a hidden one: dates where every row is ambiguous, and genuine same-day repeat purchases. |
+| `a1_configs` | Automation | Convert 16 legacy INI service configs to JSON by a written schema. | 16 points: each output equal to the reference conversion. | Units, quoted values, inline comments, repeated keys, production overrides and unknown keys, a few per file. The validator checks only shape. |
+
+Each check was confirmed before the runs to give full marks to a reference solution and few or none to the original repository or an empty attempt (`c1_discounts` 1/16, `c2_ledger` 5/14, `a1_configs` 0/16). For the research tasks, an answer that trusts the stale documents was confirmed to fail (`r1_vendor` 24/29, `r2_decisions` 12/16). For `c2_ledger`, the tempting fixes were confirmed to fail (11/14). Each task folder holds the repository (`repo/`), the task text, the hidden check, and for the code tasks the hidden tests and a reference solution. The research and automation repositories are generated by `gen.py`.
+
+## Hypotheses
+
+Quality is a run's score as a share of full marks.
+
+- **H1, verification:** `auto_check` scores higher than `single`.
+- **H2, organisation:** `auto` scores higher than `auto_check`: auto's setup adds something beyond verification.
+- **H3:** `auto` scores higher than `subagent`.
+- **H4:** `auto` scores higher than `single`.
+- **H5, cost:** `auto` costs more per run than `single`.
+
+**Decision rule.** A hypothesis about quality is supported only if, over all five tasks, the difference is in the predicted direction, its 95% confidence interval excludes zero, and its Holm-corrected p-value is below 0.05. Otherwise the result is reported as no evidence of a difference: auto's contribution is not shown, whatever the averages suggest. Each task weighs the same. The test is a two-sided permutation test that shuffles arm labels within each task, and the interval is a stratified bootstrap ([analyze.py](analyze.py)). Results per kind of work (research, code, automation) are reported, but they are secondary, with too few runs to decide on their own.
+
+## Procedure
+
+1. A pilot: one run of every task and arm (20 runs), to check that the harness, the tasks and the checks work with real agents. If a task has to change after the pilot, its pilot runs are discarded and the change is described here. Otherwise the pilot is repeat 1.
+2. The rest: [plan.txt](plan.txt), repeats 2 to 5, four runs at a time. Each repeat runs every task and arm in a shuffled order, so a slow period or a rate limit doesn't fall on one arm.
+3. Each run copies the task's repository into a fresh git repository outside this checkout, runs the arm, then runs the hidden check. A run stopped by the account's usage limit measures nothing: it is listed and left out, and run again.
+
+[run.sh](run.sh) runs one plan line or a whole plan, and [measure.sh](measure.sh) reads each agent's Claude Code transcript (turns, context, tool calls). [analyze.py](analyze.py) writes `results/summary.md`.
+
+## What this benchmark can't tell
+
+- **Small, offline tasks.** Research here means reading a fixed set of local documents, so it can be graded. Web research is not tested.
+- **One model family.** Only Claude Code was signed in on the benchmark machine, so every agent is Claude Sonnet.
+- **Five runs per task and arm.** That is enough to see a large difference, not a small one. Where the decision rule finds no difference, a small one may still exist.
+- **The prompts are ours.** Each arm's prompt follows the pattern it represents, but a better-written subagent prompt, or a different auto setup, could do better.
+
+## Run it yourself
+
+Needs auto, Claude Code signed in, `python3` and `jq`.
+
+```bash
+sh docs/benchmarks/work/run.sh docs/benchmarks/work/plan-pilot.txt 4   # the pilot
+sh docs/benchmarks/work/run.sh docs/benchmarks/work/plan.txt 4         # everything
+sh docs/benchmarks/work/run.sh one c2_ledger auto 1                    # one run
+python3 docs/benchmarks/work/analyze.py                                # results/summary.md
+```
+
+`AUTO` picks the auto binary (default: the one on your PATH), and `WORK_BENCH_CAP` the spending cap per run (default $5).
+
+## Amendment 1: Haiku instead of Sonnet (after the pilot, before any other run)
+
+**What the pilot showed.** With every agent on Sonnet, 19 of the 20 pilot runs got full marks, and `single` got full marks on all five tasks ([results-pilot-sonnet/summary.md](results-pilot-sonnet/summary.md)). The only miss was a `subagent` run on `c2_ledger` (12/14). At that ceiling no arm can score higher than one agent alone. The benchmark can't show whether auto adds quality, only what it costs: here 1.0–3.2 times as much as `single` per run.
+
+**The change.** Every agent, subagents included, is Claude Haiku (`"model": "haiku"` in [auto.config.json](auto.config.json) and in the subagent prompts). Nothing else changes: not the tasks, checks, prompts, arms, hypotheses, decision rule or plan. A cheaper model, one that can fail these tasks, is where checks and structure have room to matter, and it is a realistic choice for routine work.
+
+**Procedure from here.** A Haiku pilot of 20 runs, as before. If `single` still gets full marks on most tasks, the tasks are made harder, described in a second amendment, and the pilot runs again. Otherwise the Haiku pilot is repeat 1 and `plan.txt` repeats 2–5 follow. The Sonnet pilot is kept as its own result: five tasks, one run per arm, no tests.
+
+## Amendment 2: harder tasks, lowest effort, ten repeats (after the Haiku pilot, before any other run)
+
+**What the Haiku pilot showed.** 19 of 20 runs got full marks, again including every `single` run ([results-pilot-haiku/summary.md](results-pilot-haiku/summary.md)). The only miss was an `auto` run on `c2_ledger` (13/14). Per amendment 1, the tasks are made harder.
+
+**Harder tasks.** The same kinds of work, with more of it and more of the same kinds of traps:
+
+| Task | Before | Now | Full marks |
+|---|---|---|---|
+| `r1_vendor` | 4 libraries x 7 requirements, 14 documents | 6 x 10, 19 documents. The new requirements (TLS, delayed jobs, Prometheus metrics) and libraries each have a current document that contradicts an older one: a library whose README promises monthly releases but last released in March 2025, one reviewed as at-least-once that is now at-most-once, and delayed jobs a website still lists after 4.0 removed them. | 61 |
+| `r2_decisions` | 8 questions, 67 notes and emails | 16 questions, 104. Each new question has an initial decision, a rejected proposal, a draft or an email that looks like a decision, and a later decision that reverses the first. | 32 |
+| `c1_discounts` | Line discounts | Plus discount codes (a codes file, case-insensitive matching, expiry by the invoice's date, tax after the code) and currencies without cents (JPY, KRW: whole units, no decimals, in every output). | 24 hidden tests |
+| `c2_ledger` | 3 complaints | 5: plus amounts in parentheses, and months with no transactions missing from the summary (including across a year end). | 18 hidden tests |
+| `a1_configs` | 16 configs | 40: the 16, and 24 generated with random combinations of the same edge cases. Each generated config's expected output is built from the values it was generated from, and must equal the reference converter's output: two independent derivations. | 40 |
+
+Each check was confirmed again at both ends: a reference solution gets full marks, and the original repository, an empty attempt or the stale answers do not (`r1_vendor` 58/61 when the three new traps are believed; `r2_decisions` 28/32 with four reversed decisions taken at their first value; `c1_discounts` 1/24; `c2_ledger` 5/18; `a1_configs` 0/40).
+
+**Lowest effort.** Every agent runs at Claude Code's lowest effort, `--effort low`, at the user's request. Auto-compaction is set to the smallest window Claude Code allows, `--autocompact 100000` ([auto.config.json](auto.config.json)).
+
+**Ten repeats.** 10 runs per task and arm instead of 5, since a low-effort Haiku run costs about two cents: [plan.txt](plan.txt), 200 runs. The pilot is repeat 1 unless a task changes again.
+
+Nothing else changes: the arms, prompts, hypotheses and decision rule above stand.
+
+# Part 2: the main agent's context
+
+**Does auto keep the main agent's context small, and does that make its work better?** A main agent gets a long job of many similar parts: ten service logs to triage, or ten large modules to migrate. It either does the whole job in its own context, or hands each part to a worker and keeps only the worker's short reply. Added with amendment 2, and designed and committed before any of its runs.
+
+## Arms
+
+| Arm | The per-part work is done by |
+|---|---|
+| `inline` | The main agent itself: every log or module passes through its context. |
+| `subagent` | One Claude Code subagent per part, started with its Agent tool. Only each subagent's report enters the main context. |
+| `auto` | One auto agent per part: the main agent runs one command (`auto triage_log --path 'logs/*.log' --each --jobs 4 --json`, or `auto migrate_module ... --each`) and reads the JSON report. For the migration, each module is checked by the repository's checker, with one retry. |
+
+The subagents and the auto agents get the same instruction text, word for word ([prompts/](prompts/)), ending with a one-line result (`SERVICE=… CAUSE=… FIRST_FAILURE_UTC=…`, or `MODULE=… CALL_SITES=…`). Every agent is Claude Haiku at `--effort low` with auto-compaction at 100k, and every arm of a task gets the same repository, task text, allowed commands and timeout. Every arm also gets a 10-minute limit for one shell command, since a nested auto run takes minutes and Claude Code's default limit is 2.
+
+## Tasks
+
+| Task | The job | Graded by (hidden) | What tests the main context |
+|---|---|---|---|
+| `x1_triage` | Ten services had an outage. Their logs total 3 MB, in four formats and two time zones. Find each one's root cause and first permanent failure as a runbook defines them, apply the runbook's config change per cause, and write a report by conventions given at the start (exact header, alphabetical order, UTC times, actions copied exactly). | 33 points: cause (10), time in UTC (10), config right (10), conventions (3). | The conventions and the runbook's rules come first; ten logs of evidence come after. |
+| `x2_rollout` | Migrate ten modules (9,200 lines) to a new pricing API, in four call shapes. Rules given first: leave `shop/legacy/` untouched, start each migrated module with `# prices: v2`. Then write a report with each module's exact number of call sites. | 22 points: each module migrated exactly (10), each legacy module untouched (2), each count right (10). | The two rules come first; reading all ten modules fills a 100k context. |
+
+The checks were confirmed with a reference solution (33/33, 22/22) and against the original repository (3/33, 2/22). `x1_triage`'s truth was confirmed by re-deriving every cause and time from the logs with an independent script.
+
+## What is measured
+
+Quality, as in Part 1. The **main agent's context**, from its own Claude Code transcript: its peak context, its growth past the first turn, the tokens it re-read over all its turns, and its compactions (full and micro). Cost includes every worker, the nested auto runs included.
+
+## Hypotheses
+
+- **C1:** the main agent's peak context is smaller with `auto` than `inline`.
+- **C2:** `auto` scores higher than `inline`.
+- **C3:** `auto` against `subagent`, for quality and for the main agent's peak context: no direction predicted (two-sided).
+
+Same decision rule as Part 1: supported only if the 95% interval excludes zero and the Holm-corrected p (across these four comparisons) is below 0.05. Each task weighs the same.
+
+## Procedure
+
+10 runs per task and arm ([plan2.txt](plan2.txt), 60 runs), after a pilot of one run per task and arm. Same harness: `sh run.sh plan2.txt 4`.
+
+# Amendment 3: no more hardening; an equivalence test (after the second pilot, before the main runs)
+
+**What the pilot showed** (26 runs, [results/](results/) repeat 1). 23 of the 26 runs got full marks. In Part 1, `single` got full marks on all five harder tasks again, and the three misses were `auto_check` on `r1_vendor` (58/61), `subagent` on `a1_configs` (39/40) and `auto` on `c2_ledger` (15/18). In Part 2 every arm got full marks on `x1_triage` and `x2_rollout`, and the nested auto runs worked: the main agent's peak context on `x1_triage` was 23.6k tokens with `auto`, 34.2k with `subagent` and 67.9k `inline` (with one compaction).
+
+**A departure from amendment 1.** Amendment 1 said to make the tasks harder again if `single` still got full marks on most of them. We don't. After two rounds, tuning the tasks until some arm fails would choose tasks for the difference they produce: the bias pre-registration is meant to prevent. The tasks stay as amendment 2 left them, and the pilot is repeat 1.
+
+**An equivalence test, so that "no contribution" can be shown too.** For each primary quality comparison (Part 1's four, Part 2's two), the arms are called **equivalent** if the 90% confidence interval of the difference lies within ±5 percentage points. That is a two one-sided tests procedure at 0.05, with a margin of 5 points chosen as the smallest difference worth paying for. So each quality hypothesis ends in one of three verdicts: a difference (the amendment 1 decision rule), equivalence within ±5 points, or neither (inconclusive). [analyze.py](analyze.py) reports all of them.
+
+Everything else stands: tasks, arms, prompts, hypotheses, the decision rule for differences, 10 repeats ([plan.txt](plan.txt), [plan2.txt](plan2.txt)).
+
+# Amendment 4: Part 2's inline and subagent arms run again, without auto (after the main runs)
+
+**The flaw.** For the arms to match, every Part 2 arm had the same allowed commands, `auto triage_log *` or `auto migrate_module *` included. auto's headless instructions tell the agent which commands it may run. So the `inline` and `subagent` agents could see that auto was there, and in 5 of the 10 `x2_rollout` `inline` runs, the agent used it: it ran `auto migrate_module` itself instead of migrating the modules in its own context. No other non-auto run did. Those runs measure a different arm, so the comparison is broken. The fault is in the design, not in the agents.
+
+**The fix.** Only the `auto` arms may run auto: the `inline` and `subagent` flows lose those allowed commands (`x2_rollout` keeps its module checker for every arm). All 40 `inline` and `subagent` runs of Part 2 run again ([plan-part2-rerun.txt](plan-part2-rerun.txt)), and the `auto` arms' runs stand. The first runs are kept in [results-part2-first/](results-part2-first/) and reported, as an observation, not a test.
+
+This was found after the main runs. It changes no hypothesis, test or task. It only restores what the design said: arms that differ in how the work is organised.
+
+## Results
+
+260 runs on 2026-12-13: Part 1, 200 (5 tasks x 4 arms x 10), and Part 2, 60 (2 x 3 x 10). auto 0.3.3, Claude Code 2.1.319, every agent `claude-haiku-5-5` at `--effort low`. No run was stopped by a usage limit. Agent spend: $6.67 for these runs. With the two pilots and the 40 Part 2 runs set aside (amendment 4), $12.02 over 340 runs. Every table: [results/summary.md](results/summary.md).
+
+### The short answer
+
+- **auto adds no quality to work one agent already does well, and that is now shown, not just not found.** On all five Part 1 tasks, every comparison of quality is equivalent within ±5 percentage points. In fact every 90% interval lies within ±2 points. A low-effort Haiku session alone got full marks in 48 of 50 runs. Neither auto's checks, nor its chains and KAT findings, nor one agent per file moved that.
+- **auto doubles the cost of such work.** $0.031 a run against $0.015 alone. Its checks cost nothing extra when they pass. The chains, and one agent per file, cost the extra.
+- **auto keeps the main agent's context small: the clearest effect measured.** When a main agent hands each part of a long job to auto and reads only the report, its peak context is 22–24k tokens instead of 35–64k, and the tokens it re-reads over the job fall by 70–80% (62k against 343k for the log triage, 65k against 222k for the migration). That is smaller than with Claude Code subagents too (-8.8k peak, and a quarter of the re-reading). The main agent doing the log triage itself had to compact its context in every run; with auto it never did.
+- **At these sizes, a smaller main context did not change quality.** The main agent working inline still got full marks in all 20 runs, compaction and all. The benefit shows in tokens, turns and headroom, not in this benchmark's scores. Expect it to matter when the work outgrows the window, which this benchmark didn't reach.
+
+### Part 1: hypotheses
+
+| | Hypothesis | Difference in quality (95% CI) | Holm p | 90% CI | Verdict |
+|---|---|---|---|---|---|
+| H1 | `auto_check` > `single` | -0.2 pp (-0.8 to 0.2) | 1.000 | -0.7 to 0.2 | Not supported. **Equivalent** within ±5 pp. |
+| H2 | `auto` > `auto_check` | +0.1 pp (-0.7 to 0.7) | 1.000 | -0.6 to 0.7 | Not supported. **Equivalent.** |
+| H3 | `auto` > `subagent` | +0.6 pp (-0.5 to 1.8) | 1.000 | -0.3 to 1.6 | Not supported. **Equivalent.** |
+| H4 | `auto` > `single` | -0.1 pp (-0.9 to 0.4) | 1.000 | -0.7 to 0.4 | Not supported. **Equivalent.** |
+| H5 | `auto` costs more than `single` | +$0.016 a run (0.015 to 0.017) | p < 0.001 | | **Supported.** |
+
+| Arm | Quality | Full marks | Cost per run | Wall | Agents per run |
+|---|---|---|---|---|---|
+| single | 100% | 48/50 | $0.015 | 57 s | 1.0 |
+| subagent | 99% | 45/50 | $0.024 | 83 s | 2.7 |
+| auto_check | 100% | 45/50 | $0.015 | 57 s | 1.0 |
+| auto | 100% | 48/50 | $0.031 | 78 s | 9.7 |
+
+The cost difference is largest for the automation task, where `auto` runs 40 agents, one per config: $0.066 a run against $0.020 for one agent doing all 40. For research and code, a chain costs about $0.009 more per run than one agent.
+
+**What the misses were**, all 14 of them. Every arm missed in at least one of these ways:
+
+- `r1_vendor`, 6 runs: Haiku read "messages of at least 1 MB can be sent" as failed by libraries that accept 2–5 MB (5 runs, in all four arms), or read "Windows Server 2016 or later" as excluding 2022 (1 `subagent` run).
+- `r2_decisions`, 3 runs (`single`, `auto_check` twice): took Pingly, the SMS provider chosen in May, missing the August email that switched to Kestrel.
+- `c2_ledger`, 3 runs (`subagent` twice, `auto` once): each fixed the amounts by adding a decimal mark per bank to the config. That is a reasonable design, and the end-to-end tests pass. But three hidden tests call `parse_amount("1,234.50")` without the bank's setting, and fail. Without those three tests, two of the three runs get full marks, and the third misses one test (it merges genuine repeat purchases). This is a limit of the grader, reported and not corrected after the fact.
+- `c1_discounts`, 1 run (`auto_check`): treated a code as expired on its expiry date.
+- `a1_configs`, 1 run (`subagent`): one subagent missed a production override (40 configs, 4 subagents).
+
+### Part 2: hypotheses
+
+| | Hypothesis | Measured | Holm p | Verdict |
+|---|---|---|---|---|
+| C1 | `auto`'s main agent peaks lower than `inline`'s | -26.6k tokens (95% CI -27.3 to -25.8) | p < 0.001 | **Supported.** |
+| C2 | `auto` scores higher than `inline` | 0.0 pp (every run got full marks) | 1.000 | Not supported. **Equivalent** within ±5 pp. |
+| C3 | `auto` against `subagent`, main peak context | -8.8k tokens (-10.1 to -7.3) | p < 0.001 | auto's main context is **smaller**. |
+| C3 | `auto` against `subagent`, quality | +4.5 pp (0.0 to 13.6) | 1.000 | **Inconclusive:** no difference shown, and not shown equivalent. |
+
+| Task | Arm | Quality | Main peak context | Main tokens re-read | Main turns | Main compactions | Cost per run |
+|---|---|---|---|---|---|---|---|
+| x1_triage | inline | 100% | 64.0k | 343k | 9.6 | 1.0 | $0.027 |
+| x1_triage | subagent | 91% | 32.3k | 247k | 9.9 | 0 | $0.046 |
+| x1_triage | auto | 100% | **23.8k** | **62k** | 3.3 | 0 | $0.047 |
+| x2_rollout | inline | 100% | 35.0k | 222k | 9.5 | 0 | $0.015 |
+| x2_rollout | subagent | 100% | 31.2k | 315k | 12.7 | 0 | $0.051 |
+| x2_rollout | auto | 100% | **22.1k** | **65k** | 4.0 | 0 | $0.064 |
+
+- **Why auto's main context is smaller than with subagents.** The `auto` main agent makes one call that runs all ten workers and returns one report, so it needs three or four turns. The `subagent` main agent starts and waits on ten subagents, needing ten to thirteen turns, and re-reads its growing conversation on each. Hence a quarter of the re-reading, not just a lower peak.
+- **The one Part 2 miss** was a `subagent` run on `x1_triage` (3/33): the main agent ended its session while its last subagent was still running, before it applied the config or wrote the report.
+- **The cost of a small main context:** `auto` cost $0.034 more per run than `inline` (1.7 to 4.3 times as much) and $0.007 more than `subagent`. Ten worker agents each read the task's instructions again.
+
+### An observation from the set-aside runs
+
+When auto was among its allowed commands (amendment 4's flaw), the `inline` main agent on `x2_rollout` chose to run `auto migrate_module` itself in 5 of 10 runs, without being told to ([results-part2-first/](results-part2-first/)). In those runs its peak context was 22–36k tokens, against 37–40k in the five that migrated inline. The `x1_triage` agents never did. It is not a test, but it shows an agent reaching for auto when the work is many similar files.
+
+### What this means for using auto
+
+- Don't use auto to make a capable model better at a job it already does well in one session: it won't, and it costs about twice as much.
+- Use auto to keep a main agent's context small during long, many-part work. It cut the main agent's peak context by a third to two thirds, and its re-reading by 70–80%. That leaves room for the rest of the session, and avoids compaction.
+- Checks cost nothing when they pass, and they caught real slips. In 3 of the 50 `auto` runs a check failed (a malformed config output twice, a failing test once), the retry was told why, and the run ended with full marks. No `auto_check` run ever failed its check, and `single` made no such slips on those tasks, so the checks rescued runs without changing the averages. Every miss that remained passed its visible check: the hidden checks were stricter than the validators and test suites a check can run, which is the usual situation in real use.

@@ -6,6 +6,7 @@ auto's benchmarks measure real agent runs on small bug-fixing repositories, each
 |---|---|---|
 | [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 171, Claude Haiku and Sonnet |
 | [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 (+6 replications), Claude Opus |
+| [Work](work/README.md) | On everyday research, code and automation work, does auto make the result better, and does it keep a main agent's context small? Pre-registered, with an equivalence test. | 260, Claude Haiku at its lowest effort |
 
 Both were run twice (most recently 2026-12-13, Claude Code 2.1.319): first with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs.
 
@@ -15,6 +16,13 @@ Both were run twice (most recently 2026-12-13, Claude Code 2.1.319): first with 
 </picture>
 
 ## What we found
+
+From the [work benchmark](work/README.md), the most recent:
+
+- **auto doesn't make a capable model better at work it already does well, and that is shown, not just not found.** On two research, two code and one automation task, auto's checks, chains and one-agent-per-file runs were equivalent in quality to one agent alone, within ±5 percentage points (every 90% interval within ±2). One low-effort Haiku session got full marks in 48 of 50 runs. auto cost about twice as much.
+- **auto keeps the main agent's context small.** A main agent that hands each part of a long job to auto and reads only the report peaked at 22–24k tokens instead of 35–64k, re-read 70–80% fewer tokens, and never had to compact. That is also smaller than with Claude Code subagents. At these sizes, quality was the same either way.
+
+From the earlier benchmarks:
 
 - **Narrow tools are the cheapest win.** Each tool's description is in the agent's context on every turn. With only the tools each flow needs, every Claude Code agent started about 13k tokens lighter (22k → 9k), and the cost per run fell 21–49% across the main arms. Refused tool calls in the context benchmark fell from 163 to 48, and no arm passed less.
 - **For a small job, one agent alone is cheapest.** In the context benchmark one agent cost $0.11 a run. Every split (subagent, chain) costs more turns and money. No agent came near its context window: the peak was 36.8k tokens of 100k, with no compactions.
