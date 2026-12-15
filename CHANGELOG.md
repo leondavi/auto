@@ -2,6 +2,10 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+- **The prompt names the work folder's large files.** Each agent's prompt now lists the largest files in its work folder (32 KB or more, up to eight, with their sizes) and asks it to search them or read only the lines it needs. An agent that starts with `ls -R` sees names, not sizes: in the context benchmark on 0.3.7, investigators read a 142 KB log whole in 3 of 6 runs of one task, about $0.19 each time, despite the general advice. With the sizes named, 12 of 12 runs searched it instead, and that task's KAT chain cost half as much ($0.299 → $0.152). Hidden, dependency and build folders are skipped, and the scan is bounded.
+
 ## 0.3.7 (2026-12-15)
 
 Fixes from a review of the 0.3.4–0.3.6 engine changes.
