@@ -7,6 +7,7 @@ auto's benchmarks measure real agent runs on small bug-fixing repositories, each
 | [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 171, Claude Haiku and Sonnet |
 | [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 per round, three rounds (+6 replications), plus 66 on retries and three-link chains, Claude Opus |
 | [Work](work/README.md) | On everyday research, code and automation work, does auto make the result better, and does it keep a main agent's context small? Pre-registered, with an equivalence test. | 260, Claude Haiku at its lowest effort |
+| [Automation](automation/README.md) | When a batch or a chain breaks partway, what does finishing it cost: `auto resume`, starting over with auto, or a plain Claude Code session? | Pilot only (one run per arm); the full run is pending. Claude Haiku at its lowest effort |
 
 The KAT and context benchmarks were run with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs (2026-12-13). The context benchmark was run a third time with auto 0.3.4's engine fixes, and extended with retries and investigate-review-fix chains on 0.3.5 (2026-12-15). All on Claude Code 2.1.319.
 
