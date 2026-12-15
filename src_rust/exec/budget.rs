@@ -5,10 +5,10 @@
 //!   the cap. An agent CLI that can stop itself at a cost (Claude Code's
 //!   `--max-budget-usd`) is given what is left, so the cap holds inside a
 //!   step too; a step stopped there goes on in its conversation while the
-//!   run has money left (or the cap is raised). With `--jobs N`, each
-//!   running step is given what is left, so N steps together can still go
-//!   over. Other agents' steps always finish, so a run can end slightly
-//!   over its cap.
+//!   run has money left (or the cap is raised), up to three times. With
+//!   `--jobs N`, each running step is given what is left, so N steps
+//!   together can still go over. Other agents' steps always finish, so a
+//!   run can end slightly over its cap.
 //! - Reaching the cap in a terminal pauses and asks: raise the cap by the
 //!   `--raise-cost` step (or by a typed amount), or stop. Without a
 //!   terminal (CI, agents, `--json`) it stops.

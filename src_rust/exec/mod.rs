@@ -690,6 +690,10 @@ fn retry_prompt(feedback: &str) -> String {
 const COST_CAP_RAISED: &str = "You were stopped partway because you reached the cost limit set for this step. You may go on: \
      carry on with the task where you left off (check the files first: your last change may be partial).\n";
 
+/// How many times one step goes on after its agent's CLI stopped it at the
+/// cost cap, before the run is stopped.
+const MAX_COST_CONTINUATIONS: u32 = 3;
+
 /// How a refused findings block (KAT) starts the attempt's error.
 pub const FINDINGS_REFUSED: &str = "findings refused (kat):";
 
@@ -799,6 +803,7 @@ fn run_attempt(
         // A hard note stopped the agent: continue the same step with it.
         // The agent's CLI stopped itself at the cost cap: once the cap is
         // raised (a person at the terminal), continue the same conversation.
+        let mut cost_stops = 0;
         while report.stopped_for_note || report.stopped_for_cost {
             if let Some(b) = &ctx.budget {
                 b.add(&report.usage, brand.id());
@@ -806,6 +811,25 @@ fn run_attempt(
             let cost_stop = report.stopped_for_cost;
             let reopen = live::reopen(brand, &report);
             if cost_stop {
+                cost_stops += 1;
+                // A guard, not the expected path: Claude Code 2.1.319's
+                // `--max-budget-usd` counts only the new process's own spend
+                // (a resumed $0.0012 conversation with a $0.0013 cap went on
+                // to $0.00206), so a continuation is not stopped at once.
+                if cost_stops > MAX_COST_CONTINUATIONS {
+                    steps.push(report);
+                    if let Some(b) = &ctx.budget {
+                        b.stop();
+                    }
+                    let why = format!(
+                        "cost limit reached: {} stopped at the cost cap {cost_stops} times in one step (continued {MAX_COST_CONTINUATIONS} times)",
+                        brand.id()
+                    );
+                    return Attempt {
+                        steps,
+                        ..failed_attempt(brand.id(), attempt, why)
+                    };
+                }
                 // Money left (the cap was raised, or the agent stopped a little
                 // under it, or another unit raised it): go on in the same
                 // conversation, given what is left now.

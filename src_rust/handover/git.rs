@@ -63,17 +63,24 @@ pub fn changed_files(dir: &Path) -> Vec<String> {
 /// `git status` as (XY code, path) pairs, with paths unquoted (`-z`, no
 /// `core.quotePath`) so names like `café.txt` come through as written.
 fn status_entries(dir: &Path) -> Vec<(String, String)> {
-    let Some(out) = git(
-        dir,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "status",
-            "--porcelain",
-            "-z",
-            "--untracked-files=all",
-        ],
-    ) else {
+    status_entries_in(dir, &[])
+}
+
+/// `status_entries` limited by pathspecs (`git status … -- <pathspecs>`).
+fn status_entries_in(dir: &Path, pathspecs: &[String]) -> Vec<(String, String)> {
+    let mut args = vec![
+        "-c",
+        "core.quotePath=false",
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+    ];
+    if !pathspecs.is_empty() {
+        args.push("--");
+        args.extend(pathspecs.iter().map(String::as_str));
+    }
+    let Some(out) = git(dir, &args) else {
         return vec![];
     };
     let mut out_entries = Vec::new();
@@ -127,18 +134,43 @@ pub fn diff_stat(dir: &Path, sha: &str) -> String {
 /// A fingerprint of the tree: HEAD plus the status listing. It changes
 /// whenever anything outside `.auto/` changes.
 pub fn fingerprint(dir: &Path) -> String {
-    let filtered: String = status_entries(dir)
+    fingerprint_without(dir, &[])
+}
+
+/// `fingerprint`, leaving out these paths as well (files or folders,
+/// relative to `dir`, with `/` between components): it changes whenever
+/// anything outside them and `.auto/` changes.
+pub fn fingerprint_without(dir: &Path, leave_out: &[String]) -> String {
+    let pathspecs = exclusions(leave_out);
+    let filtered: String = status_entries_in(dir, &pathspecs)
         .into_iter()
         .filter(|(_, p)| !p.starts_with(".auto/"))
         .map(|(c, p)| format!("{c} {p}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let diff = git(dir, &["diff", "HEAD"]).unwrap_or_default();
+    let mut diff_args = vec!["diff", "HEAD"];
+    if !pathspecs.is_empty() {
+        diff_args.push("--");
+        diff_args.extend(pathspecs.iter().map(String::as_str));
+    }
+    let diff = git(dir, &diff_args).unwrap_or_default();
     format!(
         "{}:{}",
         head(dir).unwrap_or_default(),
         fnv(&format!("{filtered}\n{diff}"))
     )
+}
+
+/// Pathspecs for the whole tree but `leave_out` (taken literally, so no
+/// name is read as a glob); none when nothing is left out.
+fn exclusions(leave_out: &[String]) -> Vec<String> {
+    let leave_out: Vec<&String> = leave_out.iter().filter(|p| !p.is_empty()).collect();
+    if leave_out.is_empty() {
+        return vec![];
+    }
+    std::iter::once(".".to_string())
+        .chain(leave_out.iter().map(|p| format!(":(exclude,literal){p}")))
+        .collect()
 }
 
 /// FNV-1a 64 (stable across Rust versions, unlike `DefaultHasher`).

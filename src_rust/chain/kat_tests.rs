@@ -519,6 +519,15 @@ fn git_init(root: &Path) {
 /// investigate (KAT) → <middle link> → fix, with `middle` the middle
 /// agent's shell script; returns the fixer's prompt.
 fn three_links(name: &str, middle: &str) -> (bool, String) {
+    three_links_with(
+        name,
+        middle,
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
+    )
+}
+
+/// `three_links` with the middle link's flow file given.
+fn three_links_with(name: &str, middle: &str, flow: &str) -> (bool, String) {
     let (mut ws, root) = fixture(name, &reply(GOOD));
     git_init(&root);
     ws.config.custom_brands.push(CustomBrand {
@@ -527,11 +536,7 @@ fn three_links(name: &str, middle: &str) -> (bool, String) {
         args: vec!["-c".into(), middle.into()],
         version_args: vec![],
     });
-    fs::write(
-        root.join("flows/review.json"),
-        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
-    )
-    .unwrap();
+    fs::write(root.join("flows/review.json"), flow).unwrap();
     let cat = Catalog::load(&ws);
     let chain = Chain::from_run(
         cat.flow("investigate").unwrap(),
@@ -571,4 +576,38 @@ fn findings_stop_at_a_link_that_edited_files_outside_its_targets() {
     );
     assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
     assert!(!prompt.contains("changed none of their files"), "{prompt}");
+}
+
+#[test]
+fn findings_pass_a_link_that_wrote_only_its_declared_output() {
+    // The reviewer writes review.md, its declared output, in the git tree:
+    // that is its job, not a change to what the investigator looked at.
+    let (_, prompt) = three_links_with(
+        "output",
+        "cat > /dev/null; printf 'looks right\\n' > review.md; echo reviewed",
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work","outputs":["review.md"]}"#,
+    );
+    assert!(
+        prompt.contains("# Findings from link 1, investigate (KAT)"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+}
+
+#[test]
+fn auto_leaves_out_only_paths_strictly_inside_the_repository() {
+    let root = std::env::temp_dir().join(format!("auto-kat-inside-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("repo/sub")).unwrap();
+    let repo = root.join("repo");
+    assert_eq!(inside(&repo, &repo.join("sub")).as_deref(), Some("sub"));
+    // Not written yet: placed by its nearest existing folder.
+    assert_eq!(
+        inside(&repo, &repo.join("sub/new/review.md")).as_deref(),
+        Some("sub/new/review.md")
+    );
+    // The repository itself, or anything outside it, is never left out.
+    assert_eq!(inside(&repo, &repo), None);
+    assert_eq!(inside(&repo, &root), None);
+    assert_eq!(inside(&repo, &root.join("elsewhere.md")), None);
 }

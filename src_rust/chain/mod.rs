@@ -33,7 +33,7 @@ pub mod resume;
 #[cfg(all(test, unix))]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Result};
@@ -772,7 +772,7 @@ impl LinkRun<'_> {
         // Content before and after, file by file (a folder target by the
         // files in it), so KAT knows exactly which files this link wrote.
         let before = crate::tree::fingerprint(&plan.targets);
-        let tree_before = tree_state(&plan);
+        let tree_before = tree_state(self.ws, &plan);
         let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
         let after = crate::tree::fingerprint(&plan.targets);
         let changed_files = crate::tree::changed(&before, &after);
@@ -781,7 +781,7 @@ impl LinkRun<'_> {
             &plan,
             !changed_files.is_empty(),
             tree_before,
-            tree_state(&plan),
+            tree_state(self.ws, &plan),
         );
         let inputs = plan.targets.clone();
         match result {
@@ -866,11 +866,47 @@ pub(super) fn link_brands(
 }
 
 /// The work folder's git tree (HEAD, status and diff), when it is in a git
-/// repository: what a link could change besides its own files.
-fn tree_state(plan: &Plan) -> Option<String> {
+/// repository: what a link could change besides its own files. Left out:
+/// the link's declared outputs (writing them is its job, not a change to
+/// what earlier links looked at), and auto's own files (its home and run
+/// history, when they are inside the repository), besides `.auto/`.
+fn tree_state(ws: &Workspace, plan: &Plan) -> Option<String> {
+    use crate::handover::git;
     let dir = &plan.workdir;
-    crate::handover::git::is_repo(dir)
-        .then(|| crate::handover::git::fingerprint(&crate::handover::git::root(dir)))
+    if !git::is_repo(dir) {
+        return None;
+    }
+    let root = git::root(dir);
+    let leave_out: Vec<String> = plan
+        .outputs
+        .iter()
+        .chain([&ws.home, &history::runs_dir(&ws.home)])
+        .filter_map(|p| inside(&root, p))
+        .collect();
+    Some(git::fingerprint_without(&root, &leave_out))
+}
+
+/// `path` relative to `root` with `/` between components, when it is
+/// strictly inside it (symlinks resolved, so `/var` and `/private/var`
+/// agree; a path that doesn't exist yet by its nearest existing folder).
+fn inside(root: &Path, path: &Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    let mut base = path.to_path_buf();
+    let mut rest = Vec::new();
+    let real = loop {
+        if let Ok(real) = base.canonicalize() {
+            break real;
+        }
+        rest.push(base.file_name()?.to_os_string());
+        base = base.parent()?.to_path_buf();
+    };
+    let rel = real.strip_prefix(&root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .chain(rest.iter().rev().map(|p| p.to_string_lossy().into_owned()))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Whether a link changed anything: its files, or anything else in its git
