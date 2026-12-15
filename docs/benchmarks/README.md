@@ -12,7 +12,7 @@ The KAT and context benchmarks were run with every tool loaded, then with each f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/benchmark-cost-dark.svg">
-  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run in each round of the benchmarks. Context benchmark, every tool loaded, then narrow tools (0.3.3), then engine fixes (0.3.4): one agent $0.196, $0.113, $0.117; subagent $0.345, $0.228, $0.231; auto chain $0.438, $0.311, $0.277; auto with KAT $0.373, $0.288, $0.235. KAT benchmark, every tool loaded then narrow tools: fixer alone $0.090 to $0.071, prose findings $0.108 to $0.063, subagent $0.113 to $0.058, KAT findings $0.094 to $0.049." width="820">
+  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run, the latest round of each benchmark. Context benchmark: one agent $0.117, subagent $0.231, auto chain $0.277, auto with KAT $0.235. KAT benchmark: fixer alone $0.071, prose findings $0.063, subagent $0.058, KAT findings $0.049." width="820">
 </picture>
 
 ## What we found
