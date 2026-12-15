@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.5"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.6"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.5"><b>Download v0.3.5</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.6"><b>Download v0.3.6</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -93,7 +93,7 @@ Every run gets the same safety net:
 | Find the best agent for a job | `auto compare <flow> -b claude,codex` | [Comparing](docs/guides/comparing-agents.md) |
 | Move work to another agent | `auto handover --to codex` | [Handover](docs/guides/agent-handover.md) |
 | Use flows as slash commands | `auto export --to claude` | [Inside agents](docs/guides/flows-inside-agents.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.5` | [CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.6` | [CI](docs/guides/automation-and-ci.md#github-actions) |
 | Watch runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
@@ -146,13 +146,12 @@ You can also use installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) from the [latest
 
 Agents use auto too. They list flows with `auto list --json`, run them, read the JSON reports, and compose new flows. Start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
 
-## What's new in 0.3.5
+## What's new in 0.3.6
 
-- **Fixed: continued conversations were charged twice.** A retry or `auto resume --continue` is now charged only what it added.
-- **Measured: retries that continue the conversation** passed 15 of 15 runs at 38% less than starting over.
-- **Verifiable downloads:** every release file has a signed build-provenance attestation (`gh attestation verify`).
+- **Release builds pinned to exact code:** every workflow action is pinned to a commit, so the signed provenance of each download can't be redirected by a moved tag.
+- **Benchmarks, easier to read:** one chart for every round, and a guide on the website to what each benchmark asks.
 
-0.3.4 made KAT chains as cheap as a subagent, and retries continue the conversation. [CHANGELOG.md](CHANGELOG.md)
+In 0.3.5: continued conversations are no longer charged twice, retries that continue the conversation were measured (15 of 15 passed, 38% cheaper), and every download can be checked with `gh attestation verify`. [CHANGELOG.md](CHANGELOG.md)
 
 ## Contributing
 
