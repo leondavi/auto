@@ -16,7 +16,16 @@
 # (each chain link, each subagent) measured from Claude Code's transcript by
 # measure.sh. Then: sh summarize.sh
 #
+# Extension arms (plan_ext.txt, summarised by summarize_ext.sh):
+#   retry_resume / retry_fresh  one complaint of t8's three reported (t8p_*),
+#       t8's full check as the flow's acceptance check, 2 retries that resume
+#       the conversation or start fresh;
+#   review / review_nopass  investigate (KAT) -> review (KAT, reads only) ->
+#       fix; review_nopass runs $AUTO_NOPASS, the same auto built with KAT
+#       packets delivered to the next link only (as before 0.3.4).
+#
 # Tasks come from tasks/ here, or from ../kat/tasks (the KAT benchmark's).
+# A task folder with a `base` file uses that task's repository and check.
 # Environment: AUTO (the auto binary), CTX_BENCH_WORK (scratch folder),
 # CTX_BENCH_CAP (--max-cost per run in USD, default 5).
 set -u
@@ -41,15 +50,19 @@ fi
 task=$2 arm=$3 rep=$4
 id="$task.$arm.$rep"
 t="$bench/tasks/$task"
-[ -d "$t/repo" ] || t="$bench/../kat/tasks/$task"
-[ -d "$t/repo" ] || { echo "no task $task" >&2; exit 2; }
+[ -d "$t/repo" ] || [ -f "$t/base" ] || t="$bench/../kat/tasks/$task"
+# A task with a `base` file is another task's repository and check, with
+# its own task.txt (t8p_*: one complaint of t8's three).
+src=$t
+[ -f "$t/base" ] && src="$bench/tasks/$(cat "$t/base")"
+[ -d "$src/repo" ] || { echo "no task $task" >&2; exit 2; }
 rel="$bench/relevant/$task.txt"
 w="$work/$id/work"
 out="$results/$id"
 hist="$work/history"
 rm -rf "$work/$id" "$out"
 mkdir -p "$w" "$out" "$hist"
-cp -R "$t/repo/." "$w/"
+cp -R "$src/repo/." "$w/"
 git -C "$w" init -q
 git -C "$w" add -A
 git -C "$w" -c user.email=bench@example.com -c user.name=bench commit -q -m "task $task"
@@ -59,18 +72,31 @@ case "$arm" in
   subagent) flow=fix_subagent ;;
   auto)     flow=chain_auto ;;
   auto_kat) flow=chain_kat ;;
+  # Retries: one complaint reported, the task's full check as the flow's
+  # acceptance check; a retry resumes the conversation, or starts fresh.
+  retry_resume) flow=fix_gated ;;
+  retry_fresh)  flow=fix_gated_fresh ;;
+  # investigate (KAT) -> review (KAT, reads only) -> fix. review_nopass runs
+  # AUTO_NOPASS: this auto with packets delivered to the next link only.
+  review)        flow=chain_review ;;
+  review_nopass) flow=chain_review ;;
   *) echo "unknown arm $arm" >&2; exit 2 ;;
 esac
+bin=$AUTO
+[ "$arm" = review_nopass ] && bin=${AUTO_NOPASS:?set AUTO_NOPASS to the no-pass-through build}
+extra=""
+case "$arm" in retry_*) extra="$src/check.sh" ;; esac
 export AUTO_HISTORY_DIR="$hist"
 task_text=$(cat "$t/task.txt")
 
 started=$(date +%s)
-( cd "$w" && "$AUTO" --home "$bench" "$flow" --path . --var "task=$task_text" \
+( cd "$w" && "$bin" --home "$bench" "$flow" --path . --var "task=$task_text" \
+    ${extra:+--var "acceptance=$extra"} \
     --json --tag ctx-bench --max-cost "$cap" ) > "$out/report.json" 2> "$out/stderr.txt"
 code=$?
 ended=$(date +%s)
 
-sh "$t/check.sh" "$w" > "$out/check.txt" 2>&1
+sh "$src/check.sh" "$w" > "$out/check.txt" 2>&1
 check=$?
 git -C "$w" add -A -- . ':!findings.md' 2>/dev/null
 git -C "$w" diff --cached HEAD > "$out/diff.patch"
@@ -96,8 +122,9 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
   tr="$proj/$session.jsonl"
   [ -f "$tr" ] || continue
   case "$arm:$link" in
-    auto*:0) role=investigator ;;
-    auto*:*) role=fixer ;;
+    auto*:0|review*:0) role=investigator ;;
+    review*:1) role=reviewer ;;
+    auto*:*|review*:*) role=fixer ;;
     subagent:*) role=main ;;
     *) role=solo ;;
   esac

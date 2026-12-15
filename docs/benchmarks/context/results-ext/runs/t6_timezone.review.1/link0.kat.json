@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3089,
+  "max_bytes": 12288,
+  "admitted_at": 1797354656143,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work"
+  ],
+  "git_head": "8e9d0669fb64",
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but ignores it, so every store gets the UTC day [utc_midnight, +86400). SYD (+39600) is counted from 11:00 local time. Rounding is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window reads the offset, then sets start to the UTC midnight argument unchanged and end to +86400; the offset is never used",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "offset unused",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "stores.tsv gives SYD an offset of 39600 and NYC -18000",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "UTC+11",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows SYD's window starting at the UTC midnight 1796256000 even though tz_offset=39600",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "window not shifted",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "NYC's window is also unshifted",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/logs/report.log",
+          "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "shows": "same bug",
+          "lines": [
+            1654,
+            1654
+          ],
+          "matches": 1,
+          "quoted": "1796259566 INFO report window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "report.sh filters sales by the window that day_window returns",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/bin/report.sh",
+          "exact": "$2 == s && $1 >= a && $1 < b { print $3 }",
+          "shows": "the window decides which rows are counted",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "total=$(awk -v s=\"$store\" -v a=\"$start\" -v b=\"$end\" '$2 == s && $1 >= a && $1 < b { print $3 }' \"$sales\" | sum_amounts)",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: start=$(( $2 - offset )); end=$(( start + 86400 )) in lib/window.sh (offset = seconds east of UTC). SYD would start at 1796216400.",
+      "test": "Run sh bin/report.sh SYD 1796256000 before and after the change; check that the stderr window line shows start=1796216400."
+    },
+    {
+      "claim": "The float drift warnings (<0.001) and the TODO in lib/sum.sh are red herrings",
+      "test": "Check that the drift is far below 0.005, so it cannot change a two-decimal total."
+    }
+  ],
+  "open_questions": [
+    "What the store's till total is for SYD on 2026-12-03, to compare against"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "apply the offset in day_window"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "data/sales.tsv",
+      "reason": "not needed to find the cause"
+    }
+  ],
+  "notes": []
+}

@@ -39,6 +39,12 @@ pub struct StepReport {
     /// The agent conversation this step ran in, and how to get back in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// What the conversation has cost in all, as the agent CLI reported it,
+    /// when that includes earlier steps: Claude Code's cost for a resumed
+    /// conversation counts the conversation it continued. `usage.cost_usd`
+    /// is this step's own share.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_cost_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
     /// Tool calls the agent was refused because they needed an approval a

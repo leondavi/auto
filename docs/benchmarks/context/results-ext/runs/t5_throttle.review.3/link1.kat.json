@@ -1,0 +1,147 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4114,
+  "max_bytes": 12288,
+  "admitted_at": 1797355333710,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work"
+  ],
+  "git_head": "acdc3b9a565d",
+  "summary": "Confirmed: bucket_of in lib/clientid.sh truncates at the first dash, so customer-prod/test and zeta-prod/staging share one 10/min bucket; the gateway's own DEBUG lines log bucket=customer and bucket=zeta. Fix belongs in clientid.sh. limiter.sh (10/60s) matches the plan.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases the id and strips everything from the first dash onward",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "first-dash truncation",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The gateway's limiter logs the merged bucket names customer and zeta, not the per-environment ids",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "merged customer bucket",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "merged zeta bucket",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed 60s window with LIMIT=10, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "Counting request lines with awk gives 429s: customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63; none for webapp, partner42, billing-svc, mobile-ios or mobile-android. The previous step's counts (135/91/115/127) look doubled, probably because DEBUG lines were counted too",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/orders status=200 latency_ms=123",
+          "lines": [
+            15,
+            15
+          ],
+          "matches": 3,
+          "quoted": "1796374816 INFO gateway req=000013 client=customer-test path=/v2/orders status=200 latency_ms=123",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Other dashed ids exist: billing-svc (bucket billing, alone) and mobile-ios/mobile-android (both bucket mobile, which the comment says is intended)",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.3/work/lib/clientid.sh",
+          "exact": "SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Enforcement (or the first-dash stripping) went live around window 29939605: before it, buckets reached 16-20 requests a minute (customer 20, zeta 20, partner42 16) with zero 429s, and the DEBUG count= values are not monotonic within a window, so the log was not produced by exactly this code",
+      "test": "awk: per bucket, compare requests per int(ts/60) window with 429s; first DEBUG line is at ts 1796376330"
+    },
+    {
+      "claim": "Keeping the full lowercased id (or stripping only an allowlist such as -ios/-android) removes all 429s for the customer and zeta environments unless one environment alone exceeds 10 a minute",
+      "test": "Build a 'ts client' requests file from the log's req lines with awk, run sh bin/serve.sh on it before and after the fix, and compare 429s per client"
+    }
+  ],
+  "open_questions": [
+    "Which SDK suffixes really need stripping (only -ios/-android?), and should billing-svc keep its full id? Nothing in the repo lists them."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of: stop truncating at the first dash; keep the full lowercased id, or strip only allowlisted SDK suffixes; leave limiter.sh alone"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "README.md",
+      "reason": "not read; may document the client id/suffix rules"
+    }
+  ],
+  "notes": []
+}

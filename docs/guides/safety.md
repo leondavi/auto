@@ -84,6 +84,16 @@ Nobody is there to approve a command in a headless run. With the default autonom
 - An agent that can't finish says `AUTO_FAILED: <reason>`, and auto reports that reason.
 - A failed run can be continued with `auto resume`, keeping the work that succeeded ([Resuming](resuming.md)).
 
+## Checking a download
+
+Every file of a release from 0.3.5 on comes with a signed build-provenance attestation: proof that it was built by this repository's release workflow, from the tagged commit, and not changed since. With the GitHub CLI:
+
+```bash
+gh attestation verify auto_0.3.5_amd64.deb --repo leondavi/auto
+```
+
+Releases before 0.3.5 have no attestation; check those against the release's `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`).
+
 ## Where the protections end
 
 - **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one.

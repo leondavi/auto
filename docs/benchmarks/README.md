@@ -26,6 +26,8 @@ From the context benchmark's third run (2026-12-15, auto 0.3.4):
 
 - **A KAT chain now costs what a subagent costs.** After fixes in auto's engine, the KAT chain cost $0.235 a run against $0.231 for Claude Code's subagent, down from $0.288, and passed all 18 runs. Most of the gap had been one task where auto's guidance led the investigator to read a whole log; the rest was each link writing the same tool definitions to the prompt cache again. Cache writes, not re-reads, are what make a chain cost more.
 
+- **A retry that continues its conversation is cheaper and doesn't undo its own work.** With an acceptance check that failed the first attempt, retries that continued the conversation passed 15 of 15 runs at 38% less than retries that started over, which passed 13 of 15: both failures were a fresh retry that broke what the previous attempt had fixed. Passing a KAT packet on past a reviewer that made its own packet added 4% and changed nothing: 18 of 18 either way.
+
 From the earlier benchmarks:
 
 - **Narrow tools are the cheapest win.** Each tool's description is in the agent's context on every turn. With only the tools each flow needs, every Claude Code agent started about 13k tokens lighter (22k → 9k), and the cost per run fell 21–49% across the main arms. Refused tool calls in the context benchmark fell from 163 to 48, and no arm passed less.

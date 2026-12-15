@@ -1,0 +1,146 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3401,
+  "max_bytes": 12288,
+  "admitted_at": 1797355287080,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work"
+  ],
+  "git_head": "acdc3b9a565d",
+  "summary": "bucket_of strips everything after the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one 10/min bucket. Fix belongs in lib/clientid.sh; the limiter stays at 10/60s.",
+  "claims": [
+    {
+      "claim": "bucket_of keeps only the text before the first dash of the lower-cased id",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "longest suffix from first dash removed",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the stripping is meant only for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash",
+          "shows": "intent",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is fixed-window, 10 per bucket per 60 s, keyed by the bucket",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket is the limiter key",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Every 429 in the log goes to a dashed customer-* or zeta-* client; the first appears at ts 1796376330",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/logs/gateway.log",
+          "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "first 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review_nopass.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "prod also throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The merged buckets push customer-prod+test and zeta-prod+staging over 10/min together, which causes the extra 429s",
+      "test": "Replay the log's (ts, client) pairs through sh bin/serve.sh before and after the fix and compare the 429s"
+    },
+    {
+      "claim": "The production gateway only started using this logic around ts 1796376330, since webapp (12/min) and mobile-* (would merge into 'mobile') show no 429s",
+      "test": "Count requests per client per minute before and after ts 1796376330 with awk"
+    }
+  ],
+  "open_questions": [
+    "Which exact release-suffix formats must still be stripped? The log ids contain none.",
+    "Why do clients over 10/min in a calendar minute show no 429s?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix the bucket key so env names like -prod and -test stay distinct; only strip real release suffixes"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only summarised with awk, not read in full"
+    }
+  ],
+  "notes": []
+}

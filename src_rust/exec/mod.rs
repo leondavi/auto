@@ -105,6 +105,9 @@ pub struct UnitSpec {
     /// Continue this agent conversation (agent id, conversation id) on the
     /// first attempt with that agent, instead of starting a new one.
     pub conversation: Option<(String, String)>,
+    /// What that conversation had cost in all when it was recorded (the
+    /// earlier run counted it already).
+    pub conversation_cost: Option<f64>,
 }
 
 /// Ask an agent one read-only question and return its final message and
@@ -241,6 +244,9 @@ struct Try<'a> {
     /// `conversation` is the failed attempt's own (a retry): the first step
     /// is sent only what went wrong, not the whole prompt again.
     retry_in_conversation: bool,
+    /// What each conversation the unit ran in has cost in all, as reported:
+    /// a step that continues one is charged only for what it added.
+    counted: &'a [(String, f64)],
     /// The agent gets notes between tool calls (Claude Code's hooks).
     hooks: bool,
     /// When the unit's first attempt started, and (for `must_edit`) its
@@ -437,6 +443,14 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let label = unit_label(ctx.flow, &paths);
     let unit_started = std::time::SystemTime::now();
     let mut baseline: Option<Vec<(PathBuf, u64)>> = None;
+    // A conversation an earlier run recorded: what it had cost then.
+    let mut counted: Vec<(String, f64)> = spec
+        .conversation
+        .as_ref()
+        .zip(spec.conversation_cost)
+        .map(|((_, id), cost)| (id.clone(), cost))
+        .into_iter()
+        .collect();
 
     for brand_id in &ctx.chain {
         let Some(brand) = brands::find(&ctx.ws.config, brand_id) else {
@@ -544,12 +558,14 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     previous: previous.as_deref(),
                     conversation,
                     retry_in_conversation,
+                    counted: &counted,
                     hooks,
                     unit_started,
                     baseline: baseline.as_deref(),
                 },
             );
             let ok = result.ok;
+            counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
                 return finish(
@@ -620,6 +636,39 @@ fn retry_session(
     })
 }
 
+/// A step that continued a conversation is charged only for what it added:
+/// Claude Code reports a resumed conversation's cost including the one it
+/// continued, which auto already counted. (Its token counts are the step's
+/// own.) Remembers the conversation's new total for the steps after it.
+fn charge_own_share(
+    report: &mut StepReport,
+    session: &brands::session::Session,
+    counted: &mut Vec<(String, f64)>,
+) {
+    let continued = match session {
+        brands::session::Session::Resume { id, .. } => Some(id.as_str()),
+        _ => None,
+    };
+    let before =
+        continued.and_then(|id| counted.iter().rev().find(|(s, _)| s == id).map(|(_, c)| *c));
+    if let (Some(total), Some(before)) = (report.usage.cost_usd, before) {
+        report.session_cost_usd = Some(total);
+        report.usage.cost_usd = Some((total - before).max(0.0));
+    }
+    counted.extend(conversation_costs(std::slice::from_ref(report)));
+}
+
+/// Each step's conversation and what it had cost in all, as reported.
+fn conversation_costs(steps: &[StepReport]) -> Vec<(String, f64)> {
+    steps
+        .iter()
+        .filter_map(|s| {
+            let total = s.session_cost_usd.or(s.usage.cost_usd)?;
+            Some((s.session.clone()?, total))
+        })
+        .collect()
+}
+
 /// The prompt of a retry that goes back into the failed attempt's
 /// conversation: the agent already has the task, so only what went wrong.
 fn retry_prompt(feedback: &str) -> String {
@@ -672,6 +721,7 @@ fn run_attempt(
             .map_or_else(|| fingerprint(&plan.targets), <[_]>::to_vec)
     });
     let mut steps = Vec::new();
+    let mut counted = t.counted.to_vec();
     for (i, step) in plan.steps.iter().enumerate() {
         if ctx.output == Output::Tee {
             term::step_banner(i + 1, plan.steps.len(), &step.label);
@@ -739,6 +789,7 @@ fn run_attempt(
         };
         req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
         let mut report = run_step(ctx, &agent, &req, &step.label, t.unit);
+        charge_own_share(&mut report, &req.session, &mut counted);
         // A hard note stopped the agent: continue the same step with it.
         // The agent's CLI stopped itself at the cost cap: once the cap is
         // raised (a person at the terminal), continue the same conversation.
@@ -791,6 +842,7 @@ fn run_attempt(
             }
             req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
             report = run_step(ctx, &agent, &req, &step.label, t.unit);
+            charge_own_share(&mut report, &req.session, &mut counted);
         }
         // A headless agent can't ask for approval: say what it was refused,
         // even when it worked around it and the step looks fine.
@@ -1081,6 +1133,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         duration_ms: ms(r.duration),
         usage: parsed.as_ref().map(|p| p.usage).unwrap_or_default(),
         session: parsed.as_ref().and_then(|p| p.session_id.clone()),
+        session_cost_usd: None,
         resume: None,
         denied: parsed
             .as_ref()

@@ -225,13 +225,18 @@ pub(super) fn conversations(
         // The conversation of the last attempt that recorded one.
         let session = r.before.recorded().and_then(|u| {
             u.report.attempts.iter().rev().find_map(|a| {
-                let id = a.steps.first()?.session.clone()?;
-                Some((a.brand.clone(), id))
+                let step = a.steps.first()?;
+                let id = step.session.clone()?;
+                let cost = step.session_cost_usd.or(step.usage.cost_usd);
+                Some((a.brand.clone(), id, cost))
             })
         });
         match session {
-            Some((brand, id)) if brand == first => r.spec.conversation = Some((brand, id)),
-            Some((brand, _)) => warnings.push(format!(
+            Some((brand, id, cost)) if brand == first => {
+                r.spec.conversation = Some((brand, id));
+                r.spec.conversation_cost = cost;
+            }
+            Some((brand, _, _)) => warnings.push(format!(
                 "--continue: {label} last ran with {brand}, not {first}, so it {fresh}"
             )),
             None => warnings.push(format!(

@@ -1260,3 +1260,44 @@ fn chain_links_that_differ_only_by_edit_load_the_same_tools() {
         "{alone:?}"
     );
 }
+
+#[test]
+fn a_continued_conversation_is_charged_only_for_what_it_added() {
+    use brands::session::Session;
+    // Claude Code 2.1.319: a fork of a $0.0012 conversation that added
+    // $0.00035 reports total_cost_usd 0.00155.
+    let step = |session: &str, cost: f64| StepReport {
+        session: Some(session.into()),
+        usage: crate::usage::Usage {
+            cost_usd: Some(cost),
+            ..Default::default()
+        },
+        ..StepReport::default()
+    };
+    let mut counted = Vec::new();
+    let mut first = step("a", 0.0012);
+    charge_own_share(&mut first, &Session::New, &mut counted);
+    assert_eq!(first.usage.cost_usd, Some(0.0012));
+    assert_eq!(
+        first.session_cost_usd, None,
+        "a new conversation's cost is its own"
+    );
+    let resumed = |id: &str| Session::Resume {
+        id: id.into(),
+        fork: true,
+        into: None,
+    };
+    let mut retry = step("b", 0.00155);
+    charge_own_share(&mut retry, &resumed("a"), &mut counted);
+    assert!((retry.usage.cost_usd.unwrap() - 0.00035).abs() < 1e-12);
+    assert_eq!(retry.session_cost_usd, Some(0.00155));
+    // A second retry forks the first retry's copy: again only what it added.
+    let mut again = step("c", 0.0020);
+    charge_own_share(&mut again, &resumed("b"), &mut counted);
+    assert!((again.usage.cost_usd.unwrap() - 0.00045).abs() < 1e-12);
+    // A conversation auto never counted (a stopped step printed no cost):
+    // the whole reported cost is new to the run.
+    let mut unknown = step("d", 0.003);
+    charge_own_share(&mut unknown, &resumed("zzz"), &mut counted);
+    assert_eq!(unknown.usage.cost_usd, Some(0.003));
+}

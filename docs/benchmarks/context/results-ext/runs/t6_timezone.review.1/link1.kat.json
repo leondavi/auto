@@ -1,0 +1,131 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3087,
+  "max_bytes": 12288,
+  "admitted_at": 1797354684096,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work"
+  ],
+  "git_head": "8e9d0669fb64",
+  "summary": "Confirmed: day_window in lib/window.sh ignores the store offset, so non-UTC stores (SYD, NYC) get the UTC day. Rounding drift max 0.000996 is irrelevant. Correct SYD 2026-12-03 total computed as 2192.90 (48 rows) vs current 2106.81.",
+  "claims": [
+    {
+      "claim": "day_window reads offset but sets start/end from the UTC midnight argument only",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "offset unused",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "Store offsets: SYD 39600, NYC -18000, LON 0",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/data/stores.tsv",
+          "exact": "NYC\t-18000",
+          "shows": "NYC also affected; LON unaffected",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "NYC -18000",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "Summing is float with a single %.2f at the end; logged drift warnings are below 0.001 (running awk over the log, the max was 0.000996)",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/lib/sum.sh",
+          "exact": "printf \"%.2f\\n\", s",
+          "shows": "single rounding",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        },
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/logs/report.log",
+          "exact": "float drift 0.000477 in partial",
+          "shows": "drift tiny",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "1796256323 WARN sum float drift 0.000477 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "bin/report.sh's stderr line has no tz_offset field, unlike the log lines",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review.1/work/bin/report.sh",
+          "exact": "echo \"window store=$store start=$start end=$end\" >&2",
+          "shows": "log may come from a slightly different version",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "echo \"window store=$store start=$start end=$end\" >&2",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: in lib/window.sh set start=$(( $2 - offset )); end=$(( start + 86400 )). The SYD total for 1796256000 should become 2192.90 (currently 2106.81).",
+      "test": "sh bin/report.sh SYD 1796256000 should print start=1796216400 and SYD 2192.90; NYC start should be 1796274000; LON unchanged"
+    },
+    {
+      "claim": "Fixed offsets in stores.tsv ignore daylight saving; fine for December but wrong for other seasons",
+      "test": "Check whether the report must handle non-December dates; if so, offsets need to be per date"
+    }
+  ],
+  "open_questions": [
+    "Actual SYD till total for 2026-12-03, to confirm against 2192.90"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "only place the fix is needed"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "data/sales.tsv",
+      "reason": "only aggregated with awk, not inspected row by row"
+    }
+  ],
+  "notes": []
+}

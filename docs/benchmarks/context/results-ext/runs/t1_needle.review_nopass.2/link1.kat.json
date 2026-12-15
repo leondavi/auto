@@ -1,0 +1,127 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3043,
+  "max_bytes": 12288,
+  "admitted_at": 1797354919000,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work"
+  ],
+  "git_head": "15c10aaef79a",
+  "summary": "Confirmed: the 9 amounts parse.awk dropped for having thousands separators add up to exactly the 19522.25 gap; the other drops are legitimate. Fix belongs in lib/parse.awk.",
+  "claims": [
+    {
+      "claim": "parse.awk's amount regex has no comma, and the amount is only trimmed before the check",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "commas rejected",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        },
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work/lib/parse.awk",
+          "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)",
+          "shows": "trim line; insert comma strip after it",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows comma-formatted amounts dropped as not numbers",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "The pipeline is clean -> parse -> dedupe -> sum; clean.awk only strips CRs, headers and blank lines",
+      "evidence": [
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work/bin/ingest.sh",
+          "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        },
+        {
+          "path": "lib/clean.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t1_needle.review_nopass.2/work/lib/clean.awk",
+          "exact": "# Remove carriage returns, header lines and blank lines.",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "# Remove carriage returns, header lines and blank lines.",
+          "size": 140,
+          "hash": "01778163d6b0ba0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The 9 not-a-number amounts, commas removed, sum to 19522.25 (= bank minus reported); verified by me: awk output '9 19522.25'",
+      "test": "awk '/not a number/{s=$0;sub(/.*amount \"/,\"\",s);sub(/\".*/,\"\",s);gsub(/,/,\"\",s);t+=s;n++}END{printf \"%d %.2f\\n\",n,t}' logs/ingest-2026-11-30.log"
+    },
+    {
+      "claim": "The other drops are legitimate: 29 bad date, 7 empty id (45 parse drops in total with the 9 amounts), 374 duplicate id; the mirror timeouts are retries, not drops",
+      "test": "count WARN messages in the log by type"
+    }
+  ],
+  "open_questions": [
+    "Could decimal-comma amounts (12,50) ever arrive? Stripping every comma would read that as 1250; a stricter thousands pattern would be safer."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "add gsub(/,/,\"\",amount) after line 5, before the line-14 check"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "lib/sum.awk",
+      "reason": "not read; assumed to sum field 3"
+    },
+    {
+      "path": "lib/dedupe.awk",
+      "reason": "not read"
+    }
+  ],
+  "notes": []
+}

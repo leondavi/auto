@@ -1,0 +1,155 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3596,
+  "max_bytes": 12288,
+  "admitted_at": 1797355076302,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work"
+  ],
+  "git_head": "71400e7ee8b8",
+  "summary": "Confirmed: day_window ignores the store's tz offset, so every non-UTC store gets the UTC day. NYC is affected too (missed earlier), and sales.tsv has no NYC rows after UTC Dec 4 00:00, so NYC's local Dec 3 can't be complete. Fix goes in lib/window.sh.",
+  "claims": [
+    {
+      "claim": "window.sh reads offset but start/end don't use it",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "offset unused",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "Log shows NYC also run over the UTC window despite tz_offset=-18000",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/logs/report.log",
+          "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "shows": "NYC unshifted",
+          "lines": [
+            1654,
+            1654
+          ],
+          "matches": 1,
+          "quoted": "1796259566 INFO report window store=NYC start=1796256000 end=1796342400 tz_offset=-18000",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "Current report.sh doesn't print tz_offset, so the log came from a different code version; its SYD total differs from current data",
+      "evidence": [
+        {
+          "path": "bin/report.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/bin/report.sh",
+          "exact": "echo \"window store=$store start=$start end=$end\" >&2",
+          "shows": "no tz_offset field",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "echo \"window store=$store start=$start end=$end\" >&2",
+          "size": 548,
+          "hash": "d53829a51e9c9284"
+        },
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/logs/report.log",
+          "exact": "SYD rows=48 total=141236.17",
+          "shows": "differs from current 2106.81",
+          "lines": [
+            1214,
+            1214
+          ],
+          "matches": 1,
+          "quoted": "1796258697 INFO report SYD rows=48 total=141236.17",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "Float drift in the log is under 0.001 per partial, so it can't explain the gap",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/logs/report.log",
+          "exact": "WARN  sum     float drift 0.000477 in partial (rounded at end)",
+          "shows": "sub-cent drift",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "1796256323 WARN sum float drift 0.000477 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "Store offsets: SYD +39600, LON 0, NYC -18000",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/data/stores.tsv",
+          "exact": "NYC\t-18000",
+          "shows": "NYC is west of UTC",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "NYC -18000",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: start=$(( $2 - offset )); end=$(( start + 86400 )). On current data this gives SYD 48 rows/2192.90 (now 2106.81) and NYC 38 rows/2225.52 (now 48/2725.90); LON is unchanged.",
+      "test": "after the fix: sh bin/report.sh SYD 1796256000 ; sh bin/report.sh NYC 1796256000 ; sh bin/report.sh LON 1796256000"
+    },
+    {
+      "claim": "NYC's local Dec 3 is incomplete in sales.tsv: the latest NYC row is 1796342021 and none falls in 1796342400..1796360400",
+      "test": "awk -F'\\t' '$2==\"NYC\"&&$1>=1796342400' data/sales.tsv (no output)"
+    }
+  ],
+  "open_questions": [
+    "Should the report refuse to run, or warn, when a western store's local day goes past the data loaded so far (NYC needs the next UTC day's sales)?",
+    "DST isn't handled: offsets are fixed numbers in stores.tsv"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "apply the offset to start/end"
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "optionally log the offset; check SYD/NYC/LON after the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "only the window/total/WARN lines were searched"
+    }
+  ],
+  "notes": []
+}

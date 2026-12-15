@@ -8,6 +8,9 @@
 #   auto_<v>_amd64.deb / auto_<v>_arm64.deb     Debian / Ubuntu
 #   auto-<target>.tar.gz / .zip                 plain binaries for the install scripts
 #   SHA256SUMS
+# and a signed build-provenance attestation for every file, so a download can
+# be checked against this repository's release workflow:
+#   gh attestation verify <file> --repo leondavi/auto
 # Review the draft, then publish it.
 #
 # macOS signing: without secrets the app is signed ad-hoc (users right-click
@@ -100,6 +103,12 @@ jobs:
     name: Draft release
     needs: build
     runs-on: ubuntu-latest
+    # A job's permissions replace the workflow's: contents to create the
+    # release, id-token and attestations to sign the provenance (Sigstore).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -109,6 +118,12 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      # Proves each file was built by this workflow, from this repository and
+      # commit. Covers releases from 0.3.5 on; older ones have SHA256SUMS only.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
