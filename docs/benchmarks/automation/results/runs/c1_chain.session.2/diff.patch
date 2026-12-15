@@ -1,0 +1,53 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..2e985d1 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day`; never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..74c4f7c
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,18 @@
++Verdict: PASS
++
++Acceptance run (python3 tools/acceptance.py, after the fix):
++
++    acceptance: 30 of 30 invoices match, month totals match: PASS
++
++Before the fix the same command gave `19 of 30 invoices match, month totals differ: FAIL`, with 11 mismatches and a month total of 316102.65 against the signed-off 339087.09.
++
++Complaint 1 (BUG-212): weekend invoices converted at the wrong day's rate.
++- Resolved. Cause: `Rates.rate_on` in fxreport/rates.py used the first rate on or after the invoice date, so Saturday and Sunday invoices took Monday's rate. It now takes the last rate published before the date, as docs/RATES.md requires.
++- Evidence: INV-30106 (2026-03-07, USD) now matches the signed-off amount; before the fix it was 17213.04 against 17152.16. All other weekend invoices (INV-30116, 30117, 30118, 30120, 30121, 30124, 30129) also match in the run above.
++
++Complaint 2 (BUG-212): JPY invoices 100 times too small.
++- Resolved. Cause: `from_minor` in fxreport/money.py always divided by 100. It now divides by 10 to the power of the currency's decimals from `CURRENCY_DECIMALS`, so JPY and KRW (zero decimals) are no longer scaled by 100.
++- Evidence: INV-30122 (JPY 1250000) now gives 7724.15, matching the signed-off value (before: 77.24). INV-30128 (JPY) and INV-30125 (KRW) also match in the run above.
++
++Unit tests: `python3 -m unittest discover -s tests` passes (7 tests).
++Acceptance data was not changed.

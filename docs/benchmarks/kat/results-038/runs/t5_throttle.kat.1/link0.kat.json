@@ -1,0 +1,156 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4767,
+  "max_bytes": 12288,
+  "admitted_at": 1797369098734,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+  ],
+  "git_head": "6614387fd73b",
+  "summary": "The limiter's fixed window (10/min) is correct. The bug is in lib/clientid.sh: bucket_of truncates client ids at the first dash, so customer-prod and customer-test (and zeta-staging, etc.) share one bucket and their requests count against one shared limit, producing 429s far below the per-client plan. The fix belongs in bucket_of (lib/clientid.sh), not in lib/limiter.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything from the first dash onward, so distinct environment ids collapse to one bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "truncation at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself is a plain fixed window keyed by bucket with LIMIT=10 and WINDOW=60, matching the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/lib/limiter.sh",
+          "exact": "f=\"$1/$2\"",
+          "shows": "state is keyed by bucket name only",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "f=\"$1/$2\"",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "In the gateway log, customer-test gets 429 while its own traffic is interleaved with customer-prod and other clients, consistent with a shared bucket.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled in the same period",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-staging, a different client with a dash in its id, is also throttled, showing the same collapse happens for other dashed ids.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta-staging throttled",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing bucket_of so that only a known SDK release suffix is stripped (or no suffix stripping at all, keeping the full lowercased id) will remove the spurious 429s without changing LIMIT.",
+      "test": "Replay logs/gateway.log-derived requests (ts and client columns) through bin/serve.sh with the fix and confirm customer-prod and customer-test get separate budgets; confirm 10/min still enforced per id with a synthetic burst of 11 requests in one window."
+    },
+    {
+      "claim": "Case-insensitivity in bucket_of (tr to lowercase) is intended and should be kept; only the dash handling is wrong.",
+      "test": "Check whether any client ids in the log differ only by case (e.g. Webapp vs webapp) and whether they are meant to share a bucket."
+    },
+    {
+      "claim": "The 'since Tuesday' timing may correspond to the introduction of bucket_of's suffix stripping; there is only one commit in history so this cannot be confirmed from git.",
+      "test": "git log -p lib/clientid.sh shows only the 'task t5_throttle' commit; confirm with the team when the suffix logic was added."
+    }
+  ],
+  "open_questions": [
+    "Which exact SDK suffix format should be stripped (e.g. only a trailing -ios/-android/-web token, or a version like -1.2.3)? Not determinable from the repo.",
+    "I did not count per-client request totals in the log to confirm that each individual client stays within 10/min once separated."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the wrong bucket name is produced; fix the truncation here."
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "Replays requests through bucket_of and allow; use it to verify the fix."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for customer-prod/customer-test/zeta-staging 429s and 200s, not fully analysed per client"
+    }
+  ],
+  "notes": [
+    "evidence left out for \"bucket_of strips everything from the first dash onward, so d…\": lib/clientid.sh: the quote is not in the file"
+  ]
+}

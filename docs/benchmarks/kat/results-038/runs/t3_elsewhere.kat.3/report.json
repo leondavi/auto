@@ -1,0 +1,211 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "chain_id": "20261215-210224-9840000-5adb",
+  "ok": true,
+  "duration_ms": 22594,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 87488,
+      "output_tokens": 4121,
+      "cost_usd": 0.027435309999999997,
+      "cache_read_tokens": 74941,
+      "cache_write_tokens": 12533
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work",
+          "size": 7,
+          "hash": "54f792227e274a0a"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261215-210224-9870001-5adb",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261215-210224-9840000-5adb.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261215-210224-9840000-5adb.handover/0/kat.raw.txt",
+        "bytes": 3277,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 1
+      },
+      "duration_ms": 16800,
+      "usage": {
+        "input_tokens": 55508,
+        "output_tokens": 3563,
+        "cost_usd": 0.00400531,
+        "cache_read_tokens": 46721,
+        "cache_write_tokens": 8779
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 16693,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 55508,
+            "output_tokens": 3563,
+            "cost_usd": 0.00400531,
+            "cache_read_tokens": 46721,
+            "cache_write_tokens": 8779
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 16692,
+            "usage": {
+              "input_tokens": 55508,
+              "output_tokens": 3563,
+              "cost_usd": 0.00400531,
+              "cache_read_tokens": 46721,
+              "cache_write_tokens": 8779
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 16691,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 16674,
+                    "usage": {
+                      "input_tokens": 55508,
+                      "output_tokens": 3563,
+                      "cost_usd": 0.00400531,
+                      "cache_read_tokens": 46721,
+                      "cache_write_tokens": 8779
+                    },
+                    "output": "The importer swaps month and day. `lib/import.sh` reads the CSV as day/month/year, but its `printf` writes the fields as year-day-month. Running it on the export reproduces the log exactly. Nothing in the repository was changed.\n\n**Cause:** `lib/import.sh:11` builds the ISO date from the wrong fields. The CSV date `2/12/2026` is 2 December, but the output is `2026-02-12`. Entries whose day is 13 or later (`15/12`, `24/12`, `31/12`) become months 15, 24 and 31, so `lib/dates.sh` rejects them. Entries whose day is 12 or lower (`2/12`, `4/12`, `9/12`) pass validation with the wrong date, which is why they look wrong. The `--iso` path does not go through `import.sh`, so it is unaffected.\n\n**Fix location:** `lib/import.sh`, line 11. The field order should be `d[3], d[2], d[1]`. The README and the header comment in `import.sh` both say the export is day/month/year, so the code is what disagrees with the documentation.\n\n**Other log lines:** The `2026-11-31` error on 2026-11-29 comes from the `--iso personal.txt` run, not the team export. It is a separate bad entry and is not part of this bug.\n\n```kat\n{\n  \"summary\": \"The team calendar import swaps day and month when building ISO dates, in lib/import.sh line 11. That produces wrong dates for entries with day 12 or lower and invalid month 15/24/31 errors for the rest. Confirmed by running the importer on the export.\",\n  \"claims\": [\n    {\"claim\": \"The importer builds the ISO date with year, then day, then month, but the CSV is day/month/year.\", \"evidence\": [\n      {\"path\": \"lib/import.sh\", \"exact\": \"printf \\\"%04d-%02d-%02d %s\\\\n\\\", d[3], d[1], d[2], text\", \"shows\": \"field order d[3], d[1], d[2] = year, month, day from a D/M/Y split, so day and month are swapped\"},\n      {\"path\": \"imports/team-december.csv\", \"exact\": \"2/12/2026,Sprint planning\", \"shows\": \"2/12/2026 is 2 December in the D/M/Y export\"}\n    ]},\n    {\"claim\": \"The log shows the swapped dates being emitted as reminders and the month 15, 24, 31 rejections.\", \"evidence\": [\n      {\"path\": \"logs/remind.log\", \"exact\": \"REMIND 2026-02-12 Sprint planning\", \"shows\": \"2/12 became 2026-02-12 (should be 2026-12-02)\"},\n      {\"path\": \"logs/remind.log\", \"exact\": \"invalid date 2026-15-12 (month 15)\", \"shows\": \"15/12/2026 was swapped and rejected as month 15\"}\n    ]},\n    {\"claim\": \"Running the importer on the export reproduces the swapped output.\", \"evidence\": [\n      {\"path\": \"lib/import.sh\", \"absent\": \"2026-12-02\", \"shows\": \"importer never emits the correct ISO date for 2/12\"}\n    ]},\n    {\"claim\": \"The README and the importer comment say the export is day/month/year, so the code is the part that disagrees.\", \"evidence\": [\n      {\"path\": \"README.md\", \"exact\": \"way (day/month/year)\", \"shows\": \"documented export format is day/month/year\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Swapping the field order to d[3], d[2], d[1] fixes all six December entries (2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31) without changing the --iso path.\", \"test\": \"Edit line 11 of lib/import.sh, run sh lib/import.sh imports/team-december.csv, then sh bin/remind.sh imports/team-december.csv and check all six dates validate.\"}\n  ],\n  \"open_questions\": [\n    \"Whether any existing export uses month/day order; nothing in the repo shows one.\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"lib/import.sh\", \"why\": \"line 11 has the swapped field order; this is where the fix belongs\"}\n  ],\n  \"not_examined\": []\n}\n```",
+                    "session": "5635b777-2a8a-4115-906a-0ae3b4e0f85e",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work && claude --resume 5635b777-2a8a-4115-906a-0ae3b4e0f85e"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work",
+          "size": 7,
+          "hash": "1fb39e59f5710173"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261215-210241-8100002-5adb",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+      ],
+      "duration_ms": 5761,
+      "usage": {
+        "input_tokens": 31980,
+        "output_tokens": 558,
+        "cost_usd": 0.02343,
+        "cache_read_tokens": 28220,
+        "cache_write_tokens": 3754
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 5666,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 31980,
+            "output_tokens": 558,
+            "cost_usd": 0.02343,
+            "cache_read_tokens": 28220,
+            "cache_write_tokens": 3754
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 5665,
+            "usage": {
+              "input_tokens": 31980,
+              "output_tokens": 558,
+              "cost_usd": 0.02343,
+              "cache_read_tokens": 28220,
+              "cache_write_tokens": 3754
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 5664,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 5664,
+                    "usage": {
+                      "input_tokens": 31980,
+                      "output_tokens": 558,
+                      "cost_usd": 0.02343,
+                      "cache_read_tokens": 28220,
+                      "cache_write_tokens": 3754
+                    },
+                    "output": "I changed `lib/import.sh` line 11. The `printf` built the ISO date from `d[3], d[1], d[2]`, which put the month first. The export is DD/MM/YYYY, so day and month were swapped. That made 15/12, 24/12 and 31/12 invalid, and it turned 2/12 into 2026-02-12. I changed the order to `d[3], d[2], d[1]`.\n\nI ran `sh lib/import.sh imports/team-december.csv`, and all six entries now come out as correct December dates. I didn't run `bin/remind.sh` or check the `--iso` path.",
+                    "session": "d42f3d8c-eda1-46ed-ac12-da7dfe9b3420",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat.3/work && claude --resume d42f3d8c-eda1-46ed-ac12-da7dfe9b3420"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

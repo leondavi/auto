@@ -1,0 +1,35 @@
+{
+  "summary": "Sydney's day window ignores the store's UTC offset: day_window in lib/window.sh uses UTC midnight to UTC midnight although the offset is read and unused. The rounding in lib/sum.sh is a minor side issue, not the cause.",
+  "claims": [
+    {"claim": "day_window computes the store offset but never uses it; start and end are the raw UTC midnight and UTC midnight plus 86400", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the UTC midnight with no offset applied"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus a day, no offset"}
+    ]},
+    {"claim": "The run read the Sydney offset as 39600 but used a UTC window", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "offset known, window still starts at UTC midnight"}
+    ]},
+    {"claim": "Sydney's offset in stores.tsv is +39600 seconds (UTC+11)", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "a store's day starts at its local midnight, so the offset must shift the window"}
+    ]},
+    {"claim": "Float drift in the sums is about 0.001, too small to explain a large shortfall", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000717 in partial (rounded at end)", "shows": "drift is sub-cent per partial sum"},
+      {"path": "lib/sum.sh", "exact": "awk adds floats and %.2f rounds once at the end", "shows": "rounding is a known, minor issue (TODO noted)"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing day_window to start at $2 - offset and end at $2 + 86400 - offset corrects Sydney's total", "test": "Rerun sh bin/report.sh SYD 1796256000 and confirm the window is start=1796216400 end=1796302800 and the total changes; compare with the till figure"},
+    {"claim": "LON (offset 0) and NYC rows are unaffected by the bug, since LON has offset 0 and NYC's error would be a shift of 18000 s", "test": "Check NYC's total before and after the fix; NYC should change too, since its offset is -18000"}
+  ],
+  "open_questions": [
+    "The till total for Sydney 2026-12-03 is not in the repo, so the corrected figure is not verified",
+    "Whether the sales rows use the same epoch convention as the window was not checked against data/sales.tsv"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; this is the fix point"},
+    {"path": "data/sales.tsv", "why": "recompute the Sydney total for the corrected window"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "not read; only needed to recompute the total"},
+    {"path": "logs/report.log", "reason": "only the Sydney and window lines were read"}
+  ]
+}

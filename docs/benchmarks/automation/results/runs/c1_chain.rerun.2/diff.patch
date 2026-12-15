@@ -1,0 +1,99 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..03ad4fc 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (docs/RATES.md: never a later rate).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..bd6462a
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,21 @@
++Verdict: PASS
++
++# Acceptance review: BUG-212 (March EUR report)
++
++## Evidence
++
++- `python3 tools/acceptance.py` (staging `rates.json`, `acceptance/expected_march.json`):
++  `acceptance: 30 of 30 invoices match, month totals match: PASS` (exit 0). The script prints a `MISMATCH` line for every invoice that differs from the signed-off value; none were printed.
++- `python3 -m unittest discover -s tests`: 10 tests, OK. There is a `ResourceWarning` from `tests/test_rates.py:15` (an unclosed file in the test's `json.load(open(...))`). It is a warning, not a failure, and is outside the fix.
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices converted at the wrong day's rate (INV-30106, Sat 2026-03-07, USD) — RESOLVED.**
++   Fix: `fxreport/rates.py:40` `rate_on` now takes the last published rate strictly before the invoice date (`bisect_left - 1`), as docs/RATES.md requires, and raises `RateMissing` before the first published rate. INV-30106 is covered by the 30/30 acceptance match against the signed-off value. The other weekend invoices (e.g. INV-30116, Sat 2026-03-14, GBP) are also in the 30/30 match.
++2. **JPY invoices 100 times too small (INV-30122, 1,250,000 yen) — RESOLVED.**
++   Fix: `fxreport/money.py:12` `from_minor` divides by `10**CURRENCY_DECIMALS[currency]`, with JPY and KRW at 0 decimals per docs/INVOICES.md. INV-30122 is covered by the 30/30 acceptance match.
++
++## Not verified
++
++- I did not read `acceptance/expected_march.json` or the per-invoice output line by line. The match claim rests on the script's own comparison, which prints a mismatch for any invoice that differs; none were printed.
++- I did not run anything outside the allowed commands. No acceptance data or code was changed.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..4744918 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,10 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..4beffc8 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -20,6 +20,23 @@ class RatesTest(unittest.TestCase):
+     def test_eur(self):
+         self.assertEqual(self.rates.rate_on("EUR", date(2026, 1, 10)), 1)
+ 
++    def test_gap_day_uses_previous_published_rate(self):
++        # A day with no published rate (weekend/holiday) must take the previous published
++        # rate, never the next one (docs/RATES.md).
++        from datetime import timedelta
++        days = sorted(date.fromisoformat(d) for d in self.table["USD"])
++        published = set(days)
++        gap = next(p + timedelta(days=1) for p in days if p + timedelta(days=1) not in published)
++        prev = max(p for p in days if p < gap)
++        self.assertEqual(str(self.rates.rate_on("USD", gap)), self.table["USD"][prev.isoformat()])
++
++    def test_before_first_rate_raises(self):
++        first = min(self.table["USD"])
++        earliest = date.fromisoformat(first)
++        from datetime import timedelta
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("USD", earliest - timedelta(days=1))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))

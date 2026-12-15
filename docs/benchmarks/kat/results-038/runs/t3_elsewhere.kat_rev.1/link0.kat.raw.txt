@@ -1,0 +1,16 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY export dates as MM/DD (month=d[1], day=d[2]). Out-of-range ones are rejected as invalid, and ambiguous ones like 2/12 silently become 12 Feb. The fix is to swap the fields in the printf.",
+  "claims": [
+    {"claim": "import.sh header says the export is DD/MM/YYYY", "evidence": [{"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "input format"}]},
+    {"claim": "import.sh prints d[1] as month and d[2] as day, which is wrong for DD/MM", "evidence": [{"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "swapped month/day"}]},
+    {"claim": "The log shows December dates rejected as invalid months, consistent with the swap", "evidence": [{"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "15/12 became month 15"}]},
+    {"claim": "The CSV has day-first entries, so 2/12, 4/12 and 9/12 become valid but wrong February/April/September dates", "evidence": [{"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "ambiguous date"}]},
+    {"claim": "The validator itself checks month 1-12 and day against the month, so it is correct", "evidence": [{"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "validation is fine"}]}
+  ],
+  "hypotheses": [
+    {"claim": "Nothing else needs changing; the swap alone fixes both symptoms.", "test": "After the fix, run sh bin/remind.sh imports/team-december.csv and expect 6 REMIND lines for 2026-12-02, 04, 09, 15, 24 and 31, with no stderr. Also run sh bin/remind.sh --iso on a sample file to confirm it is unchanged."}
+  ],
+  "open_questions": ["The 2026-11-31 error in the log (line 10) predates the switch. It is probably a genuinely invalid input date and not related to this bug."],
+  "next_focus": [{"path": "lib/import.sh", "why": "Line 11: change the printf args to d[3], d[2], d[1]."}],
+  "not_examined": [{"path": "logs/remind.log", "reason": "Only grepped for 'invalid'; not read in full."}]
+}

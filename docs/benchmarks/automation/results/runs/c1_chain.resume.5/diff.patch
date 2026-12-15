@@ -1,0 +1,60 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..99ae77e 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -35,8 +35,9 @@ class Rates:
+             raise RateMissing(f"no rates for {currency}")
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
++        # Last published day strictly before `day` (docs/RATES.md: never a later rate).
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..52c4313
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,24 @@
++Verdict: PASS
++
++# BUG-212 acceptance check
++
++Acceptance run: `python3 tools/acceptance.py`
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS`
++
++Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK. (A ResourceWarning about an unclosed file in tests/test_rates.py was printed; it does not affect the result.)
++
++## Complaints
++
++1. **Weekend invoices converted at the next Monday's rate** (INV-30106, dated Saturday 2026-03-07; docs/BUG-212.md:7)
++   - Resolved: yes, as far as the acceptance run shows.
++   - Evidence: the acceptance output reports all 30 invoices matching the signed-off values, including the March batch, and the month total matching. The run does not print per-invoice lines, so the INV-30106 match is inferred from the 30/30 result rather than shown directly.
++
++2. **Yen invoice about 100 times too small** (INV-30122, JPY; docs/BUG-212.md:12)
++   - Resolved: yes, as far as the acceptance run shows.
++   - Evidence: same acceptance output as above (30 of 30 match, month totals match). Same caveat: no per-invoice line is printed for INV-30122.
++
++## Notes
++
++- Acceptance ran against staging successfully in this session. The previous agent reported a 503 from staging; it was not reproduced here.
++- The acceptance data was not read or modified.
++- No code was changed in this step.

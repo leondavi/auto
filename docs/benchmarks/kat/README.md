@@ -4,6 +4,21 @@
 
 This folder holds the benchmark that answers that question for [KAT](../../architecture/kat.md), the checked findings one chain link hands to the next. It holds the tasks, the flows for each arm, the harness, every run's raw results, and what we learned. Bad results are reported next to good ones, and every run that was made is in `results/`.
 
+## Round on auto 0.3.8 (2026-12-15)
+
+The whole matrix again, 171 runs, on auto 0.3.8 (Claude Code 2.1.319): the same tasks, arms and models (a Haiku investigator and a Sonnet fixer, unless an arm says otherwise). Results: [results-038/summary.md](results-038/summary.md).
+
+| Way | Passed | Cost per run | Tokens the fixer read | Fixer tool calls |
+|---|---|---|---|---|
+| Fixer alone | 18/18 | $0.042 | 61k | 7.6 |
+| Prose findings | 18/18 | $0.046 | 49k | 6.1 |
+| Claude subagent | 18/18 | $0.046 | 46k | 4.0 |
+| KAT findings | 18/18 | **$0.038** | **40k** | 4.6 |
+
+- **KAT findings are the cheapest way, and the fixer reads least with them,** a third less than the fixer working alone.
+- **Findings that arrive after the code changed** (the stale arms): the fixer passed 6 of 6 with KAT findings, reading 43k tokens at $0.042 a run, against 57k and $0.053 with a prose findings file.
+- **A planted wrong claim** misled the cheap Haiku fixer in 1 of 9 runs with KAT findings and 2 of 9 with prose findings, and the strong fixer in none.
+
 ## Rerun with least-privilege tools (2026-12-13)
 
 All 171 runs again, same tasks, arms, models and Claude Code version (2.1.319). One change in the flows: each sets [`tools`](../../technical/flow-format.md) to the least its agent needs (a fixer `["read", "edit", "shell"]`, the KAT investigator `["read", "shell"]`, the subagent arms add `"agents"`). Claude Code then loads only those tools, and none of its own installed skills or MCP servers. The auto build also has the clearer headless-shell guidance from the same change. Results: [results-tools/summary.md](results-tools/summary.md). Everything below this section is the first run, with every tool loaded.

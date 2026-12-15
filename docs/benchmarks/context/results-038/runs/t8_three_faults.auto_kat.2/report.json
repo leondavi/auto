@@ -1,0 +1,209 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261215-204026-7930000-a166",
+  "ok": true,
+  "duration_ms": 79597,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 274929,
+      "output_tokens": 6938,
+      "cost_usd": 0.3778844,
+      "cache_read_tokens": 251302,
+      "cache_write_tokens": 23589
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work",
+          "size": 14,
+          "hash": "f42a70b0ed59913c"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261215-204026-7940001-a166",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/history/20261215-204026-7930000-a166.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/history/20261215-204026-7930000-a166.handover/0/kat.raw.txt",
+        "bytes": 3364,
+        "max_bytes": 12288,
+        "claims": 5,
+        "hypotheses": 1
+      },
+      "duration_ms": 41767,
+      "usage": {
+        "input_tokens": 124506,
+        "output_tokens": 3712,
+        "cost_usd": 0.1899938,
+        "cache_read_tokens": 112849,
+        "cache_write_tokens": 11639
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 41659,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 124506,
+            "output_tokens": 3712,
+            "cost_usd": 0.1899938,
+            "cache_read_tokens": 112849,
+            "cache_write_tokens": 11639
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 41658,
+            "usage": {
+              "input_tokens": 124506,
+              "output_tokens": 3712,
+              "cost_usd": 0.1899938,
+              "cache_read_tokens": 112849,
+              "cache_write_tokens": 11639
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 41657,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 41628,
+                    "usage": {
+                      "input_tokens": 124506,
+                      "output_tokens": 3712,
+                      "cost_usd": 0.1899938,
+                      "cache_read_tokens": 112849,
+                      "cache_write_tokens": 11639
+                    },
+                    "output": "I only investigated and changed no files. All three billing errors are in the nightly pipeline (`bin/nightly.sh`: validate → dedupe → price → invoice). None of them comes from the queue timeouts, so raising the queue timeout would fix none of them. I didn't run the pipeline, and I didn't look into why the queue timed out over 600 times.\n\n1. **northwind's missing order: the duplicate check is wrong.** `lib/dedupe.awk:6` treats two orders as the same if they have the same customer, day and whole-dollar amount (`int($4 / 100)`), and never looks at the order ID. So two different small orders worth the same number of dollars on the same day get merged into one. The log shows 5 cases where an order was dropped as a copy of an order with a different ID, for example `dropped ORD-76315 as resubmission of ORD-76312`. Real resubmissions all reuse the original order ID. **Fix:** check for duplicates by order ID (`$1`) instead.\n2. **umbrella's missing discount: a capital letter.** `config/discounts.csv` lists the customer as `Umbrella,15`, but orders say `umbrella`. `lib/price.awk:8,12` compares the names exactly, so they don't match, and the billing log shows `customer=umbrella orders=40 discount=none`. **Fix:** make `price.awk` ignore case when matching names (`tolower` on both sides), and change the CSV entry to lowercase as well.\n3. **Missing refunds: the input check throws them out.** Refunds come in as negative amounts. `lib/validate.sh:8` only accepts amounts made of digits (`^[0-9]+$`), so every refund is rejected (log: `validate: line 96: bad amount -1300`, and more). **Fix:** allow an optional minus sign (`^-?[0-9]+$`). The invoice step (`lib/invoice.awk`) prints cents with `int()` and `%`, so a negative total would print wrong. Changing that line to format the absolute value with a sign would fix it.\n\n```kat\n{\n  \"summary\": \"Three independent pipeline bugs, none caused by the queue timeouts: dedupe.awk's key ignores order_id and merges distinct orders; discounts.csv has 'Umbrella' but orders use 'umbrella' and price.awk matches exactly; validate.sh rejects negative refund amounts.\",\n  \"claims\": [\n    {\"claim\": \"dedupe key is customer|day|whole dollars, not order_id\", \"evidence\": [{\"path\": \"lib/dedupe.awk\", \"exact\": \"key = $2 \\\"|\\\" $3 \\\"|\\\" int($4 / 100)\", \"shows\": \"order id ignored\"}]},\n    {\"claim\": \"billing log shows orders dropped as resubmissions of a different order id\", \"evidence\": [{\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-76315 as resubmission of ORD-76312\", \"shows\": \"distinct orders merged\"}, {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-75004 as resubmission of ORD-75004\", \"shows\": \"real resubmissions keep the same id\"}]},\n    {\"claim\": \"discounts.csv lists capitalised Umbrella; billing log shows umbrella got no discount\", \"evidence\": [{\"path\": \"config/discounts.csv\", \"exact\": \"Umbrella,15\"}, {\"path\": \"logs/billing.log\", \"exact\": \"customer=umbrella orders=40 discount=none\"}]},\n    {\"claim\": \"price.awk matches customer names exactly\", \"evidence\": [{\"path\": \"lib/price.awk\", \"exact\": \"if ($2 in pct)\"}]},\n    {\"claim\": \"validate.sh rejects negative amounts; log shows refunds rejected\", \"evidence\": [{\"path\": \"lib/validate.sh\", \"exact\": \"$4 !~ /^[0-9]+$/\"}, {\"path\": \"logs/billing.log\", \"exact\": \"validate: line 96: bad amount -1300\"}]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"invoice.awk prints negative totals wrong (int and % on negative cents)\", \"test\": \"run invoice.awk on a customer whose net total is negative\"}\n  ],\n  \"open_questions\": [\"Why the queue timed out so often (worker.log not examined); not needed for the three fixes\"],\n  \"next_focus\": [\n    {\"path\": \"lib/dedupe.awk\", \"why\": \"key on $1 (order_id)\"},\n    {\"path\": \"lib/price.awk\", \"why\": \"match customer names ignoring case; also lowercase config/discounts.csv\"},\n    {\"path\": \"lib/validate.sh\", \"why\": \"allow -? in the amount regex\"},\n    {\"path\": \"lib/invoice.awk\", \"why\": \"format negative totals correctly\"}\n  ],\n  \"not_examined\": [{\"path\": \"logs/worker.log\", \"reason\": \"large; timeouts only cause same-id resubmissions\"}, {\"path\": \"logs/sync.log\", \"reason\": \"large; not needed\"}]\n}\n```",
+                    "session": "de554567-00ef-4b45-aed2-04d2eca784b2",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work && claude --resume de554567-00ef-4b45-aed2-04d2eca784b2"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work",
+          "size": 14,
+          "hash": "a0402f7d181cd8df"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261215-204108-5870002-a166",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+      ],
+      "duration_ms": 37796,
+      "usage": {
+        "input_tokens": 150423,
+        "output_tokens": 3226,
+        "cost_usd": 0.1878906,
+        "cache_read_tokens": 138453,
+        "cache_write_tokens": 11950
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 37710,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 150423,
+            "output_tokens": 3226,
+            "cost_usd": 0.1878906,
+            "cache_read_tokens": 138453,
+            "cache_write_tokens": 11950
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 37710,
+            "usage": {
+              "input_tokens": 150423,
+              "output_tokens": 3226,
+              "cost_usd": 0.1878906,
+              "cache_read_tokens": 138453,
+              "cache_write_tokens": 11950
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 37701,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 37683,
+                    "usage": {
+                      "input_tokens": 150423,
+                      "output_tokens": 3226,
+                      "cost_usd": 0.1878906,
+                      "cache_read_tokens": 138453,
+                      "cache_write_tokens": 11950
+                    },
+                    "output": "I changed four files. The 600+ queue timeouts didn't cause any of the three problems, so I left the timeout alone:\n- `lib/dedupe.awk`: duplicates were matched on customer, day and whole-dollar amount, so northwind's second small order was dropped as a copy of a different order. It now matches on order id, which stays the same when the worker resubmits after a timeout.\n- `lib/price.awk`: the discount list has `Umbrella` but orders say `umbrella`, and names had to match exactly, so no discount was applied. Names are now compared ignoring case.\n- `lib/validate.sh` threw out every negative amount, so refunds never reached an invoice; it now accepts a leading `-`. `lib/invoice.awk` now prints negative totals correctly.\n- I rebuilt last night's orders with `bin/replay.sh logs/worker.log` and ran `bin/nightly.sh` on them. No lines were rejected and only same-id resubmissions were dropped. I didn't check the umbrella total or a negative total line by line.",
+                    "session": "e204d56e-8a6e-4b17-8fa7-eb8d8e21c613",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t8_three_faults.auto_kat.2/work && claude --resume e204d56e-8a6e-4b17-8fa7-eb8d8e21c613"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

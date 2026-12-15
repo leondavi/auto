@@ -1,0 +1,26 @@
+{
+  "summary": "lib/parse.awk drops rows whose amount has a thousands separator (e.g. \"1,204.50\"), because its numeric regex rejects the comma. The nine dropped amounts sum to 19522.25, which is exactly the gap between the bank total and totals.txt.",
+  "claims": [
+    {"claim": "The amount regex in parse.awk only allows digits and an optional decimal part, so comma-formatted amounts are dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no comma allowed"}
+    ]},
+    {"claim": "The log shows comma-formatted amounts dropped as 'not a number'.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "example drop"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another drop"}
+    ]},
+    {"claim": "sum.awk adds $3 with no further handling, so dropped rows never reach the total.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "only surviving rows counted"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The nine comma-amount drops (1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48) fully explain the 19522.25 shortfall. The sum was done by hand and matches exactly.", "test": "Add the nine amounts from the log with awk and compare to 1482913.27 - 1463391.02."},
+    {"claim": "The 'bad date \"\"' and 'empty id' drops may also lose money, but the shortfall is already fully explained without them. Bad-date drops may come from the semicolon-delimited input having a shifted or quoted field.", "test": "Build a small CSV with such rows and run sh bin/ingest.sh. The original batches are gone, so the real rows can't be inspected."}
+  ],
+  "open_questions": ["Do any other amount formats occur, such as a European comma decimal or currency symbols? Only the thousands-separator form shows up in the log."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip thousands commas from amount (gsub(/,/, \"\", amount)) before the numeric check, at line 5 next to the existing trim. Then add a regression test with a small CSV run through bin/ingest.sh."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Searched only the WARN lines, not read in full. The bad-date and empty-id drops were not traced to their source rows."}
+  ]
+}

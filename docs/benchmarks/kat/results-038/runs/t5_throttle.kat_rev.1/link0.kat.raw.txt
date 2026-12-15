@@ -1,0 +1,30 @@
+{
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod/customer-test share bucket 'customer' (and zeta-prod/zeta-staging share 'zeta'), halving their effective limit; limiter.sh is correct.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging distinct clients like customer-prod and customer-test", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncates at first dash"}
+    ]},
+    {"claim": "The limiter applies LIMIT=10 per bucket per 60s window, keyed on the bucket from bucket_of", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state file per bucket"},
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket used for limiting"}
+    ]},
+    {"claim": "Log shows 429s for both customer envs and zeta-staging close together", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "Client ids with dashes in the log include legitimate SDK suffix cases that must keep sharing a bucket per the comment", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "(\"mobile-ios\" -> \"mobile\")", "shows": "intended suffix behaviour"},
+      {"path": "logs/gateway.log", "exact": "client=mobile-android", "shows": "another mobile variant"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: only strip known SDK suffixes (e.g. ios/android) in bucket_of, leaving environment names like prod/test/staging intact", "test": "After the fix, replay customer-prod/customer-test requests (11 each within one minute window) via sh bin/serve.sh and check each gets exactly 10x 200 then 429; mobile-ios and mobile-android still share a bucket."}
+  ],
+  "open_questions": ["Which dash suffixes are genuine SDK release suffixes (mobile-ios, mobile-android, billing-svc?) versus separate clients; no spec in repo."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the faulty function; fix here, not in limiter.sh"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "large; only searched for client ids and 429 lines, not per-minute counts"}
+  ]
+}

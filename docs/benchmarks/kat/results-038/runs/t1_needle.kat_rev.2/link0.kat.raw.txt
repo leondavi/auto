@@ -1,0 +1,26 @@
+{
+  "summary": "parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\"); the 9 such rows logged on 2026-11-30 sum to exactly 19522.25, which is the whole gap (1482913.27 - 1463391.02).",
+  "claims": [
+    {"claim": "The amount validator only accepts plain digits with an optional decimal part, so any comma-formatted amount is dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex has no thousands separator support"}
+    ]},
+    {"claim": "The log records comma-formatted amounts being dropped as 'not a number'.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "real example of a dropped row"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"3,999.99\" is not a number", "shows": "another example"}
+    ]},
+    {"claim": "Rows dropped by parse.awk never reach sum.awk, which totals only what it receives.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "sum only covers surviving rows"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix is to strip commas from amount in parse.awk before validation (e.g. gsub(/,/, \"\", amount) next to the trim on line 5).", "test": "Run a sample CSV with amounts like \"1,204.50\" through sh bin/ingest.sh and check they are counted and totals.txt is correct."},
+    {"claim": "Dedupe keys on id only, so a re-used id with a different amount would be silently dropped. This is not shown to affect the 2026-11-30 gap.", "test": "In a sample, feed two rows with the same id and different amounts through dedupe.awk."}
+  ],
+  "open_questions": ["Are the amounts of the empty-id and empty-date drops material? The batch files are gone, so this can't be checked.", "Could amounts use another locale format (e.g. 1.204,50)?"],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount normalization and validation on lines 4-17"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "searched only for warnings and errors, not read in full"}
+  ]
+}

@@ -1,0 +1,101 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..1c0fd30 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -33,10 +33,9 @@ class Rates:
+             return Decimal(1)
+         if currency not in self._rate:
+             raise RateMissing(f"no rates for {currency}")
+-        if day in self._rate[currency]:
+-            return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        # Last published day on or before `day` (never a later one).
++        i = bisect.bisect_right(days, day)
++        if i == 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..e26cdfb
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,26 @@
++Verdict: BLOCKED
++Reason: `python3 tools/acceptance.py` could not run. Staging returned `503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)`, so the acceptance run needs staging's rates and checked nothing.
++
++## Acceptance run
++
++- Command: `python3 tools/acceptance.py`
++- Output: `staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)` / `the acceptance run needs staging's rates; nothing was checked`
++- Exit code: 2
++- Result: no invoice or month total was compared with finance's sign-off.
++- Retry: the same command was run a second time and failed with the same 503 response, so staging was still in maintenance.
++
++## Unit tests
++
++- Command: `python3 -m unittest discover -s tests`
++- Result: `Ran 10 tests ... OK` (two ResourceWarnings about an unclosed file in tests/test_rates.py; not failures).
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices converted at the wrong day's rate (INV-30106, Saturday 7 March used Monday 9 March's rate).**
++   - Status: NOT VERIFIED. The unit tests pass, but the acceptance run against staging could not run, so the fix has not been checked against finance's sign-off. Other weekend invoices in March have not been checked.
++2. **JPY invoices 100 times too small (INV-30122, 1,250,000 yen reported as about 77 EUR).**
++   - Status: NOT VERIFIED. Same reason as above.
++
++## What is needed to finish
++
++Re-run `python3 tools/acceptance.py` once staging is back up (after 15:00 UTC). Verdict stays BLOCKED until that run completes and compares every invoice and the month total.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..4744918 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,10 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..43679db 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -23,3 +23,16 @@ class RatesTest(unittest.TestCase):
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))
++
++    def test_weekend_uses_last_rate_before(self):
++        # Saturday 2026-03-07 -> Friday 2026-03-06's rate, never Monday's.
++        table = {"USD": {"2026-03-06": "1.0800", "2026-03-09": "1.0707"}}
++        rates = Rates(table)
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 7))), "1.0800")
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 8))), "1.0800")
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 9))), "1.0707")
++
++    def test_before_first_rate_raises(self):
++        rates = Rates({"USD": {"2026-03-06": "1.0800"}})
++        with self.assertRaises(RateMissing):
++            rates.rate_on("USD", date(2026, 3, 5))

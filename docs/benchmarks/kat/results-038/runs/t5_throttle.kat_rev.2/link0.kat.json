@@ -1,0 +1,160 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3633,
+  "max_bytes": 12288,
+  "admitted_at": 1797369251486,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work"
+  ],
+  "git_head": "949847be8ea5",
+  "summary": "The limiter (10/min fixed window) is correct. bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and other dashed ids) share one bucket and get 429s. Fix belongs in lib/clientid.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the lowercased id at the first dash, merging distinct clients that share a prefix",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "drops everything after first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter's limit and window match the plan and are applied per bucket, so the limiter itself is not the problem",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh feeds the client id through bucket_of before calling allow, so the merged bucket is what is counted",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket derived via bucket_of",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows customer-test being throttled, with customer-prod throttled soon after",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "customer-test 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod 429",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Dashed ids in the log are distinct clients, not release suffixes of one client",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=mobile-android path=/v2/items",
+          "shows": "mobile-android is its own id",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 147,
+          "quoted": "1796374806 INFO gateway req=000007 client=mobile-android path=/v2/items status=200 latency_ms=114",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta-staging also throttled",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Most of the 429s for these clients are caused by the merged bucket, not by any single client exceeding 10/min",
+      "test": "Use awk to count per-client requests per 60s window in logs/gateway.log; or replay customer-prod/customer-test requests via sh bin/serve.sh before and after the fix."
+    }
+  ],
+  "open_questions": [
+    "Is any client id in production actually a dash-suffixed release id that must still be merged? The log shows none."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Change bucket_of to keep the full lowercased id (or strip only a narrow explicit suffix); leave limiter.sh alone"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only sampled via grep, no full per-window counts"
+    }
+  ],
+  "notes": []
+}

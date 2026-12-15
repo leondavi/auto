@@ -63,6 +63,25 @@ Per recovery, from auto's report and from each agent's Claude Code transcript ([
 
 The break's own cost and time are listed apart: every arm pays it once, before recovering.
 
+## Results (auto 0.3.8, 2026-12-15)
+
+The full plan: 10 breaks and 40 recoveries per task, Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results/summary.md](results/summary.md).
+
+| Task | Recovery | All pass | Cost | Wall | Agents | Turns |
+|---|---|---|---|---|---|---|
+| Batch of 12 files, stopped by a cost cap | `auto resume` | 10/10 | **$0.005** | **9 s** | 3.2 | 10.2 |
+| | Run the batch again with auto | 10/10 | $0.017 | 24 s | 12 | 38.2 |
+| | A plain session redoes it | 10/10 | $0.007 | 29 s | 1 | 4.9 |
+| | A plain session told what failed | 9/10 | $0.003 | 14 s | 1 | 4.5 |
+| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.003** | **12 s** | 1 | 4.2 |
+| | Restart the chain | 10/10 | $0.015 | 68 s | 3 | 16.6 |
+| | A plain session redoes it | 10/10 | $0.006 | 21 s | 1 | 7.6 |
+| | A plain session told what failed | 10/10 | $0.004 | 17 s | 1 | 6.7 |
+
+- **`auto resume` costs a third to a fifth of starting over** and is the fastest way back to all-pass. On the batch it kept 8 or 9 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
+- **Cheaper and faster than an agent redoing the work** on both tasks. A plain session told exactly what failed is as cheap or a little cheaper, but someone has to tell it, and what it is told is what auto's report says.
+- Every chain resume needed `--as-is` (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on.
+
 ## Pilot results
 
 One break per task and one recovery per arm, on 2026-12-15: auto 0.3.7-dev (18715d2), Claude Code 2.1.319, every agent Claude Haiku at `--effort low`. $0.099 for the 10 runs (two earlier calibration runs of the harness, not kept, cost $0.047). Every table and run: [results-pilot/summary.md](results-pilot/summary.md).

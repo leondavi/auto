@@ -1,0 +1,147 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3577,
+  "max_bytes": 12288,
+  "admitted_at": 1797369526037,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+  ],
+  "git_head": "c97ab3f7a96c",
+  "summary": "Root cause is lib/window.sh: day_window reads the store's UTC offset but ignores it, returning the UTC day [day, day+86400) for every store, so non-UTC stores (SYD +11h, NYC -5h) get the wrong sales rows. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window computes offset but start/end use only the UTC midnight; offset is never applied.",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work/lib/window.sh",
+          "exact": "end=$(( $2 + 86400 ))",
+          "prefix": "start=$2\n  ",
+          "shows": "window ignores offset",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "end=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "SYD has offset 39600 (+11h) in stores.tsv; LON is 0, NYC is -18000.",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "SYD offset",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows the SYD window equals the plain UTC day (start 1796256000, end = start+86400) despite tz_offset=39600.",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "offset not applied",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "README states a store's day runs from its local midnight, using the offset in stores.tsv.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended behaviour",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    },
+    {
+      "claim": "sum.sh only has a finance TODO about rounding; it sums floats and rounds once at the end.",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work/lib/sum.sh",
+          "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "shows": "simple sum, not the cause",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Correct window is start = day - offset, end = start + 86400 (local midnight expressed in UTC). The sign follows from offset being seconds east of UTC (SYD +39600).",
+      "test": "Run sh bin/report.sh SYD 1796256000 after the fix and compare it with the till total. Check that sales.tsv rows near the boundaries move into or out of the window."
+    },
+    {
+      "claim": "Sydney's total is low because the window misses sales from the first 11 local hours of 12-03, which fall in the previous UTC day.",
+      "test": "Use awk to count SYD rows between 1796256000-39600 and 1796256000."
+    }
+  ],
+  "open_questions": [
+    "Whether the till figure matches the corrected window exactly. I did not compute it.",
+    "Whether the callers of bin/report.sh always pass UTC midnight."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "Apply $offset: start=$(( $2 - offset )); end=$(( start + 86400 ))."
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "Check the call and the stderr log line, and verify with SYD, NYC and LON."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "data/sales.tsv",
+      "reason": "Not read; only the code and the log were checked."
+    },
+    {
+      "path": "logs/report.log",
+      "reason": "Large; only the SYD lines were read."
+    }
+  ],
+  "notes": []
+}

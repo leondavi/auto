@@ -1,0 +1,45 @@
+{
+  "summary": "bucket_of() in lib/clientid.sh truncates client ids at the first dash, merging customer-prod and customer-test (and zeta-prod and zeta-staging) into one rate-limit bucket. The limiter then applies the 10/min plan limit to the merged bucket, causing 429s for both environments. The fix belongs in bucket_of, not in LIMIT.",
+  "claims": [
+    {"claim": "bucket_of strips the client id at the first dash, so distinct environment ids map to the same bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncates id at first dash"},
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix", "absent": "customer-prod", "shows": "comment only mentions SDK release suffixes, not environments"}
+    ]},
+    {"claim": "The limiter applies LIMIT per bucket, so the merged bucket shares one budget of 10 per 60 s.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "# Fixed-window rate limiter: at most LIMIT requests per bucket per 60 s.", "shows": "limit is per bucket"},
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit is 10"}
+    ]},
+    {"claim": "serve.sh passes the bucket from bucket_of, not the raw client id, into allow().", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "limiter keyed on truncated bucket"}
+    ]},
+    {"claim": "The log shows customer-prod and customer-test requests returning 429 in the same window.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are also throttled, consistent with the same merging.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-prod path=/v2/items status=429", "shows": "zeta-prod throttled"}
+    ]},
+    {"claim": "The log contains about 112 customer-prod/customer-test 429 lines.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200 latency_ms=36", "shows": "customer-prod gets 200s before being throttled"}
+    ]},
+    {"claim": "README says clientid.sh turns the client id into the limiter's bucket name, so the fix belongs there.", "evidence": [
+      {"path": "README.md", "exact": "turns the client id a request carries into the limiter's bucket name", "shows": "documented role of clientid.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix bucket_of to keep the full (lowercased) client id as the bucket, or strip only known SDK release suffixes, so customer-prod and customer-test get separate buckets while mobile-ios still maps to mobile.", "test": "Run sh bin/serve.sh on a requests file with 11 requests from customer-prod and 1 from customer-test in one window; expect 200s for customer-test after the fix. Note the existing mobile-ios -> mobile rule must keep working."},
+    {"claim": "Ops' view that LIMIT=10 is too strict is wrong: the limit matches the plan; the bug is the bucket key.", "test": "Confirm the plan is 10 per client id per minute and that customer-prod alone stays within 10/min in the log."}
+  ],
+  "open_questions": [
+    "Exactly how to tell an SDK suffix (mobile-ios) from an environment suffix (customer-prod) in the fix; the current rule cannot distinguish them.",
+    "Whether the log's timestamps show customer-prod and customer-test each under 10/min on their own, which would confirm the merge alone explains the 429s."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of() truncates at the first dash; this is the root cause."},
+    {"path": "lib/limiter.sh", "why": "Verify the limit is per bucket and that LIMIT=10 is correct; no change expected."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer/zeta/429 lines and read the first 15 lines."}
+  ]
+}

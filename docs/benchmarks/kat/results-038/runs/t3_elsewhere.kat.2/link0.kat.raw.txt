@@ -1,0 +1,38 @@
+{
+  "summary": "Calendar export dates are DD/MM/YYYY, but lib/import.sh prints them as YYYY-DD-MM. That rejects the 15th, 24th and 31st of December as bad months and swaps the others (2 Dec becomes 2026-02-12). The fix belongs in lib/import.sh line 11; the ISO path is not involved.",
+  "claims": [
+    {"claim": "The import step's printf emits day before month: d[3], d[1], d[2] (year, day, month), while the file's own comment says the export is day/month/year.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order is year, day, month, not year, month, day"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input order is day first"}
+    ]},
+    {"claim": "The log shows the December run rejecting 15, 24 and 31 December because the month came out as 15, 24 and 31.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "day 15 landed in the month slot"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-31-12 (month 31)", "shows": "day 31 landed in the month slot"}
+    ]},
+    {"claim": "Valid-looking December entries come out with the wrong date: 2/12/2026 became 2026-02-12 and 9/12/2026 became 2026-09-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 December output as February 12"},
+      {"path": "logs/remind.log", "exact": "REMIND 2026-09-12 Quarterly review", "shows": "9 December output as September 12"}
+    ]},
+    {"claim": "The export that caused this is imports/team-december.csv, in DD/MM/YYYY form, e.g. 15/12/2026 and 2/12/2026.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "day-first date in the export"}
+    ]},
+    {"claim": "The earlier ISO runs (personal.txt) completed without date errors apart from one invalid 2026-11-31 entry, so the ISO path appears to work.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-11-30 Renew passport", "shows": "ISO entries were emitted correctly before the export was enabled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the two fields in lib/import.sh line 11 to d[3], d[2], d[1] fixes all December entries and leaves the --iso path untouched.", "test": "Run sh lib/import.sh imports/team-december.csv and confirm 2/12/2026 -> 2026-12-02 and 15/12/2026 -> 2026-12-15; run sh bin/remind.sh --iso on a sample ISO file to confirm no change."},
+    {"claim": "dates.sh has a latent bug: a month or day written as 00 (after stripping the leading zero) makes the numeric test fail with a shell error rather than a clean ERROR line.", "test": "Run sh -c '. lib/dates.sh; valid_iso 2026-00-10' and see whether it reports a clean error or a test-syntax error."}
+  ],
+  "open_questions": [
+    "Whether the calendar export ever produces ISO or US-format dates; the import script assumes DD/MM/YYYY only.",
+    "Whether the 2026-11-31 error in personal.txt is a real entry that should be fixed or is a stale test case; not examined in detail."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 field order is the root cause; swap d[1] and d[2] in the printf"},
+    {"path": "logs/remind.log", "why": "the 2026-12-01 run shows the exact wrong outputs to re-check after the fix"}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "referenced in the log but not present in the work folder, so it could not be read"}
+  ]
+}

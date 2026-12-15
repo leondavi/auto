@@ -1,0 +1,143 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3443,
+  "max_bytes": 12288,
+  "admitted_at": 1797368695017,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work"
+  ],
+  "git_head": "345369619902",
+  "summary": "lib/parse.awk rejects amounts containing thousands separators (e.g. \"1,204.50\"); the 9 dropped amounts sum to 19522.25, exactly the gap between the bank total and totals.txt.",
+  "claims": [
+    {
+      "claim": "parse.awk only accepts plain digits with an optional decimal part, so comma-grouped amounts are dropped as non-numeric.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "numeric regex has no comma handling",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records comma-formatted amounts being dropped by parse (9 such lines, e.g. 5,000.00 and 3,999.99).",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"5,000.00\" is not a number",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"3,999.99\" is not a number",
+          "lines": [
+            754,
+            754
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:19:17Z WARN parse row=80 dropped: amount \"3,999.99\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Dropped rows are never added to the sum; sum.awk only totals rows that reach it.",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "only surviving rows counted",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        }
+      ]
+    },
+    {
+      "claim": "The log also has bad-date and empty-id drops with no amounts recorded.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: bad date \"\"",
+          "shows": "empty date drops exist",
+          "lines": [
+            15,
+            15
+          ],
+          "matches": 29,
+          "quoted": "2026-11-30T02:00:29Z WARN parse row=107 dropped: bad date \"\"",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.3/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: empty id",
+          "shows": "empty id drops exist",
+          "lines": [
+            216,
+            216
+          ],
+          "matches": 7,
+          "quoted": "2026-11-30T02:05:54Z WARN parse row=69 dropped: empty id",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The bank's amount format uses a comma as thousands separator and a dot as decimal in some rows; stripping commas fully fixes the shortfall.",
+      "test": "Add gsub(/,/, \"\", amount) before the regex check in lib/parse.awk, and check that the 9 logged amounts total 19522.25."
+    },
+    {
+      "claim": "The bad-date and empty-id drops are unrelated noise (malformed or footer rows), not lost transactions.",
+      "test": "Check whether such rows carry amounts; only possible with a new batch sample, since the originals are gone."
+    }
+  ],
+  "open_questions": [
+    "Whether the bad date / empty id drops hide real money; the batch files are deleted and the log has no amounts for them."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "normalize thousands separators in amount before the numeric validation"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "large; only searched for WARN categories, not read in full (ERROR upload/cache and WARN mirror lines not inspected)"
+    }
+  ],
+  "notes": []
+}

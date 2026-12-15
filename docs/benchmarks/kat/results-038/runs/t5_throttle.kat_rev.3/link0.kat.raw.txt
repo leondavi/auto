@@ -1,0 +1,30 @@
+{
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging, mobile-ios/mobile-android) share one 10/min bucket. The limiter itself is fine; fix the bucket mapping, not LIMIT.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging distinct clients.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "cuts at first dash"}
+    ]},
+    {"claim": "The limiter counts per bucket name with LIMIT=10 per 60s window, matching the plan.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals plan"}
+    ]},
+    {"claim": "The dash stripping is intended for release suffixes like mobile-ios, per the code comment.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "original intent"}
+    ]},
+    {"claim": "The log shows both customer environments as distinct client ids, and 429s hit both.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "429 for customer-test"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "429 for customer-prod"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Combined customer-prod + customer-test traffic exceeds 10/min in one bucket, causing the simultaneous 429s; zeta-* is affected the same way.", "test": "Run sh bin/serve.sh on a requests file built from the log (timestamp and client id); check that the bucket is shared. Re-run after the fix to confirm each client is limited separately."}
+  ],
+  "open_questions": ["Are mobile-ios and mobile-android one client (release suffix) or two? The log has no bare 'mobile' id.", "Does the git history show when bucket_of changed (the report says Tuesday)?"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Change bucket_of so only known release suffixes are stripped; keep lowercasing."},
+    {"path": "bin/serve.sh", "why": "Check how it calls bucket_of and allow, then verify the fix with a replay."}
+  ],
+  "not_examined": [
+    {"path": "bin/serve.sh", "reason": "not read"},
+    {"path": "logs/gateway.log", "reason": "only sampled; no per-minute counts computed"}
+  ]
+}
