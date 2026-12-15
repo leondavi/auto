@@ -2,10 +2,13 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## Unreleased
+## 0.3.6 (2026-12-15)
+
+A stronger chain from source to download, and benchmark results that are easier to read. The program itself is unchanged from 0.3.5.
 
 - **Workflow actions pinned to commit SHAs.** `release.yml` and `ci.yml` name every action by its full commit SHA (the version in a comment beside it), so a moved tag can't change what builds and attests a release. `dtolnay/rust-toolchain` is told `toolchain: stable` explicitly, since a SHA no longer names the toolchain.
 - **The benchmark chart shows every round** of the context benchmark, drawn by `scripts/make_benchmark_chart.py` from the benchmark READMEs' numbers.
+- **A clearer benchmarks page on the website:** a guide to the three benchmarks and the question each answers, where auto helps and why, a section menu, and charts for retries and for findings passed on past a reviewer.
 
 ## 0.3.5 (2026-12-15)
 
