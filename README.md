@@ -106,15 +106,15 @@ Measured on 641 real agent runs. Every run is published, good results and bad.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
-  <img src="assets/benchmark-cost-light.svg" alt="Cost per run in each round of the benchmarks. Context benchmark, every tool loaded, then narrow tools (0.3.3), then engine fixes (0.3.4): one agent $0.196, $0.113, $0.117; subagent $0.345, $0.228, $0.231; auto chain $0.438, $0.311, $0.277; auto with KAT $0.373, $0.288, $0.235. KAT benchmark, every tool loaded then narrow tools: fixer alone $0.090 to $0.071, prose findings $0.108 to $0.063, subagent $0.113 to $0.058, KAT findings $0.094 to $0.049." width="820">
+  <img src="assets/benchmark-cost-light.svg" alt="Cost per run, the latest round of each benchmark. Context benchmark: one agent $0.117, subagent $0.231, auto chain $0.277, auto with KAT $0.235. KAT benchmark: fixer alone $0.071, prose findings $0.063, subagent $0.058, KAT findings $0.049." width="820">
 </picture>
 
 | Finding | Result |
 |---|---|
-| **Narrow tools are the cheapest win** | Each agent starts ~13k tokens lighter; cost falls 21–49% |
+| **Narrow tools are the cheapest win** | Each agent starts with 9k tokens instead of 22k; 21–49% cheaper than loading every tool |
 | **KAT findings save the next agent's reading** | The fixer read 40k tokens with KAT findings, against 74k alone |
 | **auto keeps a long job's main context small** | 22–24k tokens with auto, against 35–64k doing every part itself |
-| **A KAT chain costs what a subagent costs** | $0.235 a run against $0.231, after 0.3.4's engine fixes (was $0.288) |
+| **A KAT chain costs what a subagent costs** | $0.235 a run against $0.231, and it passed every run |
 | **Retries continue the conversation** | 15 of 15 passed, retries 38% cheaper; starting over passed 13 of 15 |
 | **One agent is best for a small job** | Best on most tasks; chains cost 1.4–3.4 times as much for the same quality |
 
