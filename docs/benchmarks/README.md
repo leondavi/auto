@@ -5,14 +5,14 @@ auto's benchmarks measure real agent runs on small bug-fixing repositories, each
 | Benchmark | The question | Runs |
 |---|---|---|
 | [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 171, Claude Haiku and Sonnet |
-| [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 (+6 replications), run three times, Claude Opus |
+| [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 per round, three rounds (+6 replications), plus 66 on retries and three-link chains, Claude Opus |
 | [Work](work/README.md) | On everyday research, code and automation work, does auto make the result better, and does it keep a main agent's context small? Pre-registered, with an equivalence test. | 260, Claude Haiku at its lowest effort |
 
-Both were run twice (most recently 2026-12-13, Claude Code 2.1.319): first with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs.
+The KAT and context benchmarks were run with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs (2026-12-13). The context benchmark was run a third time with auto 0.3.4's engine fixes, and extended with retries and investigate-review-fix chains on 0.3.5 (2026-12-15). All on Claude Code 2.1.319.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/benchmark-cost-dark.svg">
-  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run before and after least-privilege tools. Context benchmark: one agent $0.196 to $0.113, subagent $0.345 to $0.228, auto chain $0.438 to $0.311, auto with KAT $0.373 to $0.288. KAT benchmark: fixer alone $0.090 to $0.071, prose findings $0.108 to $0.063, subagent $0.113 to $0.058, KAT findings $0.094 to $0.049." width="820">
+  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run in each round of the benchmarks. Context benchmark, every tool loaded, then narrow tools (0.3.3), then engine fixes (0.3.4): one agent $0.196, $0.113, $0.117; subagent $0.345, $0.228, $0.231; auto chain $0.438, $0.311, $0.277; auto with KAT $0.373, $0.288, $0.235. KAT benchmark, every tool loaded then narrow tools: fixer alone $0.090 to $0.071, prose findings $0.108 to $0.063, subagent $0.113 to $0.058, KAT findings $0.094 to $0.049." width="820">
 </picture>
 
 ## What we found
