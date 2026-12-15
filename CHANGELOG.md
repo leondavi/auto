@@ -2,7 +2,7 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## Unreleased
+## 0.3.7 (2026-12-15)
 
 Fixes from a review of the 0.3.4–0.3.6 engine changes.
 
