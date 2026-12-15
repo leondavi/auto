@@ -5,7 +5,7 @@ auto's benchmarks measure real agent runs on small bug-fixing repositories, each
 | Benchmark | The question | Runs |
 |---|---|---|
 | [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 171, Claude Haiku and Sonnet |
-| [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 (+6 replications), Claude Opus |
+| [Context](context/README.md) | With Opus at its lowest effort and smallest context window, how do one agent, a subagent, an auto chain and a KAT chain use that window? | 72 (+6 replications), run three times, Claude Opus |
 | [Work](work/README.md) | On everyday research, code and automation work, does auto make the result better, and does it keep a main agent's context small? Pre-registered, with an equivalence test. | 260, Claude Haiku at its lowest effort |
 
 Both were run twice (most recently 2026-12-13, Claude Code 2.1.319): first with every tool loaded, then with each flow's [`tools`](../technical/flow-format.md) narrowed to what its agent needs.
@@ -21,6 +21,10 @@ From the [work benchmark](work/README.md), the most recent:
 
 - **auto doesn't make a capable model better at work it already does well, and that is shown, not just not found.** On two research, two code and one automation task, auto's checks, chains and one-agent-per-file runs were equivalent in quality to one agent alone, within ±5 percentage points (every 90% interval within ±2). One low-effort Haiku session got full marks in 48 of 50 runs. auto cost about twice as much.
 - **auto keeps the main agent's context small.** A main agent that hands each part of a long job to auto and reads only the report peaked at 22–24k tokens instead of 35–64k, re-read 70–80% fewer tokens, and never had to compact. That is also smaller than with Claude Code subagents. At these sizes, quality was the same either way.
+
+From the context benchmark's third run (2026-12-15, auto 0.3.4):
+
+- **A KAT chain now costs what a subagent costs.** After fixes in auto's engine, the KAT chain cost $0.235 a run against $0.231 for Claude Code's subagent, down from $0.288, and passed all 18 runs. Most of the gap had been one task where auto's guidance led the investigator to read a whole log; the rest was each link writing the same tool definitions to the prompt cache again. Cache writes, not re-reads, are what make a chain cost more.
 
 From the earlier benchmarks:
 

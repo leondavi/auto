@@ -13,7 +13,7 @@
 //! | Kinesin                                   | KAT in auto                                                        | Where |
 //! |-------------------------------------------|--------------------------------------------------------------------|-------|
 //! | Microtubule track, binding sites 8 nm apart | The chain; a packet only lands at a link boundary                 | `chain` |
-//! | Plus-end directed (dynein walks back)     | Forward only: from the link that found something to the next one   | [`deliver_to`] |
+//! | Plus-end directed (dynein walks back)     | Forward only: to the next link, and past links that changed nothing | [`deliver_to`] |
 //! | Two heads, one always bound               | [`HandoffChain`]: the last accepted packet stays put while the next is made | [`HandoffChain`] |
 //! | One ATP per step                          | One producer run plus one pass of the gate                         | [`gate::admit`] |
 //! | Neck linker commits the step              | The gate: accepted, trimmed or refused                             | [`gate`] |
@@ -77,20 +77,26 @@ pub fn produces(link: Option<&KatSpec>, flow: Option<&KatSpec>) -> Option<usize>
         .map(KatSpec::max_bytes)
 }
 
-/// Directionality: a packet travels forward one link, from the link that
-/// made it to the one right after (that link may change the very files the
-/// evidence points at, so carrying it further would deliver stale cargo).
+/// Directionality: a packet travels forward, from the link that made it to
+/// the one right after. It travels further only through links that changed
+/// none of their files (read-only reviewers, say): a link that edits may
+/// change the very files the evidence points at, so carrying a packet past
+/// it would deliver stale cargo. Each delivery is looked at again anyway
+/// (`fresh`), so a quote that drifted is marked, never trusted silently.
 pub fn deliver_to(producer: usize) -> usize {
     producer + 1
 }
 
-/// Hand-over-hand: the last accepted packet (`current`) stays bound while
-/// the next link prepares its own. A refused packet never replaces it, so
-/// a resume still has the last good one.
+/// Hand-over-hand: accepted packets stay bound while the next link prepares
+/// its own. A refused packet never replaces one, so a resume still has the
+/// last good one. A link that changed files releases every packet made
+/// before it (they no longer travel past it).
 #[derive(Debug, Clone, Default)]
 pub struct HandoffChain {
-    pub current: Option<Held>,
-    pub previous: Option<Held>,
+    /// Accepted packets, oldest first.
+    pub packets: Vec<Held>,
+    /// Links known to have changed none of their files.
+    pub unchanged: Vec<usize>,
 }
 
 /// A packet held by the chain: which link made it, and where it is saved.
@@ -101,16 +107,36 @@ pub struct Held {
 }
 
 impl HandoffChain {
-    /// Step forward: the new packet becomes `current`, the old one is kept
-    /// as `previous`.
+    /// Step forward: the new packet joins the ones held.
     pub fn step(&mut self, held: Held) {
-        self.previous = self.current.take();
-        self.current = Some(held);
+        self.packets.retain(|h| h.link != held.link);
+        self.packets.push(held);
     }
 
-    /// The packet for link `i`, if the link before it made one.
-    pub fn for_link(&self, i: usize) -> Option<&Held> {
-        self.current.as_ref().filter(|h| deliver_to(h.link) == i)
+    /// Record whether link `i` changed any of its files (`None`: unknown,
+    /// treated as changed).
+    pub fn ran(&mut self, i: usize, changed: Option<bool>) {
+        if changed == Some(false) {
+            if !self.unchanged.contains(&i) {
+                self.unchanged.push(i);
+            }
+        } else {
+            self.unchanged.retain(|l| *l != i);
+        }
+    }
+
+    /// The packets for link `i`, oldest first: the one the link right
+    /// before it made, and earlier ones whose every later link (before `i`)
+    /// changed nothing.
+    pub fn for_link(&self, i: usize) -> Vec<&Held> {
+        self.packets
+            .iter()
+            .filter(|h| {
+                h.link < i
+                    && (deliver_to(h.link) == i
+                        || (h.link + 1..i).all(|l| self.unchanged.contains(&l)))
+            })
+            .collect()
     }
 }
 

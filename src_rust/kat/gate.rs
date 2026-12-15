@@ -355,13 +355,20 @@ const DELIVERY_RESERVE_PER_QUOTE: usize = 72;
 /// Room kept for the "new commits since" line.
 const DELIVERY_RESERVE: usize = 120;
 
+/// How many hypotheses and where-to-look entries outlast every claim but
+/// the first: they are what makes the next step act on a lead the previous
+/// one only suspected (and a where-to-look entry is just a path and why).
+const KEPT_LEADS: usize = 3;
+
 /// Load-dependent detachment: over budget, leave out the least important
 /// parts (each named), in this order: what each quote shows, extra
-/// evidence, what wasn't examined, where to look, hypotheses, claims from
-/// the end (the first one stays), and only then open questions, each named.
-/// Open questions go last because they are short and a dropped one is a
-/// decision the next step makes without knowing it was open. Refused when
-/// even the summary and one claim don't fit.
+/// evidence, what wasn't examined, where to look and hypotheses past the
+/// first three, the gate's own notes (folded into one line), claims from
+/// the end (the first one stays), the first three where-to-look entries and
+/// hypotheses, and only then open questions. Open questions go last
+/// because they are short and a dropped one is a decision the next step
+/// makes without knowing it was open. Refused when even the summary and one
+/// claim don't fit.
 fn fit(a: &mut Admitted) -> Result<(), Refused> {
     let mut trimmed: Vec<String> = Vec::new();
     let mut own_notes = a.notes.len();
@@ -395,9 +402,15 @@ fn fit(a: &mut Admitted) -> Result<(), Refused> {
             note_once(&mut trimmed, "extra evidence (one quote per claim kept)");
         } else if a.not_examined.pop().is_some() {
             note_once(&mut trimmed, "parts of the not-examined list");
-        } else if a.next_focus.pop().is_some() {
-            note_once(&mut trimmed, "parts of the where-to-look list");
-        } else if let Some(h) = a.hypotheses.pop() {
+        } else if let Some(f) = (a.next_focus.len() > KEPT_LEADS)
+            .then(|| a.next_focus.pop())
+            .flatten()
+        {
+            trimmed.push(format!("where to look \"{}\"", cut(f.path(), 60)));
+        } else if let Some(h) = (a.hypotheses.len() > KEPT_LEADS)
+            .then(|| a.hypotheses.pop())
+            .flatten()
+        {
             trimmed.push(format!("hypothesis \"{}\"", cut(h.claim(), 60)));
         } else if own_notes > 1 {
             // The gate's own notes (demotions, evidence left out) count
@@ -411,6 +424,10 @@ fn fit(a: &mut Admitted) -> Result<(), Refused> {
         } else if a.claims.len() > 1 {
             let c = a.claims.pop().unwrap_or_default();
             trimmed.push(format!("claim \"{}\"", cut(&c.claim, 60)));
+        } else if let Some(f) = a.next_focus.pop() {
+            trimmed.push(format!("where to look \"{}\"", cut(f.path(), 60)));
+        } else if let Some(h) = a.hypotheses.pop() {
+            trimmed.push(format!("hypothesis \"{}\"", cut(h.claim(), 60)));
         } else if let Some(q) = a.open_questions.pop() {
             trimmed.push(format!("open question \"{}\"", cut(&q, 60)));
         } else {

@@ -22,6 +22,11 @@ pub struct StepReport {
     /// went on with the note, so this is not a failure.
     #[serde(skip_serializing_if = "is_false")]
     pub stopped_for_note: bool,
+    /// The agent's CLI stopped itself at the run's cost cap; the cap was
+    /// raised and the step went on in the same conversation, so this is not
+    /// a failure (when the cap wasn't raised, the attempt failed instead).
+    #[serde(skip_serializing_if = "is_false")]
+    pub stopped_for_cost: bool,
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
@@ -185,7 +190,7 @@ impl UnitReport {
         }
         last.steps
             .iter()
-            .find(|s| !s.ok && !s.stopped_for_note)
+            .find(|s| !s.ok && !s.stopped_for_note && !s.stopped_for_cost)
             .and_then(|s| s.error.clone())
             .unwrap_or_else(|| UNKNOWN_FAILURE.into())
     }
@@ -420,6 +425,19 @@ pub fn tokens(u: &Usage) -> String {
     }
 }
 
+/// "cache 9.8k read, 1.2k written": what part of the input the provider's
+/// prompt cache served, and what it had to write (the costlier part).
+pub fn cache_text(u: &Usage) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(r) = u.cache_read_tokens {
+        parts.push(format!("{} read", compact(r)));
+    }
+    if let Some(w) = u.cache_write_tokens {
+        parts.push(format!("{} written", compact(w)));
+    }
+    (!parts.is_empty()).then(|| format!("cache {}", parts.join(", ")))
+}
+
 pub fn cost(u: &Usage) -> String {
     u.cost_usd.map_or("—".into(), |c| format!("${c:.4}"))
 }
@@ -428,6 +446,9 @@ fn usage_text(u: &Usage) -> String {
     let mut parts = Vec::new();
     if u.input_tokens.is_some() || u.output_tokens.is_some() {
         parts.push(format!("{} tokens", tokens(u)));
+    }
+    if let Some(c) = cache_text(u) {
+        parts.push(c);
     }
     if let Some(c) = u.cost_usd {
         parts.push(format!("${c:.4}"));
@@ -490,6 +511,7 @@ mod tests {
                 input_tokens: Some(100),
                 output_tokens: Some(20),
                 cost_usd: Some(cost),
+                ..Usage::default()
             },
             reason: None,
             reused: false,

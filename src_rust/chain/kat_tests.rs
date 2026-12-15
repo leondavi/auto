@@ -488,3 +488,41 @@ fn a_json_dry_run_gives_every_links_whole_prompt() {
     );
     assert_eq!(links[1]["steps"][0]["command"]["program"], "sh");
 }
+
+#[test]
+fn findings_pass_through_a_link_that_changed_nothing() {
+    // investigate (KAT) → review (reads only, makes no packet) → fix: the
+    // fixer still gets the investigator's findings, titled with their link.
+    let (mut ws, root) = fixture("through", &reply(GOOD));
+    ws.config.custom_brands.push(CustomBrand {
+        id: "reader".into(),
+        binary: "sh".into(),
+        args: vec!["-c".into(), "cat > /dev/null; echo looked".into()],
+        version_args: vec![],
+    });
+    fs::write(
+        root.join("flows/review.json"),
+        r#"{"prompts":["p"],"brand":"reader","workdir":"work"}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(
+        cat.flow("investigate").unwrap(),
+        &["review".to_string(), "fix".to_string()],
+    )
+    .unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/target.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    assert!(out.ok, "{:?}", out.error);
+    let prompt = seen(&root);
+    assert!(
+        prompt.contains("# Findings from link 1, investigate (KAT)"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("the links since then changed none of their files"));
+    assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+}

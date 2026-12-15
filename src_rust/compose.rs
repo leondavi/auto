@@ -48,6 +48,9 @@ pub struct RunOptions {
     /// KAT: the findings delivered from the previous link, rendered for
     /// this prompt (see `kat::render::delivered`).
     pub kat_findings: Option<String>,
+    /// In a chain: every tool any link's flow loads (`None` when a link
+    /// loads its agent's whole set). See [`AgentRequest::shared_tools`].
+    pub chain_tools: Option<Vec<crate::catalog::Tool>>,
 }
 
 /// A run that can't be composed for want of something the user gives.
@@ -115,6 +118,9 @@ pub struct Plan {
     pub outputs: Vec<PathBuf>,
     /// At least one target must change during an attempt (`must_edit`).
     pub must_edit: bool,
+    /// A retry starts a new conversation (`"retry": "fresh"`) instead of
+    /// going back into the failed attempt's.
+    pub retry_fresh: bool,
     /// Output folders that don't exist yet: created just before the run
     /// (never while planning, so `--dry-run` changes nothing).
     pub create_dirs: Vec<PathBuf>,
@@ -255,6 +261,8 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         tools: flow.tools.clone(),
         targets: targets.clone(),
         session: opts.session.clone().unwrap_or_default(),
+        max_budget_usd: None,
+        shared_tools: shared_tools(flow.tools.as_deref(), opts.chain_tools.as_deref()),
         prompt: String::new(),
         add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
         read_only_dirs: Vec::new(),
@@ -487,11 +495,17 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             _ => {}
         }
     }
+    // Only a CLI that really narrows its tools goes without a shell.
+    let no_shell = base
+        .tools
+        .as_ref()
+        .is_some_and(|t| !t.contains(&crate::catalog::Tool::Shell))
+        && adapter.as_ref().is_some_and(|a| a.narrows_tools());
     let extras = Extras {
         note: opts.note.as_deref(),
         outputs: &outputs,
         read_only: &read_only,
-        commands: shell_rules(&brand, autonomy, &base.allow_commands),
+        commands: shell_rules(&brand, autonomy, &base.allow_commands, no_shell),
         findings: opts.kat_findings.as_deref(),
         produce: opts.kat_produce.as_deref(),
     };
@@ -561,6 +575,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         home: ws.home.clone(),
         outputs,
         must_edit: flow.must_edit,
+        retry_fresh: flow.retry == Some(crate::catalog::RetryMode::Fresh),
         create_dirs,
         unenforced,
         commands_unchecked,
@@ -1050,13 +1065,55 @@ pub(crate) fn commands_reach_read_only(allowed: &[String]) -> String {
     )
 }
 
+/// The tools a chain link loads so that every link starts with the same
+/// tool definitions, the first thing a provider's prompt cache keys on: a
+/// link that may not edit still loads the chain's edit tools, with every
+/// edit refused (Claude Code: an `Edit(//**)` deny rule, which keeps the
+/// definitions but refuses each use, in every permission mode), so the next
+/// link reads the shared start of its context from the cache instead of
+/// writing it again. Only when the link's own tools differ from the chain's
+/// by `edit` alone: other tools can only be refused by removing them.
+pub fn shared_tools(
+    own: Option<&[crate::catalog::Tool]>,
+    chain: Option<&[crate::catalog::Tool]>,
+) -> Option<Vec<crate::catalog::Tool>> {
+    use crate::catalog::Tool;
+    let (own, chain) = (own?, chain?);
+    let missing: Vec<&Tool> = chain.iter().filter(|t| !own.contains(t)).collect();
+    let covers = own.iter().all(|t| chain.contains(t));
+    (covers && missing == [&Tool::Edit]).then(|| chain.to_vec())
+}
+
+/// The union of the tools a chain's flows load, in canonical order
+/// (`None` when one of them loads its agent's whole set).
+pub fn chain_tools(flows: &[&Flow]) -> Option<Vec<crate::catalog::Tool>> {
+    let mut all = Vec::new();
+    for f in flows {
+        all.extend(f.tools.clone()?);
+    }
+    Some(
+        crate::catalog::Tool::ALL
+            .into_iter()
+            .filter(|t| all.contains(t))
+            .collect(),
+    )
+}
+
 /// The shell commands to list in the prompt: under `edits`, Claude Code,
 /// Copilot and Gemini refuse every command that isn't allowed (or read-only)
 /// because nobody can approve it, so the agent should know before it tries.
 /// Codex's sandbox allows commands, `plan` allows none, `full` allows all.
-fn shell_rules(brand: &str, autonomy: Autonomy, allowed: &[String]) -> Option<Vec<String>> {
+/// An agent with no shell at all (its CLI narrows tools and the flow's
+/// `tools` leave out `shell`) gets no rules: they would cost tokens on every
+/// turn and describe commands it can't run.
+fn shell_rules(
+    brand: &str,
+    autonomy: Autonomy,
+    allowed: &[String],
+    no_shell: bool,
+) -> Option<Vec<String>> {
     let refuses = matches!(brand, "claude" | "copilot" | "gemini");
-    (refuses && autonomy == Autonomy::Edits).then(|| allowed.to_vec())
+    (refuses && autonomy == Autonomy::Edits && !no_shell).then(|| allowed.to_vec())
 }
 
 /// Append the target list (unless the template already placed it), the
@@ -1100,7 +1157,8 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
         text.push_str(
             "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
              isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
-             tools, not `cat`, `grep` or `find`. Run one plain command per call: a command with `|`, `;`, \
+             tools, not `cat`, `grep` or `find`, and don't read a large file (a log, a data file) whole: search \
+             it, or read only the lines you need. Run one plain command per call: a command with `|`, `;`, \
              `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
              to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
              commands such as `ls` or `wc` usually work.",
@@ -1213,7 +1271,7 @@ mod tests {
         let allowed = vec!["git -C * log *".to_string()];
         let told = |brand: &str, autonomy: Autonomy| {
             let extras = Extras {
-                commands: shell_rules(brand, autonomy, &allowed),
+                commands: shell_rules(brand, autonomy, &allowed, false),
                 ..Extras::default()
             };
             finish_prompt("Review it", &[], &extras)
@@ -1225,10 +1283,12 @@ mod tests {
         assert!(!told("claude", Autonomy::Plan).contains("# Shell commands"));
         assert!(!told("claude", Autonomy::Full).contains("# Shell commands"));
         let none = Extras {
-            commands: shell_rules("gemini", Autonomy::Edits, &[]),
+            commands: shell_rules("gemini", Autonomy::Edits, &[], false),
             ..Extras::default()
         };
         assert!(finish_prompt("x", &[], &none).contains("No other commands are allowed"));
+        // No shell at all: no rules about commands.
+        assert!(shell_rules("claude", Autonomy::Edits, &allowed, true).is_none());
     }
 
     #[test]

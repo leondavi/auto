@@ -917,33 +917,87 @@ fn checks_run_once_each_in_order() {
 }
 
 #[test]
-fn a_refused_findings_block_retries_in_the_same_conversation() {
-    use report::{Attempt, StepReport};
-    let attempt = |brand: &str, error: &str, session: Option<&str>| Attempt {
-        brand: brand.into(),
-        attempt: 1,
-        error: Some(error.into()),
-        steps: vec![StepReport {
-            ok: true,
-            session: session.map(String::from),
-            ..StepReport::default()
-        }],
-        ..Attempt::default()
-    };
+fn a_retry_goes_back_into_the_failed_attempts_conversation() {
+    use brands::session::Session;
+    use report::{Attempt, CheckReport, StepReport};
+    let attempt =
+        |brand: &str, error: Option<&str>, session: Option<&str>, exit: Option<i32>| Attempt {
+            brand: brand.into(),
+            attempt: 1,
+            error: error.map(String::from),
+            steps: vec![StepReport {
+                ok: exit == Some(0),
+                exit_code: exit,
+                session: session.map(String::from),
+                ..StepReport::default()
+            }],
+            ..Attempt::default()
+        };
+    let brand = |id: &str| brands::find(&Config::default(), id).unwrap();
     let refused = format!("{FINDINGS_REFUSED} the final reply has no ```kat block");
-    // Only the findings were wrong: back into the same conversation.
-    assert!(matches!(
-        findings_retry(Some(&attempt("claude", &refused, Some("s1"))), "claude"),
-        Some(brands::session::Session::Resume { .. })
-    ));
-    // Another failure, another agent, or no conversation: start fresh.
-    assert!(findings_retry(
-        Some(&attempt("claude", "exit code 1", Some("s1"))),
-        "claude"
-    )
-    .is_none());
-    assert!(findings_retry(Some(&attempt("claude", &refused, Some("s1"))), "codex").is_none());
-    assert!(findings_retry(Some(&attempt("claude", &refused, None)), "claude").is_none());
+    let failed_check = Attempt {
+        check: Some(CheckReport {
+            command: "sh test.sh".into(),
+            ok: false,
+            ..CheckReport::default()
+        }),
+        ..attempt("claude", None, Some("s1"), Some(0))
+    };
+    // Claude Code: back in, in a copy of the conversation.
+    assert_eq!(
+        retry_session(Some(&failed_check), brand("claude").as_ref(), false),
+        Some(Session::Resume {
+            id: "s1".into(),
+            fork: true,
+            into: None
+        })
+    );
+    // Gemini CLI, Copilot CLI and Codex can't fork: they continue it.
+    for id in ["gemini", "copilot", "codex"] {
+        let a = Attempt {
+            brand: id.into(),
+            ..failed_check.clone()
+        };
+        assert_eq!(
+            retry_session(Some(&a), brand(id).as_ref(), false),
+            Some(Session::Resume {
+                id: "s1".into(),
+                fork: false,
+                into: None
+            }),
+            "{id}"
+        );
+    }
+    // The agent failed the step itself (its CLI exited cleanly): back in.
+    let declared = attempt(
+        "claude",
+        Some("agent reported failure: x"),
+        Some("s1"),
+        Some(0),
+    );
+    assert!(retry_session(Some(&declared), brand("claude").as_ref(), false).is_some());
+    // A CLI that crashed or timed out may have saved no conversation.
+    let crashed = attempt("claude", Some("exit code 1"), Some("s1"), Some(1));
+    assert!(retry_session(Some(&crashed), brand("claude").as_ref(), false).is_none());
+    let mut timed_out = attempt("claude", Some("timed out"), Some("s1"), None);
+    timed_out.steps[0].timed_out = true;
+    assert!(retry_session(Some(&timed_out), brand("claude").as_ref(), false).is_none());
+    // Another agent (a fallback), or no conversation id: start fresh.
+    assert!(retry_session(Some(&failed_check), brand("codex").as_ref(), false).is_none());
+    let no_id = attempt("claude", None, None, Some(0));
+    assert!(retry_session(Some(&no_id), brand("claude").as_ref(), false).is_none());
+    // "retry": "fresh" starts over, unless only the findings were wrong.
+    assert!(retry_session(Some(&failed_check), brand("claude").as_ref(), true).is_none());
+    let gate_only = attempt("claude", Some(&refused), Some("s1"), Some(0));
+    assert!(retry_session(Some(&gate_only), brand("claude").as_ref(), true).is_some());
+}
+
+#[test]
+fn a_retry_in_the_conversation_is_sent_only_what_went_wrong() {
+    let p = retry_prompt("The check `sh t.sh` failed.");
+    assert!(p.starts_with("# The previous attempt failed"));
+    assert!(p.contains("The check `sh t.sh` failed."));
+    assert!(p.len() < 400, "no second copy of the task: {p}");
 }
 
 #[test]
@@ -1059,5 +1113,150 @@ fn work_the_agent_could_not_test_is_not_reported_as_failed() {
     assert!(
         prompt.contains("could not test it yourself") && prompt.contains("don't add that line"),
         "{prompt}"
+    );
+}
+
+#[test]
+fn an_agent_without_a_shell_gets_no_shell_rules() {
+    let (ws, root) = fixture("noshell", "cat > /dev/null");
+    let prompt_for = |brand: &str, tools: &str| {
+        fs::write(
+            root.join("flows/n.json"),
+            format!(r#"{{"prompts":["p"],"brand":"{brand}","autonomy":"edits","tools":{tools}}}"#),
+        )
+        .unwrap();
+        let cat = Catalog::load(&ws);
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        let plan = compose::plan(&ws, &cat, cat.flow("n").unwrap(), &base).unwrap();
+        plan.steps[0].request.prompt.clone()
+    };
+    assert!(!prompt_for("claude", r#"["read","edit"]"#).contains("# Shell commands"));
+    let with_shell = prompt_for("claude", r#"["read","edit","shell"]"#);
+    assert!(with_shell.contains("# Shell commands"));
+    assert!(with_shell.contains("don't read a large file"));
+    // Gemini CLI loads its whole tool set whatever "tools" says: it keeps them.
+    assert!(prompt_for("gemini", r#"["read","edit"]"#).contains("# Shell commands"));
+}
+
+#[test]
+fn a_step_stopped_at_the_cost_cap_is_reported_as_such() {
+    // As Claude Code 2.1.319 prints it when `--max-budget-usd` stops it.
+    let claude = brands::find(&Config::default(), "claude").unwrap();
+    let result = process::ProcessResult {
+        exit_code: Some(1),
+        success: false,
+        timed_out: false,
+        stopped: false,
+        signal: None,
+        stdout: r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.6,"session_id":"s1"}"#.into(),
+        stderr: String::new(),
+        duration: Duration::from_secs(1),
+    };
+    let step = step_report(claude.as_ref(), "fix", result, Output::Capture);
+    assert!(step.stopped_for_cost && !step.ok);
+    assert_eq!(
+        step.session.as_deref(),
+        Some("s1"),
+        "its conversation can be continued"
+    );
+    assert_eq!(step.usage.cost_usd, Some(0.6), "what it spent still counts");
+    assert!(step.error.unwrap().contains("cost cap"));
+    // Its conversation is reopened in a copy once the cap is raised.
+    let step = StepReport {
+        session: Some("s1".into()),
+        ..StepReport::default()
+    };
+    assert!(live::reopen(claude.as_ref(), &step).is_some());
+}
+
+#[test]
+fn claude_is_given_what_is_left_of_the_cap() {
+    let claude = brands::find(&Config::default(), "claude").unwrap();
+    let req = AgentRequest {
+        max_budget_usd: Some(1.25),
+        ..Default::default()
+    };
+    let args = claude.build(&req).args;
+    assert!(
+        args.windows(2).any(|w| w == ["--max-budget-usd", "1.2500"]),
+        "{args:?}"
+    );
+    assert!(!claude
+        .build(&AgentRequest::default())
+        .args
+        .contains(&"--max-budget-usd".to_string()));
+    // Gemini CLI has no such flag: auto checks the cap between its steps.
+    let gemini = brands::find(&Config::default(), "gemini").unwrap();
+    assert!(!gemini.build(&req).args.iter().any(|a| a.contains("budget")));
+}
+
+#[test]
+fn chain_links_that_differ_only_by_edit_load_the_same_tools() {
+    use crate::catalog::Tool::{Agents, Edit, Read, Shell, Web};
+    let chain = [Read, Edit, Shell];
+    // An investigator without edit loads the chain's tools, edits refused.
+    assert_eq!(
+        compose::shared_tools(Some(&[Read, Shell]), Some(&chain)),
+        Some(chain.to_vec())
+    );
+    // Anything else can only be refused by removing it: no sharing.
+    assert_eq!(
+        compose::shared_tools(Some(&[Read, Edit]), Some(&chain)),
+        None
+    );
+    assert_eq!(compose::shared_tools(Some(&[Read]), Some(&chain)), None);
+    assert_eq!(
+        compose::shared_tools(Some(&[Read, Web]), Some(&chain)),
+        None
+    );
+    assert_eq!(compose::shared_tools(Some(&chain), Some(&chain)), None);
+    assert_eq!(compose::shared_tools(None, Some(&chain)), None);
+    // A flow that loads everything leaves nothing to share.
+    let mut all = Flow::default();
+    let mut narrow = Flow {
+        tools: Some(vec![Shell, Read]),
+        ..Flow::default()
+    };
+    assert_eq!(compose::chain_tools(&[&narrow, &all]), None);
+    all.tools = Some(vec![Agents, Edit, Read]);
+    narrow.tools = Some(vec![Shell, Read]);
+    assert_eq!(
+        compose::chain_tools(&[&narrow, &all]),
+        Some(vec![Read, Edit, Shell, Agents])
+    );
+    // Claude Code: the chain's tools, and a rule that refuses every edit.
+    let claude = brands::find(&Config::default(), "claude").unwrap();
+    let req = AgentRequest {
+        tools: Some(vec![Read, Shell]),
+        shared_tools: Some(chain.to_vec()),
+        ..Default::default()
+    };
+    let args = claude.build(&req).args;
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--tools" && w[1].contains("Edit")),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--disallowedTools", "Edit(//**)"]),
+        "{args:?}"
+    );
+    // Without a chain, only its own tools.
+    let alone = claude
+        .build(&AgentRequest {
+            tools: Some(vec![Read, Shell]),
+            ..Default::default()
+        })
+        .args;
+    assert!(
+        alone
+            .windows(2)
+            .any(|w| w == ["--tools", "Read,Glob,Grep,Bash,PowerShell"])
+            && !alone.contains(&"Edit(//**)".to_string()),
+        "{alone:?}"
     );
 }

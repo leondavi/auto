@@ -93,15 +93,29 @@ impl Brand for Claude {
         // Only the flow's tools: `--tools` limits the built-in ones, and
         // without "mcp" / "skills" its MCP servers and its own skills stay
         // unloaded too (`--mcp-config` in extra_args still adds a server).
-        if let Some(tools) = &req.tools {
+        if let Some(own) = &req.tools {
+            // In a chain, the chain's tools, so each link's context starts
+            // the same (cached once); edit tools this link may not use are
+            // kept but every edit is refused.
+            let tools = req.shared_tools.as_ref().unwrap_or(own);
             args.push("--tools".into());
             args.push(tool_names(tools));
+            if tools.contains(&Tool::Edit) && !own.contains(&Tool::Edit) {
+                args.push("--disallowedTools".into());
+                args.push("Edit(//**)".into());
+            }
             if !tools.contains(&Tool::Mcp) {
                 args.push("--strict-mcp-config".into());
             }
             if !tools.contains(&Tool::Skills) {
                 args.push("--disable-slash-commands".into());
             }
+        }
+        // The rest of the run's cost cap: Claude Code stops there by itself
+        // (a step stopped this way can be continued in its conversation).
+        if let Some(usd) = req.max_budget_usd {
+            args.push("--max-budget-usd".into());
+            args.push(format!("{:.4}", usd.max(0.0001)));
         }
         super::session::apply("claude", req, &mut args);
         args.extend(req.extra_args.iter().cloned());

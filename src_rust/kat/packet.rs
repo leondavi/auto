@@ -171,6 +171,25 @@ pub fn cut(s: &str, n: usize) -> String {
     }
 }
 
+/// How a list cut to [`caps::ITEMS`] names what it lost: the first few
+/// items by name, then how many more.
+fn dropped_note(list: &str, items: &[String]) -> String {
+    const NAMED: usize = 5;
+    let mut names: Vec<String> = items
+        .iter()
+        .take(NAMED)
+        .map(|i| format!("\"{}\"", cut(i, 60)))
+        .collect();
+    if items.len() > NAMED {
+        names.push(format!("and {} more", items.len() - NAMED));
+    }
+    format!(
+        "{list} past the first {} were cut: {}",
+        caps::ITEMS,
+        names.join(", ")
+    )
+}
+
 /// Shorten `s` to `n` characters, keeping the end (a quote's `prefix`
 /// must stay next to the quote).
 pub fn cut_start(s: &str, n: usize) -> String {
@@ -196,16 +215,47 @@ impl Packet {
             self.summary = cut(&self.summary, SUMMARY);
             note("the summary was shortened");
         }
-        for list_len in [
-            self.claims.len(),
-            self.hypotheses.len(),
-            self.open_questions.len(),
-            self.next_focus.len(),
-            self.not_examined.len(),
-        ] {
-            if list_len > ITEMS {
-                note("lists longer than 20 items were cut to 20");
-            }
+        // Name what each list loses, so the next step knows what is missing.
+        let dropped: [(&str, Vec<String>); 5] = [
+            (
+                "claims",
+                self.claims
+                    .iter()
+                    .skip(ITEMS)
+                    .map(|c| c.claim.clone())
+                    .collect(),
+            ),
+            (
+                "hypotheses",
+                self.hypotheses
+                    .iter()
+                    .skip(ITEMS)
+                    .map(|h| h.claim().to_string())
+                    .collect(),
+            ),
+            (
+                "open questions",
+                self.open_questions.iter().skip(ITEMS).cloned().collect(),
+            ),
+            (
+                "where to look",
+                self.next_focus
+                    .iter()
+                    .skip(ITEMS)
+                    .map(|f| f.path().to_string())
+                    .collect(),
+            ),
+            (
+                "not examined",
+                self.not_examined
+                    .iter()
+                    .skip(ITEMS)
+                    .map(|n| n.path().to_string())
+                    .collect(),
+            ),
+        ];
+        for (list, items) in dropped.iter().filter(|(_, items)| !items.is_empty()) {
+            note(&dropped_note(list, items));
         }
         self.claims.truncate(ITEMS);
         self.hypotheses.truncate(ITEMS);

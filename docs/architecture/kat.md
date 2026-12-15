@@ -29,7 +29,7 @@ KAT borrows those rules as runtime behaviour, not as a figure of speech:
 
 | Kinesin | KAT in auto |
 |---|---|
-| **Microtubule** (the track, with a direction) | The chain: links in order. Packets travel forward, from evidence toward action. |
+| **Microtubule** (the track, with a direction) | The chain: links in order. Packets travel forward, from evidence toward action: to the next link, and on past links that changed none of their files. |
 | **Tubulin binding sites, 8 nm apart** | Link boundaries. A packet can only land between links, never in the middle of one. |
 | **Two heads** | `HandoffChain { current, previous }`: the packet being prepared, and the last accepted one. |
 | **One head always bound (hand over hand)** | The previous accepted packet stays saved in run history while the next link works. If the new packet is refused, the chain still holds the last good one, and `auto resume` continues from it. |
@@ -133,11 +133,11 @@ auto kat show <history>/<chain id>.handover/0/kat.json   # looked at again now, 
 
 What it checks:
 
-1. **The format.** Unknown fields are refused, and every text field has a length limit.
+1. **The format.** Unknown fields are refused, and every text field has a length limit. Lists keep 20 items and claims 5 quotes; what a list loses is named (`where to look past the first 20 were cut: "src/a.rs", …`), so the next link knows what is missing.
 2. **Paths.** Every path is resolved to its real location (symlinks followed) and must be a regular file inside the folders the link was given, read-only ones included. Credential folders are never read.
 3. **Quotes.** Matching ignores the differences that don't matter: line endings, terminal colour codes, curly quotes, runs of spaces, and blank lines inside a quote copied across paragraphs. Line breaks are kept, so the line numbers are exact. A quote that isn't found makes its claim a **hypothesis**, not a fact.
 4. **Self-citation.** A claim can't rest on the link's own output or on a target it changed. Quoting your own notes proves nothing, so such a claim is demoted. For a folder target, that is every file in it whose content changed, except files git ignores (build output, test logs): those, like other files that changed during the link, get a note instead, because a log the link produced by running a command is a measurement, not its own opinion.
-5. **The budget.** Over the byte budget, auto trims deterministically, with no extra agent call: first the `shows` lines, then extra evidence, then what wasn't examined, where to look and hypotheses, then the gate's own notes (folded into one line), then claims from the least important end, and open questions last, each listed as "not included: over budget". The whole packet, checked the same way, is saved beside the trimmed one (`kat.whole.json`), and the delivered block ends with that file's path, in a folder the next link is given read-only, so it can read a cut part instead of searching again; it travels with the packet through `auto resume`. Open questions are short and a dropped one is a decision the next link makes without knowing it was open, so they outlast every claim but the first. If even the summary and the top claim don't fit, the packet is **refused** and the chain breaks at that link like any other broken handover of files, ready for `auto resume`.
+5. **The budget.** Over the byte budget, auto trims deterministically, with no extra agent call: first the `shows` lines, then extra evidence, then what wasn't examined, then where to look and hypotheses past the first three of each, then the gate's own notes (folded into one line), then claims from the least important end (the first stays), then the first three where-to-look entries and hypotheses, and open questions last, each listed as "not included: over budget". The whole packet, checked the same way, is saved beside the trimmed one (`kat.whole.json`), and the delivered block ends with that file's path, in a folder the next link is given read-only, so it can read a cut part instead of searching again; it travels with the packet through `auto resume`. Open questions are short and a dropped one is a decision the next link makes without knowing it was open, so they outlast every claim but the first. If even the summary and the top claim don't fit, the packet is **refused** and the chain breaks at that link like any other broken handover of files, ready for `auto resume`.
 
 The gate never judges whether a quote *supports* its claim. It can't, and it doesn't pretend to.
 
@@ -172,7 +172,7 @@ auto also records the git commit (and the work folder) the packet was made in. I
 | `kat/fresh.rs` | Re-checking on delivery: fresh, grew, moved, changed, stale; commits since. |
 | `kat/render.rs` | The producer's instructions, and the data block the consumer receives. |
 
-The chain (`chain/mod.rs`) reads the block after a link succeeds, runs the gate, saves the packet with the link's record, and passes the rendered block to the next link through a new section in `compose::finish_prompt`. A packet never becomes one of the next link's target files.
+The chain (`chain/mod.rs`) reads the block after a link succeeds, runs the gate, saves the packet with the link's record, and passes the rendered block to the next link through a new section in `compose::finish_prompt`. A packet never becomes one of the next link's target files. Accepted packets stay held (`HandoffChain` in `kat/mod.rs`) and travel on past every link that changed none of its files, so a fixer after several read-only reviewers receives each of their packets, oldest first, titled with the link that made it; a link that changes files releases the packets made before it.
 
 ## What it gives agents
 

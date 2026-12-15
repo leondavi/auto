@@ -40,6 +40,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         workdir: None,
         kat_produce: None,
         kat_findings: None,
+        chain_tools: None,
     }
 }
 

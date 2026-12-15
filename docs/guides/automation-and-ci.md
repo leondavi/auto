@@ -19,7 +19,7 @@ auto polish_docs -p 'docs/**/*.md' --each -j 4 --retries 2 --fallback codex,gemi
 
 | Option | What happens |
 |---|---|
-| `--retries 2` | A failed run is retried twice, waiting 1 s, then 2 s (doubling, at most 30 s). Each retry, and the fallback agent, is told what went wrong (the failing check's output, a missing output, an untouched target or the agent's own reason), so it fixes the problem instead of redoing everything blind. |
+| `--retries 2` | A failed run is retried twice, waiting 1 s, then 2 s (doubling, at most 30 s). Each retry, and the fallback agent, is told what went wrong (the failing check's output, a missing output, an untouched target or the agent's own reason), so it fixes the problem instead of redoing everything blind. A retry by the same agent goes back into the failed attempt's conversation (Claude Code in a copy of it; Gemini CLI, Copilot CLI and Codex continue it), sent only what went wrong, so it doesn't pay to read the task and the code again. A fallback agent, a custom agent, or an agent whose CLI crashed or timed out starts fresh; `"retry": "fresh"` in a flow always starts fresh. |
 | `--fallback codex,gemini` | If your main agent still fails — or isn't installed — the next one takes over. |
 | `--timeout 600` | An agent step that runs longer than 600 s is stopped and counts as failed. |
 | `--check "npm test"` | After the agent finishes, this command must succeed, or the run counts as failed (and is retried / handed to the fallback). It runs in addition to the flow's own `check`, if it has one: both must pass. When it fails, its output is shown in the terminal right away. |
@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: leondavi/auto@v0.3.3
+      - uses: leondavi/auto@v0.3.4
         with:
           flow: polish_docs
           paths: docs/**/*.md

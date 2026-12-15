@@ -403,6 +403,7 @@ pub fn execute(
             i,
             i > start.index || start.input.is_some(),
         );
+        base.chain_tools = compose::chain_tools(&flows);
         if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
             if !args.json {
                 crate::term::warn(&warning);
@@ -436,6 +437,7 @@ pub fn execute(
             .map(|p| p.display().to_string())
             .collect();
         links[i].changed = outcome.changed;
+        held.ran(i, outcome.changed);
         links[i].duration_ms = link_started.elapsed().as_millis() as u64;
         links[i].usage = outcome
             .report
@@ -667,6 +669,7 @@ fn link_options(
         // instructions to make one).
         kat_produce: None,
         kat_findings: None,
+        chain_tools: None,
     }
 }
 

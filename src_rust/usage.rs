@@ -19,6 +19,16 @@ pub struct Usage {
     pub output_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Of `input_tokens`, how many were read from the provider's prompt
+    /// cache (Claude `cache_read_input_tokens`, Codex `cached_input_tokens`,
+    /// Gemini `cached`): billed at a small fraction of the input price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    /// Of `input_tokens`, how many were written to the prompt cache (Claude
+    /// `cache_creation_input_tokens`): billed above the input price, and
+    /// paid again by every new conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -35,6 +45,8 @@ impl Usage {
             input_tokens: sum(self.input_tokens, other.input_tokens),
             output_tokens: sum(self.output_tokens, other.output_tokens),
             cost_usd: sum(self.cost_usd, other.cost_usd),
+            cache_read_tokens: sum(self.cache_read_tokens, other.cache_read_tokens),
+            cache_write_tokens: sum(self.cache_write_tokens, other.cache_write_tokens),
         }
     }
 
@@ -55,6 +67,9 @@ pub struct Parsed {
     /// Tool calls the CLI refused because they needed an approval nobody
     /// could give (Claude's `permission_denials`), e.g. `Bash(python3 gen.py)`.
     pub denied: Vec<String>,
+    /// The CLI stopped itself at the cost cap it was given (Claude Code:
+    /// `"subtype": "error_max_budget_usd"`); its conversation was saved.
+    pub budget_stop: bool,
 }
 
 /// Token-count keys for prompt / input tokens, per CLI family.
@@ -64,8 +79,13 @@ const INPUT_KEYS: [&str; 4] = [
     "promptTokenCount",
     "prompt",
 ];
-/// Extra prompt-side keys counted with `input_tokens` (Claude's cache).
-const CACHE_KEYS: [&str; 2] = ["cache_creation_input_tokens", "cache_read_input_tokens"];
+/// Claude's cache keys, beside its `input_tokens`: counted into it (Claude
+/// reports them apart), and each kept on its own too.
+const CACHE_WRITE_KEY: &str = "cache_creation_input_tokens";
+const CACHE_READ_KEY: &str = "cache_read_input_tokens";
+const CACHE_KEYS: [&str; 2] = [CACHE_WRITE_KEY, CACHE_READ_KEY];
+/// Codex: cached tokens already counted in `input_tokens`.
+const CACHED_INPUT_KEY: &str = "cached_input_tokens";
 const OUTPUT_KEYS: [&str; 4] = [
     "output_tokens",
     "completion_tokens",
@@ -73,6 +93,8 @@ const OUTPUT_KEYS: [&str; 4] = [
     "candidates",
 ];
 const COST_KEYS: [&str; 3] = ["total_cost_usd", "cost_usd", "costUSD"];
+/// Claude Code's result subtype when `--max-budget-usd` stopped it.
+const BUDGET_STOP: &str = "error_max_budget_usd";
 /// Keys that hold the final message, in preference order.
 const TEXT_KEYS: [&str; 4] = ["result", "response", "text", "message"];
 
@@ -98,6 +120,7 @@ pub fn parse(stdout: &str) -> Parsed {
             usage: Usage::default(),
             session_id: None,
             denied: Vec::new(),
+            budget_stop: false,
         };
     }
     from_docs(&docs)
@@ -109,10 +132,13 @@ fn from_docs(docs: &[Value]) -> Parsed {
     for doc in docs {
         // Within one document take the first match per field (avoids
         // double counting summaries); across JSON lines, add them up.
+        let (write, read) = cache_split(doc);
         usage = usage.add(Usage {
             input_tokens: find_u64(doc, &INPUT_KEYS).map(|n| n + cache_tokens(doc)),
             output_tokens: find_u64(doc, &OUTPUT_KEYS),
             cost_usd: find_f64(doc, &COST_KEYS),
+            cache_write_tokens: write,
+            cache_read_tokens: read.or_else(|| find_u64(doc, &[CACHED_INPUT_KEY])),
         });
         if let Some(t) = message_text(doc) {
             text = Some(t); // the last message wins
@@ -130,6 +156,9 @@ fn from_docs(docs: &[Value]) -> Parsed {
         usage,
         session_id,
         denied: docs.iter().flat_map(denials).collect(),
+        budget_stop: docs
+            .iter()
+            .any(|d| d.get("subtype").and_then(Value::as_str) == Some(BUDGET_STOP)),
     }
 }
 
@@ -204,6 +233,23 @@ fn cache_tokens(v: &Value) -> u64 {
     }
 }
 
+/// Claude's cache write and read counts next to the first `input_tokens`
+/// found (`None` where the CLI doesn't report them).
+fn cache_split(v: &Value) -> (Option<u64>, Option<u64>) {
+    match v {
+        Value::Object(map) if map.contains_key("input_tokens") => (
+            map.get(CACHE_WRITE_KEY).and_then(Value::as_u64),
+            map.get(CACHE_READ_KEY).and_then(Value::as_u64),
+        ),
+        Value::Object(map) => map
+            .values()
+            .map(cache_split)
+            .find(|(w, r)| w.is_some() || r.is_some())
+            .unwrap_or_default(),
+        _ => (None, None),
+    }
+}
+
 /// The final message in one document: a top-level text field, or an
 /// agent-message item (Codex JSON lines).
 fn message_text(doc: &Value) -> Option<String> {
@@ -271,6 +317,26 @@ mod tests {
         assert_eq!(p.usage.input_tokens, Some(100));
         assert_eq!(p.usage.output_tokens, Some(42));
         assert_eq!(p.usage.cost_usd, Some(0.0123));
+        assert_eq!(p.usage.cache_read_tokens, Some(90));
+        assert_eq!(p.usage.cache_write_tokens, None);
+        let p = parse(
+            r#"{"result":"ok","usage":{"input_tokens":3,"cache_creation_input_tokens":4000,"cache_read_input_tokens":9000,"output_tokens":5}}"#,
+        );
+        assert_eq!(p.usage.input_tokens, Some(13003));
+        assert_eq!(p.usage.cache_write_tokens, Some(4000));
+        assert_eq!(p.usage.cache_read_tokens, Some(9000));
+    }
+
+    #[test]
+    fn a_stop_at_the_cost_cap_is_recognised() {
+        // As Claude Code 2.1.319 prints it (exit code 1).
+        let out = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,
+            "total_cost_usd":0.0012,"session_id":"c39","errors":["Reached maximum budget ($0.0001)"]}"#;
+        let p = parse(out);
+        assert!(p.budget_stop);
+        assert_eq!(p.session_id.as_deref(), Some("c39"));
+        assert_eq!(p.usage.cost_usd, Some(0.0012));
+        assert!(!parse(r#"{"type":"result","subtype":"success","result":"ok"}"#).budget_stop);
     }
 
     #[test]
@@ -287,10 +353,15 @@ mod tests {
     fn codex_json_lines() {
         let out = "{\"type\":\"thread.started\"}\n\
                    {\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"All set\"}}\n\
-                   {\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":200,\"output_tokens\":50}}\n";
+                   {\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":200,\"cached_input_tokens\":150,\"output_tokens\":50}}\n";
         let p = parse(out);
         assert_eq!(p.text, "All set");
-        assert_eq!(p.usage.input_tokens, Some(200));
+        assert_eq!(
+            p.usage.input_tokens,
+            Some(200),
+            "Codex counts cached tokens in its input"
+        );
+        assert_eq!(p.usage.cache_read_tokens, Some(150));
         assert_eq!(p.usage.output_tokens, Some(50));
     }
 

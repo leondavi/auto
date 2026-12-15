@@ -608,6 +608,7 @@ mod tests {
             input_tokens: Some(12000),
             output_tokens: None,
             cost_usd: Some(0.0123),
+            ..Usage::default()
         }));
         assert!(with.contains("12000 input tokens ($0.0123)"), "{with}");
         assert!(with.contains("5 minutes"));
