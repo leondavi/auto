@@ -238,6 +238,9 @@ struct Try<'a> {
     previous: Option<&'a str>,
     /// Continue this conversation on the first step.
     conversation: Option<brands::session::Session>,
+    /// `conversation` is the failed attempt's own (a retry): the first step
+    /// is sent only what went wrong, not the whole prompt again.
+    retry_in_conversation: bool,
     /// The agent gets notes between tool calls (Claude Code's hooks).
     hooks: bool,
     /// When the unit's first attempt started, and (for `must_edit`) its
@@ -518,11 +521,17 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 // Only for one-step flows: the retry's first step goes back
                 // into that conversation, and with several steps the
                 // conversation is the last step's, not the first's.
+                .map(|c| (c, false))
                 .or_else(|| {
                     (plan.steps.len() == 1)
-                        .then(|| findings_retry(attempts.last(), brand_id))
+                        .then(|| retry_session(attempts.last(), brand.as_ref(), plan.retry_fresh))
                         .flatten()
+                        .map(|c| (c, true))
                 });
+            let (conversation, retry_in_conversation) = match conversation {
+                Some((c, r)) => (Some(c), r),
+                None => (None, false),
+            };
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -534,6 +543,7 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     attempt,
                     previous: previous.as_deref(),
                     conversation,
+                    retry_in_conversation,
                     hooks,
                     unit_started,
                     baseline: baseline.as_deref(),
@@ -566,30 +576,64 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     finish(ctx, targets, last, attempts, started, &label)
 }
 
-/// The work was done, only its findings block (KAT) was missing or refused:
-/// the retry goes back into the same agent's conversation, which still has
-/// the whole investigation, instead of starting it again. It is told what
-/// was wrong, as every retry is. (Same agent only: a fallback starts fresh.)
-fn findings_retry(
+/// The conversation a retry goes back into: the failed attempt's own, with
+/// the same agent, so the retry keeps what it already read and tried (and,
+/// for Claude Code, its cached context) instead of starting again. Claude
+/// Code resumes into a copy (`--fork-session`); Gemini CLI, Copilot CLI and
+/// Codex continue the conversation itself. Not for a custom agent (auto
+/// can't resume it), a fallback agent (another CLI), an attempt whose agent
+/// didn't finish its turn, or a flow with `"retry": "fresh"` — except
+/// when only the findings block (KAT) was missing or refused: the work is
+/// done, so that retry always goes back in.
+fn retry_session(
     last: Option<&report::Attempt>,
-    brand_id: &str,
+    brand: &dyn Brand,
+    fresh: bool,
 ) -> Option<brands::session::Session> {
     let a = last?;
-    let gate_only = a.brand == brand_id
-        && a.check.is_none()
+    let brand_id = brand.id();
+    let caps = brands::session::caps(brand_id);
+    if a.brand != brand_id || brand.is_custom() || !caps.resume {
+        return None;
+    }
+    let gate_only = a.check.is_none()
         && a.steps.iter().all(|s| s.ok)
         && a.error
             .as_deref()
             .is_some_and(|e| e.starts_with(FINDINGS_REFUSED));
-    let id = a.steps.last()?.session.clone()?;
-    (gate_only && brands::session::caps(brand_id).resume).then(|| {
-        brands::session::Session::Resume {
-            id,
-            fork: brands::session::caps(brand_id).fork,
-            into: None,
-        }
+    if fresh && !gate_only {
+        return None;
+    }
+    // The agent finished its turn (its CLI exited cleanly, even if the
+    // agent then failed the step itself): its conversation was saved. A CLI
+    // that crashed, timed out or hit a usage limit may have saved none, and
+    // resuming a conversation that doesn't exist fails every retry.
+    let last_step = a.steps.last()?;
+    if last_step.exit_code != Some(0) || last_step.timed_out {
+        return None;
+    }
+    let id = last_step.session.clone()?;
+    Some(brands::session::Session::Resume {
+        id,
+        fork: caps.fork,
+        into: None,
     })
 }
+
+/// The prompt of a retry that goes back into the failed attempt's
+/// conversation: the agent already has the task, so only what went wrong.
+fn retry_prompt(feedback: &str) -> String {
+    format!(
+        "# The previous attempt failed\n\n{feedback}\n\nYour changes from that attempt may still be in the files. \
+         Inspect them and fix what failed rather than starting over, then finish the task as it was asked \
+         (including how your reply must end).\n"
+    )
+}
+
+/// The prompt that continues a step its agent's CLI stopped at the cost cap,
+/// once the cap was raised.
+const COST_CAP_RAISED: &str = "You were stopped partway because the run reached its cost cap. The cap has been raised: \
+     carry on with the task where you left off (check the files first: your last change may be partial).\n";
 
 /// How a refused findings block (KAT) starts the attempt's error.
 pub const FINDINGS_REFUSED: &str = "findings refused (kat):";
@@ -640,6 +684,7 @@ fn run_attempt(
             None => None,
         };
         let base_prompt = match t.previous {
+            Some(feedback) if t.retry_in_conversation && i == 0 => retry_prompt(feedback),
             Some(feedback) => format!(
                 "{}\n\n# The previous attempt failed\n\n{feedback}\n\nThe files may already contain that attempt's changes. \
                  Inspect them and fix what failed rather than starting over.\n",
@@ -672,7 +717,10 @@ fn run_attempt(
         if let Some(json) = ctx.notes.as_ref().filter(|_| t.hooks) {
             if let Some(json) = json.hook_settings(t.unit) {
                 live::add_hooks(&mut req, json);
-                req.prompt.push_str(live::HOOKS_EXPLAINED);
+                // A retry in the same conversation was told this already.
+                if !(t.retry_in_conversation && i == 0) {
+                    req.prompt.push_str(live::HOOKS_EXPLAINED);
+                }
             }
         }
         // A cost cap is checked before every paid step.
@@ -689,20 +737,59 @@ fn run_attempt(
             env: &env,
             workdir: &plan.workdir,
         };
+        req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
         let mut report = run_step(ctx, &agent, &req, &step.label, t.unit);
         // A hard note stopped the agent: continue the same step with it.
-        while report.stopped_for_note {
+        // The agent's CLI stopped itself at the cost cap: once the cap is
+        // raised (a person at the terminal), continue the same conversation.
+        while report.stopped_for_note || report.stopped_for_cost {
             if let Some(b) = &ctx.budget {
                 b.add(&report.usage, brand.id());
             }
-            req = continue_after_stop(ctx, brand, &req, &base_prompt, &report, t.unit);
-            steps.push(report);
-            if let Err(why) = admit(ctx) {
-                return Attempt {
-                    steps,
-                    ..failed_attempt(brand.id(), attempt, why)
+            let cost_stop = report.stopped_for_cost;
+            let reopen = live::reopen(brand, &report);
+            if cost_stop {
+                let left = ctx.budget.as_ref().map_or(0.0, |b| b.remaining());
+                let admitted = admit(ctx);
+                // Go on only if the cap was really raised: otherwise each
+                // continuation would stop again at once.
+                let raised = ctx.budget.as_ref().is_some_and(|b| b.remaining() > left);
+                steps.push(report);
+                let session = match (admitted, reopen) {
+                    (Ok(()), Some(session)) if raised => session,
+                    (Err(why), _) => {
+                        return Attempt {
+                            steps,
+                            ..failed_attempt(brand.id(), attempt, why)
+                        }
+                    }
+                    _ => {
+                        let why = format!(
+                            "{} stopped at the run's cost cap (--max-cost) partway through the step",
+                            brand.id()
+                        );
+                        return Attempt {
+                            steps,
+                            ..failed_attempt(brand.id(), attempt, why)
+                        };
+                    }
                 };
+                req = AgentRequest {
+                    prompt: COST_CAP_RAISED.to_string(),
+                    session: pick_session(brand, &session),
+                    ..req
+                };
+            } else {
+                req = continue_after_stop(ctx, brand, &req, &base_prompt, &report, t.unit);
+                steps.push(report);
+                if let Err(why) = admit(ctx) {
+                    return Attempt {
+                        steps,
+                        ..failed_attempt(brand.id(), attempt, why)
+                    };
+                }
             }
+            req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
             report = run_step(ctx, &agent, &req, &step.label, t.unit);
         }
         // A headless agent can't ask for approval: say what it was refused,
@@ -724,7 +811,10 @@ fn run_attempt(
         }
     }
     // A step stopped for a note was continued, not failed.
-    let steps_ok = steps.iter().filter(|s| !s.stopped_for_note).all(|s| s.ok);
+    let steps_ok = steps
+        .iter()
+        .filter(|s| !s.stopped_for_note && !s.stopped_for_cost)
+        .all(|s| s.ok);
     // Declared outputs must exist and have been written during this unit's
     // attempts: "ok, but nothing produced" is a failure.
     let missing: Vec<String> = if steps_ok {
@@ -958,6 +1048,8 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         Some(format!("agent reported failure: {reason}"))
     } else if r.success {
         None
+    } else if parsed.as_ref().is_some_and(|p| p.budget_stop) {
+        Some("stopped at the run's cost cap (--max-cost)".into())
     } else if r.timed_out {
         Some("timed out".into())
     } else if let Some(why) = verify::usage_limit(
@@ -983,6 +1075,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         label: label.to_string(),
         ok: r.success && declared.is_none(),
         stopped_for_note: r.stopped,
+        stopped_for_cost: !r.stopped && parsed.as_ref().is_some_and(|p| p.budget_stop),
         exit_code: r.exit_code,
         timed_out: r.timed_out,
         duration_ms: ms(r.duration),

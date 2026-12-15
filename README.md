@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.3"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.4"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.3"><b>Download v0.3.3</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.4"><b>Download v0.3.4</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -93,7 +93,7 @@ Every run gets the same safety net:
 | Find the best agent for a job | `auto compare <flow> -b claude,codex` | [Comparing](docs/guides/comparing-agents.md) |
 | Move work to another agent | `auto handover --to codex` | [Handover](docs/guides/agent-handover.md) |
 | Use flows as slash commands | `auto export --to claude` | [Inside agents](docs/guides/flows-inside-agents.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.3` | [CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.4` | [CI](docs/guides/automation-and-ci.md#github-actions) |
 | Watch runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
@@ -102,7 +102,7 @@ Every command: [CLI reference](docs/technical/cli-reference.md). Everything else
 
 ## Benchmarks
 
-Measured on 503 real agent runs. Every run is published, good results and bad.
+Measured on 575 real agent runs. Every run is published, good results and bad.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
@@ -114,6 +114,7 @@ Measured on 503 real agent runs. Every run is published, good results and bad.
 | **Narrow tools are the cheapest win** | Each agent starts ~13k tokens lighter; cost falls 21–49% |
 | **KAT findings save the next agent's reading** | The fixer read 40k tokens with KAT findings, against 74k alone |
 | **auto keeps a long job's main context small** | 22–24k tokens with auto, against 35–64k doing every part itself |
+| **A KAT chain costs what a subagent costs** | $0.235 a run against $0.231, after 0.3.4's engine fixes (was $0.288) |
 | **One agent is best for a small job** | Best on most tasks; chains cost 1.4–3.4 times as much for the same quality |
 
 Every task, its results and the limits: [Benchmarks](docs/benchmarks/README.md).
@@ -144,12 +145,13 @@ You can also use installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) from the [latest
 
 Agents use auto too. They list flows with `auto list --json`, run them, read the JSON reports, and compose new flows. Start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
 
-## What's new in 0.3.3
+## What's new in 0.3.4
 
-- **Least privilege:** a flow's `tools` are the only tools its agent loads. It's safer, and 21–49% cheaper.
-- **Fewer refused commands:** agents learn what a headless run refuses.
-- **Faster on large repositories:** files over 8 MB are compared by size and time.
-- **Fixed:** the next agent can read a trimmed KAT packet's whole version.
+- **Cheaper chains:** a KAT chain now costs what a Claude Code subagent costs ($0.235 against $0.231 a run).
+- **Retries continue the conversation:** a retry is told what went wrong, without paying to read everything again.
+- **KAT findings pass read-only reviewers:** the fixer after several reviewers gets every packet.
+- **Cost caps hold inside a step,** and reports show cache reads and writes.
+- **A new look:** the Aurora palette, blue to violet.
 
 [CHANGELOG.md](CHANGELOG.md)
 

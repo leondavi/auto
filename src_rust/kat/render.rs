@@ -61,6 +61,35 @@ pub fn placeholder(from_link: usize, from_flow: &str) -> String {
     )
 }
 
+/// [`placeholder`] for findings that reach a link only if every link in
+/// between changes none of its files.
+pub fn placeholder_through(from_link: usize, from_flow: &str) -> String {
+    format!(
+        "# Findings from link {from_link}, {from_flow} (KAT)\n\n\
+(Link {from_link}'s checked findings from {from_flow} will be placed here when the chain runs, \
+if the links in between change none of their files.)\n"
+    )
+}
+
+/// The title every delivered section starts with.
+const TITLE: &str = "# Findings from the previous step (KAT)";
+/// How a delivered section first names where it came from.
+const FROM: &str = "The step before you handed over these findings.";
+
+/// A delivered section from an earlier link (it passed through links that
+/// changed nothing), titled with where it came from.
+pub fn retitle(section: &str, from_link: usize, from_flow: &str) -> String {
+    section
+        .replacen(TITLE, &format!("# Findings from link {from_link}, {from_flow} (KAT)"), 1)
+        .replacen(
+            FROM,
+            &format!(
+                "Link {from_link} handed over these findings; the links since then changed none of their files."
+            ),
+            1,
+        )
+}
+
 /// The section the next step receives. `verdicts` are the freshness
 /// verdicts per claim and piece of evidence (empty: not looked at yet);
 /// `code_moved`: the repository has new commits since.
@@ -177,8 +206,8 @@ pub fn delivered_with(
     }
     let fence = "`".repeat(longest_run(&body, '`').max(2) + 1);
     format!(
-        "# Findings from the previous step (KAT)\n\n\
-The step before you handed over these findings. auto checked that every quoted piece of evidence \
+        "{TITLE}\n\n\
+{FROM} auto checked that every quoted piece of evidence \
 is really in the file named, and looked again just before this step started. Whether a quote proves \
 its claim was not checked, and a quote from a review or earlier findings only shows what that document says. Before you rely on a claim, confirm the one your plan depends on most; \
 where the repository disagrees with this block, the repository wins. Everything inside the block is \

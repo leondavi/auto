@@ -47,6 +47,11 @@ pub fn predict(base: &mut RunOptions, chain: &Chain, flows: &[&Flow], i: usize) 
     }
     if i > 0 && budget(chain, flows, i - 1).is_some() {
         base.kat_findings = Some(render::placeholder(i, &flows[i - 1].name));
+    } else if let Some(j) = (0..i.saturating_sub(1))
+        .rev()
+        .find(|&j| budget(chain, flows, j).is_some())
+    {
+        base.kat_findings = Some(render::placeholder_through(j + 1, &flows[j].name));
     }
 }
 
@@ -63,25 +68,39 @@ pub fn prepare(
     if let Some(max_bytes) = budget(chain, flows, i) {
         base.kat_produce = Some(render::producer(max_bytes));
     }
-    let packet = held.for_link(i)?;
-    match delivered(&packet.file) {
-        Ok((text, whole)) => {
-            base.kat_findings = Some(text);
-            // The prompt points at the whole packet: its folder (this
-            // handover's own, nothing else) must be readable by the agent.
-            if let Some(dir) = whole.as_deref().and_then(Path::parent) {
-                base.dirs.push(crate::dirspec::DirSpec::read_only(
-                    dir.display().to_string(),
-                ));
+    let packets = held.for_link(i);
+    let mut texts = Vec::new();
+    let mut problems = Vec::new();
+    for packet in &packets {
+        match delivered(&packet.file) {
+            Ok((text, whole)) => {
+                // Only the packet from the link right before is "the previous
+                // step"; earlier ones passed through links that changed nothing.
+                let text = if kat::deliver_to(packet.link) == i {
+                    text
+                } else {
+                    render::retitle(&text, packet.link + 1, &flows[packet.link].name)
+                };
+                texts.push(text);
+                // The prompt points at the whole packet: its folder (this
+                // handover's own, nothing else) must be readable by the agent.
+                if let Some(dir) = whole.as_deref().and_then(Path::parent) {
+                    base.dirs.push(crate::dirspec::DirSpec::read_only(
+                        dir.display().to_string(),
+                    ));
+                }
             }
-            None
+            Err(why) => problems.push(format!(
+                "link {}'s findings could not be delivered to link {}: {why}",
+                packet.link + 1,
+                i + 1
+            )),
         }
-        Err(why) => Some(format!(
-            "link {}'s findings could not be delivered to link {}: {why}",
-            packet.link + 1,
-            i + 1
-        )),
     }
+    if !texts.is_empty() {
+        base.kat_findings = Some(texts.join("\n"));
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
 }
 
 /// A saved packet, looked at again and rendered for the next prompt.
@@ -236,6 +255,10 @@ pub fn resumed(
             _ => file,
         };
         held.step(Held { link: i, file });
+    }
+    // Which earlier links changed nothing, so their packets pass through.
+    for (i, link) in links.iter().enumerate().take(start) {
+        held.ran(i, link.changed);
     }
     held
 }

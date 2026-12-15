@@ -1,0 +1,146 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3555,
+  "max_bytes": 12288,
+  "admitted_at": 1797352258661,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work"
+  ],
+  "git_head": "b211737e4a9f",
+  "summary": "Cause is bucket naming, not the limit: bucket_of strips everything after the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix belongs in lib/clientid.sh; limiter.sh LIMIT=10 is correct.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases then removes everything from the first dash onward",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "clientid.sh comment says the dash-stripping is meant for SDK release suffixes, using example mobile-ios -> mobile",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended scope of stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed 60s window with LIMIT=10 per bucket, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh keys the limiter by bucket_of(client), not by the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Log has 429s for both customer environments and for zeta-staging/zeta-prod, close together in time",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled 12s later",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Clients get 429 even though their own id sent fewer than 10 requests in the window (e.g. customer-test window 29939620: 2 requests, 2 refused; customer-prod window 29939622: 4 requests, 4 refused), because the requests are pooled with the sibling environment",
+      "test": "awk '/status=/{split($5,a,\"=\");k=a[2]\" \"int($1/60);n[k]++;if(/status=429/)t[k]++}END{for(k in t)print k,n[k],t[k]}' logs/gateway.log"
+    }
+  ],
+  "open_questions": [
+    "Which suffixes count as SDK release suffixes? Only the mobile-ios example exists; the fix must keep -prod/-test/-staging separate",
+    "Couldn't confirm the change dates from Tuesday: the repo has a single commit"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of merges environments; fix here and keep LIMIT=10"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only analysed with awk aggregates, not read line by line"
+    }
+  ],
+  "notes": []
+}

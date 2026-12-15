@@ -10,6 +10,17 @@ use serde::{Deserialize, Serialize};
 use crate::config::Autonomy;
 use crate::dirspec::DirSpec;
 
+/// How a retry of a failed attempt starts (see [`Flow::retry`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RetryMode {
+    /// Back into the failed attempt's conversation, told what went wrong.
+    #[default]
+    Resume,
+    /// A new conversation with the whole prompt.
+    Fresh,
+}
+
 /// How multiple prompts in one flow are executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -135,6 +146,12 @@ pub struct Flow {
     /// Retry a failed run this many times (default 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retries: Option<u32>,
+    /// How a retry starts: `"resume"` (default) goes back into the failed
+    /// attempt's conversation (forked where the agent CLI can), told only
+    /// what went wrong; `"fresh"` starts a new conversation with the whole
+    /// prompt. A fallback agent always starts fresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RetryMode>,
     /// Brands to fall back to, in order, when the main one fails.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fallback: Vec<String>,

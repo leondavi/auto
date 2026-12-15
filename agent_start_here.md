@@ -59,7 +59,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 
 **Honest failure.** Flow prompts end with an instruction to the agent doing the work. If it couldn't complete the task, it ends its reply with `AUTO_FAILED: <reason>`, and auto marks the run failed with that reason. Work that is done but that the agent couldn't test itself (a headless run refused its test command) is not reported as a failure: testing the result is what a flow's `check` is for. Flows can also declare `"outputs"` (files that must exist afterwards) or `"must_edit": true` (a target must change). A run that "succeeds" without producing them is reported as failed.
 
-Retries and fallback agents receive the previous attempt's failure (for example the check's output), so a retry is a fix, not a redo.
+Retries and fallback agents receive the previous attempt's failure (for example the check's output), so a retry is a fix, not a redo. A retry by the same agent continues the failed attempt's conversation, so it keeps what it already read (`"retry": "fresh"` in a flow to start over instead).
 
 **When a run fails, continue it; don't start over.** A failed run's `--json` report has `run_id` and `resume` (`auto resume <id>`). Resuming keeps every unit that succeeded (not run or paid for again) and runs the failed ones again, each told why it failed:
 

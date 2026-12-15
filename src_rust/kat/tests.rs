@@ -159,7 +159,7 @@ fn over_budget_trims_from_the_least_important_end_or_refuses() {
 }
 
 #[test]
-fn open_questions_outlast_hypotheses_and_claims_when_trimming() {
+fn open_questions_and_first_leads_outlast_claims_when_trimming() {
     let (_dir, mut ctx) = folder("questions", LOG);
     let claims: Vec<String> = (0..12)
         .map(|i| {
@@ -176,11 +176,15 @@ fn open_questions_outlast_hypotheses_and_claims_when_trimming() {
         claims.join(","),
         "h".repeat(200)
     );
-    ctx.max_bytes = 2500;
+    ctx.max_bytes = 3200;
     let a = admit(&raw, &ctx).unwrap();
     assert_eq!(a.verdict, "trimmed");
     assert!(a.claims.len() < 12, "claims were trimmed");
-    assert!(a.hypotheses.is_empty(), "hypotheses go before questions");
+    assert_eq!(
+        a.hypotheses.len(),
+        1,
+        "the first hypotheses outlast every claim but the first"
+    );
     assert_eq!(
         a.open_questions.len(),
         2,
@@ -307,15 +311,48 @@ fn hand_over_hand_keeps_the_last_packet_bound() {
         link,
         file: PathBuf::from(format!("{link}.json")),
     };
+    let links =
+        |c: &HandoffChain, i: usize| c.for_link(i).iter().map(|h| h.link).collect::<Vec<_>>();
     chain.step(held(0));
-    assert_eq!(chain.for_link(1).map(|h| h.link), Some(0));
+    assert_eq!(links(&chain, 1), [0]);
+    // Link 1 changed files (or nobody knows): the packet stops there.
+    chain.ran(1, Some(true));
     assert!(
-        chain.for_link(2).is_none(),
-        "findings travel one link forward"
+        links(&chain, 2).is_empty(),
+        "findings don't travel past an edit"
     );
+    chain.ran(1, None);
+    assert!(links(&chain, 2).is_empty(), "unknown counts as changed");
     chain.step(held(2));
-    assert_eq!(chain.previous.as_ref().map(|h| h.link), Some(0));
-    assert_eq!(chain.for_link(3).map(|h| h.link), Some(2));
+    assert_eq!(chain.packets.last().map(|h| h.link), Some(2));
+    assert_eq!(links(&chain, 3), [2]);
+}
+
+#[test]
+fn packets_pass_through_links_that_changed_nothing() {
+    let mut chain = HandoffChain::default();
+    let held = |link: usize| Held {
+        link,
+        file: PathBuf::from(format!("{link}.json")),
+    };
+    let links =
+        |c: &HandoffChain, i: usize| c.for_link(i).iter().map(|h| h.link).collect::<Vec<_>>();
+    // Three read-only reviewers, then a fixer: it gets every packet.
+    chain.step(held(0));
+    chain.ran(0, Some(false));
+    chain.ran(1, Some(false));
+    chain.step(held(1));
+    chain.ran(2, Some(false));
+    chain.step(held(2));
+    assert_eq!(links(&chain, 3), [0, 1, 2]);
+    // A reviewer that made no packet still lets earlier ones through.
+    let mut chain = HandoffChain::default();
+    chain.step(held(0));
+    chain.ran(1, Some(false));
+    assert_eq!(links(&chain, 2), [0]);
+    // The fixer edits: nothing made before it reaches the link after.
+    chain.ran(2, Some(true));
+    assert!(links(&chain, 3).is_empty());
 }
 
 #[test]
@@ -436,5 +473,23 @@ fn many_demotions_do_not_get_a_packet_refused() {
         a.notes.iter().any(|n| n.contains("notes from the gate")),
         "{:?}",
         a.notes
+    );
+}
+
+#[test]
+fn a_cut_list_names_what_it_lost() {
+    let focus: Vec<String> = (0..23).map(|i| format!("\"src/f{i}.rs\"")).collect();
+    let mut p: crate::kat::packet::Packet = serde_json::from_str(&format!(
+        r#"{{"summary": "s", "next_focus": [{}]}}"#,
+        focus.join(",")
+    ))
+    .unwrap();
+    let notes = p.cap();
+    assert_eq!(p.next_focus.len(), 20);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n == r#"where to look past the first 20 were cut: "src/f20.rs", "src/f21.rs", "src/f22.rs""#),
+        "{notes:?}"
     );
 }

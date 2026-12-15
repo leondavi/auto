@@ -2,7 +2,17 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## Unreleased
+## 0.3.4 (2026-12-15)
+
+Engine fixes from a review of why auto's chains cost more than a Claude Code subagent, and a new look. The context benchmark was rerun with them: the KAT chain now costs what a subagent costs, $0.235 a run against $0.231 (was $0.288), and passed all 18 runs ([results](docs/benchmarks/context/README.md#rerun-with-autos-engine-fixes-2026-12-15)).
+
+- **Retries continue the failed attempt's conversation.** A retry by the same agent goes back into that conversation and is sent only what went wrong (the failing check's output, a missing output, the agent's own reason), so it keeps what it already read and tried instead of paying to read the task and the code again. Claude Code resumes into a copy (`--fork-session`); Gemini CLI, Copilot CLI and Codex continue the conversation itself. A fallback agent, a custom agent, a multi-step `sequential` flow, or an agent whose CLI crashed or timed out (it may have saved no conversation) starts fresh, as before. New flow key `"retry": "fresh"` always starts fresh.
+- **KAT findings travel past links that change nothing.** A packet used to reach only the next link, so in `investigate → review → fix` the fixer never saw the investigator's findings without an extra consolidating link. Now packets go on through every link that changed none of its files, oldest first, each titled with the link that made it. A link that changes files still stops the packets made before it, and every delivery is looked at again.
+- **Trimming keeps the leads.** Over budget, a packet's first three hypotheses and where-to-look entries now outlast every claim but the first: in the context benchmark they were what got the fixer to act on a fault the investigator only suspected. A list cut to 20 items now names what it lost.
+- **Chain links share Claude Code's tool definitions.** Links whose tools differ only by `edit` load the same tools, the edit tools refused by an `Edit(//**)` rule (a bare `--disallowedTools Edit` removes them from the context, which defeats the point). The next link reads the start of its context from the prompt cache instead of writing it again: in the benchmark the KAT fixer's first call wrote 2.9k tokens instead of 4.6k.
+- **Shell guidance fits the agent.** An agent without a shell (Claude Code with `tools` that leave out `shell`) no longer gets the paragraph about which commands work, about 180 tokens on every turn. Agents with one are told not to read a large file whole: on one task, every chain investigator had read a 46 KB log in one call, about half of what the KAT chain cost more than a subagent.
+- **Cost caps hold inside a step.** Claude Code is given what is left of `--max-cost` (`--max-budget-usd`) and stops itself there. If you raise the cap at the prompt, the step goes on in the same conversation; without a terminal the run stops with "cost limit reached", as before. Other agents' steps still finish once started.
+- **Reports show the prompt cache.** `usage` has `cache_read_tokens` and `cache_write_tokens` (Claude Code both, Codex and Gemini CLI the reads), and the terminal summary prints them. Cache writes are what make a chain cost more than one agent; until now only the transcripts showed them.
 
 A new look: auto's champagne gold becomes **Aurora**, a blue-to-violet palette, across the terminal app (`auto ui`), command output, the web dashboard, the logo and icons, the README and the website.
 

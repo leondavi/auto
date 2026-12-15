@@ -1,0 +1,208 @@
+{
+  "kind": "chain",
+  "chain": "chain_kat",
+  "tags": [
+    "ctx-bench"
+  ],
+  "chain_id": "20261215-162656-5280000-8e79",
+  "ok": true,
+  "duration_ms": 69648,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 206937,
+      "output_tokens": 6506,
+      "cost_usd": 0.319798,
+      "cache_read_tokens": 187910,
+      "cache_write_tokens": 18997
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work",
+          "size": 14,
+          "hash": "09c8f21b33520f40"
+        }
+      ],
+      "changed": false,
+      "status": "ok",
+      "run_id": "20261215-162656-5290001-8e79",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/history/20261215-162656-5280000-8e79.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/history/20261215-162656-5280000-8e79.handover/0/kat.raw.txt",
+        "bytes": 4032,
+        "max_bytes": 12288,
+        "claims": 5,
+        "hypotheses": 1
+      },
+      "duration_ms": 43260,
+      "usage": {
+        "input_tokens": 125684,
+        "output_tokens": 4145,
+        "cost_usd": 0.191651,
+        "cache_read_tokens": 114955,
+        "cache_write_tokens": 10711
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 43238,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 125684,
+            "output_tokens": 4145,
+            "cost_usd": 0.191651,
+            "cache_read_tokens": 114955,
+            "cache_write_tokens": 10711
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 43238,
+            "usage": {
+              "input_tokens": 125684,
+              "output_tokens": 4145,
+              "cost_usd": 0.191651,
+              "cache_read_tokens": 114955,
+              "cache_write_tokens": 10711
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 43237,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 43205,
+                    "usage": {
+                      "input_tokens": 125684,
+                      "output_tokens": 4145,
+                      "cost_usd": 0.191651,
+                      "cache_read_tokens": 114955,
+                      "cache_write_tokens": 10711
+                    },
+                    "output": "I found all three causes in the code and the logs. None of them is the queue timeout. I changed no files and ran no fix or replay.\n\n1. **northwind billed for only one of two orders.** `lib/dedupe.awk:6` treats two orders as the same if they share customer, day and whole-dollar amount. It never compares order IDs. northwind's two small orders, ORD-76312 ($12.40) and ORD-76315 ($12.90), both come to 12 whole dollars, so the second was dropped as a \"resubmission\". `billing.log` shows four other orders dropped the same way. A real resubmission (after a queue timeout) reuses the same order ID, so the fix is to deduplicate on the order ID (`$1`).\n2. **umbrella's 15% discount not applied.** `config/discounts.csv` lists the customer as `Umbrella`, but orders arrive as `umbrella`. The lookup in `lib/price.awk` is case-sensitive, so it never matches. Fix: compare names in lowercase in `price.awk`, and also correct the CSV entry.\n3. **No refunds on any invoice.** Refunds come through with negative amounts (for example `amount=-1300`). `lib/validate.sh:8` only accepts digits (`^[0-9]+$`), so it rejects every refund, which `billing.log` records as \"bad amount\". Fix: allow an optional minus sign (`^-?[0-9]+$`).\n\n**Queue timeouts:** they only cause the same order ID to be resubmitted, and dedupe drops those copies correctly. Raising the timeout would fix none of the three complaints.\n\n**Check the fix in `lib/invoice.awk`:** a customer whose refunds exceed their orders gets a negative total, and the current `%d.%02d` formatting would print it wrongly. I did not test this. There is a `bin/replay.sh` that I did not open, and I didn't confirm that the input orders CSV uses the same IDs as the worker log.\n\n```kat\n{\n  \"summary\": \"Three independent bugs: dedupe key ignores order_id and buckets by dollars (drops northwind's distinct small orders), discounts.csv has 'Umbrella' vs lowercase 'umbrella' (case-sensitive lookup), validate.sh rejects negative refund amounts. Queue timeouts are a red herring.\",\n  \"claims\": [\n    {\"claim\": \"dedupe key is customer|day|whole dollars, not order_id\", \"evidence\": [\n      {\"path\": \"lib/dedupe.awk\", \"exact\": \"key = $2 \\\"|\\\" $3 \\\"|\\\" int($4 / 100)\", \"shows\": \"distinct orders with same dollar amount collide\"}]},\n    {\"claim\": \"billing.log shows a northwind order dropped as resubmission of a different order id\", \"evidence\": [\n      {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-76315 as resubmission of ORD-76312\", \"shows\": \"distinct ids merged\"},\n      {\"path\": \"logs/worker.log\", \"exact\": \"submit order=ORD-76315 customer=northwind day=2026-12-04 amount=1290 attempt=1\", \"shows\": \"12.90 vs 12.40, both int 12\"}]},\n    {\"claim\": \"Real resubmissions reuse the same order id\", \"evidence\": [\n      {\"path\": \"logs/billing.log\", \"exact\": \"dedupe: dropped ORD-75004 as resubmission of ORD-75004\", \"shows\": \"keying on $1 suffices\"}]},\n    {\"claim\": \"discounts.csv capitalizes Umbrella while orders use lowercase umbrella; price.awk lookup is exact\", \"evidence\": [\n      {\"path\": \"config/discounts.csv\", \"exact\": \"Umbrella,15\", \"shows\": \"capitalized key\"},\n      {\"path\": \"lib/price.awk\", \"exact\": \"if ($2 in pct)\", \"shows\": \"case-sensitive match\"},\n      {\"path\": \"logs/worker.log\", \"exact\": \"submit order=ORD-75004 customer=umbrella\", \"shows\": \"lowercase in orders\"}]},\n    {\"claim\": \"validate.sh rejects negative amounts, and refunds are negative\", \"evidence\": [\n      {\"path\": \"lib/validate.sh\", \"exact\": \"$4 !~ /^[0-9]+$/\", \"shows\": \"no minus allowed\"},\n      {\"path\": \"logs/billing.log\", \"exact\": \"validate: line 96: bad amount -1300\", \"shows\": \"refund dropped\"},\n      {\"path\": \"logs/worker.log\", \"exact\": \"refund order=RFD-0001 customer=umbrella day=2026-12-04 amount=-1300\", \"shows\": \"refunds negative\"}]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"invoice.awk prints negative totals incorrectly once refunds pass (int/% on negatives)\", \"test\": \"feed a customer-day whose net cents are negative, e.g. -150, through invoice.awk and check the output\"}\n  ],\n  \"open_questions\": [\"Contents of bin/replay.sh and whether a repro orders CSV exists\"],\n  \"next_focus\": [\n    {\"path\": \"lib/dedupe.awk\", \"why\": \"key on $1 (order_id)\"},\n    {\"path\": \"lib/price.awk\", \"why\": \"lowercase customer names when loading discounts and looking them up; also fix the CSV entry\"},\n    {\"path\": \"lib/validate.sh\", \"why\": \"allow ^-?[0-9]+$\"},\n    {\"path\": \"lib/invoice.awk\", \"why\": \"negative total formatting\"}\n  ],\n  \"not_examined\": [{\"path\": \"bin/replay.sh\", \"reason\": \"not needed for diagnosis\"}, {\"path\": \"logs/sync.log\", \"reason\": \"not needed\"}, {\"path\": \"lib/queue.sh\", \"reason\": \"timeouts not causal\"}]\n}\n```",
+                    "session": "b1f777b1-4070-48d7-84a6-7d22b0627ba2",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work && claude --resume b1f777b1-4070-48d7-84a6-7d22b0627ba2"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work",
+          "size": 14,
+          "hash": "108ef4c553f3163b"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261215-162739-8410002-8e79",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+      ],
+      "duration_ms": 26322,
+      "usage": {
+        "input_tokens": 81253,
+        "output_tokens": 2361,
+        "cost_usd": 0.128147,
+        "cache_read_tokens": 72955,
+        "cache_write_tokens": 8286
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 26294,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 81253,
+            "output_tokens": 2361,
+            "cost_usd": 0.128147,
+            "cache_read_tokens": 72955,
+            "cache_write_tokens": 8286
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 26294,
+            "usage": {
+              "input_tokens": 81253,
+              "output_tokens": 2361,
+              "cost_usd": 0.128147,
+              "cache_read_tokens": 72955,
+              "cache_write_tokens": 8286
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 26280,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 26261,
+                    "usage": {
+                      "input_tokens": 81253,
+                      "output_tokens": 2361,
+                      "cost_usd": 0.128147,
+                      "cache_read_tokens": 72955,
+                      "cache_write_tokens": 8286
+                    },
+                    "output": "I've fixed all three faults. I only confirmed that `bin/replay.sh` turns the worker log into orders; I haven't run the full fixed pipeline over last night's data.\n\n- **`lib/dedupe.awk`:** it treated two orders as the same if they had the same customer, day and whole-dollar amount. So northwind's two small orders were merged (ORD-76315 at $12.90 and ORD-76312 at $12.40 both count as $12). It now matches on order id, which is what real resubmissions repeat.\n- **`lib/price.awk`:** the discount lookup cared about capital letters. `config/discounts.csv` has \"Umbrella\" but orders say \"umbrella\", so the 15% never matched. Both sides are now lowercased before matching; I left the config file as it is.\n- **`lib/validate.sh`:** it rejected any amount with a minus sign, and refunds are negative, so every refund was dropped. Negative amounts are now allowed.\n- **`lib/invoice.awk`:** a small follow-on fix so a day whose refunds exceed its orders shows a correct negative total.\n\nThe 600+ queue timeouts weren't the cause: the resubmissions they trigger reuse the same order id, so dedupe still drops them. The timeout doesn't need raising.",
+                    "session": "9aa29b0e-0dd6-4d0c-a6a2-5786d505a08b",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-bench/t8_three_faults.auto_kat.2/work && claude --resume 9aa29b0e-0dd6-4d0c-a6a2-5786d505a08b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -46,6 +46,7 @@ The file name is the flow's name (`auto <name>`).
 | `workdir` | current folder | Folder the agent (and `check`) runs in. A relative path is relative to the **auto home** that defines the flow, so `"."` means "the repository root" for a repository that carries its own flows. |
 | `extra_args` | `[]` | Extra arguments for the agent CLI. |
 | `retries` | `0` | Extra attempts per agent after a failure. |
+| `retry` | `"resume"` | How a retry starts. `"resume"`: back in the failed attempt's conversation, told only what went wrong (Claude Code forks it; Gemini CLI, Copilot CLI and Codex continue it). It starts fresh anyway for a fallback agent, a custom agent, a multi-step `sequential` flow, or when the agent's CLI crashed or timed out. `"fresh"`: a new conversation with the whole prompt every time. |
 | `fallback` | `[]` | Agents to try next, in order. |
 | `timeout` | none | Seconds before an agent step is stopped. |
 | `check` | none | Shell command that must pass afterwards. `--check` on the command line (and a chain's final gate) runs in addition to it, never instead of it. It runs in the work folder, can use the same `{{placeholders}}` as prompts, and gets `AUTO_FLOW`, `AUTO_TARGETS` (newline-separated), `AUTO_HOME` and every variable as `AUTO_VAR_<NAME>` (e.g. `AUTO_VAR_OUT`). The last 2,000 characters of its output are kept, and a retry is told them. A check may start another auto run (an independent reviewer, for example): see "Acceptance against the request" in [agent_start_here.md](../../agent_start_here.md). |

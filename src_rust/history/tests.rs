@@ -18,6 +18,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
             input_tokens: Some(10),
             output_tokens: Some(2),
             cost_usd: Some(0.01),
+            ..Usage::default()
         },
         reason: None,
         reused: false,
@@ -81,6 +82,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             exit_code: Some(0),
             timed_out: false,
             stopped_for_note: false,
+            stopped_for_cost: false,
             duration_ms: 10_000,
             usage,
             output: None,
@@ -96,11 +98,13 @@ fn each_agent_is_credited_with_its_own_attempts() {
         input_tokens: Some(300),
         output_tokens: Some(30),
         cost_usd: Some(0.03),
+        ..Usage::default()
     };
     let codex = Usage {
         input_tokens: Some(500),
         output_tokens: Some(50),
         cost_usd: None,
+        ..Usage::default()
     };
     let unit = UnitReport {
         targets: vec!["/x/a.md".into()],

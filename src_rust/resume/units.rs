@@ -31,7 +31,7 @@ pub(super) struct Redo {
 /// What the earlier run left of a unit.
 pub(super) enum Before {
     /// It finished, and failed.
-    Failed(RecordedUnit),
+    Failed(Box<RecordedUnit>),
     /// It was running when the run was interrupted.
     Interrupted,
     /// The run never got to it.
@@ -108,11 +108,11 @@ pub(super) fn work_out(record: &RunRecord, flow: &Flow) -> Result<Work> {
             }
             Some((_, _, unit)) => work.redo.push(Redo {
                 spec,
-                before: Before::Failed(RecordedUnit {
+                before: Before::Failed(Box::new(RecordedUnit {
                     report: unit.report.clone(),
                     started_at: unit.started_at,
                     finished_at: unit.finished_at,
-                }),
+                })),
             }),
             None => {
                 let running = by_index && record.current.iter().any(|l| l.index == index);

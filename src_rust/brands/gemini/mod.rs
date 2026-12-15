@@ -52,6 +52,10 @@ impl Brand for Gemini {
                 if let Some(o) = tokens("candidates") {
                     parsed.usage.output_tokens = Some(o);
                 }
+                // Implicit context caching: part of `prompt`, billed less.
+                if let Some(c) = tokens("cached") {
+                    parsed.usage.cache_read_tokens = Some(c);
+                }
             }
         }
         parsed
@@ -139,11 +143,12 @@ mod tests {
     fn sums_tokens_across_models() {
         let out = r#"{"response":"ok","stats":{"models":{
             "gemini-flash":{"tokens":{"prompt":100,"candidates":5}},
-            "gemini-pro":{"tokens":{"prompt":900,"candidates":40}}}}}"#;
+            "gemini-pro":{"tokens":{"prompt":900,"candidates":40,"cached":600}}}}}"#;
         let p = Gemini.parse_output(out);
         assert_eq!(p.text, "ok");
         assert_eq!(p.usage.input_tokens, Some(1000));
         assert_eq!(p.usage.output_tokens, Some(45));
+        assert_eq!(p.usage.cache_read_tokens, Some(600));
     }
 
     #[test]

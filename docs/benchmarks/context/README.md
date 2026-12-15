@@ -11,6 +11,26 @@ The four ways:
 | `auto` | An auto chain: an investigator writes `findings.md`, a second agent reads it and fixes. | 2, two sessions |
 | `auto_kat` | The same chain with `"kat": true`: the investigator's findings reach the fixer as a [KAT](../../architecture/kat.md) packet, every quote checked against its file. | 2, two sessions |
 
+## Rerun with auto's engine fixes (2026-12-15)
+
+The same 72 runs (6 tasks × 4 arms × 3 repeats), same flows, model, effort and Claude Code version (2.1.319). What changed is auto itself (0.3.4), after [a review of why chains cost more than a subagent](#why-the-chains-cost-more): the shell guidance auto gives a headless agent now says not to read a large file whole; chain links that differ only by `edit` load the same tools, with every edit refused, so the next link reads the shared start of its context from the cache; KAT packets pass through links that change nothing; retries continue the failed attempt's conversation; reports split out cache reads and writes. Results: [results-engine/summary.md](results-engine/summary.md).
+
+| Arm | Passed | Cost per run | Without t6 | Tokens re-read, whole run | Refused tool calls (all runs) |
+|---|---|---|---|---|---|
+| single | 18/18 → 18/18 | $0.113 → $0.117 | $0.121 → $0.126 | 79k → 80k | 9 → 8 |
+| subagent | 16/18 → 17/18 | $0.228 → $0.231 | $0.242 → $0.243 | 168k → 173k | 17 → 11 |
+| auto | 18/18 → 18/18 | $0.311 → **$0.277** (−11%) | $0.289 → $0.291 | 197k → 170k | 10 → 9 |
+| auto_kat | 18/18 → 18/18 | $0.288 → **$0.235** (−18%) | $0.269 → **$0.248** (−8%) | 152k → 142k | 12 → 8 |
+
+- **The KAT chain now costs what Claude Code's own subagent costs:** $0.235 a run against $0.231, and it passed every run (the subagent arm 17 of 18). Spend for the 72 runs fell from $16.92 to $15.48.
+- **Most of it was one task.** On t6 every chain investigator had read the whole 46 KB log in one call (6 of 6 runs), writing about 24k tokens to the cache. With the new line in the guidance none did, and t6 cost about half as much ($0.417 → $0.208 for the prose chain, $0.381 → $0.170 for KAT). The subagent never had that problem: it doesn't get auto's guidance.
+- **The rest is the shared tool definitions.** The KAT fixer's first call now reads 7.5k tokens from the cache (was 5.8k) and writes 2.9k (was 4.6k): the investigator wrote that start of the context, and the fixer no longer writes it again. Without t6, the KAT chain cost 8% less; the prose chain, whose links already loaded the same tools, didn't change. No investigator tried an edit it would be refused.
+- **What the benchmark didn't exercise:** no run needed a retry, so continuing a retry in its conversation wasn't measured here, and neither were KAT packets passing through reviewers (these chains have two links). One agent alone is still the cheapest way to fix a bug this size.
+
+### Why the chains cost more
+
+Every call's cost was recomputed from its transcript (they match auto's reports to the cent). The gap between the chains and the subagent arm was cache **writes**, not tokens re-read: Opus 5.5 charges $8 per million tokens for a 1-hour cache write and $0.20 for a read, so re-reading 20k fewer tokens saved the KAT chain $0.004, while one whole-log read cost about $0.19. Before these fixes, about half of the KAT chain's gap was t6's log, and about $0.03 a run was the cache lifetime: every `claude -p` session writes its cache for an hour, Claude Code's subagents for 5 minutes ($5 per million). auto leaves that to the flow (`"extra_args": ["--settings", "{\"promptCacheTtl\":\"5m\"}"]` or `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`); it wasn't changed here, so all four arms are measured as before.
+
 ## Rerun with least-privilege tools (2026-12-13)
 
 The same 72 runs (6 tasks × 4 arms × 3 repeats), same model, effort, Claude Code version (2.1.319) and tasks. One change in the flows: each sets [`tools`](../../technical/flow-format.md) to the least its agent needs. A fixer gets `["read", "edit", "shell"]`, the KAT investigator `["read", "shell"]`, the subagent arm adds `"agents"`. Claude Code then loads only those tools, and none of its own installed skills or MCP servers. The auto build also has the clearer headless-shell guidance from the same change. Results: [results-tools/summary.md](results-tools/summary.md). The tables further down are the first run, with every tool loaded.

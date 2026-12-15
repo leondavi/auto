@@ -54,6 +54,17 @@ pub struct AgentRequest {
     pub targets: Vec<PathBuf>,
     /// Which conversation to run in (new, a chosen id, resumed, forked).
     pub session: session::Session,
+    /// What is left of the run's cost cap (`--max-cost`), for CLIs that can
+    /// stop themselves there (Claude Code's `--max-budget-usd`), so a cap
+    /// holds inside a step too. Others ignore it: auto checks the cap
+    /// before every step.
+    pub max_budget_usd: Option<f64>,
+    /// In a chain, the tools to load instead of `tools` so every link
+    /// starts with the same tool definitions (prompt-cache reuse); the ones
+    /// past `tools` are refused, not removed. Set only when that can be
+    /// enforced (see [`crate::compose::shared_tools`]); only Claude Code
+    /// uses it.
+    pub shared_tools: Option<Vec<crate::catalog::Tool>>,
 }
 
 /// The program a command pattern starts with (`python3 *x.py *` →

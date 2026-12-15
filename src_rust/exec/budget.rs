@@ -2,8 +2,11 @@
 //!
 //! - Only when a cap is set — without one nothing is counted or asked.
 //! - Before every paid agent step, the run's spend so far is compared with
-//!   the cap. A step that is already running always finishes, so a run can
-//!   end slightly over its cap.
+//!   the cap. An agent CLI that can stop itself at a cost (Claude Code's
+//!   `--max-budget-usd`) is given what is left, so the cap holds inside a
+//!   step too; a step stopped there goes on in its conversation if the cap
+//!   is raised. Other agents' steps always finish, so a run can end
+//!   slightly over its cap.
 //! - Reaching the cap in a terminal pauses and asks: raise the cap by the
 //!   `--raise-cost` step (or by a typed amount), or stop. Without a
 //!   terminal (CI, agents, `--json`) it stops.
@@ -79,6 +82,12 @@ impl Budget {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What is left of the cap (never below zero).
+    pub fn remaining(&self) -> f64 {
+        let s = self.lock();
+        (s.cap - s.spent).max(0.0)
     }
 
     /// Has the run been stopped for its cost?
