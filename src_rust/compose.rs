@@ -1084,12 +1084,22 @@ pub fn shared_tools(
     (covers && missing == [&Tool::Edit]).then(|| chain.to_vec())
 }
 
-/// The union of the tools a chain's flows load, in canonical order
-/// (`None` when one of them loads its agent's whole set).
-pub fn chain_tools(flows: &[&Flow]) -> Option<Vec<crate::catalog::Tool>> {
+/// The union of the tools a chain's Claude Code links load, in canonical
+/// order (`None` when one of them loads its agent's whole set, or none runs
+/// on Claude Code). Only Claude Code links share tool definitions, so links
+/// on other agents don't count. `brands`: each link's agent.
+pub fn chain_tools(flows: &[&Flow], brands: &[String]) -> Option<Vec<crate::catalog::Tool>> {
     let mut all = Vec::new();
-    for f in flows {
+    let mut any = false;
+    for (f, b) in flows.iter().zip(brands) {
+        if b != "claude" {
+            continue;
+        }
+        any = true;
         all.extend(f.tools.clone()?);
+    }
+    if !any {
+        return None;
     }
     Some(
         crate::catalog::Tool::ALL

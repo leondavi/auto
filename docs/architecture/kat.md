@@ -172,7 +172,7 @@ auto also records the git commit (and the work folder) the packet was made in. I
 | `kat/fresh.rs` | Re-checking on delivery: fresh, grew, moved, changed, stale; commits since. |
 | `kat/render.rs` | The producer's instructions, and the data block the consumer receives. |
 
-The chain (`chain/mod.rs`) reads the block after a link succeeds, runs the gate, saves the packet with the link's record, and passes the rendered block to the next link through a new section in `compose::finish_prompt`. A packet never becomes one of the next link's target files. Accepted packets stay held (`HandoffChain` in `kat/mod.rs`) and travel on past every link that changed none of its files, so a fixer after several read-only reviewers receives each of their packets, oldest first, titled with the link that made it; a link that changes files releases the packets made before it.
+The chain (`chain/mod.rs`) reads the block after a link succeeds, runs the gate, saves the packet with the link's record, and passes the rendered block to the next link through a new section in `compose::finish_prompt`. A packet never becomes one of the next link's target files. Accepted packets stay held (`HandoffChain` in `kat/mod.rs`) and travel on past every link that changed nothing (none of its files and, in a git repository, nothing else in its working tree besides its own declared outputs and auto's files; outside git, only a `plan` link), so a fixer after several read-only reviewers receives each of their packets, oldest first, titled with the link that made it; a link that changes files releases the packets made before it.
 
 ## What it gives agents
 

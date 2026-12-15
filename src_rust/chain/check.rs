@@ -71,7 +71,7 @@ pub fn plan_ahead(
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();
     for i in from..flows.len() {
         let mut base = link_options(args, &chain.links[i], &paths, i, i > from || literal_input);
-        base.chain_tools = compose::chain_tools(flows);
+        base.chain_tools = compose::chain_tools(flows, &super::link_brands(ws, args, chain, flows));
         super::findings::predict(&mut base, chain, flows, i);
         let plan = compose::plan(ws, cat, flows[i], &base).with_context(|| {
             format!(

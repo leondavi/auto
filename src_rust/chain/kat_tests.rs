@@ -489,22 +489,54 @@ fn a_json_dry_run_gives_every_links_whole_prompt() {
     assert_eq!(links[1]["steps"][0]["command"]["program"], "sh");
 }
 
-#[test]
-fn findings_pass_through_a_link_that_changed_nothing() {
-    // investigate (KAT) → review (reads only, makes no packet) → fix: the
-    // fixer still gets the investigator's findings, titled with their link.
-    let (mut ws, root) = fixture("through", &reply(GOOD));
+/// Make the fixture's work folder a git repository with everything
+/// committed, so auto can tell whether a link changed anything at all.
+fn git_init(root: &Path) {
+    let work = root.join("work");
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "-A"],
+        vec![
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "start",
+        ],
+    ] {
+        let ok = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(&work)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "git {args:?}");
+    }
+}
+
+/// investigate (KAT) → <middle link> → fix, with `middle` the middle
+/// agent's shell script; returns the fixer's prompt.
+fn three_links(name: &str, middle: &str) -> (bool, String) {
+    three_links_with(
+        name,
+        middle,
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
+    )
+}
+
+/// `three_links` with the middle link's flow file given.
+fn three_links_with(name: &str, middle: &str, flow: &str) -> (bool, String) {
+    let (mut ws, root) = fixture(name, &reply(GOOD));
+    git_init(&root);
     ws.config.custom_brands.push(CustomBrand {
-        id: "reader".into(),
+        id: "middle".into(),
         binary: "sh".into(),
-        args: vec!["-c".into(), "cat > /dev/null; echo looked".into()],
+        args: vec!["-c".into(), middle.into()],
         version_args: vec![],
     });
-    fs::write(
-        root.join("flows/review.json"),
-        r#"{"prompts":["p"],"brand":"reader","workdir":"work"}"#,
-    )
-    .unwrap();
+    fs::write(root.join("flows/review.json"), flow).unwrap();
     let cat = Catalog::load(&ws);
     let chain = Chain::from_run(
         cat.flow("investigate").unwrap(),
@@ -517,12 +549,65 @@ fn findings_pass_through_a_link_that_changed_nothing() {
         ..FlowArgs::default()
     };
     let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
-    assert!(out.ok, "{:?}", out.error);
-    let prompt = seen(&root);
+    (out.ok, seen(&root))
+}
+
+#[test]
+fn findings_pass_through_a_link_that_changed_nothing() {
+    // investigate (KAT) → review (reads only, makes no packet) → fix: the
+    // fixer still gets the investigator's findings, titled with their link.
+    let (ok, prompt) = three_links("through", "cat > /dev/null; echo looked");
+    assert!(ok);
     assert!(
         prompt.contains("# Findings from link 1, investigate (KAT)"),
         "{prompt}"
     );
     assert!(prompt.contains("the links since then changed none of their files"));
     assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+}
+
+#[test]
+fn findings_stop_at_a_link_that_edited_files_outside_its_targets() {
+    // The middle link's targets are target.md, but it rewrites app.log (the
+    // evidence itself): the investigator's findings must not travel past it.
+    let (_, prompt) = three_links(
+        "edited",
+        "cat > /dev/null; printf 'rewritten\\n' > app.log; echo done",
+    );
+    assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
+    assert!(!prompt.contains("changed none of their files"), "{prompt}");
+}
+
+#[test]
+fn findings_pass_a_link_that_wrote_only_its_declared_output() {
+    // The reviewer writes review.md, its declared output, in the git tree:
+    // that is its job, not a change to what the investigator looked at.
+    let (_, prompt) = three_links_with(
+        "output",
+        "cat > /dev/null; printf 'looks right\\n' > review.md; echo reviewed",
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work","outputs":["review.md"]}"#,
+    );
+    assert!(
+        prompt.contains("# Findings from link 1, investigate (KAT)"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+}
+
+#[test]
+fn auto_leaves_out_only_paths_strictly_inside_the_repository() {
+    let root = std::env::temp_dir().join(format!("auto-kat-inside-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("repo/sub")).unwrap();
+    let repo = root.join("repo");
+    assert_eq!(inside(&repo, &repo.join("sub")).as_deref(), Some("sub"));
+    // Not written yet: placed by its nearest existing folder.
+    assert_eq!(
+        inside(&repo, &repo.join("sub/new/review.md")).as_deref(),
+        Some("sub/new/review.md")
+    );
+    // The repository itself, or anything outside it, is never left out.
+    assert_eq!(inside(&repo, &repo), None);
+    assert_eq!(inside(&repo, &root), None);
+    assert_eq!(inside(&repo, &root.join("elsewhere.md")), None);
 }

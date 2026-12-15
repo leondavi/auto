@@ -44,8 +44,8 @@ write such a claim as \"<file> says …\", or check it at the source (the code, 
 - Don't cite files you wrote or changed in this step: they can't support your own claims.\n\
 - Size: the whole block must stay under {}; aim for well under. At most 20 items per list, 5 quotes per claim, \
 400 characters per text. Over the budget, auto cuts in this order until it fits: the `shows` notes, every quote \
-but a claim's first, `not_examined`, `next_focus`, `hypotheses` (from the end), claims (from the end); open \
-questions go last. So: most important first, one quote per claim unless a second one adds something, `shows` in a few words. \
+but a claim's first, `not_examined`, `next_focus` and `hypotheses` past their first three, claims from the end \
+(the first stays), then the first three `next_focus` and `hypotheses`; open questions go last. So: most important first, one quote per claim unless a second one adds something, `shows` in a few words. \
 The next step can still read what was cut, but it costs it a lookup.\n\
 - Only the last `kat` block of your final reply counts.\n",
         size(max_bytes)

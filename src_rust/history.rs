@@ -279,6 +279,11 @@ pub struct ChainLink {
     /// Whether the link changed any of the files it received.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<bool>,
+    /// The link changed nothing at all: not its files, and nothing else in
+    /// its work folder's git tree (or it could not edit). KAT findings made
+    /// before it travel on past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untouched: bool,
     /// Carried over from an earlier run by `auto resume` (not run again).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reused: bool,
