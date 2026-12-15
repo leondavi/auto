@@ -217,3 +217,17 @@ fn handed_over_paths_with_glob_characters_are_taken_literally() {
         "drafted\nedited\n"
     );
 }
+
+#[test]
+fn a_link_passes_its_own_effort_on() {
+    use crate::catalog::Effort;
+    let spec = LinkSpec {
+        flow: "review".into(),
+        effort: Some(Effort::Low),
+        ..LinkSpec::default()
+    };
+    let opts = link_options(&FlowArgs::default(), &spec, &[], 0, false);
+    assert_eq!(opts.effort, Some(Effort::Low));
+    let plain = link_options(&FlowArgs::default(), &LinkSpec::default(), &[], 0, false);
+    assert_eq!(plain.effort, None, "the flow's own effort applies");
+}

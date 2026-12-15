@@ -33,6 +33,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         vars: args.vars.clone(),
         brand: args.brand.clone(),
         model: args.model.clone(),
+        effort: None,
         autonomy: args.autonomy,
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),

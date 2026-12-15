@@ -4,12 +4,18 @@ What changed in each release of auto. Downloads for every version are on the [re
 
 ## Unreleased
 
-Fixes from a review of the 0.3.4–0.3.6 engine changes.
+Fixes from a review of the 0.3.4–0.3.6 engine changes, an `effort` setting that each agent gets in its own form, and cost reports for Copilot.
 
 - **Fixed: a KAT packet could pass a link that had edited files.** A link counted as "changed nothing" when its own target files were unchanged, but from the second link on those are only what it was handed: a fixer handed `findings.md` could edit the code and still pass the investigator's packet on, told "the links since then changed none of their files". Now a packet passes only a link that changed nothing in its git working tree either; outside git, only a `plan` link. A link's own declared outputs and auto's files (its home and run history, when inside the repository) don't count as changes, so a reviewer that writes `review.md` still passes the packet on.
 - **Fixed: a step stopped at the cost cap could end a run with money left,** and then let a retry or another agent run without a cap inside its step. The cap given to Claude Code is rounded up, a stopped step goes on while money is left (at most three times in one step), and one that can't go on stops the run.
 - **Fixed: the investigator's instructions described the old trim order;** `--dry-run` showed one KAT packet where a link can receive several; `auto resume --continue` after a hard note reopened the original conversation instead of the copy holding the later work; a resumed step that reports less than auto had counted is charged its whole cost, never nothing.
 - **Shared tool definitions count only Claude Code links,** so a link on another agent doesn't widen the tools a Claude Code link loads.
+- **`effort` for flows and chain links.** `"effort": "low" | "medium" | "high" | "xhigh" | "max"` sets how hard the model thinks: Claude Code `--effort`, Copilot `--reasoning-effort`, Codex `-c model_reasoning_effort=…`, a custom agent's `{effort}` placeholder. Gemini CLI has no such setting, so auto warns. A link's `effort` wins over its flow's, and a flag already in `extra_args` is never doubled.
+- **Copilot reports tokens and cost.** auto runs it with `--output-format json` (the final message and session id) and `--usage-output-file` (tokens per model, and AI credits counted at US$0.01 each), so `--max-cost`, reports and history count Copilot runs. Plain-text output is kept as before.
+- **Copilot is narrowed to a flow's `tools`.** The built-in tools of every kind the flow leaves out go in `--excluded-tools`, and its built-in MCP servers are turned off without `mcp`. MCP servers you added yourself stay loaded, and auto warns.
+- **Shorter replies around findings.** An investigating link's final reply is now its `kat` block with at most one line before it: the next link receives only the block.
+- **Search output kept small.** The headless shell rules ask the agent to limit matches or lines rather than print everything.
+- Gemini CLI keeps `--allowed-tools` for `allow_commands` although it is deprecated: the policy engine's per-run `--policy` replaces your own policy folder for the run instead of adding to it.
 
 ## 0.3.6 (2026-12-15)
 

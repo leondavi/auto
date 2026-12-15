@@ -60,6 +60,11 @@ impl Brand for Claude {
         true
     }
 
+    /// `--effort <level>` (low, medium, high, xhigh, max).
+    fn supports_effort(&self) -> bool {
+        true
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string()];
         let mut stdin = req.prompt.clone();
@@ -72,6 +77,11 @@ impl Brand for Claude {
             None => stdin = req.full_prompt(),
         }
         push_opt(&mut args, "--model", req.model.as_deref());
+        if let Some(effort) = req.effort {
+            if !super::has_flag(&req.extra_args, "--effort") {
+                args.extend(["--effort".into(), effort.label().into()]);
+            }
+        }
         if req.structured {
             args.extend(["--output-format".into(), "json".into()]);
         }
@@ -256,6 +266,28 @@ mod tests {
             .any(|a| a == "--strict-mcp-config" || a == "--disable-slash-commands"));
         // An empty list loads no tools at all.
         assert!(args(Some(vec![])).windows(2).any(|w| w == ["--tools", ""]));
+    }
+
+    #[test]
+    fn effort_becomes_the_effort_flag_once() {
+        use crate::catalog::Effort;
+        let args = |effort, extra: &[&str]| {
+            Claude
+                .build(&AgentRequest {
+                    effort,
+                    extra_args: extra.iter().map(|a| a.to_string()).collect(),
+                    ..Default::default()
+                })
+                .args
+        };
+        assert!(args(Some(Effort::Xhigh), &[])
+            .windows(2)
+            .any(|w| w == ["--effort", "xhigh"]));
+        assert!(!args(None, &[]).iter().any(|a| a == "--effort"));
+        // The user's own `--effort` in extra_args wins; never two of them.
+        let own = args(Some(Effort::Low), &["--effort=max"]);
+        assert!(!own.iter().any(|a| a == "--effort" || a == "low"));
+        assert_eq!(own.iter().filter(|a| a.starts_with("--effort")).count(), 1);
     }
 
     #[test]

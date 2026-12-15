@@ -31,6 +31,9 @@ pub struct RunOptions {
     pub vars: Vec<(String, String)>,
     pub brand: Option<String>,
     pub model: Option<String>,
+    /// How hard the model thinks (a chain link's `effort`); wins over the
+    /// flow's own.
+    pub effort: Option<crate::catalog::Effort>,
     pub autonomy: Option<Autonomy>,
     /// Extra free-form instruction appended to every prompt.
     pub note: Option<String>,
@@ -271,6 +274,8 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             .clone()
             .or_else(|| flow.model.clone())
             .or(settings.model.clone()),
+        effort: opts.effort.or(flow.effort),
+        usage_file: None,
         autonomy,
         extra_args: settings
             .extra_args
@@ -492,7 +497,19 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 "{} has no setting that limits its tools: it loads its full tool set, not just the flow's \"tools\"",
                 a.display_name()
             )),
+            Some(a) => warnings.extend(a.tools_gap(tools)),
             _ => {}
+        }
+    }
+    // Custom brands take `effort` only where their template places it, and
+    // say nothing otherwise (as with their other settings).
+    if let (Some(effort), Some(a)) = (base.effort, &adapter) {
+        if !a.supports_effort() && !a.is_custom() {
+            warnings.push(format!(
+                "{} has no effort setting: the flow's \"effort\" ({}) is not applied",
+                a.display_name(),
+                effort.label()
+            ));
         }
     }
     // Only a CLI that really narrows its tools goes without a shell.
@@ -1168,7 +1185,8 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
             "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
              isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
              tools, not `cat`, `grep` or `find`, and don't read a large file (a log, a data file) whole: search \
-             it, or read only the lines you need. Run one plain command per call: a command with `|`, `;`, \
+             it, or read only the lines you need. Keep search output small: limit the matches or lines \
+             rather than printing everything. Run one plain command per call: a command with `|`, `;`, \
              `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
              to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
              commands such as `ls` or `wc` usually work.",

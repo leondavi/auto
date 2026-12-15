@@ -172,6 +172,7 @@ fn spec_of(l: &ChainLink) -> LinkSpec {
         vars: l.vars.clone(),
         brand: l.brand.clone(),
         model: l.model.clone(),
+        effort: l.effort,
         dirs: l.dirs.clone(),
         kat: l.kat.clone(),
     }

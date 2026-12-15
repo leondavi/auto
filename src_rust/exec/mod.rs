@@ -772,6 +772,7 @@ fn run_attempt(
             structured,
             prompt,
             session: pick_session(brand, &wanted),
+            usage_file: Some(scratch.0.join(format!("usage-{}.json", i + 1))),
             ..step.request.clone()
         };
         if let Some(json) = ctx.notes.as_ref().filter(|_| t.hooks) {
@@ -1034,6 +1035,10 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
         .filter(|n| n.allowed())
         .map(|n| move || n.stop_requested(unit));
     let stop: Option<process::StopCheck> = stop.as_ref().map(|f| f as process::StopCheck);
+    // A continued step reuses the file: never count an earlier run twice.
+    if let Some(f) = &req.usage_file {
+        let _ = std::fs::remove_file(f);
+    }
     let result = process::run_stoppable(
         a.executable,
         &inv,
@@ -1046,6 +1051,15 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
     match result {
         Ok(r) => {
             let mut rep = step_report(a.brand, label, r, ctx.output);
+            // CLIs that write their usage to a file (Copilot), in any output mode.
+            let from_file = req
+                .usage_file
+                .as_ref()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .and_then(|text| a.brand.usage_from_file(&text));
+            if let Some(usage) = from_file {
+                rep.usage = usage;
+            }
             // Reported id first (a fork gets a new one), else the one we chose.
             let id = rep.session.take().or(assigned);
             rep.resume = id.as_ref().and_then(|id| {

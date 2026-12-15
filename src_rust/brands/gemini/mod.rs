@@ -111,7 +111,14 @@ impl Brand for Gemini {
                 .collect();
             args.push(format!("--include-directories={}", dirs.join(",")));
         }
-        // Gemini allows shell commands by program prefix.
+        // Gemini allows shell commands by program prefix. `--allowed-tools`
+        // is deprecated in favour of the policy engine, but stays: it still
+        // becomes a policy rule (user tier) for this run only, while the
+        // policy engine's per-run `--policy <file>` *replaces* the user's own
+        // policy folder (~/.gemini/policies) and `policyPaths` setting for
+        // the run, dropping their rules (deny rules too). Checked against
+        // Gemini CLI 0.44.1: `policyPaths: argv.policy ?? settings.policyPaths`,
+        // and the user folder is loaded only when that list is empty.
         for pattern in &req.allow_commands {
             args.push(format!(
                 "--allowed-tools=run_shell_command({})",
@@ -149,6 +156,16 @@ mod tests {
         assert_eq!(p.usage.input_tokens, Some(1000));
         assert_eq!(p.usage.output_tokens, Some(45));
         assert_eq!(p.usage.cache_read_tokens, Some(600));
+    }
+
+    #[test]
+    fn effort_is_not_passed_to_gemini() {
+        let req = AgentRequest {
+            effort: Some(crate::catalog::Effort::High),
+            ..Default::default()
+        };
+        assert!(!Gemini.supports_effort());
+        assert!(!Gemini.build(&req).args.iter().any(|a| a.contains("effort")));
     }
 
     #[test]

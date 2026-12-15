@@ -49,7 +49,7 @@ Narrow tools are also cheaper: every tool's description is in the agent's contex
 
 - **Without `tools`**, the agent loads everything it has: every tool, installed skill and MCP server. `auto show <flow>` then says *tools: all*.
 - **auto warns** when the list leaves out something the flow needs: `shell` when `allow_commands` is set, or `edit` when the flow writes `outputs` or uses `must_edit`.
-- **Only Claude Code can be narrowed** today. Other agents load their full tool set, and auto says so.
+- **Claude Code and Copilot can be narrowed.** Copilot leaves out its built-in tools of the kinds you leave out and its built-in MCP servers, but keeps the MCP servers you added yourself (auto warns). Gemini CLI and Codex load their full tool set, and auto says so.
 
 ## Commands: headless means refused unless allowed
 
@@ -97,7 +97,7 @@ Releases before 0.3.5 have no attestation; check those against the release's `SH
 ## Where the protections end
 
 - **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one.
-- **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, and auto warns.
+- **Gemini and Copilot** don't enforce read-only folders, and Gemini can't be narrowed with `tools`. The agent is told, and auto warns.
 - **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
 - **auto uses your agent's own sign-in.** No API key goes through auto, and auto sends nothing anywhere itself. What the agent sends to its own provider is between you and that provider.
 

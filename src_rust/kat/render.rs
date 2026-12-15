@@ -18,7 +18,8 @@ pub fn producer(max_bytes: usize) -> String {
     format!(
         "# Findings for the next step (KAT)\n\n\
 The next step will receive your findings, checked by auto, so it doesn't have to redo your \
-investigation. End your final reply with one fenced block tagged `kat` holding JSON like this:\n\n\
+investigation. Your final reply is one fenced block tagged `kat`, with at most one short line before it: \
+the next step sees only the block, so put everything it needs in it. The block holds JSON like this:\n\n\
 ```kat\n\
 {{\n  \
 \"summary\": \"One or two sentences: where things stand.\",\n  \

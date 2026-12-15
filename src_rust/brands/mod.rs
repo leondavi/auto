@@ -37,6 +37,9 @@ pub struct AgentRequest {
     pub read_only_dirs: Vec<PathBuf>,
     /// Model override (flow → CLI flag → brand settings).
     pub model: Option<String>,
+    /// How hard the model thinks (chain link → flow); `None`: the CLI's
+    /// default. Only brands that [`Brand::supports_effort`] honour it.
+    pub effort: Option<crate::catalog::Effort>,
     pub autonomy: Autonomy,
     /// Extra arguments from the flow and the brand settings.
     pub extra_args: Vec<String>,
@@ -65,6 +68,10 @@ pub struct AgentRequest {
     /// enforced (see [`crate::compose::shared_tools`]); only Claude Code
     /// uses it.
     pub shared_tools: Option<Vec<crate::catalog::Tool>>,
+    /// A file in the attempt's scratch folder where the CLI may write its
+    /// final usage (Copilot `--usage-output-file`), read back with
+    /// [`Brand::usage_from_file`]. Set by the runner; others ignore it.
+    pub usage_file: Option<PathBuf>,
 }
 
 /// The program a command pattern starts with (`python3 *x.py *` →
@@ -197,6 +204,24 @@ pub trait Brand: Send + Sync {
         false
     }
 
+    /// What the flow's `tools` can't take away on this CLI even though it
+    /// narrows tools, in a few words for a warning (`None`: nothing).
+    fn tools_gap(&self, _tools: &[crate::catalog::Tool]) -> Option<String> {
+        None
+    }
+
+    /// Does this CLI take a flow's `effort`? Brands without such a setting
+    /// run at their default, and auto warns.
+    fn supports_effort(&self) -> bool {
+        false
+    }
+
+    /// Usage the CLI wrote to [`AgentRequest::usage_file`], when it reports
+    /// usage that way (`None`: it doesn't, or `text` holds none).
+    fn usage_from_file(&self, _text: &str) -> Option<usage::Usage> {
+        None
+    }
+
     fn is_custom(&self) -> bool {
         false
     }
@@ -289,6 +314,16 @@ pub(crate) fn readable_only(req: &AgentRequest) -> impl Iterator<Item = &PathBuf
         .filter(|d| !req.add_dirs.iter().any(|a| d.starts_with(a)))
 }
 
+/// Does `args` already set `flag` (`--flag value` or `--flag=value`)? So a
+/// setting auto adds never duplicates one the user passes in `extra_args`.
+pub(crate) fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| {
+        a == flag
+            || a.strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
 /// Push `flag value` when `value` is set and non-empty.
 pub(crate) fn push_opt(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
     if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
@@ -329,6 +364,25 @@ mod tests {
         };
         assert_eq!(inv.display(80), "claude -p 'a b'");
         assert!(inv.display(1).contains("[3 chars]"));
+    }
+
+    #[test]
+    fn a_flag_counts_in_both_spellings() {
+        let args: Vec<String> = vec!["--effort=high".into(), "-x".into()];
+        assert!(has_flag(&args, "--effort"));
+        assert!(has_flag(&["--effort".into(), "low".into()], "--effort"));
+        assert!(!has_flag(&args, "--eff"));
+        assert!(!has_flag(&["--efforts".into()], "--effort"));
+    }
+
+    #[test]
+    fn effort_is_honoured_only_where_the_cli_has_it() {
+        let ids: Vec<String> = registry(&Config::default())
+            .iter()
+            .filter(|b| b.supports_effort())
+            .map(|b| b.id().to_string())
+            .collect();
+        assert_eq!(ids, ["claude", "copilot", "codex"]);
     }
 
     #[test]

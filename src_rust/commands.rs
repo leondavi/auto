@@ -128,6 +128,7 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "mode": format!("{:?}", f.mode).to_lowercase(),
         "brand": f.brand,
         "model": f.model,
+        "effort": f.effort,
         "autonomy": f.autonomy.map(|a| a.label()),
         "retries": f.retries,
         "fallback": f.fallback,
@@ -227,6 +228,9 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
         )),
     );
     term::kv("model", flow.model.as_deref().unwrap_or("—"));
+    if let Some(e) = flow.effort {
+        term::kv("effort", e.label());
+    }
     term::kv("mode", &format!("{:?}", flow.mode).to_lowercase());
     let autonomy = flow.autonomy.unwrap_or(ws.config.autonomy);
     term::kv(
@@ -501,6 +505,9 @@ fn print_chain(cat: &Catalog, flow: &Flow) {
         }
         if let Some(m) = &l.model {
             opts.push(format!("model: {m}"));
+        }
+        if let Some(e) = l.effort {
+            opts.push(format!("effort: {}", e.label()));
         }
         if !opts.is_empty() {
             println!("     {}", term::muted(&opts.join(" · ")));

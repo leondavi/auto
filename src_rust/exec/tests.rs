@@ -1356,3 +1356,85 @@ printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true
         "{error}"
     );
 }
+
+#[test]
+fn a_link_s_effort_wins_over_its_flow_s() {
+    use crate::catalog::Effort;
+    let (ws, root) = fixture("effort", "cat > /dev/null");
+    let plan_with = |flow_json: &str, link: Option<Effort>| {
+        fs::write(root.join("flows/e.json"), flow_json).unwrap();
+        let cat = Catalog::load(&ws);
+        let opts = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            effort: link,
+            ..Default::default()
+        };
+        compose::plan(&ws, &cat, cat.flow("e").unwrap(), &opts).unwrap()
+    };
+    let flow = r#"{"prompts":["p"],"brand":"claude","effort":"high"}"#;
+    let own = plan_with(flow, None);
+    assert_eq!(own.steps[0].request.effort, Some(Effort::High));
+    let linked = plan_with(flow, Some(Effort::Low));
+    assert_eq!(linked.steps[0].request.effort, Some(Effort::Low));
+    let none = plan_with(r#"{"prompts":["p"],"brand":"claude"}"#, None);
+    assert_eq!(none.steps[0].request.effort, None);
+    // Claude Code takes it: no warning.
+    assert!(!own.warnings.iter().any(|w| w.contains("no effort setting")));
+}
+
+#[test]
+fn an_agent_without_an_effort_setting_is_warned_about() {
+    let (ws, root) = fixture("effortwarn", "cat > /dev/null");
+    let warnings = |brand: &str| {
+        fs::write(
+            root.join("flows/e.json"),
+            format!(r#"{{"prompts":["p"],"brand":"{brand}","effort":"medium"}}"#),
+        )
+        .unwrap();
+        let cat = Catalog::load(&ws);
+        let opts = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            ..Default::default()
+        };
+        compose::plan(&ws, &cat, cat.flow("e").unwrap(), &opts)
+            .unwrap()
+            .warnings
+    };
+    let gemini = warnings("gemini");
+    assert!(
+        gemini
+            .iter()
+            .any(|w| w.contains("Gemini CLI has no effort setting") && w.contains("medium")),
+        "{gemini:?}"
+    );
+    // A custom brand takes it only through `{effort}`, and says nothing.
+    assert!(!warnings("fake")
+        .iter()
+        .any(|w| w.contains("no effort setting")));
+    assert!(!warnings("copilot")
+        .iter()
+        .any(|w| w.contains("no effort setting")));
+}
+
+#[test]
+fn copilot_narrows_tools_but_says_it_keeps_your_own_mcp_servers() {
+    let (ws, root) = fixture("copilottools", "cat > /dev/null");
+    fs::write(
+        root.join("flows/c.json"),
+        r#"{"prompts":["p"],"brand":"copilot","autonomy":"edits","tools":["read","edit"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let opts = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("c").unwrap(), &opts).unwrap();
+    assert!(!plan
+        .warnings
+        .iter()
+        .any(|w| w.contains("has no setting that limits its tools")));
+    assert!(plan.warnings.iter().any(|w| w.contains("mcp-config.json")));
+    // No shell for it: no rules about shell commands in its prompt.
+    assert!(!plan.steps[0].request.prompt.contains("# Shell commands"));
+}

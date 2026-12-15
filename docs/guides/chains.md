@@ -42,6 +42,7 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted safely quoted, as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. |
 | `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
+| `effort` | How hard this link's model thinks (`low`, `medium`, `high`, `xhigh`, `max`). It wins over the flow's own `effort`, so a cheap first pass and a careful review can share one flow. |
 | `dirs` | Extra folders for this link's agent, on top of the chain's. An entry `{"path": "…", "read_only": true}` may only be read. |
 | `kat` | This link hands the next one checked findings: `true` or `{"max_bytes": N}`. See [Findings (KAT)](#findings-kat). |
 

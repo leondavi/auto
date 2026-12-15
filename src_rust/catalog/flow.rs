@@ -78,6 +78,32 @@ impl Tool {
     }
 }
 
+/// How hard the agent's model thinks before it answers (`"effort"`),
+/// brand-neutral. Each agent maps it to its own setting (Claude Code
+/// `--effort`, Copilot `--reasoning-effort`, Codex `model_reasoning_effort`);
+/// a level the chosen model lacks is the agent CLI's to refuse or round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub fn label(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
 /// A prompt reference: either the name of a file in `prompts/` or inline text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -133,6 +159,10 @@ pub struct Flow {
     /// Pin a model for this flow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// How hard the model thinks: `low`, `medium`, `high`, `xhigh` or
+    /// `max`. Unset: the agent's own default. A chain link's `effort` wins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     /// Override the configured autonomy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autonomy: Option<Autonomy>,
@@ -255,7 +285,8 @@ pub enum LinkRef {
 }
 
 /// A chain link with options: `{"flow": "polish_docs", "check": "…",
-/// "vars": {"out": "final.md"}, "brand": "codex", "model": "…"}`.
+/// "vars": {"out": "final.md"}, "brand": "codex", "model": "…",
+/// "effort": "low"}`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkSpec {
@@ -272,6 +303,9 @@ pub struct LinkSpec {
     pub brand: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// How hard this link's model thinks; wins over its flow's `effort`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     /// Extra folders for this link's agent, on top of the chain's `dirs`.
     #[serde(
         default,
@@ -375,6 +409,20 @@ mod tests {
             }
         );
         assert_eq!(flow.mode, Mode::Sequential);
+    }
+
+    #[test]
+    fn effort_is_one_of_the_known_levels() {
+        let flow: Flow = serde_json::from_str(r#"{"prompts":["p"],"effort":"xhigh"}"#).unwrap();
+        assert_eq!(flow.effort, Some(Effort::Xhigh));
+        assert!(serde_json::from_str::<Flow>(r#"{"prompts":["p"],"effort":"extreme"}"#).is_err());
+        let link: LinkRef = serde_json::from_str(r#"{"flow":"review","effort":"low"}"#).unwrap();
+        assert_eq!(link.spec().effort, Some(Effort::Low));
+        use Effort::*;
+        for e in [Low, Medium, High, Xhigh, Max] {
+            let json = serde_json::to_string(&e).unwrap();
+            assert_eq!(json, format!("\"{}\"", e.label()));
+        }
     }
 
     #[test]

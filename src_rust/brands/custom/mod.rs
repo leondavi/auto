@@ -7,10 +7,12 @@
 //! ```
 //!
 //! Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}`,
-//! `{targets}` (one argument per target file when it's a whole argument,
-//! space-separated inside a longer one) and `{path}` (the first target).
-//! When no model is set, an argument containing `{model}` is dropped
-//! together with the flag directly before it (if that flag starts with `-`).
+//! `{effort}` (the flow's `effort`: `low` … `max`), `{targets}` (one
+//! argument per target file when it's a whole argument, space-separated
+//! inside a longer one) and `{path}` (the first target).
+//! When no model (or effort) is set, an argument containing `{model}` (or
+//! `{effort}`) is dropped together with the flag directly before it (if
+//! that flag starts with `-`).
 //! A template with no prompt placeholder gets the full prompt on stdin —
 //! the safer choice for long or multi-line prompts.
 
@@ -50,8 +52,14 @@ impl Brand for CustomAdapter {
         true
     }
 
+    /// Only a template that places `{effort}` takes it.
+    fn supports_effort(&self) -> bool {
+        self.spec.args.iter().any(|a| a.contains("{effort}"))
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let model = req.model.as_deref().unwrap_or("");
+        let effort = req.effort.map_or("", |e| e.label());
         let full = req.full_prompt();
         let targets: Vec<String> = req
             .targets
@@ -65,6 +73,7 @@ impl Brand for CustomAdapter {
             ("{prompt}", req.prompt.as_str()),
             ("{system}", req.system.as_deref().unwrap_or("")),
             ("{model}", model),
+            ("{effort}", effort),
             ("{targets}", joined.as_str()),
             ("{path}", first.as_str()),
         ];
@@ -75,7 +84,9 @@ impl Brand for CustomAdapter {
                 args.extend(targets.iter().cloned());
                 continue;
             }
-            if tpl.contains("{model}") && model.is_empty() {
+            let unset = (tpl.contains("{model}") && model.is_empty())
+                || (tpl.contains("{effort}") && effort.is_empty());
+            if unset {
                 // Drop the dangling flag that introduced the missing value.
                 if args.last().is_some_and(|a| a.starts_with('-')) {
                     args.pop();
@@ -155,6 +166,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(a.build(&req).args, ["--message", "go"]);
+    }
+
+    #[test]
+    fn effort_fills_its_placeholder_or_drops_its_flag() {
+        let a = adapter(&["--think", "{effort}", "--message", "{full_prompt}"]);
+        let mut req = AgentRequest {
+            prompt: "go".into(),
+            effort: Some(crate::catalog::Effort::High),
+            ..Default::default()
+        };
+        assert_eq!(a.build(&req).args, ["--think", "high", "--message", "go"]);
+        assert!(a.supports_effort());
+        req.effort = None;
+        assert_eq!(a.build(&req).args, ["--message", "go"]);
+        assert!(!adapter(&["run"]).supports_effort());
     }
 
     #[test]

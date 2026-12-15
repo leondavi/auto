@@ -34,6 +34,12 @@ impl Brand for Codex {
         true
     }
 
+    /// `-c model_reasoning_effort=<level>`: a config override for this run
+    /// only (it wins over `config.toml`).
+    fn supports_effort(&self) -> bool {
+        true
+    }
+
     fn native_layout(&self) -> Option<NativeLayout> {
         Some(export::LAYOUT)
     }
@@ -77,6 +83,16 @@ impl Brand for Codex {
         let mut args = vec!["exec".to_string()];
         args.push("--skip-git-repo-check".to_string());
         push_opt(&mut args, "--model", req.model.as_deref());
+        // A TOML value that isn't valid TOML is taken as a plain string, so
+        // `high` needs no quotes. The user's own override in extra_args wins.
+        let own = req
+            .extra_args
+            .iter()
+            .any(|a| a.contains("model_reasoning_effort"));
+        if let (Some(effort), false) = (req.effort, own) {
+            args.push("-c".into());
+            args.push(format!("model_reasoning_effort={}", effort.label()));
+        }
         args.push("--sandbox".into());
         args.push(sandbox(req.autonomy).into());
         // Read-only folders stay off this list: Codex can read them anyway.
@@ -151,6 +167,34 @@ mod tests {
             .is_some_and(|w| w.contains("temp")));
         req.autonomy = Autonomy::Full;
         assert!(Codex.read_only_gap(&ro, &req, Path::new("/w")).is_some());
+    }
+
+    #[test]
+    fn effort_is_a_config_override_before_the_prompt() {
+        use crate::catalog::Effort;
+        let mut req = AgentRequest {
+            effort: Some(Effort::High),
+            session: crate::brands::session::Session::Last {
+                fork: false,
+                into: None,
+            },
+            ..Default::default()
+        };
+        let args = Codex.build(&req).args;
+        let at = args
+            .windows(2)
+            .position(|w| w == ["-c", "model_reasoning_effort=high"])
+            .expect("effort override");
+        // An `exec` option: before `resume` and the trailing `-`.
+        assert!(at < args.iter().position(|a| a == "resume").unwrap());
+        req.extra_args = vec!["-c".into(), "model_reasoning_effort=\"low\"".into()];
+        let own = Codex.build(&req).args;
+        assert_eq!(
+            own.iter()
+                .filter(|a| a.contains("model_reasoning_effort"))
+                .count(),
+            1
+        );
     }
 
     #[test]
