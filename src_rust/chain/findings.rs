@@ -45,13 +45,17 @@ pub fn predict(base: &mut RunOptions, chain: &Chain, flows: &[&Flow], i: usize) 
     if let Some(max_bytes) = budget(chain, flows, i) {
         base.kat_produce = Some(render::producer(max_bytes));
     }
+    // Every packet the link may receive: from earlier links (if the links
+    // in between change nothing), then from the link right before it.
+    let mut parts: Vec<String> = (0..i.saturating_sub(1))
+        .filter(|&j| budget(chain, flows, j).is_some())
+        .map(|j| render::placeholder_through(j + 1, &flows[j].name))
+        .collect();
     if i > 0 && budget(chain, flows, i - 1).is_some() {
-        base.kat_findings = Some(render::placeholder(i, &flows[i - 1].name));
-    } else if let Some(j) = (0..i.saturating_sub(1))
-        .rev()
-        .find(|&j| budget(chain, flows, j).is_some())
-    {
-        base.kat_findings = Some(render::placeholder_through(j + 1, &flows[j].name));
+        parts.push(render::placeholder(i, &flows[i - 1].name));
+    }
+    if !parts.is_empty() {
+        base.kat_findings = Some(parts.join("\n"));
     }
 }
 
@@ -258,7 +262,7 @@ pub fn resumed(
     }
     // Which earlier links changed nothing, so their packets pass through.
     for (i, link) in links.iter().enumerate().take(start) {
-        held.ran(i, link.changed);
+        held.ran(i, link.untouched.then_some(false));
     }
     held
 }

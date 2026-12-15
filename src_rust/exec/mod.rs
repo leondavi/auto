@@ -653,7 +653,13 @@ fn charge_own_share(
         continued.and_then(|id| counted.iter().rev().find(|(s, _)| s == id).map(|(_, c)| *c));
     if let (Some(total), Some(before)) = (report.usage.cost_usd, before) {
         report.session_cost_usd = Some(total);
-        report.usage.cost_usd = Some((total - before).max(0.0));
+        // A total below what was counted can't include it: then it is the
+        // step's own (never charge a step nothing because of it).
+        report.usage.cost_usd = Some(if total >= before {
+            total - before
+        } else {
+            total
+        });
     }
     counted.extend(conversation_costs(std::slice::from_ref(report)));
 }
@@ -680,8 +686,8 @@ fn retry_prompt(feedback: &str) -> String {
 }
 
 /// The prompt that continues a step its agent's CLI stopped at the cost cap,
-/// once the cap was raised.
-const COST_CAP_RAISED: &str = "You were stopped partway because the run reached its cost cap. The cap has been raised: \
+/// while the run still has money left.
+const COST_CAP_RAISED: &str = "You were stopped partway because you reached the cost limit set for this step. You may go on: \
      carry on with the task where you left off (check the files first: your last change may be partial).\n";
 
 /// How a refused findings block (KAT) starts the attempt's error.
@@ -800,23 +806,28 @@ fn run_attempt(
             let cost_stop = report.stopped_for_cost;
             let reopen = live::reopen(brand, &report);
             if cost_stop {
-                let left = ctx.budget.as_ref().map_or(0.0, |b| b.remaining());
+                // Money left (the cap was raised, or the agent stopped a little
+                // under it, or another unit raised it): go on in the same
+                // conversation, given what is left now.
                 let admitted = admit(ctx);
-                // Go on only if the cap was really raised: otherwise each
-                // continuation would stop again at once.
-                let raised = ctx.budget.as_ref().is_some_and(|b| b.remaining() > left);
                 steps.push(report);
                 let session = match (admitted, reopen) {
-                    (Ok(()), Some(session)) if raised => session,
+                    (Ok(()), Some(session)) => session,
                     (Err(why), _) => {
                         return Attempt {
                             steps,
                             ..failed_attempt(brand.id(), attempt, why)
                         }
                     }
-                    _ => {
+                    // No conversation to go back to: stop the run like a
+                    // reached cap, so no retry or fallback agent runs on
+                    // without a limit inside its steps.
+                    (Ok(()), None) => {
+                        if let Some(b) = &ctx.budget {
+                            b.stop();
+                        }
                         let why = format!(
-                            "{} stopped at the run's cost cap (--max-cost) partway through the step",
+                            "cost limit reached: {} stopped at the run's cost cap (--max-cost) partway through the step, and its conversation can't be continued",
                             brand.id()
                         );
                         return Attempt {

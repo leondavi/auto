@@ -1164,7 +1164,7 @@ fn a_step_stopped_at_the_cost_cap_is_reported_as_such() {
     );
     assert_eq!(step.usage.cost_usd, Some(0.6), "what it spent still counts");
     assert!(step.error.unwrap().contains("cost cap"));
-    // Its conversation is reopened in a copy once the cap is raised.
+    // Its conversation is reopened in a copy while the run has money left.
     let step = StepReport {
         session: Some("s1".into()),
         ..StepReport::default()
@@ -1220,13 +1220,22 @@ fn chain_links_that_differ_only_by_edit_load_the_same_tools() {
         tools: Some(vec![Shell, Read]),
         ..Flow::default()
     };
-    assert_eq!(compose::chain_tools(&[&narrow, &all]), None);
+    let claude2 = ["claude".to_string(), "claude".to_string()];
+    assert_eq!(compose::chain_tools(&[&narrow, &all], &claude2), None);
     all.tools = Some(vec![Agents, Edit, Read]);
     narrow.tools = Some(vec![Shell, Read]);
     assert_eq!(
-        compose::chain_tools(&[&narrow, &all]),
+        compose::chain_tools(&[&narrow, &all], &claude2),
         Some(vec![Read, Edit, Shell, Agents])
     );
+    // Links on other agents don't count: they share nothing with Claude Code.
+    let mixed = ["claude".to_string(), "codex".to_string()];
+    assert_eq!(
+        compose::chain_tools(&[&narrow, &all], &mixed),
+        Some(vec![Read, Shell])
+    );
+    let none = ["codex".to_string(), "gemini".to_string()];
+    assert_eq!(compose::chain_tools(&[&narrow, &all], &none), None);
     // Claude Code: the chain's tools, and a rule that refuses every edit.
     let claude = brands::find(&Config::default(), "claude").unwrap();
     let req = AgentRequest {
@@ -1300,4 +1309,8 @@ fn a_continued_conversation_is_charged_only_for_what_it_added() {
     let mut unknown = step("d", 0.003);
     charge_own_share(&mut unknown, &resumed("zzz"), &mut counted);
     assert_eq!(unknown.usage.cost_usd, Some(0.003));
+    // A total below what was counted can't include it: it is the step's own.
+    let mut own_only = step("e", 0.0005);
+    charge_own_share(&mut own_only, &resumed("c"), &mut counted);
+    assert_eq!(own_only.usage.cost_usd, Some(0.0005));
 }

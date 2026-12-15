@@ -225,7 +225,9 @@ pub(super) fn conversations(
         // The conversation of the last attempt that recorded one.
         let session = r.before.recorded().and_then(|u| {
             u.report.attempts.iter().rev().find_map(|a| {
-                let step = a.steps.first()?;
+                // The conversation's latest copy: after a hard note the step
+                // went on in a new one (a fork), which holds the later work.
+                let step = a.steps.iter().rev().find(|s| s.session.is_some())?;
                 let id = step.session.clone()?;
                 let cost = step.session_cost_usd.or(step.usage.cost_usd);
                 Some((a.brand.clone(), id, cost))

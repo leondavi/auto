@@ -403,7 +403,7 @@ pub fn execute(
             i,
             i > start.index || start.input.is_some(),
         );
-        base.chain_tools = compose::chain_tools(&flows);
+        base.chain_tools = compose::chain_tools(&flows, &link_brands(ws, args, chain, &flows));
         if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
             if !args.json {
                 crate::term::warn(&warning);
@@ -437,7 +437,8 @@ pub fn execute(
             .map(|p| p.display().to_string())
             .collect();
         links[i].changed = outcome.changed;
-        held.ran(i, outcome.changed);
+        links[i].untouched = outcome.touched == Some(false);
+        held.ran(i, outcome.touched);
         links[i].duration_ms = link_started.elapsed().as_millis() as u64;
         links[i].usage = outcome
             .report
@@ -694,6 +695,10 @@ pub(crate) struct LinkOutcome {
     run_id: Option<String>,
     inputs: Vec<PathBuf>,
     changed: Option<bool>,
+    /// Whether the link changed anything at all (`changed`, or anything else
+    /// in its work folder's git tree): KAT findings travel on only past a
+    /// link known to have changed nothing.
+    touched: Option<bool>,
     /// The target files whose content the link changed (compared before
     /// and after), e.g. to tell what it wrote itself.
     changed_files: Vec<PathBuf>,
@@ -712,6 +717,7 @@ impl LinkRun<'_> {
                 run_id: None,
                 inputs: vec![],
                 changed: None,
+                touched: None,
                 changed_files: vec![],
                 error: Some(format!("{e:#}")),
                 rechecked: false,
@@ -766,10 +772,17 @@ impl LinkRun<'_> {
         // Content before and after, file by file (a folder target by the
         // files in it), so KAT knows exactly which files this link wrote.
         let before = crate::tree::fingerprint(&plan.targets);
+        let tree_before = tree_state(&plan);
         let result = exec::run_observed(self.ws, self.cat, flow, base, &x, observer);
         let after = crate::tree::fingerprint(&plan.targets);
         let changed_files = crate::tree::changed(&before, &after);
         let changed = Some(!changed_files.is_empty());
+        let touched = touched(
+            &plan,
+            !changed_files.is_empty(),
+            tree_before,
+            tree_state(&plan),
+        );
         let inputs = plan.targets.clone();
         match result {
             Ok(report) => {
@@ -785,6 +798,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    touched,
                     changed_files: changed_files.clone(),
                     error: None,
                     rechecked: false,
@@ -800,6 +814,7 @@ impl LinkRun<'_> {
                     run_id,
                     inputs,
                     changed,
+                    touched,
                     changed_files: changed_files.clone(),
                     error: Some(format!("{e:#}")),
                     rechecked: false,
@@ -818,12 +833,65 @@ impl LinkRun<'_> {
                 report: None,
                 run_id: None,
                 changed: None,
+                touched: None,
                 changed_files: vec![],
                 error: None,
                 rechecked: true,
             },
             Err(failed) => *failed,
         }
+    }
+}
+
+/// Each link's agent: `--brand`, the link's own, its flow's, else the
+/// configured default.
+pub(super) fn link_brands(
+    ws: &Workspace,
+    args: &FlowArgs,
+    chain: &Chain,
+    flows: &[&Flow],
+) -> Vec<String> {
+    chain
+        .links
+        .iter()
+        .zip(flows)
+        .map(|(l, f)| {
+            args.brand
+                .clone()
+                .or_else(|| l.brand.clone())
+                .or_else(|| f.brand.clone())
+                .unwrap_or_else(|| ws.config.default_brand.clone())
+        })
+        .collect()
+}
+
+/// The work folder's git tree (HEAD, status and diff), when it is in a git
+/// repository: what a link could change besides its own files.
+fn tree_state(plan: &Plan) -> Option<String> {
+    let dir = &plan.workdir;
+    crate::handover::git::is_repo(dir)
+        .then(|| crate::handover::git::fingerprint(&crate::handover::git::root(dir)))
+}
+
+/// Whether a link changed anything: its files, or anything else in its git
+/// tree. Outside git, only a link that could not edit (plan autonomy) is
+/// known to have changed nothing; any other is unknown (`None`).
+fn touched(
+    plan: &Plan,
+    files_changed: bool,
+    before: Option<String>,
+    after: Option<String>,
+) -> Option<bool> {
+    if files_changed {
+        return Some(true);
+    }
+    match (before, after) {
+        (Some(a), Some(b)) => Some(a != b),
+        _ => plan
+            .steps
+            .iter()
+            .all(|s| s.request.autonomy == crate::config::Autonomy::Plan)
+            .then_some(false),
     }
 }
 

@@ -2,6 +2,15 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+Fixes from a review of the 0.3.4–0.3.6 engine changes.
+
+- **Fixed: a KAT packet could pass a link that had edited files.** A link counted as "changed nothing" when its own target files were unchanged, but from the second link on those are only what it was handed: a fixer handed `findings.md` could edit the code and still pass the investigator's packet on, told "the links since then changed none of their files". Now a packet passes only a link that changed nothing in its git working tree either; outside git, only a `plan` link.
+- **Fixed: a step stopped at the cost cap could end a run with money left,** and then let a retry or another agent run without a cap inside its step. The cap given to Claude Code is rounded up, a stopped step goes on while money is left, and one that can't go on stops the run.
+- **Fixed: the investigator's instructions described the old trim order;** `--dry-run` showed one KAT packet where a link can receive several; `auto resume --continue` after a hard note reopened the original conversation instead of the copy holding the later work; a resumed step that reports less than auto had counted is charged its whole cost, never nothing.
+- **Shared tool definitions count only Claude Code links,** so a link on another agent doesn't widen the tools a Claude Code link loads.
+
 ## 0.3.6 (2026-12-15)
 
 A stronger chain from source to download, and benchmark results that are easier to read. The program itself is unchanged from 0.3.5.

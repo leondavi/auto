@@ -489,20 +489,47 @@ fn a_json_dry_run_gives_every_links_whole_prompt() {
     assert_eq!(links[1]["steps"][0]["command"]["program"], "sh");
 }
 
-#[test]
-fn findings_pass_through_a_link_that_changed_nothing() {
-    // investigate (KAT) → review (reads only, makes no packet) → fix: the
-    // fixer still gets the investigator's findings, titled with their link.
-    let (mut ws, root) = fixture("through", &reply(GOOD));
+/// Make the fixture's work folder a git repository with everything
+/// committed, so auto can tell whether a link changed anything at all.
+fn git_init(root: &Path) {
+    let work = root.join("work");
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "-A"],
+        vec![
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "start",
+        ],
+    ] {
+        let ok = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(&work)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "git {args:?}");
+    }
+}
+
+/// investigate (KAT) → <middle link> → fix, with `middle` the middle
+/// agent's shell script; returns the fixer's prompt.
+fn three_links(name: &str, middle: &str) -> (bool, String) {
+    let (mut ws, root) = fixture(name, &reply(GOOD));
+    git_init(&root);
     ws.config.custom_brands.push(CustomBrand {
-        id: "reader".into(),
+        id: "middle".into(),
         binary: "sh".into(),
-        args: vec!["-c".into(), "cat > /dev/null; echo looked".into()],
+        args: vec!["-c".into(), middle.into()],
         version_args: vec![],
     });
     fs::write(
         root.join("flows/review.json"),
-        r#"{"prompts":["p"],"brand":"reader","workdir":"work"}"#,
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
     )
     .unwrap();
     let cat = Catalog::load(&ws);
@@ -517,12 +544,31 @@ fn findings_pass_through_a_link_that_changed_nothing() {
         ..FlowArgs::default()
     };
     let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
-    assert!(out.ok, "{:?}", out.error);
-    let prompt = seen(&root);
+    (out.ok, seen(&root))
+}
+
+#[test]
+fn findings_pass_through_a_link_that_changed_nothing() {
+    // investigate (KAT) → review (reads only, makes no packet) → fix: the
+    // fixer still gets the investigator's findings, titled with their link.
+    let (ok, prompt) = three_links("through", "cat > /dev/null; echo looked");
+    assert!(ok);
     assert!(
         prompt.contains("# Findings from link 1, investigate (KAT)"),
         "{prompt}"
     );
     assert!(prompt.contains("the links since then changed none of their files"));
     assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
+}
+
+#[test]
+fn findings_stop_at_a_link_that_edited_files_outside_its_targets() {
+    // The middle link's targets are target.md, but it rewrites app.log (the
+    // evidence itself): the investigator's findings must not travel past it.
+    let (_, prompt) = three_links(
+        "edited",
+        "cat > /dev/null; printf 'rewritten\\n' > app.log; echo done",
+    );
+    assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
+    assert!(!prompt.contains("changed none of their files"), "{prompt}");
 }

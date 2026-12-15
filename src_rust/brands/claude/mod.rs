@@ -115,7 +115,11 @@ impl Brand for Claude {
         // (a step stopped this way can be continued in its conversation).
         if let Some(usd) = req.max_budget_usd {
             args.push("--max-budget-usd".into());
-            args.push(format!("{:.4}", usd.max(0.0001)));
+            // Rounded up, so the agent never stops short of what is left.
+            args.push(format!(
+                "{:.4}",
+                (usd * 10_000.0).ceil().max(1.0) / 10_000.0
+            ));
         }
         super::session::apply("claude", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
