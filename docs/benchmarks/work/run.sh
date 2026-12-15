@@ -104,7 +104,7 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
   tr="$proj/$session.jsonl"
   [ -f "$tr" ] || continue
   case "$arm:$link" in
-    auto:0) case "$kind" in batch) role=unit ;; triage|rollout) role=main ;; *) role=first ;; esac ;;
+    auto:0) case "$kind" in batch) role=unit ;; triage|rollout|bugs|contracts) role=main ;; *) role=first ;; esac ;;
     auto:*) role=second ;;
     subagent:*) role=main ;;
     *) role=solo ;;
@@ -132,7 +132,7 @@ for rec in "$hist"/*.json; do
   [ -f "$rec" ] || continue
   rid=$(jq -r '.id // empty' "$rec" 2>/dev/null)
   [ -n "$rid" ] && [ "$rid" != "$top" ] || continue
-  case "$(jq -r '.flow // empty' "$rec")" in triage_log|migrate_module) ;; *) continue ;; esac
+  case "$(jq -r '.flow // empty' "$rec")" in triage_log|migrate_module|fix_module|review_contract) ;; *) continue ;; esac
   nested_runs=$((nested_runs + 1))
   nested_cost=$(jq -n --argjson a "$nested_cost" --argjson b "$(jq '.usage.cost_usd // 0' "$rec")" '$a + $b')
   jq -r '.units[]? | .attempts[]? as $a | $a.steps[]? | select(.session) | "\($a.attempt) \(.session)"' "$rec" | sort -u \
