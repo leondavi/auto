@@ -501,6 +501,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         .as_ref()
         .is_some_and(|t| !t.contains(&crate::catalog::Tool::Shell))
         && adapter.as_ref().is_some_and(|a| a.narrows_tools());
+    let large = large_files(&workdir, &targets);
     let extras = Extras {
         note: opts.note.as_deref(),
         outputs: &outputs,
@@ -508,6 +509,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         commands: shell_rules(&brand, autonomy, &base.allow_commands, no_shell),
         findings: opts.kat_findings.as_deref(),
         produce: opts.kat_produce.as_deref(),
+        large: &large,
     };
     // In a sequential flow only the last step hands findings on.
     let earlier = Extras {
@@ -1028,6 +1030,10 @@ struct Extras<'a> {
     findings: Option<&'a str>,
     /// KAT: how to hand findings to the next link (the last step only).
     produce: Option<&'a str>,
+    /// Large files in the work folder, with their sizes: an agent that
+    /// doesn't know a file is large reads it whole (a 140 KB log fills its
+    /// context and the prompt cache).
+    large: &'a [(String, u64)],
 }
 
 /// What a flow's `tools` leave out that the rest of the flow needs.
@@ -1109,6 +1115,82 @@ pub fn chain_tools(flows: &[&Flow], brands: &[String]) -> Option<Vec<crate::cata
     )
 }
 
+/// Files at least this large are named in the prompt (`large_files`).
+const LARGE_FILE: u64 = 32 * 1024;
+/// At most this many are named, the largest first.
+const LARGE_SHOWN: usize = 8;
+/// How many entries the scan looks at before it stops (a huge folder must
+/// not slow planning down).
+const LARGE_SCAN: usize = 5000;
+
+/// The largest files (at least [`LARGE_FILE`]) in the work folder and in
+/// target folders outside it, largest first: paths relative to the work
+/// folder where they are inside it. Hidden folders and build or dependency
+/// folders are skipped, and the scan is bounded.
+fn large_files(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
+    const SKIP: [&str; 8] = [
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        "__pycache__",
+        "vendor",
+        ".venv",
+        "venv",
+    ];
+    let mut roots = vec![workdir.to_path_buf()];
+    roots.extend(
+        targets
+            .iter()
+            .filter(|t| t.is_dir() && !t.starts_with(workdir))
+            .cloned(),
+    );
+    let mut found: Vec<(String, u64)> = Vec::new();
+    let mut seen = 0usize;
+    for root in roots {
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                seen += 1;
+                if seen > LARGE_SCAN {
+                    break;
+                }
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                let Ok(meta) = e.metadata() else { continue };
+                if meta.is_dir() {
+                    if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
+                        stack.push(e.path());
+                    }
+                } else if meta.is_file() && meta.len() >= LARGE_FILE && !name.starts_with('.') {
+                    let path = e.path();
+                    let shown = path
+                        .strip_prefix(workdir)
+                        .map(|r| r.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| path.display().to_string());
+                    found.push((shown, meta.len()));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    found.dedup_by(|a, b| a.0 == b.0);
+    found.truncate(LARGE_SHOWN);
+    found
+}
+
+/// `142 KB`, `3.4 MB`.
+fn human_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
 /// The shell commands to list in the prompt: under `edits`, Claude Code,
 /// Copilot and Gemini refuse every command that isn't allowed (or read-only)
 /// because nobody can approve it, so the agent should know before it tries.
@@ -1137,6 +1219,7 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
         commands,
         findings,
         produce,
+        large,
     } = extras;
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
@@ -1152,6 +1235,15 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
         text.push_str("\n\n# Expected output\n\nThis task must produce (auto checks each one exists afterwards):\n");
         for o in outputs.iter() {
             text.push_str(&format!("- {}\n", o.display()));
+        }
+    }
+    if !large.is_empty() {
+        text.push_str(
+            "\n\n# Large files\n\nThese files are large: search them, or read only the lines you need, \
+             rather than reading them whole.\n",
+        );
+        for (path, bytes) in large.iter() {
+            text.push_str(&format!("- {path} ({})\n", human_size(*bytes)));
         }
     }
     if !read_only.is_empty() {
@@ -1266,6 +1358,31 @@ mod tests {
             "Edit a.md and {{other}}"
         );
         assert_eq!(render("open {{ never", &vars), "open {{ never");
+    }
+
+    #[test]
+    fn large_files_are_named_with_their_size() {
+        let dir = std::env::temp_dir().join(format!("auto-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["logs", ".git", "node_modules/pkg", "src"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let big = vec![b'x'; 142 * 1024];
+        std::fs::write(dir.join("logs/report.log"), &big).unwrap();
+        std::fs::write(dir.join(".git/pack"), &big).unwrap();
+        std::fs::write(dir.join("node_modules/pkg/bundle.js"), &big).unwrap();
+        std::fs::write(dir.join("src/main.sh"), "echo hi").unwrap();
+        let large = large_files(&dir, &[]);
+        assert_eq!(large, vec![("logs/report.log".to_string(), 142 * 1024)]);
+        let extras = Extras {
+            large: &large,
+            ..Extras::default()
+        };
+        let text = finish_prompt("Fix it", &[], &extras);
+        assert!(text.contains("# Large files"), "{text}");
+        assert!(text.contains("- logs/report.log (142 KB)"), "{text}");
+        assert!(!finish_prompt("Fix it", &[], &Extras::default()).contains("# Large files"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
