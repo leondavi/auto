@@ -2,6 +2,14 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## 0.3.5 (2026-12-15)
+
+A cost-accounting fix found by measuring 0.3.4's retries, the measurements themselves, and verifiable downloads.
+
+- **Fixed: a continued conversation was charged for the one it continued.** Claude Code reports a resumed conversation's cost including the conversation it resumed, so auto counted the earlier cost again on every step that continued a conversation: a retry (in 0.3.4 every retry by the same agent does), a step continued after a hard note or a raised cost cap, a KAT findings retry, and `auto resume --continue`. Run totals were too high and `--max-cost` could stop a run early. Each step is now charged only what it added; the conversation's reported total is kept as the step's `session_cost_usd`. Token counts were always the step's own.
+- **Measured: retries and KAT packets past a reviewer.** 66 more context-benchmark runs ([results](docs/benchmarks/context/README.md#extension-retries-and-investigate-review-fix-2026-12-15)). With an acceptance check that fails the first attempt, retries that continue the conversation passed 15 of 15 runs and cost 38% less than retries that start over (`"retry": "fresh"`), which passed 13 of 15: both failures were a fresh retry undoing what the attempt before it had fixed. In investigate → review → fix chains, passing the investigator's packet on to the fixer cost 4% more and changed no result (18 of 18 either way), because each reviewer's own packet already carried forward what mattered.
+- **Verifiable downloads.** The release workflow signs a build-provenance attestation for every file (`actions/attest-build-provenance`), so `gh attestation verify <file> --repo leondavi/auto` proves a download was built by this repository's release workflow from the tagged commit. Releases before 0.3.5 have `SHA256SUMS` only. See [Checking a download](docs/guides/safety.md#checking-a-download).
+
 ## 0.3.4 (2026-12-15)
 
 Engine fixes from a review of why auto's chains cost more than a Claude Code subagent, and a new look. The context benchmark was rerun with them: the KAT chain now costs what a subagent costs, $0.235 a run against $0.231 (was $0.288), and passed all 18 runs ([results](docs/benchmarks/context/README.md#rerun-with-autos-engine-fixes-2026-12-15)).

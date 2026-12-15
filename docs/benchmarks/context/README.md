@@ -11,6 +11,36 @@ The four ways:
 | `auto` | An auto chain: an investigator writes `findings.md`, a second agent reads it and fixes. | 2, two sessions |
 | `auto_kat` | The same chain with `"kat": true`: the investigator's findings reach the fixer as a [KAT](../../architecture/kat.md) packet, every quote checked against its file. | 2, two sessions |
 
+## Extension: retries and investigate, review, fix (2026-12-15)
+
+The engine-fix rerun below couldn't measure two of the fixes: no run needed a retry, and its chains have two links, so no KAT packet ever passed a reviewer. 66 more runs measure both, with the same model, effort and Claude Code version, on auto 0.3.5. Plan: [plan_ext.txt](plan_ext.txt); results: [results-ext/summary.md](results-ext/summary.md), summarised by [summarize_ext.sh](summarize_ext.sh). A pilot of 4 runs is in [results-ext-pilot](results-ext-pilot/summary.md).
+
+### Retries that continue the conversation
+
+Each run reports only one of t8's three complaints (`t8p_orders`, `t8p_discount`, `t8p_refunds`), and the flow's `check` is t8's full hidden check, as an acceptance check would be. So the first attempt fixes what it was told and fails the check, and a retry is told which cases still fail (`"retries": 2`). Every run retried at least once. `retry_resume` continues the failed attempt's conversation (0.3.4's default); `retry_fresh` sets `"retry": "fresh"`. 15 runs each.
+
+| Arm | Passed | Attempts | Cost per run | Retries' cost | Retry turns | Retry tokens written to the cache | Wall |
+|---|---|---|---|---|---|---|---|
+| retry_fresh | 13/15 | 2.2 | $0.304 | $0.194 | 11.3 | 12.1k | 61 s |
+| retry_resume | **15/15** | 2.3 | **$0.248** (−18%) | **$0.120** (−38%) | 6.7 | 5.1k | 51 s |
+
+- **A retry in the conversation costs 38% less**, because it doesn't read the task, the code and the logs again: 6.7 turns against 11.3, and less than half as much written to the prompt cache. Each turn re-reads a longer context, but cache reads cost 0.05 times the input price.
+- **Fresh retries undid earlier fixes.** Both failures were a third attempt that started over and broke what the second had fixed: in `t8p_orders` rep 2, attempt 2 fixed the discounts and attempt 3 broke them again; in `t8p_discount` rep 1, attempt 3 broke the refunds attempt 2 had nearly fixed. A retry that remembers what it changed didn't regress once.
+- Counting it found a bug, fixed in 0.3.5: Claude Code reports a continued conversation's cost including the conversation it continued, so auto had charged every resumed step for its predecessor too (retries, steps continued after a note, `auto resume --continue`), and could stop at a cost cap early. The costs here are after the fix. The forked transcripts repeat the calls they inherited, so `summarize_ext.sh` counts each API call once per run, by request id.
+
+### KAT packets past a reviewer
+
+`investigate (KAT) → review (KAT, reads only) → fix`, on all six tasks, 3 runs each. `review` is auto 0.3.5: the fixer gets the investigator's packet and the reviewer's. `review_nopass` is the same build with one line changed, packets going to the next link only, as before 0.3.4: the fixer gets the reviewer's packet alone.
+
+| Arm | Passed | Cost per run | Packets the fixer got | Fixer cost | Fixer turns | Fixer's first turn | Fixer tokens re-read |
+|---|---|---|---|---|---|---|---|
+| review | 18/18 | $0.405 | 2 | $0.088 | 4.9 | 11.6k | 66.2k |
+| review_nopass | 18/18 | $0.391 | 1 | $0.075 | 4.8 | 10.5k | 56.2k |
+
+- **Both passed every run, and passing the investigator's packet on cost 4% more.** The second packet adds about 1k tokens to the fixer's prompt, and the fixer re-read 10k more over its run. Most of the difference is t8 (fixer 8.3 turns against 5); on t1 and t5 the arm with both packets was cheaper. Three runs per task: within the noise everywhere but t8.
+- **Why it didn't help here:** each reviewer made a packet of its own after reading the investigator's, and carried forward what mattered, so the fixer got the same evidence twice. Passing packets on is for links that don't do that: a reviewer that makes no packet (the fixer used to get nothing at all), or several reviewers each looking at a different part. Neither was measured.
+- What this means for a chain: when every link makes its own packet, a link's packet already carries forward the one it received, and passing older packets on adds a little cost.
+
 ## Rerun with auto's engine fixes (2026-12-15)
 
 The same 72 runs (6 tasks × 4 arms × 3 repeats), same flows, model, effort and Claude Code version (2.1.319). What changed is auto itself (0.3.4), after [a review of why chains cost more than a subagent](#why-the-chains-cost-more): the shell guidance auto gives a headless agent now says not to read a large file whole; chain links that differ only by `edit` load the same tools, with every edit refused, so the next link reads the shared start of its context from the cache; KAT packets pass through links that change nothing; retries continue the failed attempt's conversation; reports split out cache reads and writes. Results: [results-engine/summary.md](results-engine/summary.md).

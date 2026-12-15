@@ -1,0 +1,165 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3555,
+  "max_bytes": 12288,
+  "admitted_at": 1797354916086,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work"
+  ],
+  "git_head": "69da5def88ab",
+  "summary": "Root cause confirmed: lib/dedupe.awk keys on customer|day|whole-dollar amount, not order_id. 7 cross-ID drop lines (6 distinct orders lost, incl. a large one and a fully lost resubmitted one); 613 same-ID drops are legit. Fix: key = $1 in lib/dedupe.awk:6 only.",
+  "claims": [
+    {
+      "claim": "dedupe key omits order_id and truncates amount to whole units",
+      "evidence": [
+        {
+          "path": "lib/dedupe.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/lib/dedupe.awk",
+          "exact": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "shows": "no $1 in key",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "size": 404,
+          "hash": "39365f2e8f759108"
+        }
+      ]
+    },
+    {
+      "claim": "Queue resubmissions reuse the same order id",
+      "evidence": [
+        {
+          "path": "lib/queue.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/lib/queue.sh",
+          "exact": "resubmits the order (same order id)",
+          "shows": "order_id is the correct dedupe key",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# queue after QUEUE_TIMEOUT seconds and resubmits the order (same order id),",
+          "size": 326,
+          "hash": "eab8be912028e040"
+        }
+      ]
+    },
+    {
+      "claim": "Collision is not limited to small orders: ORD-76487 (361814) dropped against ORD-75092 (361843)",
+      "evidence": [
+        {
+          "path": "logs/worker.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/logs/worker.log",
+          "exact": "submit order=ORD-76487 customer=adventure day=2026-12-04 amount=361814 attempt=2",
+          "lines": [
+            6210,
+            6210
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T08:20:15Z worker[4] INFO submit order=ORD-76487 customer=adventure day=2026-12-04 amount=361814 attempt=2",
+          "size": 602778,
+          "hash": "178869487a1686a9"
+        },
+        {
+          "path": "logs/worker.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/logs/worker.log",
+          "exact": "submit order=ORD-75092 customer=adventure day=2026-12-04 amount=361843 attempt=1",
+          "lines": [
+            374,
+            374
+          ],
+          "matches": 1,
+          "quoted": "2026-12-04T23:33:08Z worker[4] INFO submit order=ORD-75092 customer=adventure day=2026-12-04 amount=361843 attempt=1",
+          "size": 602778,
+          "hash": "178869487a1686a9"
+        }
+      ]
+    },
+    {
+      "claim": "Both submissions of ORD-76487 were dropped, so it was never billed",
+      "evidence": [
+        {
+          "path": "logs/billing.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-76487 as resubmission of ORD-75092",
+          "shows": "appears on lines 733 and 734",
+          "lines": [
+            733,
+            733
+          ],
+          "matches": 2,
+          "quoted": "2026-12-05T05:05:19Z billing INFO dedupe: dropped ORD-76487 as resubmission of ORD-75092",
+          "size": 66956,
+          "hash": "bffdb6c6b5738dcf"
+        }
+      ]
+    },
+    {
+      "claim": "northwind ORD-76315 dropped against a different order",
+      "evidence": [
+        {
+          "path": "logs/billing.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-76315 as resubmission of ORD-76312",
+          "lines": [
+            653,
+            653
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:04:50Z billing INFO dedupe: dropped ORD-76315 as resubmission of ORD-76312",
+          "size": 66956,
+          "hash": "bffdb6c6b5738dcf"
+        }
+      ]
+    },
+    {
+      "claim": "validate/price/invoice never drop well-formed rows; only dedupe drops orders",
+      "evidence": [
+        {
+          "path": "lib/price.awk",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t7_invoice.review_nopass.2/work/lib/price.awk",
+          "exact": "if ($2 in pct) $4 = int($4 * (100 - pct[$2]) / 100 + 0.5)",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "if ($2 in pct) $4 = int($4 * (100 - pct[$2]) / 100 + 0.5)",
+          "size": 359,
+          "hash": "88bb83924348583f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "awk count of billing.log: 620 dedupe drops, 7 cross-ID (ORD-75833,75970,76084,76315,76432,76487x2), 613 same-ID",
+      "test": "awk '/dedupe: dropped/{ if ($(NF-4)!=$NF) x++; else s++ } END{print x, s}' logs/billing.log"
+    },
+    {
+      "claim": "With key = $1, replaying the night bills 6 more orders, northwind 2026-12-04 orders=2",
+      "test": "sh bin/replay.sh logs/worker.log into a CSV outside the repo, run sh bin/nightly.sh on it before/after"
+    }
+  ],
+  "open_questions": [
+    "End-to-end replay not run (writing a CSV into the repo was off-limits)"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/dedupe.awk",
+      "why": "line 6: change key to $1; nothing else needs changing; leave QUEUE_TIMEOUT alone"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "lib/notify.sh",
+      "reason": "not in nightly pipeline"
+    }
+  ],
+  "notes": []
+}

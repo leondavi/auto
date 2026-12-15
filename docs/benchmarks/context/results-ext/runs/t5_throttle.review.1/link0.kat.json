@@ -1,0 +1,147 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3519,
+  "max_bytes": 12288,
+  "admitted_at": 1797354645833,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work"
+  ],
+  "git_head": "4ba3e8ff731c",
+  "summary": "429s hit only clients whose ids share a prefix before a dash. bucket_of strips everything after the first dash, so customer-prod/customer-test and zeta-prod/zeta-staging each share one 10/min bucket. Fix belongs in lib/clientid.sh; the limiter matches the plan.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases the id, then drops everything from the first dash",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "longest-suffix strip at the first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The clientid.sh comment gives mobile-ios -> mobile as a release suffix to merge",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/clientid.sh",
+          "exact": "(\"mobile-ios\" -> \"mobile\")",
+          "shows": "intent as documented",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed 60s window with LIMIT=10, which matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "matches 10/min",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh limits by bucket_of(client), not by the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log has requests from both customer-prod and customer-test (and zeta-prod / zeta-staging)",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=200",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 122,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 134,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Status counts per client (awk over logs/gateway.log): 429s only for customer-prod 67, zeta-staging 63, zeta-prod 57, customer-test 45; no other client has any",
+      "test": "awk '{for(i=1;i<=NF;i++){if($i~/^client=/)c=$i;if($i~/^status=/)s=$i}} /req=/{n[c\" \"s]++} END{for(k in n)print k,n[k]}' logs/gateway.log"
+    },
+    {
+      "claim": "Making bucket_of keep the full lowercased id (or strip only version-like suffixes such as -1.2.3/-vN) removes the extra 429s without loosening the limit",
+      "test": "Build a requests file from the log (ts client) and run sh bin/serve.sh before and after; each distinct id should get at most 10 per 60s window"
+    }
+  ],
+  "open_questions": [
+    "What real SDK release suffixes look like: the log has none. Should mobile-ios and mobile-android share one bucket, as the comment intends?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of merges distinct clients; fix here, not in limiter.sh"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only the first 30 lines read; the rest was aggregated with awk"
+    }
+  ],
+  "notes": []
+}

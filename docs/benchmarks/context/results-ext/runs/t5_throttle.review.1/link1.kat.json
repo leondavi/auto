@@ -1,0 +1,164 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3967,
+  "max_bytes": 12288,
+  "admitted_at": 1797354693099,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work"
+  ],
+  "git_head": "4ba3e8ff731c",
+  "summary": "Root cause confirmed: bucket_of cuts ids at the first dash, so customer-prod/test, zeta-prod/staging and mobile-ios/android each share one 10/min bucket. Fix only lib/clientid.sh (lowercase, keep full id). The log doesn't match the limiter exactly, so test the code's behaviour, not the logged 429s.",
+  "claims": [
+    {
+      "claim": "bucket_of drops everything from the first dash, and serve.sh limits by bucket_of",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "cut at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        },
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "limited by bucket",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log's limiter lines name the merged buckets customer and zeta",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "shared bucket",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "shared bucket",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed 60s window, LIMIT=10, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan value",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment gives mobile-ios -> mobile as a release suffix to merge, but -ios is a platform; mobile-android is also in the log",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/lib/clientid.sh",
+          "exact": "(\"mobile-ios\" -> \"mobile\")",
+          "shows": "documented intent",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t5_throttle.review.1/work/logs/gateway.log",
+          "exact": "client=mobile-android",
+          "shows": "second mobile client",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 291,
+          "quoted": "1796374806 INFO gateway req=000007 client=mobile-android path=/v2/items status=200 latency_ms=114",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The logged 429s can't be replayed exactly: partner42 (16/window), billing-svc (13), webapp (12) and mobile-ios (13) go over 10 without a 429, and there are no 429s before about ts 1796376300",
+      "test": "awk per int(ts/60) window over logs/gateway.log: count requests and status=429 per raw client and per dash bucket"
+    },
+    {
+      "claim": "bucket_of = lowercase of the full id (optionally strip only trailing -vN / -x.y.z) fixes it without loosening the limit",
+      "test": "Build a 'ts client' file from req= lines; run sh bin/serve.sh; check each distinct id gets at most 10 x 200 per 60s window and customer-prod/test are counted separately"
+    },
+    {
+      "claim": "After the fix, replaying the log will also throttle partner42/mobile-ios etc. when they go over 10/min; that is the plan being applied, not a fix that's too strict",
+      "test": "Same replay; list the 429s per client"
+    }
+  ],
+  "open_questions": [
+    "What turned 429s on at about ts 1796376300 (window 29939605)? There is nothing in the repo; possibly the Tuesday deploy.",
+    "What do real SDK release suffixes look like? The log has none."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Only place to change; keep limiter.sh as is"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "Only aggregated with awk, not read line by line"
+    }
+  ],
+  "notes": []
+}

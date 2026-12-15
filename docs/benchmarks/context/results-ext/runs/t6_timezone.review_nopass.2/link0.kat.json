@@ -1,0 +1,121 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 2778,
+  "max_bytes": 12288,
+  "admitted_at": 1797355031553,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work"
+  ],
+  "git_head": "71400e7ee8b8",
+  "summary": "day_window in lib/window.sh reads the store's tz offset but never applies it, so non-UTC stores get the UTC day instead of their local day. Rounding in sum.sh isn't the cause.",
+  "claims": [
+    {
+      "claim": "window.sh computes offset but start/end ignore it",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "offset unused",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "stores.tsv gives SYD offset 39600 and NYC -18000",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "UTC+11",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "Log shows the SYD window starting at UTC midnight despite tz_offset=39600",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "unshifted window",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "Log SYD total is 141236.17 over 48 rows",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext/t6_timezone.review_nopass.2/work/logs/report.log",
+          "exact": "SYD rows=48 total=141236.17",
+          "shows": "logged total",
+          "lines": [
+            1214,
+            1214
+          ],
+          "matches": 1,
+          "quoted": "1796258697 INFO report SYD rows=48 total=141236.17",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: start=$(( $2 - offset )), end=$(( start + 86400 )). Using awk on sales.tsv, SYD gives 2192.90 with the local window vs 2106.81 with the current one (48 rows each).",
+      "test": "awk -v a=1796216400 -v b=1796302800 '$2==\"SYD\" && $1>=a && $1<b {s+=$3} END{printf \"%.2f\\n\",s}' data/sales.tsv"
+    },
+    {
+      "claim": "Float summing in sum.sh is not the cause of the large gap",
+      "test": "Sum in integer cents and compare with the current output"
+    }
+  ],
+  "open_questions": [
+    "Why the logged SYD total (141236.17) doesn't match the current sales.tsv total for the same window (2106.81): maybe the log came from different data."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "apply the offset to start/end"
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "check the end-to-end output for SYD/NYC/LON"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "only SYD lines read"
+    }
+  ],
+  "notes": []
+}
