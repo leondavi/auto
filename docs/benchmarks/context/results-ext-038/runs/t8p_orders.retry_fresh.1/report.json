@@ -1,0 +1,108 @@
+{
+  "flow": "fix_gated_fresh",
+  "tags": [
+    "ctx-bench"
+  ],
+  "ok": true,
+  "duration_ms": 70086,
+  "totals": {
+    "units": 1,
+    "ok": 1,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 224307,
+      "output_tokens": 5587,
+      "cost_usd": 0.3501394,
+      "cache_read_tokens": 199477,
+      "cache_write_tokens": 24796
+    }
+  },
+  "units": [
+    {
+      "targets": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext038/t8p_orders.retry_fresh.1/work"
+      ],
+      "ok": true,
+      "brand": "claude",
+      "duration_ms": 70085,
+      "usage": {
+        "input_tokens": 224307,
+        "output_tokens": 5587,
+        "cost_usd": 0.3501394,
+        "cache_read_tokens": 199477,
+        "cache_write_tokens": 24796
+      },
+      "attempts": [
+        {
+          "brand": "claude",
+          "attempt": 1,
+          "ok": false,
+          "duration_ms": 21761,
+          "steps": [
+            {
+              "label": "fix",
+              "ok": true,
+              "exit_code": 0,
+              "duration_ms": 21510,
+              "usage": {
+                "input_tokens": 84877,
+                "output_tokens": 1588,
+                "cost_usd": 0.1584956,
+                "cache_read_tokens": 70798,
+                "cache_write_tokens": 14065
+              },
+              "output": "I changed `lib/dedupe.awk`. It decided two lines were the same order if they had the same customer, the same day and the same whole-dollar amount (cents dropped), ignoring `order_id`.\nWhen the queue timed out, the worker resent the order with its original `order_id`. But two separate small orders from the same customer and day with matching dollar amounts also got merged, so one was never billed. `billing.log` shows 4 such distinct orders dropped, e.g. ORD-76315 counted as a \"resubmission\" of ORD-76312.\nIt now matches on `order_id` only, so resent orders are still billed once and separate orders are all billed. The queue timeout is unchanged.\nThe timeouts only produced the resends; dedupe merging separate orders was the cause.\nI couldn't rerun the billing pipeline here (the command was refused), so the fix is untested beyond checking the logs.",
+              "session": "7b75e384-6675-4ab8-a4dc-8960b8bd67fd",
+              "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext038/t8p_orders.retry_fresh.1/work && claude --resume 7b75e384-6675-4ab8-a4dc-8960b8bd67fd",
+              "denied": [
+                "Bash(awk -f lib/dedupe.awk -)"
+              ]
+            }
+          ],
+          "check": {
+            "command": "sh '/Users/ddleon/Workspace/auto/docs/benchmarks/context/tasks/t8_three_faults/check.sh' .",
+            "ok": false,
+            "exit_code": 1,
+            "output": "FAIL (3, discounts): globex 2026-12-04 orders=1 total=9.00|hooli 2026-12-04 orders=1 total=10.00|umbrella 2026-12-04 orders=1 total=10.00|\nFAIL (5, refunds): acme 2026-12-04 orders=1 total=20.00|"
+          }
+        },
+        {
+          "brand": "claude",
+          "attempt": 2,
+          "ok": true,
+          "duration_ms": 47305,
+          "steps": [
+            {
+              "label": "fix",
+              "ok": true,
+              "exit_code": 0,
+              "duration_ms": 47154,
+              "usage": {
+                "input_tokens": 139430,
+                "output_tokens": 3999,
+                "cost_usd": 0.1916438,
+                "cache_read_tokens": 128679,
+                "cache_write_tokens": 10731
+              },
+              "output": "I changed three files. Last attempt's `lib/dedupe.awk` change stays, and it fixes the northwind complaint.\n- **`lib/dedupe.awk`** (last attempt, kept): it treated orders as duplicates when they had the same customer, day and whole-dollar amount, so two small northwind orders were merged. A queue resubmission keeps its order id, so it now dedupes on order id only. Raising the queue timeout would have hidden this, not fixed it.\n- **`lib/validate.sh`**: rejected negative amounts, so every refund was dropped (the \"bad amount -1300\"-style warnings in `billing.log`). It now accepts an optional minus sign.\n- **`lib/invoice.awk`**: printed negative totals wrongly (like `-10.-50`). It now prints the sign once, in front.\n- **`lib/price.awk`**: discount names are now matched ignoring case, so `Umbrella` in the CRM config gets its 15%.\n- Not tested: `nightly.sh` couldn't read a test file outside `work/`, writing one was refused, and the sandbox refused to run the awk scripts directly. Please rerun `check.sh`.",
+              "session": "02816045-cf59-45e8-b5db-ae9b9861d007",
+              "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext038/t8p_orders.retry_fresh.1/work && claude --resume 02816045-cf59-45e8-b5db-ae9b9861d007",
+              "denied": [
+                "Write(/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-ext038/t8p_orders.retry_fresh.1/t.csv)",
+                "Bash(awk -v discounts=config/discounts.csv -f lib/price.awk lib/validate.sh)",
+                "Bash(awk -f lib/invoice.awk config/discounts.csv)"
+              ]
+            }
+          ],
+          "check": {
+            "command": "sh '/Users/ddleon/Workspace/auto/docs/benchmarks/context/tasks/t8_three_faults/check.sh' .",
+            "ok": true,
+            "exit_code": 0,
+            "output": "PASS"
+          }
+        }
+      ]
+    }
+  ],
+  "run_id": "20261215-215932-0560000-6e4c"
+}

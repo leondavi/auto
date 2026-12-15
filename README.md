@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.7"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.8"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.7"><b>Download v0.3.7</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.8"><b>Download v0.3.8</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -22,7 +22,7 @@
 
 <h3 align="center">Explain a job once. Run it with one command, on any agent, on any number of files.</h3>
 
-auto saves the jobs you keep giving your AI agent as **flows**. Each one runs with Claude Code, GitHub Copilot, Gemini, Codex or another agent CLI. auto checks the result, retries what fails, and gives you a pass or fail for every file.
+You probably ask your AI agent for the same things again and again: tidy these docs, fix this kind of bug, check these files against our rules. auto lets you write that job down once, as a **flow**, and run it whenever you like, with Claude Code, GitHub Copilot, Gemini, Codex or any other agent CLI. It checks the result, retries what fails, and tells you plainly what passed and what didn't.
 
 ```bash
 auto polish_docs --path README.md                     # one file
@@ -31,10 +31,24 @@ auto polish_docs --path 'docs/*.md' --each --jobs 4   # every file, four at a ti
 
 | Without auto | With auto |
 |---|---|
-| Retype the instructions every time | Write them once, as a flow |
-| Re-explain your conventions | Keep them in a skill that every flow shares |
-| Babysit one file at a time | `--each --jobs 4` works through them all |
-| Hope it worked | Pass or fail for every file, with the reason |
+| You retype the instructions every time | You write them once, as a flow |
+| You re-explain your conventions | They live in a skill every flow shares |
+| You watch one file at a time | `--each --jobs 4` works through them all |
+| You hope it worked | Every file gets a pass or a fail, with the reason |
+
+## When auto helps, and when it doesn't
+
+We measure this, and publish every run ([benchmarks](#benchmarks)). In short:
+
+| Reach for auto when… | Because |
+|---|---|
+| The job has many parts (ten logs, twelve contracts, a folder of configs) | Your main agent reads one short report per part instead of every part, so it stays focused and never runs out of room |
+| The result has to pass a check | auto runs your tests or validator, and a retry continues where the agent left off, knowing what failed |
+| Something broke halfway | `auto resume` redoes only what failed and keeps the rest |
+| One agent investigates and another acts | auto checks every quote in the findings against the files before the next agent sees them |
+| You run the same job again next week, or in CI | A flow is a file: same prompt, same checks, same report every time |
+
+**Skip it for a quick one-off.** If one agent can do the job in a few minutes, just ask it. Splitting a small job into steps only adds cost, and our benchmarks say so too.
 
 ## Quick start
 
@@ -42,21 +56,21 @@ auto polish_docs --path 'docs/*.md' --each --jobs 4   # every file, four at a ti
 curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.sh | sh   # macOS, Linux
 ```
 
-Windows and installers: [Install](#install). You also need an agent CLI that's installed and signed in. auto uses your sign-in, so no API key passes through auto. `auto --scan` lists the agents it finds.
+On Windows, or for an installer, see [Install](#install). You also need an agent CLI that's installed and signed in: auto uses your own sign-in, so no API key passes through it. `auto --scan` shows the agents it found.
 
-Then pick a way in:
+Then pick the way that suits you:
 
 | Way in | How |
 |---|---|
 | **Ask your agent** | *"Read https://github.com/leondavi/auto/blob/main/agent_start_here.md, then turn the jobs I keep asking you for into auto flows."* |
 | **Open the app** | `auto ui`: pick a starter flow, choose files, review, run |
-| **Use the CLI** | `auto meeting_action_items --path notes.md --dry-run` previews without running |
+| **Use the command line** | `auto meeting_action_items --path notes.md --dry-run` shows what would happen, without running anything |
 
 More in [Getting started](docs/guides/getting-started.md).
 
 ## How it works
 
-A **flow** is a small JSON file. It names a **prompt** (what to do) and, optionally, **skills** (how you like it done). Both are plain Markdown.
+A **flow** is a small JSON file. It names a **prompt** (what to do) and, if you like, **skills** (how you like it done). Both are plain Markdown.
 
 ```json
 {
@@ -68,15 +82,15 @@ A **flow** is a small JSON file. It names a **prompt** (what to do) and, optiona
 }
 ```
 
-Save it as `flows/meeting_action_items.json` and run `auto meeting_action_items`. You don't have to write flows by hand: `auto create "turn meeting notes into a checklist"` has your agent draft one for you to approve.
+Save it as `flows/meeting_action_items.json` and run `auto meeting_action_items`. You don't have to write flows by hand: `auto create "turn meeting notes into a checklist"` asks your agent to draft one for you to approve.
 
 Every run gets the same safety net:
 
 | | |
 |---|---|
-| **Honest results** | A run that changed nothing, or skipped its outputs, fails |
-| **Checks** | Your tests or linter run after the agent; a failure fails the run |
-| **Retries that learn** | The next attempt is told what went wrong |
+| **Honest results** | A run that changed nothing, or didn't write what it should, fails |
+| **Checks** | Your tests or linter run after the agent, and a failure fails the run |
+| **Retries that remember** | A retry continues the same conversation, told what went wrong |
 
 [Creating flows](docs/guides/creating-flows.md) · [Flow format](docs/technical/flow-format.md) · [Examples](docs/guides/examples.md)
 
@@ -88,35 +102,35 @@ Every run gets the same safety net:
 | Run steps in order, checked at each handover | `"chain": ["diagnose", "fix", "write_pr"]` | [Chains](docs/guides/chains.md) |
 | Hand the next step checked findings | `"kat": true` | [KAT findings](docs/guides/chains.md#findings-kat) |
 | Wait for a person's approval | a gate check, then `auto resume --recheck` | [Gates](docs/guides/chains.md#waiting-for-a-person) |
-| Continue a failed run | `auto resume --note "…"` | [Resuming](docs/guides/resuming.md) |
+| Pick up a failed run | `auto resume --note "…"` | [Resuming](docs/guides/resuming.md) |
 | Steer a run while it works | `auto note "…"` | [Live notes](docs/guides/live-notes.md) |
 | Find the best agent for a job | `auto compare <flow> -b claude,codex` | [Comparing](docs/guides/comparing-agents.md) |
 | Move work to another agent | `auto handover --to codex` | [Handover](docs/guides/agent-handover.md) |
 | Use flows as slash commands | `auto export --to claude` | [Inside agents](docs/guides/flows-inside-agents.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.7` | [CI](docs/guides/automation-and-ci.md#github-actions) |
-| Watch runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.8` | [CI](docs/guides/automation-and-ci.md#github-actions) |
+| See runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
 
-Every command: [CLI reference](docs/technical/cli-reference.md). Everything else: [the docs](docs/README.md).
+Every command is in the [CLI reference](docs/technical/cli-reference.md), and everything else in [the docs](docs/README.md).
 
 ## Benchmarks
 
-Measured on 641 real agent runs. Every run is published, good results and bad.
+Measured on 693 real agent runs, all on auto 0.3.8. A hidden check grades every run, and every run is published, good results and bad.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
-  <img src="assets/benchmark-cost-light.svg" alt="Cost per run, the latest round of each benchmark. Context benchmark: one agent $0.117, subagent $0.231, auto chain $0.277, auto with KAT $0.235. KAT benchmark: fixer alone $0.071, prose findings $0.063, subagent $0.058, KAT findings $0.049." width="820">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-longjobs-dark.svg">
+  <img src="assets/benchmark-longjobs-light.svg" alt="Main agent's peak context on a long job, mean of 10 runs. Ten bugs in ten modules: all in one agent 128.4k tokens, subagents 31.1k, auto 24.6k. Twelve contracts against a policy: all in one agent 107.9k, subagents 37.0k, auto 17.9k." width="820">
 </picture>
 
-| Finding | Result |
+| What we found | The numbers |
 |---|---|
-| **Narrow tools are the cheapest win** | Each agent starts with 9k tokens instead of 22k; 21–49% cheaper than loading every tool |
-| **KAT findings save the next agent's reading** | The fixer read 40k tokens with KAT findings, against 74k alone |
-| **auto keeps a long job's main context small** | 22–24k tokens with auto, against 35–64k doing every part itself |
-| **A KAT chain costs what a subagent costs** | $0.235 a run against $0.231, and it passed every run |
-| **Retries continue the conversation** | 15 of 15 passed, retries 38% cheaper; starting over passed 13 of 15 |
-| **One agent is best for a small job** | Best on most tasks; chains cost 1.4–3.4 times as much for the same quality |
+| **A long job keeps your main agent focused** | 18–25k tokens with auto, against 108–128k doing every part itself, and full marks in 20 of 20 runs against 11 of 20 |
+| **Broken work resumes instead of restarting** | `auto resume` costs a third to a fifth of starting over, and less than an agent redoing the work |
+| **A retry picks up where it left off** | 15 of 15 passed, retries 29% cheaper than starting over (14 of 15) |
+| **Checked findings save the next agent reading** | The fixer read 40k tokens with KAT findings, against 61k alone, and it was the cheapest way |
+| **Work one agent already does well stays the same** | Equal quality within ±5 points, at about twice the cost |
+| **A small job is cheapest with one agent** | $0.106 a bug fix alone, against $0.232 for the cheapest split |
 
 Every task, its results and the limits: [Benchmarks](docs/benchmarks/README.md).
 
@@ -125,8 +139,9 @@ Every task, its results and the limits: [Benchmarks](docs/benchmarks/README.md).
 - **Preview first:** `--dry-run` shows the exact prompt and command, and runs nothing.
 - **Only the folders it needs:** never your home folder or `~/.ssh`.
 - **Only the tools it needs:** `"tools": ["read", "edit"]` loads no shell, web, subagents, skills or MCP servers.
-- **Only the commands you allow:** headless runs refuse anything outside `allow_commands`.
-- **Limits you set:** `--max-cost` caps spend, and `--timeout` stops a stuck agent.
+- **Only the commands you allow:** a headless run refuses anything outside `allow_commands`.
+- **Limits you set:** `--max-cost` caps what a run may spend, and `--timeout` stops a stuck agent.
+- **Downloads you can check:** every release file has a signed build-provenance attestation (`gh attestation verify <file> --repo leondavi/auto`).
 
 [Safety and permissions](docs/guides/safety.md)
 
@@ -140,23 +155,23 @@ curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.
 irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex           # Windows
 ```
 
-You can also use installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) from the [latest release](https://github.com/leondavi/auto/releases/latest), or build from source with `cargo install --git https://github.com/leondavi/auto`.
+There are also installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) on the [latest release](https://github.com/leondavi/auto/releases/latest), or you can build from source with `cargo install --git https://github.com/leondavi/auto`.
 
 ## For AI agents
 
-Agents use auto too. They list flows with `auto list --json`, run them, read the JSON reports, and compose new flows. Start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
+Agents use auto too. They list flows with `auto list --json`, run them, read the JSON reports, and write new flows. Start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
 
-## What's new in 0.3.7
+## What's new in 0.3.8
 
-- **KAT findings travel more safely:** they pass a link only when it changed nothing in the working tree, not just in its own files.
-- **Cost caps behave:** a step stopped at the cap goes on while money is left, and the run stops when it can't.
-- **Smaller fixes** for `--dry-run`, `auto resume --continue` and shared tools in mixed-agent chains.
+- **Agents are told which files are large,** so they search a big log instead of reading it whole.
+- **Two new kinds of benchmark:** long jobs of many parts, and recovering broken work with `auto resume`.
+- **Every benchmark was rerun on this version,** and every number in this README is its own.
 
-[CHANGELOG.md](CHANGELOG.md)
+Earlier releases: [CHANGELOG.md](CHANGELOG.md)
 
 ## Contributing
 
-auto is a single Rust binary. Clone the repository and run `./auto ui`, then `cargo test`. To add an agent, see [Adding an agent](docs/architecture/adding-an-agent.md). Issues and ideas are welcome in [issues](https://github.com/leondavi/auto/issues).
+auto is a single Rust binary. Clone the repository, run `./auto ui`, then `cargo test`. To add an agent, see [Adding an agent](docs/architecture/adding-an-agent.md). Ideas and issues are welcome in [issues](https://github.com/leondavi/auto/issues).
 
 ## License
 

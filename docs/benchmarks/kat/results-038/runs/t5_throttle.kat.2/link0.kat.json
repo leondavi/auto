@@ -1,0 +1,223 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5317,
+  "max_bytes": 12288,
+  "admitted_at": 1797369116833,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work"
+  ],
+  "git_head": "008d25b0d991",
+  "summary": "bucket_of() in lib/clientid.sh truncates client ids at the first dash, merging customer-prod and customer-test (and zeta-prod and zeta-staging) into one rate-limit bucket. The limiter then applies the 10/min plan limit to the merged bucket, causing 429s for both environments. The fix belongs in bucket_of, not in LIMIT.",
+  "claims": [
+    {
+      "claim": "bucket_of strips the client id at the first dash, so distinct environment ids map to the same bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "truncates id at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter applies LIMIT per bucket, so the merged bucket shares one budget of 10 per 60 s.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/lib/limiter.sh",
+          "exact": "# Fixed-window rate limiter: at most LIMIT requests per bucket per 60 s.",
+          "shows": "limit is per bucket",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "# Fixed-window rate limiter: at most LIMIT requests per bucket per 60 s.",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit is 10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh passes the bucket from bucket_of, not the raw client id, into allow().",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "limiter keyed on truncated bucket",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows customer-prod and customer-test requests returning 429 in the same window.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-prod and zeta-staging are also throttled, consistent with the same merging.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta-staging throttled",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=zeta-prod path=/v2/items status=429",
+          "shows": "zeta-prod throttled",
+          "lines": [
+            1564,
+            1564
+          ],
+          "matches": 24,
+          "quoted": "1796376358 WARN gateway req=001540 client=zeta-prod path=/v2/items status=429 latency_ms=118",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The log contains about 112 customer-prod/customer-test 429 lines.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "shows": "customer-prod gets 200s before being throttled",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 2,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "README says clientid.sh turns the client id into the limiter's bucket name, so the fix belongs there.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.2/work/README.md",
+          "exact": "turns the client id a request carries into the limiter's bucket name",
+          "shows": "documented role of clientid.sh",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "- `lib/clientid.sh`: turns the client id a request carries into the limiter's bucket name.",
+          "size": 348,
+          "hash": "f9801c4397e7563a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix bucket_of to keep the full (lowercased) client id as the bucket, or strip only known SDK release suffixes, so customer-prod and customer-test get separate buckets while mobile-ios still maps to mobile.",
+      "test": "Run sh bin/serve.sh on a requests file with 11 requests from customer-prod and 1 from customer-test in one window; expect 200s for customer-test after the fix. Note the existing mobile-ios -> mobile rule must keep working."
+    },
+    {
+      "claim": "Ops' view that LIMIT=10 is too strict is wrong: the limit matches the plan; the bug is the bucket key.",
+      "test": "Confirm the plan is 10 per client id per minute and that customer-prod alone stays within 10/min in the log."
+    }
+  ],
+  "open_questions": [
+    "Exactly how to tell an SDK suffix (mobile-ios) from an environment suffix (customer-prod) in the fix; the current rule cannot distinguish them.",
+    "Whether the log's timestamps show customer-prod and customer-test each under 10/min on their own, which would confirm the merge alone explains the 429s."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of() truncates at the first dash; this is the root cause."
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "Verify the limit is per bucket and that LIMIT=10 is correct; no change expected."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for customer/zeta/429 lines and read the first 15 lines."
+    }
+  ],
+  "notes": [
+    "evidence left out for \"bucket_of strips the client id at the first dash, so distinc…\": lib/clientid.sh: give `exact` or `absent`, not both"
+  ]
+}

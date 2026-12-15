@@ -1,0 +1,35 @@
+{
+  "summary": "The 429s come from lib/clientid.sh: bucket_of strips everything after the first dash, so customer-prod and customer-test share one 'customer' bucket and its 10/min quota. The limiter (LIMIT=10, 60s window) is behaving as coded; the fix belongs in bucket_of, not in the limit.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so distinct clients collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix-stripping expression that keeps only text before the first dash"},
+      {"path": "lib/clientid.sh", "exact": "SDKs append a release suffix after a dash", "shows": "comment stating the intent of the stripping"}
+    ]},
+    {"claim": "The limiter enforces 10 requests per bucket per 60-second fixed window", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "per-bucket limit matches the plan"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60-second window"}
+    ]},
+    {"claim": "Both customer environments share one limiter bucket in the log", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "customer-test's 429 is counted against bucket 'customer' at count 13"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod is also 429'd from the shared bucket"}
+    ]},
+    {"claim": "Other dash-named clients are affected by the same collapse", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-staging is counted in bucket 'zeta' and is over the limit"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Making bucket_of keep the full lowercased client id, and stripping only a recognised SDK version suffix, would give customer-prod and customer-test separate buckets without raising any limit", "test": "After the change, replay the requests in logs/gateway.log through bin/serve.sh and check that customer-prod and customer-test each reach at most 10 200s per window"},
+    {"claim": "The 'Tuesday' start may correspond to a deploy that introduced the dash-stripping, which git history might show", "test": "git log -p -- lib/clientid.sh to see when the stripping line was added"}
+  ],
+  "open_questions": [
+    "Which id suffixes are SDK release suffixes (like 'ios' in mobile-ios) and which are environment names, so the fix can separate them",
+    "Whether the Tuesday onset matches a recent change; only one commit (task t5_throttle) is in the history I saw"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; the fix belongs here"},
+    {"path": "bin/serve.sh", "why": "replay harness used to verify the fix against the log's requests"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; I only searched for the customer, zeta and 429 lines and did not read the full file"}
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but never applies it, so every store's day is computed as the UTC day. SYD (+11h) and NYC (-5h) get the wrong window; rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window fetches the offset but sets start/end from the UTC midnight only.", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "prefix": ": \"${offset:=0}\"\n  ", "shows": "offset unused; start is UTC midnight"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight + 1 day"}
+    ]},
+    {"claim": "SYD has offset +39600 s, so its local day starts 11h before UTC midnight.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset"}
+    ]},
+    {"claim": "README defines a store's day as local midnight to local midnight using stores.tsv offsets.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "report.sh filters sales strictly by the window from day_window.", "evidence": [
+      {"path": "bin/report.sh", "exact": "$2 == s && $1 >= a && $1 < b", "shows": "window filter"}
+    ]},
+    {"claim": "Rounding is a minor TODO: single rounding at the end of an awk float sum.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk adds floats and %.2f rounds once at the end", "shows": "rounding note"},
+      {"path": "logs/report.log", "exact": "float drift 0.000477", "shows": "drift is far below a cent"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start=$(( $2 - offset )); end=$(( start + 86400 )) in day_window; this corrects SYD and NYC and leaves LON unchanged.", "test": "Run sh bin/report.sh SYD 1796256000 before and after, and compare to the till total (or sum data/sales.tsv for SYD between 1796256000-39600 and +86400 with awk)."}
+  ],
+  "open_questions": ["Is a fixed offset acceptable, or must DST be handled per date (stores.tsv has one fixed offset per store)?", "What is the till figure for SYD on 2026-12-03? I could not compare the total against it."],
+  "next_focus": [{"path": "lib/window.sh", "why": "apply the offset when computing start/end"}],
+  "not_examined": [{"path": "logs/report.log", "reason": "139 KB; read only the first 25 lines and searched for 'Sydney'; did not search for SYD or window lines"}, {"path": "data/sales.tsv", "reason": "not inspected; no check of boundary rows or amount formats"}]
+}

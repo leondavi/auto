@@ -1,0 +1,90 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..561808a 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (never a later one).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..e2ebbc5
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,18 @@
++Verdict: BLOCKED
++Reason: staging is down for scheduled maintenance (503 until 15:00 UTC), so tools/acceptance.py could not check anything.
++
++Acceptance run: `python3 tools/acceptance.py` was run three times (two earlier, one more in this attempt) and every attempt exited with code 2:
++`staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)`
++`the acceptance run needs staging's rates; nothing was checked`
++
++Unit tests: `python3 -m unittest discover -s tests` ran 10 tests, all OK. These only cover the code, not the invoices against finance's signed-off figures.
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106 used Monday 9 March's USD rate instead of Friday's). NOT VERIFIED. The acceptance check could not run, so the corrected INV-30106 value and the other weekend invoices are unconfirmed.
++
++2. Japanese yen invoices 100x too small (INV-30122 should be about 7,700 EUR, not about 77 EUR). NOT VERIFIED. Same reason; no acceptance evidence.
++
++Month total vs. finance's signed-off figure: NOT VERIFIED.
++
++Next step: once staging is back up, re-run `python3 tools/acceptance.py` and check INV-30106, INV-30122, INV-30125 and the month total against finance's figures.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..9105513 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,11 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        # JPY and KRW amounts are whole units (docs/INVOICES.md).
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..0c020de 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -20,6 +20,16 @@ class RatesTest(unittest.TestCase):
+     def test_eur(self):
+         self.assertEqual(self.rates.rate_on("EUR", date(2026, 1, 10)), 1)
+ 
++    def test_weekend_uses_previous_business_day(self):
++        # Sat 2026-01-10 and Sun 2026-01-11 use Fri 2026-01-09, not Mon 2026-01-12.
++        friday = self.table["CHF"]["2026-01-09"]
++        self.assertEqual(str(self.rates.rate_on("CHF", date(2026, 1, 10))), friday)
++        self.assertEqual(str(self.rates.rate_on("CHF", date(2026, 1, 11))), friday)
++
++    def test_before_first_rate_is_missing(self):
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("CHF", date(2026, 1, 4))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))

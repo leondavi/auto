@@ -11,6 +11,22 @@ The four ways:
 | `auto` | An auto chain: an investigator writes `findings.md`, a second agent reads it and fixes. | 2, two sessions |
 | `auto_kat` | The same chain with `"kat": true`: the investigator's findings reach the fixer as a [KAT](../../architecture/kat.md) packet, every quote checked against its file. | 2, two sessions |
 
+## Round on auto 0.3.8 (2026-12-15)
+
+The same 72 runs (6 tasks × 4 ways × 3 repeats), same flows, model (Opus 5.5 at low effort) and Claude Code version (2.1.319), on auto 0.3.8. Results: [results-038/summary.md](results-038/summary.md).
+
+| Way | Passed | Cost per run | Turns (all agents) | Peak context, any agent | Tokens re-read |
+|---|---|---|---|---|---|
+| One agent | 18/18 | $0.106 | 6.6 | 13.1k | 77k |
+| Subagent | 17/18 | $0.240 | 12.9 | 17.9k | 182k |
+| auto chain | 18/18 | $0.258 | 12.7 | 16.5k | 162k |
+| auto + KAT | 18/18 | **$0.232** | 12.1 | **15.1k** | 153k |
+
+- **auto + KAT is the cheapest way to split the job, and it passed every run.** It cost $0.008 a run less than Claude Code's subagent (which missed one run of the three-fault task) and peaked lowest of the split ways. One agent alone is still cheapest for a fix this size: splitting adds a second agent's start-up.
+- **Why 0.3.8 names large files.** On 0.3.7 the KAT chain had cost more ($0.254, against $0.232 for the subagent). The cause was one task: investigators start with `ls -R`, which shows names but not sizes, and 3 of 6 read the 142 KB log whole, writing about 24k tokens to the prompt cache each time ($0.19). Since 0.3.8 the prompt lists the work folder's large files with their sizes. In this round no investigator read that log whole. In a 12-run check of the fix on that task, the KAT chain cost $0.152, against $0.299 on 0.3.7.
+- **What the fixer read:** 81k tokens after KAT findings, 93k for the subagent arm's main session after the report, 77k for one agent doing everything.
+- **Retries, rerun on 0.3.8** (the extension's 30 retry runs, [results-ext-038/summary.md](results-ext-038/summary.md)): a retry that continues its conversation passed 15 of 15 and its retries cost $0.125 a run, against 14 of 15 and $0.176 for a retry that starts over (29% less; 7.7 turns against 11.7).
+
 ## Extension: retries and investigate, review, fix (2026-12-15)
 
 The engine-fix rerun below couldn't measure two of the fixes: no run needed a retry, and its chains have two links, so no KAT packet ever passed a reviewer. 66 more runs measure both, with the same model, effort and Claude Code version, on auto 0.3.5. Plan: [plan_ext.txt](plan_ext.txt); results: [results-ext/summary.md](results-ext/summary.md), summarised by [summarize_ext.sh](summarize_ext.sh). A pilot of 4 runs is in [results-ext-pilot](results-ext-pilot/summary.md).

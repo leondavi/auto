@@ -1,0 +1,113 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3035,
+  "max_bytes": 12288,
+  "admitted_at": 1797368420230,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work"
+  ],
+  "git_head": "abaa7c4a3044",
+  "summary": "parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\"); the 9 such rows logged on 2026-11-30 sum to exactly 19522.25, which is the whole gap (1482913.27 - 1463391.02).",
+  "claims": [
+    {
+      "claim": "The amount validator only accepts plain digits with an optional decimal part, so any comma-formatted amount is dropped.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "regex has no thousands separator support",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records comma-formatted amounts being dropped as 'not a number'.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "real example of a dropped row",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"3,999.99\" is not a number",
+          "shows": "another example",
+          "lines": [
+            754,
+            754
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:19:17Z WARN parse row=80 dropped: amount \"3,999.99\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Rows dropped by parse.awk never reach sum.awk, which totals only what it receives.",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "sum only covers surviving rows",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix is to strip commas from amount in parse.awk before validation (e.g. gsub(/,/, \"\", amount) next to the trim on line 5).",
+      "test": "Run a sample CSV with amounts like \"1,204.50\" through sh bin/ingest.sh and check they are counted and totals.txt is correct."
+    },
+    {
+      "claim": "Dedupe keys on id only, so a re-used id with a different amount would be silently dropped. This is not shown to affect the 2026-11-30 gap.",
+      "test": "In a sample, feed two rows with the same id and different amounts through dedupe.awk."
+    }
+  ],
+  "open_questions": [
+    "Are the amounts of the empty-id and empty-date drops material? The batch files are gone, so this can't be checked.",
+    "Could amounts use another locale format (e.g. 1.204,50)?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "amount normalization and validation on lines 4-17"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "searched only for warnings and errors, not read in full"
+    }
+  ],
+  "notes": []
+}

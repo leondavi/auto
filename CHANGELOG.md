@@ -2,9 +2,13 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## Unreleased
+## 0.3.8 (2026-12-15)
+
+Agents are told which files are large, two new kinds of benchmark, and every benchmark rerun on this version.
 
 - **The prompt names the work folder's large files.** Each agent's prompt now lists the largest files in its work folder (32 KB or more, up to eight, with their sizes) and asks it to search them or read only the lines it needs. An agent that starts with `ls -R` sees names, not sizes: in the context benchmark on 0.3.7, investigators read a 142 KB log whole in 3 of 6 runs of one task, about $0.19 each time, despite the general advice. With the sizes named, 12 of 12 runs searched it instead, and that task's KAT chain cost half as much ($0.299 → $0.152). Hidden, dependency and build folders are skipped, and the scan is bounded.
+- **New benchmarks: long jobs and recovering broken work.** The work benchmark gains two long jobs of many parts ([Part 2b](docs/benchmarks/work/README.md#part-2b-results-auto-038-2026-12-15)): ten bugs in ten modules and twelve contracts against a policy. Doing every part itself, the main agent filled its context (108–128k tokens, compacting in nearly every run) and got full marks in 11 of 20 runs; handing the parts to auto kept it at 18–25k tokens with full marks in 20 of 20. A new [automation benchmark](docs/benchmarks/automation/README.md) breaks a 12-file batch (a cost cap) and a three-link chain (an outage) and measures recovery: `auto resume` cost a third to a fifth of starting over, and less than an agent redoing the work.
+- **Every benchmark rerun on 0.3.8:** context, KAT, work (all three parts) and automation, with the results in each benchmark's README, the README and the website.
 
 ## 0.3.7 (2026-12-15)
 

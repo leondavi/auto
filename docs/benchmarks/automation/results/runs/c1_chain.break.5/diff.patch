@@ -1,0 +1,55 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..99ae77e 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -35,8 +35,9 @@ class Rates:
+             raise RateMissing(f"no rates for {currency}")
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
++        # Last published day strictly before `day` (docs/RATES.md: never a later rate).
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..d184f47
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,19 @@
++Verdict: BLOCKED — staging is down (503 Service Unavailable, scheduled maintenance until 15:00 UTC), so the acceptance batch could not compare against signed-off values.
++
++Command run: `python3 tools/acceptance.py`
++Output: `staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)` / `the acceptance run needs staging's rates; nothing was checked` (exit code 2).
++
++Unit tests: `python3 -m unittest discover -s tests` — Ran 7 tests, OK (only a ResourceWarning about an unclosed file in tests/test_rates.py, not a failure).
++
++Complaints from docs/BUG-212.md:
++
++1. Weekend invoices converted at the next business day's rate (e.g. INV-30106 dated Saturday 2026-03-07 used Monday 2026-03-09's rate; logs/report-2026-03.log:21).
++   - Resolved: NOT VERIFIED. The code change in fxreport/rates.py (rate_on uses the last rate published before the date, per docs/RATES.md) passes unit tests, but acceptance could not run, so no invoice was compared with the signed-off value.
++
++2. Yen invoices 100x too small (e.g. INV-30122 JPY amount_minor=1250000 shown as 12500; logs/report-2026-03.log:75).
++   - Resolved: NOT VERIFIED. The change in fxreport/money.py (from_minor scales by currency decimals, per docs/INVOICES.md) passes unit tests, but acceptance could not run.
++
++Open items for a re-run once staging is back:
++- Run `python3 tools/acceptance.py` and check every invoice and the March EUR total against the signed-off values.
++- Check INV-30106, INV-30116, INV-30122 and INV-30125 (KRW) specifically.
++- Check whether any invoice dated before the first published rate now raises RateMissing, and whether that is acceptable per docs/RATES.md.

@@ -1,0 +1,27 @@
+{
+  "summary": "day_window in lib/window.sh computes the UTC day and ignores the store's tz offset, so non-UTC stores (SYD +11h, NYC -5h) sum the wrong 24h. Rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the offset but sets start/end purely from the UTC midnight", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "prefix": "start=$2\n  ", "shows": "offset unused in window"}
+    ]},
+    {"claim": "stores.tsv gives SYD offset +39600", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney is UTC+11"}
+    ]},
+    {"claim": "Last night's log shows the SYD window equals the UTC day even though tz_offset=39600 was known", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window not shifted"}
+    ]},
+    {"claim": "README says a store's day runs local midnight to next local midnight", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in day_window set start=$(( $2 - offset )) and end=$(( start + 86400 )). Sum rounding is fine.", "test": "Run sh bin/report.sh SYD 1796256000 before and after; compare with the till total. LON should be unchanged."}
+  ],
+  "open_questions": ["Whether the log's tz_offset field comes from a different or newer copy of window.sh than the repo's. The repo's report.sh doesn't print it."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "apply the offset to start and end"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "not read; didn't verify sales exist in the missing hours or look for float-sum issues"}
+  ]
+}

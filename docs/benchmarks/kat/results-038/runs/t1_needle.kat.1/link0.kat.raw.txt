@@ -1,0 +1,41 @@
+{
+  "summary": "The 19522.25 undercount equals exactly the nine rows that parse.awk dropped because their amounts contain thousands separators (e.g. 1,204.50). The fix belongs in lib/parse.awk, which must strip commas before validating the amount.",
+  "claims": [
+    {"claim": "parse.awk drops amounts containing commas as 'not a number'", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "first comma-amount row dropped at parse"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "validation regex has no comma allowance"}
+    ]},
+    {"claim": "The only amount cleanup in parse.awk strips spaces and tabs, not commas", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "trim only removes whitespace"}
+    ]},
+    {"claim": "Nine comma-formatted amounts were dropped in this run; their sum is 19522.25, equal to the reported gap", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "one of nine such drops"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,017.48\" is not a number", "shows": "last of nine such drops"}
+    ]},
+    {"claim": "The totals differ by exactly 19522.25", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "absent": "total 1463391.02"},
+      {"path": "README.md", "exact": "the total is written to", "shows": "total is written to out/totals.txt (values come from the task report, not the log)"}
+    ]},
+    {"claim": "Dedupe drops 374 rows by transaction id; the log does not record the rows, so whether they are true duplicates is unverified", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id", "shows": "dedupe drops are logged by id only"}
+    ]},
+    {"claim": "dedupe.awk keys only on the first field and drops repeat ids", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "duplicate check is on id alone"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing parse.awk to remove commas before validation will restore the missing 19522.25 once the batches are re-run", "test": "Run sh bin/ingest.sh on a sample batch containing comma amounts; expect the sum to include them and no 'is not a number' WARN lines"},
+    {"claim": "The 374 dedupe drops are legitimate mirror re-sends and not a cause of the gap", "test": "Compare the amounts of the dropped duplicate rows against the first occurrence of each id in the (now-deleted) batch files, or check the bank statement for duplicate transactions"}
+  ],
+  "open_questions": [
+    "Are there other amount formats (currency symbols, parentheses for negatives, European decimals) that would also be dropped?",
+    "Whether the 'row=' numbers in WARN lines refer to the concatenated stream, not the batch file; this affects where to look in the source CSVs"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Amount validation at lines 5 and 14 drops comma-formatted amounts; the fix goes here"},
+    {"path": "lib/sum.awk", "why": "Confirm it sums only the accepted rows; no change expected"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read in targeted ranges and by grep; the 1079 INFO/DEBUG/WARN lines were not reviewed one by one"}
+  ]
+}

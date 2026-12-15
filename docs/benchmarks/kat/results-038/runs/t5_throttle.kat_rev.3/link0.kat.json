@@ -1,0 +1,122 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3303,
+  "max_bytes": 12288,
+  "admitted_at": 1797369271601,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work"
+  ],
+  "git_head": "b1512ad9a0ae",
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging, mobile-ios/mobile-android) share one 10/min bucket. The limiter itself is fine; fix the bucket mapping, not LIMIT.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging distinct clients.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "cuts at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter counts per bucket name with LIMIT=10 per 60s window, matching the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows both customer environments as distinct client ids, and 429s hit both.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "429 for customer-test",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "429 for customer-prod",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Combined customer-prod + customer-test traffic exceeds 10/min in one bucket, causing the simultaneous 429s; zeta-* is affected the same way.",
+      "test": "Run sh bin/serve.sh on a requests file built from the log (timestamp and client id); check that the bucket is shared. Re-run after the fix to confirm each client is limited separately."
+    },
+    {
+      "claim": "The dash stripping is intended for release suffixes like mobile-ios, per the code comment."
+    }
+  ],
+  "open_questions": [
+    "Are mobile-ios and mobile-android one client (release suffix) or two? The log has no bare 'mobile' id.",
+    "Does the git history show when bucket_of changed (the report says Tuesday)?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Change bucket_of so only known release suffixes are stripped; keep lowercasing."
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "Check how it calls bucket_of and allow, then verify the fix with a replay."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "not read"
+    },
+    {
+      "path": "logs/gateway.log",
+      "reason": "only sampled; no per-minute counts computed"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"The dash stripping is intended for release suffixes like mobile-ios, per the cod…\" (lib/clientid.sh: the quote is not in the file)"
+  ]
+}

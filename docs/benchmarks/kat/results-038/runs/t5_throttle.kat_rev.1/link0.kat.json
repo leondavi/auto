@@ -1,0 +1,155 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3517,
+  "max_bytes": 12288,
+  "admitted_at": 1797369239599,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work"
+  ],
+  "git_head": "3dc75df29e6e",
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod/customer-test share bucket 'customer' (and zeta-prod/zeta-staging share 'zeta'), halving their effective limit; limiter.sh is correct.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging distinct clients like customer-prod and customer-test",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "truncates at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter applies LIMIT=10 per bucket per 60s window, keyed on the bucket from bucket_of",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/limiter.sh",
+          "exact": "f=\"$1/$2\"",
+          "shows": "state file per bucket",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "f=\"$1/$2\"",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket used for limiting",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Log shows 429s for both customer envs and zeta-staging close together",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Client ids with dashes in the log include legitimate SDK suffix cases that must keep sharing a bucket per the comment",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/clientid.sh",
+          "exact": "(\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended suffix behaviour",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=mobile-android",
+          "shows": "another mobile variant",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 291,
+          "quoted": "1796374806 INFO gateway req=000007 client=mobile-android path=/v2/items status=200 latency_ms=114",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: only strip known SDK suffixes (e.g. ios/android) in bucket_of, leaving environment names like prod/test/staging intact",
+      "test": "After the fix, replay customer-prod/customer-test requests (11 each within one minute window) via sh bin/serve.sh and check each gets exactly 10x 200 then 429; mobile-ios and mobile-android still share a bucket."
+    }
+  ],
+  "open_questions": [
+    "Which dash suffixes are genuine SDK release suffixes (mobile-ios, mobile-android, billing-svc?) versus separate clients; no spec in repo."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the faulty function; fix here, not in limiter.sh"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "large; only searched for client ids and 429 lines, not per-minute counts"
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,109 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..561808a 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (never a later one).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..b284204
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,20 @@
++Verdict: PASS
++
++Command run: `python3 tools/acceptance.py` (staging STATUS: up)
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS` (exit 0)
++
++Unit tests: `python3 -m unittest discover -s tests` — Ran 12 tests, OK (a ResourceWarning about an unclosed file in tests/test_rates.py; not a failure).
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate. RESOLVED.
++   INV-30106 (2026-03-07, USD 1843000 minor = 18430.00 USD) now converts at the last rate published before the invoice date. The production log used Monday's rate (rate_date=2026-03-09, rate=1.0707, eur=17213.04). The acceptance check compares against finance's sign-off, expected_march.json: INV-30106 = 17152.16, and it matches.
++   Fix: fxreport/rates.py `rate_on` uses the last published day strictly before the date (docs/RATES.md).
++   Evidence: acceptance run, all 30 invoices match, including INV-30106.
++
++2. Japanese yen invoices 100 times too small. RESOLVED.
++   INV-30122 (2026-03-18, JPY 1250000 minor = 1250000 yen) now uses 0 decimals for JPY, giving 1250000 / 161.83 = 7724.15 EUR. The production log had 77.24 EUR (amount=12500, i.e. the minor units were divided by 100). The acceptance check matches expected INV-30122 = 7724.15.
++   Fix: fxreport/money.py `from_minor` divides by 10 ** CURRENCY_DECIMALS[currency] (docs/INVOICES.md).
++   Evidence: acceptance run, INV-30122 matches; month totals match finance's sign-off.
++
++Data: acceptance/expected_march.json and data/invoices_march.csv were not modified.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..4744918 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,10 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..79906fe 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -2,6 +2,7 @@ import json
+ import os
+ import unittest
+ from datetime import date
++from decimal import Decimal
+ 
+ from fxreport.rates import Rates, RateMissing
+ 
+@@ -23,3 +24,26 @@ class RatesTest(unittest.TestCase):
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))
++
++
++class LastRateBeforeTest(unittest.TestCase):
++    def setUp(self):
++        # Fri 2026-03-06 and Mon 2026-03-09 published; Sat/Sun have none.
++        self.rates = Rates({"USD": {"2026-03-06": "1.10", "2026-03-09": "1.20"}})
++
++    def test_weekend_uses_previous_business_day(self):
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 7)), Decimal("1.10"))
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 8)), Decimal("1.10"))
++
++    def test_after_last_published_day(self):
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 20)), Decimal("1.20"))
++
++    def test_before_first_published_day_raises(self):
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("USD", date(2026, 3, 5))
++
++
++class ZeroDecimalCurrencyRateTest(unittest.TestCase):
++    def test_weekend_rate_for_gbp(self):
++        rates = Rates({"GBP": {"2026-03-20": "0.85", "2026-03-23": "0.90"}})
++        self.assertEqual(rates.rate_on("GBP", date(2026, 3, 22)), Decimal("0.85"))

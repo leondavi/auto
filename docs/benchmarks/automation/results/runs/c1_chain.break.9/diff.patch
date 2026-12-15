@@ -1,0 +1,51 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..651deac 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day` (docs/RATES.md: never a later one).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..e60f4e3
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,16 @@
++Verdict: BLOCKED
++Reason: `python3 tools/acceptance.py` could not run. Staging returned `503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)`, and the script reported "the acceptance run needs staging's rates; nothing was checked". No invoice or month-total comparison was performed. A second run of the same command in this attempt returned the same 503 error.
++
++## Unit tests
++
++`python3 -m unittest discover -s tests`: 7 tests, all OK. (A ResourceWarning about an unclosed file in tests/test_rates.py is printed; it does not affect the result.) The unit tests do not replace the acceptance check, and they do not show the fix matches finance's figures.
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices converted at the wrong day's rate (INV-30106 and others).** Not verified. The acceptance check that would compare INV-30106 and the other weekend invoices against finance's sign-off could not run because staging is down.
++2. **Yen invoices 100x too small (INV-30122, 1,250,000 JPY, about 7,700 EUR).** Not verified. The same acceptance comparison could not run, so the corrected EUR amount is unconfirmed.
++3. **Month total EUR matches the bank.** Not verified. The month total comparison could not run.
++
++## Next step
++
++Re-run `python3 tools/acceptance.py` after 15:00 UTC, when staging is back up, and check each invoice and the month total against finance's sign-off. Then replace this verdict with PASS or FAIL.

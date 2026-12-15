@@ -1,0 +1,43 @@
+{
+  "summary": "The 2026-11-30 undercount comes from lib/parse.awk rejecting amounts written with thousands separators (e.g. \"1,204.50\"). The nine such rejections in the original run sum to exactly the 19,522.25 gap. The fix is to strip commas from the amount in parse.awk before validation.",
+  "claims": [
+    {"claim": "The original run's sum is 1463391.02 over 48266 records, which is the figure reported as wrong.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  sum     total=1463391.02 records=48266", "shows": "original total written to out/totals.txt"}
+    ]},
+    {"claim": "parse.awk rejects amounts containing commas, logging them as not a number.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "comma-formatted amount dropped as invalid"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "validation regex allows no commas"}
+    ]},
+    {"claim": "Amount whitespace is stripped in parse.awk, but commas are not, so the fix point is there.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is removed from amount before validation"}
+    ]},
+    {"claim": "Nine comma-formatted amounts were dropped in the original run (before the 09:40 rerun). Their values, 1,204.50 + 2,310.00 + 1,050.75 + 3,999.99 + 1,120.00 + 1,486.20 + 5,000.00 + 1,333.33 + 2,017.48, total 19,522.25 (my arithmetic). This equals the bank-vs-ledger gap, 1482913.27 - 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=104 dropped: amount \"5,000.00\" is not a number", "shows": "one of the nine drops, before the rerun"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=78 dropped: amount \"2,017.48\" is not a number", "shows": "another of the nine drops"}
+    ]},
+    {"claim": "The rerun at 09:40 repeats the same rejections and then reports totals unchanged, so the rerun does not fix the total.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  rerun   done: totals unchanged", "shows": "rerun did not change the total"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=88 dropped: amount \"5,000.00\" is not a number", "shows": "same rejection recurs on rerun"}
+    ]},
+    {"claim": "The run read 48685 rows but accepted 48266, so 419 rows were dropped by parse or dedupe.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  done    exit=0 rows_read=48685", "shows": "rows read vs accepted gap"}
+    ]},
+    {"claim": "The README says batch files are deleted after each run, so the original inputs cannot be re-run.", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run; the run log in `logs/` is kept.", "shows": "why the log is the only evidence"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from amount in parse.awk before the regex check will make the nine rows validate and the total match the bank.", "test": "Add gsub(/,/, \"\", amount) before the regex check, then re-run the parse on a fixture with a comma amount (e.g. 1,204.50) and confirm it is accepted and summed as 1204.50."},
+    {"claim": "The 374 dedupe drops in the log are legitimate mirror re-sends and not a second cause of the gap.", "test": "Check that the 9 comma rows account for the full 19,522.25 (already matches), and confirm no other amount rejections exist; dedupe lines were not checked individually."}
+  ],
+  "open_questions": [
+    "Whether the bank's 1482913.27 also counts the rows deduped as duplicates; the log does not show amounts for dedupe drops.",
+    "Whether the bank statement treats comma-formatted amounts the same way; the match with 19,522.25 suggests yes."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 8 strips whitespace but not commas; line 17 rejects commas. Fix goes here."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "198 KB; only searched for WARN/ERROR/sum lines, not read whole."}
+  ]
+}

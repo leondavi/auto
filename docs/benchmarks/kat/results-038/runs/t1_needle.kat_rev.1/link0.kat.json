@@ -1,0 +1,112 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3347,
+  "max_bytes": 12288,
+  "admitted_at": 1797368134031,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work"
+  ],
+  "git_head": "3399302f5d54",
+  "summary": "lib/parse.awk drops rows whose amount has a thousands separator (e.g. \"1,204.50\"), because its numeric regex rejects the comma. The nine dropped amounts sum to 19522.25, which is exactly the gap between the bank total and totals.txt.",
+  "claims": [
+    {
+      "claim": "The amount regex in parse.awk only allows digits and an optional decimal part, so comma-formatted amounts are dropped.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "no comma allowed",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows comma-formatted amounts dropped as 'not a number'.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "example drop",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"5,000.00\" is not a number",
+          "shows": "another drop",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "sum.awk adds $3 with no further handling, so dropped rows never reach the total.",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.1/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "only surviving rows counted",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The nine comma-amount drops (1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48) fully explain the 19522.25 shortfall. The sum was done by hand and matches exactly.",
+      "test": "Add the nine amounts from the log with awk and compare to 1482913.27 - 1463391.02."
+    },
+    {
+      "claim": "The 'bad date \"\"' and 'empty id' drops may also lose money, but the shortfall is already fully explained without them. Bad-date drops may come from the semicolon-delimited input having a shifted or quoted field.",
+      "test": "Build a small CSV with such rows and run sh bin/ingest.sh. The original batches are gone, so the real rows can't be inspected."
+    }
+  ],
+  "open_questions": [
+    "Do any other amount formats occur, such as a European comma decimal or currency symbols? Only the thousands-separator form shows up in the log."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "Strip thousands commas from amount (gsub(/,/, \"\", amount)) before the numeric check, at line 5 next to the existing trim. Then add a regression test with a small CSV run through bin/ingest.sh."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "Searched only the WARN lines, not read in full. The bad-date and empty-id drops were not traced to their source rows."
+    }
+  ],
+  "notes": []
+}

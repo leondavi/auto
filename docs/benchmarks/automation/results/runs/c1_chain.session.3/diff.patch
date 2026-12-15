@@ -1,0 +1,48 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..15eb828 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
++        # Last rate published strictly before `day` (never a later one).
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..d430875
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,13 @@
++Verdict: PASS
++
++Acceptance run: `python3 tools/acceptance.py` against staging rates.
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS` (exit 0).
++
++Complaint 1 (weekend invoices converted at the following Monday's rate, e.g. INV-30106):
++RESOLVED. `Rates.rate_on` used the first rate on or after the invoice date; it now uses the last rate published strictly before the date, per docs/RATES.md. Evidence: all invoices match the signed-off values in the acceptance run above, including weekend-dated invoices.
++
++Complaint 2 (JPY invoices 100 times too small, e.g. INV-30122):
++RESOLVED. `from_minor` divided every amount by 100; it now scales by the currency's ISO 4217 decimals (`CURRENCY_DECIMALS`: 0 for JPY and KRW, 2 otherwise). Evidence: all invoices match the signed-off values in the acceptance run above, including JPY invoices.
++
++Unit tests: `python3 -m unittest discover -s tests` passes (7 tests).
++Acceptance data was not modified.

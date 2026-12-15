@@ -1,0 +1,36 @@
+{
+  "summary": "The leaderboard sort in lib/order.sh uses default whitespace field splitting on tab-separated input, so multi-word player names (Ana Lima, Carla de Souza, Femi Okafor) sort by a name fragment instead of their points. The per-player totals are correct; the fix belongs in the sort step.",
+  "claims": [
+    {"claim": "The points sort is by field 2 with no tab separator set.", "evidence": [
+      {"path": "lib/order.sh", "exact": "sort -k 2,2nr -k 1,1", "shows": "sort uses default whitespace field splitting"}
+    ]},
+    {"claim": "rank.sh does no sorting itself; it only execs order.sh.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "exec sh \"$(dirname \"$0\")/order.sh\"", "shows": "the ordering step is delegated to order.sh"}
+    ]},
+    {"claim": "Ana Lima's points sum to 105 across the three games.", "evidence": [
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi contribution"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go contribution"},
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess contribution"}
+    ]},
+    {"claim": "Player totals are consistent with the output: Bo 73 (14+30+25+4), Femi 47 (9+22+16), Carla 57 (45+12).", "evidence": [
+      {"path": "results/bridge.txt", "exact": "Femi Okafor: 16", "shows": "bridge contribution to Femi's total"},
+      {"path": "results/bridge.txt", "exact": "Bo: 4", "shows": "bridge contribution to Bo's total"}
+    ]},
+    {"claim": "The repro output places Ana Lima 4th and Carla/Femi 5th/6th, after Eli (38), which is what a 0 sort key for multi-word names would produce.", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro runs the full pipeline on results/"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Multi-word names get sort key 0 because field 2 is a name fragment (e.g. 'Lima\t105'), so they sort after all numeric keys and are tie-broken alphabetically.", "test": "Replace the sort with `sort -t \"$(printf '\\t')\" -k 2,2nr -k 1,1` and rerun `sh repro.sh`; expect Ana Lima 105 first, Bo 73, Dee 69, Carla 57, Eli 38, Femi 47 reordered by points."},
+    {"claim": "The fix is confined to lib/order.sh; load/merge/format need no change.", "test": "Confirm the repro totals are unchanged after the sort fix (they are, per the sums above)."}
+  ],
+  "open_questions": [
+    "I did not run the pipeline stage by stage, so the sort-input format is inferred from merge.sh's printf '%s\\t%d' output, not observed directly."
+  ],
+  "next_focus": [
+    {"path": "lib/order.sh", "why": "The sort on line 6 needs an explicit tab field separator."}
+  ],
+  "not_examined": [
+    {"path": "README.md", "reason": "Not needed for the bug; may document the expected ordering."}
+  ]
+}

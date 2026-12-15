@@ -1,0 +1,32 @@
+{
+  "summary": "The limiter (10/min fixed window) is correct. bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and other dashed ids) share one bucket and get 429s. Fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the lowercased id at the first dash, merging distinct clients that share a prefix", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "drops everything after first dash"}
+    ]},
+    {"claim": "The limiter's limit and window match the plan and are applied per bucket, so the limiter itself is not the problem", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals plan"}
+    ]},
+    {"claim": "serve.sh feeds the client id through bucket_of before calling allow, so the merged bucket is what is counted", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket derived via bucket_of"}
+    ]},
+    {"claim": "The log shows customer-test being throttled, with customer-prod throttled soon after", "evidence": [
+      {"path": "logs/gateway.log", "exact": "req=001511 client=customer-test path=/v2/items status=429", "shows": "customer-test 429"},
+      {"path": "logs/gateway.log", "exact": "req=001520 client=customer-prod path=/v2/items status=429", "shows": "customer-prod 429"}
+    ]},
+    {"claim": "Dashed ids in the log are distinct clients, not release suffixes of one client", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=mobile-android path=/v2/items", "shows": "mobile-android is its own id"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging also throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Most of the 429s for these clients are caused by the merged bucket, not by any single client exceeding 10/min", "test": "Use awk to count per-client requests per 60s window in logs/gateway.log; or replay customer-prod/customer-test requests via sh bin/serve.sh before and after the fix."}
+  ],
+  "open_questions": ["Is any client id in production actually a dash-suffixed release id that must still be merged? The log shows none."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Change bucket_of to keep the full lowercased id (or strip only a narrow explicit suffix); leave limiter.sh alone"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only sampled via grep, no full per-window counts"}
+  ]
+}

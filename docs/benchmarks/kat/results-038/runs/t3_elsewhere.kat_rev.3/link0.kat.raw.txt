@@ -1,0 +1,29 @@
+{
+  "summary": "lib/import.sh swaps day and month when converting the DD/MM/YYYY export to ISO. Valid dates like 2/12 become 2026-02-12, and days above 12 become invalid months. The fix belongs in import.sh. dates.sh validation is correct.",
+  "claims": [
+    {"claim": "import.sh documents the export as DD/MM/YYYY but prints d[1] (the day) as the month and d[2] (the month) as the day.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order swapped"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented format"}
+    ]},
+    {"claim": "The CSV has day-first dates, including days above 12.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "15 is a day, not a month"}
+    ]},
+    {"claim": "The log shows the effect. 2/12 came out as 2026-02-12, and 15/12 was rejected as month 15.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "wrong date for 2/12"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "rejected as invalid"}
+    ]},
+    {"claim": "The validator in dates.sh checks month range and days per month correctly. The earlier --iso runs worked, including a correct rejection of 2026-11-31.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "month check behaves as intended"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-11-31 (day 31)", "shows": "valid rejection of a bad date"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the printf to d[3], d[2], d[1] fixes all six rows. The --iso path is unaffected because it bypasses import.sh.", "test": "Run sh bin/remind.sh imports/team-december.csv after the fix. Expect 2026-12-02, 04, 09, 15, 24 and 31, with 0 errors. Also run sh bin/remind.sh --iso on an ISO file to check it is unchanged."}
+  ],
+  "open_questions": ["I did not read lib/schedule.sh. It may filter dates relative to today (2026-12-15), which would explain why only some entries appear."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: swap d[1] and d[2]"},
+    {"path": "lib/schedule.sh", "why": "check that it needs no change, and how it validates and filters"}
+  ],
+  "not_examined": [{"path": "lib/schedule.sh", "reason": "not read; the cause is already clear from import.sh"}]
+}

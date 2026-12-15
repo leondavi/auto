@@ -1,0 +1,146 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3331,
+  "max_bytes": 12288,
+  "admitted_at": 1797367450935,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work"
+  ],
+  "git_head": "123a67c39e18",
+  "summary": "Bucket key derivation strips everything after the first dash, merging distinct clients (customer-prod/customer-test, zeta-prod/zeta-staging, mobile-ios/mobile-android) into one 10/min bucket. Fix belongs in lib/clientid.sh bucket_of; limiter.sh limits are correct.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the lowercased id at the first dash",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh uses bucket_of as the limiter key",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket is the limiter key",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is 10 per 60s fixed window, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit already enforced",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test and customer-prod both got 429 within seconds of each other",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "first customer-test 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "1796376342 WARN  gateway req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod 429 12s later",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says dash suffixes are release suffixes, with mobile-ios as the example",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "(\"mobile-ios\" -> \"mobile\")",
+          "shows": "the stated intent for suffix stripping",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Only release-style suffixes (e.g. -v1.2, -1.4.0) should be stripped; environment/platform names like -prod, -test, -ios are distinct clients",
+      "test": "Check that bucket_of gives distinct buckets for all 9 log client ids, still lowercases, and maps e.g. 'Webapp-2.3.1' to 'webapp'"
+    }
+  ],
+  "open_questions": [
+    "Which suffix format the SDKs really append; the comment's mobile-ios example conflicts with treating mobile-ios and mobile-android as separate clients."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of here; leave limiter.sh LIMIT/WINDOW unchanged"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only the 429 lines and per-client counts were checked"
+    }
+  ],
+  "notes": []
+}

@@ -1,28 +1,57 @@
 #!/usr/bin/env python3
-"""Draw assets/benchmark-cost-{light,dark}.svg: cost per run in the context
-and KAT benchmarks, from the latest round of each. No dependencies.
+"""Draw the README's benchmark charts (assets/benchmark-*-{light,dark}.svg)
+from the latest round of each benchmark. No dependencies.
 
     python3 scripts/make_benchmark_chart.py
 
 The numbers are the benchmark READMEs' (docs/benchmarks/*/README.md); update
-PANELS here when a benchmark is rerun.
+CHARTS here when a benchmark is rerun.
 """
 
 from pathlib import Path
 
 # The latest round of each benchmark only: one bar per way of working.
-PANELS = [
+# auto's ways are drawn in colour. Each chart is one SVG per theme.
+CHARTS = [
     {
-        "title": "Context benchmark",
-        "sub": "Six bug fixes · Opus 5.5 at low effort · 72 runs",
-        "rows": [("One agent", 0.117), ("Subagent", 0.231), ("auto chain", 0.277), ("auto + KAT", 0.235)],
-        "auto": ["auto chain", "auto + KAT"],
+        "file": "benchmark-cost",
+        "title": "Cost per run",
+        "lede": "Mean agent spend per run, every run graded by a hidden check. Lower is better.",
+        "unit": "usd",
+        "panels": [
+            {
+                "title": "Bug fixes",
+                "sub": "Six bug fixes · Opus 5.5 at low effort · 72 runs",
+                "rows": [("One agent", 0.106), ("Subagent", 0.240), ("auto chain", 0.258), ("auto + KAT", 0.232)],
+                "auto": ["auto chain", "auto + KAT"],
+            },
+            {
+                "title": "Handing off findings",
+                "sub": "Investigate, then fix · Haiku and Sonnet · 72 runs",
+                "rows": [("Fixer alone", 0.042), ("Prose findings", 0.046), ("Subagent", 0.046), ("KAT findings", 0.038)],
+                "auto": ["KAT findings"],
+            },
+        ],
     },
     {
-        "title": "KAT benchmark",
-        "sub": "Investigate, then fix · Haiku and Sonnet · 72 runs",
-        "rows": [("Fixer alone", 0.071), ("Prose findings", 0.063), ("Subagent", 0.058), ("KAT findings", 0.049)],
-        "auto": ["KAT findings"],
+        "file": "benchmark-longjobs",
+        "title": "Main agent's peak context on a long job",
+        "lede": "The most the agent in charge ever held at once, mean of 10 runs. Lower is better.",
+        "unit": "tokens",
+        "panels": [
+            {
+                "title": "Ten bugs in ten modules",
+                "sub": "270 KB of code · Haiku 5.5 at low effort · 30 runs",
+                "rows": [("All in one agent", 128.4), ("Subagents", 31.1), ("auto", 24.6)],
+                "auto": ["auto"],
+            },
+            {
+                "title": "Twelve contracts against a policy",
+                "sub": "320 KB of text · Haiku 5.5 at low effort · 30 runs",
+                "rows": [("All in one agent", 107.9), ("Subagents", 37.0), ("auto", 17.9)],
+                "auto": ["auto"],
+            },
+        ],
     },
 ]
 
@@ -52,12 +81,14 @@ def bar(x, y, w, h, fill):
             f'a{r},{r} 0 0 1 -{r},{r} h-{w - r:.1f} z" fill="{fill}"/>')
 
 
-def draw(theme):
+def draw(chart, theme):
     t = THEMES[theme]
+    PANELS = chart["panels"]
+    fmt = (lambda v: f"${v:.3f}") if chart["unit"] == "usd" else (lambda v: f"{v:.1f}k")
     n_rows = max(len(p["rows"]) for p in PANELS)
     height = TOP + n_rows * ROW + 30
-    title = "Cost per run"
-    desc = "; ".join(p["title"] + ": " + ", ".join(f"{name} ${v:.3f}" for name, v in p["rows"]) for p in PANELS)
+    title = chart["title"]
+    desc = "; ".join(p["title"] + ": " + ", ".join(f"{name} {fmt(v)}" for name, v in p["rows"]) for p in PANELS)
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height}" viewBox="0 0 {W} {height}" '
         f'font-family="{FONT}" role="img" aria-labelledby="t d">',
@@ -67,7 +98,7 @@ def draw(theme):
         f'<stop offset="1" stop-color="{t["grad"][1]}"/></linearGradient></defs>',
         f'<rect x="0.5" y="0.5" width="{W - 1}" height="{height - 1}" rx="12" fill="{t["bg"]}" stroke="{t["border"]}"/>',
         f'<text x="28" y="38" font-size="17" font-weight="600" fill="{t["title"]}">{title}</text>',
-        f'<text x="28" y="60" font-size="13" fill="{t["muted"]}">Mean agent spend per run, every run graded by a hidden check. Lower is better.</text>',
+        f'<text x="28" y="60" font-size="13" fill="{t["muted"]}">{chart["lede"]}</text>',
     ]
     for pi, p in enumerate(PANELS):
         x0 = 28 + pi * 430
@@ -86,16 +117,17 @@ def draw(theme):
             weight = ' font-weight="600"' if best else ""
             fill = t["title"] if best else t["muted"]
             out.append(f'<text x="{axis + v * scale + 10:.1f}" y="{y + h / 2 + 4.5:.1f}" font-size="12.5"{weight} '
-                       f'fill="{fill}">${v:.3f}</text>')
-    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. The latest round of each benchmark, '
-               f'on Claude Code 2.1.319. Each panel has its own scale.</text>')
+                       f'fill="{fill}">{fmt(v)}</text>')
+    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. Measured on auto 0.3.8 and Claude Code 2.1.319. '
+               f'Each panel has its own scale.</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parent.parent
-    for theme in THEMES:
-        path = root / "assets" / f"benchmark-cost-{theme}.svg"
-        path.write_text(draw(theme))
-        print(f"wrote {path.relative_to(root)}")
+    for chart in CHARTS:
+        for theme in THEMES:
+            path = root / "assets" / f"{chart['file']}-{theme}.svg"
+            path.write_text(draw(chart, theme))
+            print(f"wrote {path.relative_to(root)}")

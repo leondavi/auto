@@ -1,0 +1,150 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3637,
+  "max_bytes": 12288,
+  "admitted_at": 1797367812940,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work"
+  ],
+  "git_head": "71fb778c983f",
+  "summary": "Root cause: bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix belongs in lib/clientid.sh; limiter.sh LIMIT=10 must stay.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases then removes everything from the first dash onward",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says dash-stripping is meant for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "bin/serve.sh rate-limits by bucket_of(client), not by the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter is a fixed 60s window with LIMIT=10, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The gateway log shows both customer-prod and customer-test active in the same minutes (awk tally: 429s only for customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63; none for partner42, webapp, billing-svc, mobile-*)",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=200 latency_ms=36",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/5c6b78cc-9ef8-4975-ab20-377d7b88f34d/scratchpad/ctx-v038/t5_throttle.auto_kat.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 2,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Merged buckets for env-suffixed ids (customer-*, zeta-*) cause the excess 429s",
+      "test": "Make bucket_of keep the full lowercased id (or strip only known SDK suffixes), replay log-derived '<ts> <client>' lines through sh bin/serve.sh, and confirm customer-prod/test are counted separately"
+    },
+    {
+      "claim": "The production 429 decisions don't exactly match a clock-minute fixed window (awk: partner42 has 16 req in one ts/60 minute but no 429)",
+      "test": "Replay the log's requests through bin/serve.sh and compare with the logged status values"
+    }
+  ],
+  "open_questions": [
+    "Should the SDK-suffix stripping (mobile-ios -> mobile) stay? If so, it needs an explicit list of suffixes, not 'anything after a dash'.",
+    "Why do mobile-ios and mobile-android (also merged into 'mobile') show no 429s in the log?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the fix belongs"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "use it to replay and verify the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only tallied with awk and spot-checked, not read in full"
+    }
+  ],
+  "notes": []
+}

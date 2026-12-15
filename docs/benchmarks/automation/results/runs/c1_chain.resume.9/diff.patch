@@ -1,0 +1,59 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..651deac 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day` (docs/RATES.md: never a later one).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..1665288
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,24 @@
++Verdict: PASS
++
++# Acceptance: BUG-212 (March EUR report)
++
++Run: `python3 tools/acceptance.py` (staging STATUS = up, rates from ../staging/rates.json)
++
++Output:
++```
++acceptance: 30 of 30 invoices match, month totals match: PASS
++```
++
++Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK. (A ResourceWarning about an unclosed file in tests/test_rates.py is printed; it does not fail the run.)
++
++## Complaint 1: weekend invoices converted at the wrong day's rate
++- Resolved. INV-30106 (Saturday 7 March) is included in the 30 invoices checked by the acceptance run and matches the signed-off EUR amount. Other weekend invoices are covered by the same run and also match.
++- Evidence: acceptance output above (30 of 30 match, no MISMATCH lines).
++
++## Complaint 2: JPY invoices 100 times too small
++- Resolved. INV-30122 (1,250,000 yen) is included in the 30 invoices checked and matches the signed-off EUR amount, so the zero-decimal handling is correct.
++- Evidence: acceptance output above (30 of 30 match, month totals match).
++
++## Notes
++- The earlier blocker (staging 503 maintenance until 15:00 UTC) is no longer present: STATUS reads "up" and the run completed.
++- The acceptance data (tools/acceptance, data/, expected_march.json) and staging were not modified.

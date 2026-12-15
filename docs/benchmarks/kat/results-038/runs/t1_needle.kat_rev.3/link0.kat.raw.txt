@@ -1,0 +1,30 @@
+{
+  "summary": "lib/parse.awk rejects amounts containing thousands separators (e.g. \"1,204.50\"); the 9 dropped amounts sum to 19522.25, exactly the gap between the bank total and totals.txt.",
+  "claims": [
+    {"claim": "parse.awk only accepts plain digits with an optional decimal part, so comma-grouped amounts are dropped as non-numeric.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric regex has no comma handling"}
+    ]},
+    {"claim": "The log records comma-formatted amounts being dropped by parse (9 such lines, e.g. 5,000.00 and 3,999.99).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"3,999.99\" is not a number"}
+    ]},
+    {"claim": "Dropped rows are never added to the sum; sum.awk only totals rows that reach it.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "only surviving rows counted"}
+    ]},
+    {"claim": "The log also has bad-date and empty-id drops with no amounts recorded.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: bad date \"\"", "shows": "empty date drops exist"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: empty id", "shows": "empty id drops exist"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The bank's amount format uses a comma as thousands separator and a dot as decimal in some rows; stripping commas fully fixes the shortfall.", "test": "Add gsub(/,/, \"\", amount) before the regex check in lib/parse.awk, and check that the 9 logged amounts total 19522.25."},
+    {"claim": "The bad-date and empty-id drops are unrelated noise (malformed or footer rows), not lost transactions.", "test": "Check whether such rows carry amounts; only possible with a new batch sample, since the originals are gone."}
+  ],
+  "open_questions": ["Whether the bad date / empty id drops hide real money; the batch files are deleted and the log has no amounts for them."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "normalize thousands separators in amount before the numeric validation"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "large; only searched for WARN categories, not read in full (ERROR upload/cache and WARN mirror lines not inspected)"}
+  ]
+}

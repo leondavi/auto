@@ -1,0 +1,29 @@
+{
+  "summary": "The team calendar import swaps day and month when building ISO dates, in lib/import.sh line 11. That produces wrong dates for entries with day 12 or lower and invalid month 15/24/31 errors for the rest. Confirmed by running the importer on the export.",
+  "claims": [
+    {"claim": "The importer builds the ISO date with year, then day, then month, but the CSV is day/month/year.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order d[3], d[1], d[2] = year, month, day from a D/M/Y split, so day and month are swapped"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "2/12/2026 is 2 December in the D/M/Y export"}
+    ]},
+    {"claim": "The log shows the swapped dates being emitted as reminders and the month 15, 24, 31 rejections.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12 became 2026-02-12 (should be 2026-12-02)"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "15/12/2026 was swapped and rejected as month 15"}
+    ]},
+    {"claim": "Running the importer on the export reproduces the swapped output.", "evidence": [
+      {"path": "lib/import.sh", "absent": "2026-12-02", "shows": "importer never emits the correct ISO date for 2/12"}
+    ]},
+    {"claim": "The README and the importer comment say the export is day/month/year, so the code is the part that disagrees.", "evidence": [
+      {"path": "README.md", "exact": "way (day/month/year)", "shows": "documented export format is day/month/year"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the field order to d[3], d[2], d[1] fixes all six December entries (2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31) without changing the --iso path.", "test": "Edit line 11 of lib/import.sh, run sh lib/import.sh imports/team-december.csv, then sh bin/remind.sh imports/team-december.csv and check all six dates validate."}
+  ],
+  "open_questions": [
+    "Whether any existing export uses month/day order; nothing in the repo shows one."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 has the swapped field order; this is where the fix belongs"}
+  ],
+  "not_examined": []
+}

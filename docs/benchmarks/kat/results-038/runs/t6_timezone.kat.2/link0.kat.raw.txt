@@ -1,0 +1,35 @@
+{
+  "summary": "The day window in lib/window.sh ignores the store's UTC offset, so each store is summed over UTC midnight-to-midnight instead of its local day. For SYD this shifts the window by 11 hours. Rounding in lib/sum.sh is a less likely cause.",
+  "claims": [
+    {"claim": "The log shows the SYD window starting at the UTC midnight epoch while reporting a non-zero tz_offset", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start equals the UTC midnight; offset 39600 not applied"}
+    ]},
+    {"claim": "day_window reads the offset but never uses it; start is the raw UTC midnight and end is start plus 86400", "evidence": [
+      {"path": "lib/window.sh", "exact": "  start=$2", "shows": "start is the unshifted UTC midnight"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is fixed 24h from UTC midnight"}
+    ]},
+    {"claim": "The README says each store's day runs from its local midnight and that stores.tsv holds the UTC offset in seconds", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "The summing code adds floats and rounds once at the end", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END", "shows": "float sum, single %.2f rounding"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in day_window set start = utc_midnight - offset and end = start + 86400 (sign to confirm against README)", "test": "Compute SYD 2026-12-03 window: expect start 1796216400; re-run bin/report.sh SYD 1796256000 and compare with the till total"},
+    {"claim": "Rounding is not the main cause; the gap is from the window shift", "test": "After the window fix, check whether the SYD total moves by hours of sales rather than by cents"}
+  ],
+  "open_questions": [
+    "Whether the offset sign convention in data/stores.tsv matches the local-midnight formula",
+    "Whether the log's tz_offset line came from an older version of report.sh (current script prints no tz_offset)",
+    "Git history of lib/ and bin/ was not checked (command refused)"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores offset; fix the start/end computation here"},
+    {"path": "bin/report.sh", "why": "passes start/end through; confirm no other offset handling"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "large sales file; not recomputed for the SYD day"},
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD and NYC window lines were searched"}
+  ]
+}

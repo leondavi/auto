@@ -1,0 +1,36 @@
+{
+  "summary": "The limiter's fixed window (10/min) is correct. The bug is in lib/clientid.sh: bucket_of truncates client ids at the first dash, so customer-prod and customer-test (and zeta-staging, etc.) share one bucket and their requests count against one shared limit, producing 429s far below the per-client plan. The fix belongs in bucket_of (lib/clientid.sh), not in lib/limiter.sh.",
+  "claims": [
+    {"claim": "bucket_of strips everything from the first dash onward, so distinct environment ids collapse to one bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncation at first dash"},
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "comment says the intent is only SDK release suffixes"}
+    ]},
+    {"claim": "The limiter itself is a plain fixed window keyed by bucket with LIMIT=10 and WINDOW=60, matching the plan.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit"},
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state is keyed by bucket name only"}
+    ]},
+    {"claim": "In the gateway log, customer-test gets 429 while its own traffic is interleaved with customer-prod and other clients, consistent with a shared bucket.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled in the same period"}
+    ]},
+    {"claim": "zeta-staging, a different client with a dash in its id, is also throttled, showing the same collapse happens for other dashed ids.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so that only a known SDK release suffix is stripped (or no suffix stripping at all, keeping the full lowercased id) will remove the spurious 429s without changing LIMIT.", "test": "Replay logs/gateway.log-derived requests (ts and client columns) through bin/serve.sh with the fix and confirm customer-prod and customer-test get separate budgets; confirm 10/min still enforced per id with a synthetic burst of 11 requests in one window."},
+    {"claim": "Case-insensitivity in bucket_of (tr to lowercase) is intended and should be kept; only the dash handling is wrong.", "test": "Check whether any client ids in the log differ only by case (e.g. Webapp vs webapp) and whether they are meant to share a bucket."},
+    {"claim": "The 'since Tuesday' timing may correspond to the introduction of bucket_of's suffix stripping; there is only one commit in history so this cannot be confirmed from git.", "test": "git log -p lib/clientid.sh shows only the 'task t5_throttle' commit; confirm with the team when the suffix logic was added."}
+  ],
+  "open_questions": [
+    "Which exact SDK suffix format should be stripped (e.g. only a trailing -ios/-android/-web token, or a version like -1.2.3)? Not determinable from the repo.",
+    "I did not count per-client request totals in the log to confirm that each individual client stays within 10/min once separated."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is where the wrong bucket name is produced; fix the truncation here."},
+    {"path": "bin/serve.sh", "why": "Replays requests through bucket_of and allow; use it to verify the fix."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer-prod/customer-test/zeta-staging 429s and 200s, not fully analysed per client"}
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "chain_id": "20261215-211117-3290000-2692",
+  "ok": true,
+  "duration_ms": 30662,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 146164,
+      "output_tokens": 5546,
+      "cost_usd": 0.041461880000000007,
+      "cache_read_tokens": 132502,
+      "cache_write_tokens": 13640
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work",
+          "size": 5,
+          "hash": "8ca7eebbc3ac1b83"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261215-211117-3310001-2692",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261215-211117-3290000-2692.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261215-211117-3290000-2692.handover/0/kat.raw.txt",
+        "bytes": 4767,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 3,
+        "notes": [
+          "evidence left out for \"bucket_of strips everything from the first dash onward, so d…\": lib/clientid.sh: the quote is not in the file"
+        ]
+      },
+      "duration_ms": 21397,
+      "usage": {
+        "input_tokens": 97989,
+        "output_tokens": 4480,
+        "cost_usd": 0.00478048,
+        "cache_read_tokens": 89768,
+        "cache_write_tokens": 8207
+      },
+      "report": {
+        "flow": "investigate_kat",
+        "ok": true,
+        "duration_ms": 21283,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 97989,
+            "output_tokens": 4480,
+            "cost_usd": 0.00478048,
+            "cache_read_tokens": 89768,
+            "cache_write_tokens": 8207
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 21283,
+            "usage": {
+              "input_tokens": 97989,
+              "output_tokens": 4480,
+              "cost_usd": 0.00478048,
+              "cache_read_tokens": 89768,
+              "cache_write_tokens": 8207
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 21282,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 21266,
+                    "usage": {
+                      "input_tokens": 97989,
+                      "output_tokens": 4480,
+                      "cost_usd": 0.00478048,
+                      "cache_read_tokens": 89768,
+                      "cache_write_tokens": 8207
+                    },
+                    "output": "The cause is in `bucket_of`, not in the limiter. Both `customer-prod` and `customer-test` are reduced to the bucket `customer`, so they share one 10-per-minute budget. I did not change any files.\n\n```kat\n{\n  \"summary\": \"The limiter's fixed window (10/min) is correct. The bug is in lib/clientid.sh: bucket_of truncates client ids at the first dash, so customer-prod and customer-test (and zeta-staging, etc.) share one bucket and their requests count against one shared limit, producing 429s far below the per-client plan. The fix belongs in bucket_of (lib/clientid.sh), not in lib/limiter.sh.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of strips everything from the first dash onward, so distinct environment ids collapse to one bucket.\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"truncation at first dash\"},\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"some SDKs append a release suffix after a dash\", \"shows\": \"comment says the intent is only SDK release suffixes\"}\n    ]},\n    {\"claim\": \"The limiter itself is a plain fixed window keyed by bucket with LIMIT=10 and WINDOW=60, matching the plan.\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\", \"shows\": \"plan limit\"},\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"f=\\\"$1/$2\\\"\", \"shows\": \"state is keyed by bucket name only\"}\n    ]},\n    {\"claim\": \"In the gateway log, customer-test gets 429 while its own traffic is interleaved with customer-prod and other clients, consistent with a shared bucket.\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=customer-test path=/v2/items status=429\", \"shows\": \"customer-test throttled\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=customer-prod path=/v2/items status=429\", \"shows\": \"customer-prod throttled in the same period\"}\n    ]},\n    {\"claim\": \"zeta-staging, a different client with a dash in its id, is also throttled, showing the same collapse happens for other dashed ids.\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=zeta-staging path=/v2/orders status=429\", \"shows\": \"zeta-staging throttled\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Fixing bucket_of so that only a known SDK release suffix is stripped (or no suffix stripping at all, keeping the full lowercased id) will remove the spurious 429s without changing LIMIT.\", \"test\": \"Replay logs/gateway.log-derived requests (ts and client columns) through bin/serve.sh with the fix and confirm customer-prod and customer-test get separate budgets; confirm 10/min still enforced per id with a synthetic burst of 11 requests in one window.\"},\n    {\"claim\": \"Case-insensitivity in bucket_of (tr to lowercase) is intended and should be kept; only the dash handling is wrong.\", \"test\": \"Check whether any client ids in the log differ only by case (e.g. Webapp vs webapp) and whether they are meant to share a bucket.\"},\n    {\"claim\": \"The 'since Tuesday' timing may correspond to the introduction of bucket_of's suffix stripping; there is only one commit in history so this cannot be confirmed from git.\", \"test\": \"git log -p lib/clientid.sh shows only the 'task t5_throttle' commit; confirm with the team when the suffix logic was added.\"}\n  ],\n  \"open_questions\": [\n    \"Which exact SDK suffix format should be stripped (e.g. only a trailing -ios/-android/-web token, or a version like -1.2.3)? Not determinable from the repo.\",\n    \"I did not count per-client request totals in the log to confirm that each individual client stays within 10/min once separated.\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"lib/clientid.sh\", \"why\": \"bucket_of is where the wrong bucket name is produced; fix the truncation here.\"},\n    {\"path\": \"bin/serve.sh\", \"why\": \"Replays requests through bucket_of and allow; use it to verify the fix.\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"logs/gateway.log\", \"reason\": \"262 KB; only searched for customer-prod/customer-test/zeta-staging 429s and 200s, not fully analysed per client\"}\n  ]\n}\n```",
+                    "session": "b0ec6152-2736-42db-9393-81b7fbe2c530",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work && claude --resume b0ec6152-2736-42db-9393-81b7fbe2c530"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work",
+          "size": 5,
+          "hash": "a6e07728a66f381f"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261215-211138-7620002-2692",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+      ],
+      "duration_ms": 9221,
+      "usage": {
+        "input_tokens": 48175,
+        "output_tokens": 1066,
+        "cost_usd": 0.0366814,
+        "cache_read_tokens": 42734,
+        "cache_write_tokens": 5433
+      },
+      "report": {
+        "flow": "fix",
+        "ok": true,
+        "duration_ms": 9106,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 48175,
+            "output_tokens": 1066,
+            "cost_usd": 0.0366814,
+            "cache_read_tokens": 42734,
+            "cache_write_tokens": 5433
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 9104,
+            "usage": {
+              "input_tokens": 48175,
+              "output_tokens": 1066,
+              "cost_usd": 0.0366814,
+              "cache_read_tokens": 42734,
+              "cache_write_tokens": 5433
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 9103,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 9102,
+                    "usage": {
+                      "input_tokens": 48175,
+                      "output_tokens": 1066,
+                      "cost_usd": 0.0366814,
+                      "cache_read_tokens": 42734,
+                      "cache_write_tokens": 5433
+                    },
+                    "output": "I changed `lib/clientid.sh` and did not run it, so the fix is untested.\n\n`bucket_of` cut every client id at the first dash. That put `customer-prod` and `customer-test` in one `customer` bucket, and `zeta-prod` and `zeta-staging` in one `zeta` bucket. Each pair shared a single 10/min budget, which explains the 429s and why both customer environments were cut off together.\n\nIt now strips only the SDK release suffixes `-ios` and `-android`. Those are the only dashed suffixes of that kind in the log, so `mobile-ios` and `mobile-android` still share a `mobile` bucket. `lib/limiter.sh` is unchanged, so the limit is still 10 per client per minute.",
+                    "session": "0744a5ba-485b-4cf4-9692-547b5478b8d9",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.1/work && claude --resume 0744a5ba-485b-4cf4-9692-547b5478b8d9"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
