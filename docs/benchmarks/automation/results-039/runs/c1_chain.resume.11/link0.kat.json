@@ -1,0 +1,334 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 7706,
+  "max_bytes": 12288,
+  "admitted_at": 1797452877841,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work",
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/staging"
+  ],
+  "git_head": "f0b0596e0ce3",
+  "summary": "Two root causes, both reproduced by reading code and the prod log: rate_on picks the next business day's rate instead of the last one before the date, and from_minor always divides by 100 so zero-decimal currencies (JPY, KRW) are 100x too small. Acceptance could not run because staging is in maintenance, and the unit tests miss both cases.",
+  "claims": [
+    {
+      "claim": "Weekend invoice INV-30106 (Sat 7 Mar) was converted at Monday 9 Mar's rate",
+      "evidence": [
+        {
+          "path": "logs/report-2026-03.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/logs/report-2026-03.log",
+          "exact": "INV-30106 USD 2026-03-07 amount_minor=1843000 amount=18430 rate_date=2026-03-09 rate=1.0707",
+          "shows": "invoice dated Sat 7 Mar uses rate_date 9 Mar",
+          "lines": [
+            21,
+            21
+          ],
+          "matches": 1,
+          "quoted": "2026-04-01T02:00:58Z INFO INV-30106 USD 2026-03-07 amount_minor=1843000 amount=18430 rate_date=2026-03-09 rate=1.0707 eur=17213.04",
+          "size": 8147,
+          "hash": "bfdda5a9439c230c"
+        }
+      ]
+    },
+    {
+      "claim": "rate_on uses bisect_left, which selects the first published day on or after the invoice date (a later rate), not the last one before it",
+      "evidence": [
+        {
+          "path": "fxreport/rates.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/fxreport/rates.py",
+          "exact": "i = bisect.bisect_left(days, day)",
+          "shows": "selects the next published day on or after the date",
+          "lines": [
+            39,
+            39
+          ],
+          "matches": 1,
+          "quoted": "i = bisect.bisect_left(days, day)",
+          "size": 1389,
+          "hash": "dfb8aa78ac8e21a4"
+        },
+        {
+          "path": "docs/RATES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/docs/RATES.md",
+          "exact": "use the last rate published *before* that date",
+          "shows": "policy requires the earlier rate",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "- For a date without a published rate, use the last rate published *before* that date. Never a",
+          "size": 576,
+          "hash": "f222f3bec50d5d08"
+        }
+      ]
+    },
+    {
+      "claim": "rate_on does not raise RateMissing for a date before the first rate; it silently returns the first rate (a later one)",
+      "evidence": [
+        {
+          "path": "fxreport/rates.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/fxreport/rates.py",
+          "exact": "raise RateMissing(f\"no {currency} rate for {day}\")",
+          "shows": "raise only happens when no later day exists, so earlier dates fall through to days[0]",
+          "lines": [
+            41,
+            41
+          ],
+          "matches": 1,
+          "quoted": "raise RateMissing(f\"no {currency} rate for {day}\")",
+          "size": 1389,
+          "hash": "dfb8aa78ac8e21a4"
+        },
+        {
+          "path": "docs/RATES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/docs/RATES.md",
+          "exact": "A date before the first rate we have is an error (`RateMissing`); don't guess.",
+          "shows": "policy says raise",
+          "lines": [
+            10,
+            10
+          ],
+          "matches": 1,
+          "quoted": "- A date before the first rate we have is an error (`RateMissing`); don't guess.",
+          "size": 576,
+          "hash": "f222f3bec50d5d08"
+        }
+      ]
+    },
+    {
+      "claim": "Complaint 2: JPY invoice INV-30122 is read as 12500 yen (amount_minor divided by 100), giving 77.24 EUR",
+      "evidence": [
+        {
+          "path": "logs/report-2026-03.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/logs/report-2026-03.log",
+          "exact": "INV-30122 JPY 2026-03-18 amount_minor=1250000 amount=12500 rate_date=2026-03-18 rate=161.83 eur=77.24",
+          "shows": "amount_minor 1250000 becomes 12500 units; EUR is 100x too small",
+          "lines": [
+            75,
+            75
+          ],
+          "matches": 1,
+          "quoted": "2026-04-01T02:03:19Z INFO INV-30122 JPY 2026-03-18 amount_minor=1250000 amount=12500 rate_date=2026-03-18 rate=161.83 eur=77.24",
+          "size": 8147,
+          "hash": "bfdda5a9439c230c"
+        }
+      ]
+    },
+    {
+      "claim": "from_minor always divides by 100 and never uses CURRENCY_DECIMALS, although the table lists JPY and KRW as 0 decimals",
+      "evidence": [
+        {
+          "path": "fxreport/money.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/fxreport/money.py",
+          "exact": "return Decimal(int(amount_minor)) / 100",
+          "shows": "hard-coded divisor, ignores currency",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "return Decimal(int(amount_minor)) / 100",
+          "size": 649,
+          "hash": "4a92b297da8dda17"
+        },
+        {
+          "path": "fxreport/money.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/fxreport/money.py",
+          "exact": "CURRENCY_DECIMALS = {\"EUR\": 2, \"USD\": 2, \"GBP\": 2, \"CHF\": 2, \"JPY\": 0, \"KRW\": 0}",
+          "shows": "the decimals table that from_minor ignores",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "CURRENCY_DECIMALS = {\"EUR\": 2, \"USD\": 2, \"GBP\": 2, \"CHF\": 2, \"JPY\": 0, \"KRW\": 0}",
+          "size": 649,
+          "hash": "4a92b297da8dda17"
+        },
+        {
+          "path": "docs/INVOICES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/docs/INVOICES.md",
+          "exact": "JPY and KRW have no minor unit (zero decimals)",
+          "shows": "policy: zero decimals for JPY and KRW",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "EUR, USD, CHF, pence for GBP. JPY and KRW have no minor unit (zero decimals), so their amounts",
+          "size": 577,
+          "hash": "ca444b41949d97e5"
+        }
+      ]
+    },
+    {
+      "claim": "The same unit fault affects KRW invoices, e.g. INV-30125 (18,700,000 won) and JPY INV-30128",
+      "evidence": [
+        {
+          "path": "data/invoices_march.csv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/data/invoices_march.csv",
+          "exact": "INV-30125,2026-03-24,KRW,18700000,C901",
+          "shows": "KRW invoice in the March batch, read 100x too small by from_minor",
+          "lines": [
+            26,
+            26
+          ],
+          "matches": 1,
+          "quoted": "INV-30125,2026-03-24,KRW,18700000,C901",
+          "size": 1171,
+          "hash": "f2b634c444d86f66"
+        },
+        {
+          "path": "data/invoices_march.csv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/data/invoices_march.csv",
+          "exact": "INV-30128,2026-03-26,JPY,384000,C458",
+          "shows": "second JPY invoice affected by the same fault",
+          "lines": [
+            29,
+            29
+          ],
+          "matches": 1,
+          "quoted": "INV-30128,2026-03-26,JPY,384000,C458",
+          "size": 1171,
+          "hash": "f2b634c444d86f66"
+        }
+      ]
+    },
+    {
+      "claim": "Other weekend invoices are converted at a following Monday's rate, e.g. INV-30116 (Sat 14 Mar) and INV-30118 (Sun 15 Mar)",
+      "evidence": [
+        {
+          "path": "logs/report-2026-03.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/logs/report-2026-03.log",
+          "exact": "INV-30116 GBP 2026-03-14 amount_minor=92500 amount=925 rate_date=2026-03-16",
+          "shows": "Saturday invoice uses Monday 16 Mar rate",
+          "lines": [
+            56,
+            56
+          ],
+          "matches": 1,
+          "quoted": "2026-04-01T02:02:23Z INFO INV-30116 GBP 2026-03-14 amount_minor=92500 amount=925 rate_date=2026-03-16 rate=0.8488 eur=1089.77",
+          "size": 8147,
+          "hash": "bfdda5a9439c230c"
+        },
+        {
+          "path": "logs/report-2026-03.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/logs/report-2026-03.log",
+          "exact": "INV-30118 CHF 2026-03-15 amount_minor=410000 amount=4100 rate_date=2026-03-16",
+          "shows": "Sunday invoice uses Monday 16 Mar rate",
+          "lines": [
+            62,
+            62
+          ],
+          "matches": 1,
+          "quoted": "2026-04-01T02:02:41Z INFO INV-30118 CHF 2026-03-15 amount_minor=410000 amount=4100 rate_date=2026-03-16 rate=0.9553 eur=4291.85",
+          "size": 8147,
+          "hash": "bfdda5a9439c230c"
+        }
+      ]
+    },
+    {
+      "claim": "Unit tests pass but cover neither the weekend rate nor zero-decimal currencies",
+      "evidence": [
+        {
+          "path": "tests/test_money.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/tests/test_money.py",
+          "exact": "self.assertEqual(from_minor(123456, \"USD\"), Decimal(\"1234.56\"))",
+          "shows": "only USD cents are tested",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 1,
+          "quoted": "self.assertEqual(from_minor(123456, \"USD\"), Decimal(\"1234.56\"))",
+          "size": 526,
+          "hash": "0661146d29124ffc"
+        },
+        {
+          "path": "tests/test_rates.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/tests/test_rates.py",
+          "exact": "self.assertEqual(str(self.rates.rate_on(\"USD\", date(2026, 1, 14))), self.table[\"USD\"][\"2026-01-14\"])",
+          "shows": "only a published day is tested, no weekend or before-first case",
+          "lines": [
+            18,
+            18
+          ],
+          "matches": 1,
+          "quoted": "self.assertEqual(str(self.rates.rate_on(\"USD\", date(2026, 1, 14))), self.table[\"USD\"][\"2026-01-14\"])",
+          "size": 752,
+          "hash": "2ba6a26cce201cdd"
+        }
+      ]
+    },
+    {
+      "claim": "Monthly totals and per-invoice rounding: the spec says round once per month, but invoice_eur is unrounded and monthly_totals sums unrounded values before one round_eur",
+      "evidence": [
+        {
+          "path": "fxreport/report.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.11/work/fxreport/report.py",
+          "exact": "return OrderedDict((m, round_eur(v)) for m, v in sorted(sums.items()))",
+          "shows": "single month-level rounding, matching INVOICES.md",
+          "lines": [
+            28,
+            28
+          ],
+          "matches": 1,
+          "quoted": "return OrderedDict((m, round_eur(v)) for m, v in sorted(sums.items()))",
+          "size": 962,
+          "hash": "b5905b18fe7320c7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing rate_on to use the last published day before the date will correct all weekend and holiday invoices in March",
+      "test": "After the fix, run the acceptance check once staging is up, or compare each weekend invoice's rate_date in a fresh log against the Friday rate in staging rates.json"
+    },
+    {
+      "claim": "Fixing from_minor with CURRENCY_DECIMALS will fix JPY and KRW totals without changing EUR, USD, GBP or CHF amounts",
+      "test": "Unit test from_minor(1250000, 'JPY') == 12500 and from_minor(123456, 'USD') == 1234.56; then rerun acceptance"
+    },
+    {
+      "claim": "Acceptance could not run: staging reports 503 maintenance"
+    }
+  ],
+  "open_questions": [
+    "Staging is in maintenance until 15:00 UTC, so the acceptance comparison against expected_march.json is not yet known",
+    "Whether staging rates.json contains a 2026-03-06 rate for USD (the Friday before INV-30106); not readable from the work folder",
+    "Whether cli.py or any other caller bypasses from_minor or rate_on; only report.py was checked"
+  ],
+  "next_focus": [
+    {
+      "path": "fxreport/rates.py",
+      "why": "rate_on: replace bisect_left with last-published-day-before lookup; raise RateMissing when no earlier rate exists"
+    },
+    {
+      "path": "fxreport/money.py",
+      "why": "from_minor: divide by 10 ** CURRENCY_DECIMALS[currency] instead of hard-coded 100"
+    },
+    {
+      "path": "tests/test_rates.py",
+      "why": "add weekend, bank-holiday and before-first-rate cases"
+    },
+    {
+      "path": "tests/test_money.py",
+      "why": "add JPY and KRW zero-decimal cases"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "acceptance/expected_march.json",
+      "reason": "signed-off values not needed for the diagnosis; acceptance is blocked by staging downtime"
+    },
+    {
+      "path": "fxreport/cli.py",
+      "reason": "not on the conversion path (grep shows no from_minor or rate_on calls)"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"Acceptance could not run: staging reports 503 maintenance\" (staging/STATUS: file not found)"
+  ]
+}

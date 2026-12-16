@@ -319,48 +319,48 @@ The nested `auto` that a main agent runs is the one on `PATH`, so `PATH` and `AU
 
 No task changed after the pilot.
 
-## Part 2b results (auto 0.3.8, 2026-12-15)
+## Part 2b results (auto 0.3.9, 2026-12-16)
 
-The full plan: 60 runs (2 tasks × 3 arms × 10), Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results-part2b/summary.md](results-part2b/summary.md).
+The full plan: 60 runs (2 tasks × 3 arms × 10), Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results-part2b-039/summary.md](results-part2b-039/summary.md).
 
 | Task | Arm | Quality | Full marks | Main agent's peak context | Compactions | Main tokens re-read | Cost per run |
 |---|---|---|---|---|---|---|---|
-| Ten bugs (`x3_bugs`) | inline | 99% | 7/10 | 128.4k | 2.0 | 194k | $0.160 |
-| | subagent | 100% | 10/10 | 31.1k | 0 | 216k | $0.035 |
-| | auto | 100% | 10/10 | **24.6k** | 0 | **99k** | $0.045 |
-| Twelve contracts (`x4_contracts`) | inline | 88% | 4/10 | 107.9k | 1.7 | 167k | $0.125 |
-| | subagent | 100% | 10/10 | 37.0k | 0 | 201k | $0.039 |
-| | auto | 100% | 10/10 | **17.9k** | 0 | **67k** | $0.043 |
+| Ten bugs (`x3_bugs`) | inline | 89% | 5/10 | 128.9k | 2.1 | 213k | $0.166 |
+| | subagent | 100% | 10/10 | 27.3k | 0 | 126k | $0.035 |
+| | auto | 100% | 10/10 | **25.4k** | 0 | **103k** | $0.046 |
+| Twelve contracts (`x4_contracts`) | inline | 89% | 7/10 | 129.3k | 1.9 | 173k | $0.160 |
+| | subagent | 100% | 10/10 | 39.8k | 0 | 268k | $0.041 |
+| | auto | 100% | 10/10 | **26.9k** | 0 | **82k** | $0.046 |
 
-- **These jobs fill a context.** Doing every part itself, the main agent peaked at 108–128k tokens and compacted in nearly every run, and its quality fell: 11 of 20 runs got full marks. One contracts run scored 0.
-- **Handing the parts to auto kept the main agent smallest and got full marks in all 20 runs.** Quality was higher than inline (+6.7 points, 95% CI 1.1 to 16.7, Holm p = 0.003) and the same as with subagents (equivalent within ±5 points). The main agent's peak was 97k tokens lower than inline and 13k lower than with subagents, and it re-read half as much as with subagents.
-- **Subagents were slightly cheaper:** $0.007 a run: each auto worker is a full agent session with its own start-up, while a subagent's is smaller. Both cost a quarter to a third of doing everything inline.
+- **These jobs fill a context.** Doing every part itself, the main agent peaked at about 129k tokens and compacted about twice a run, and its quality fell: 12 of 20 runs got full marks. One bugs run scored 1 of 22 and one contracts run 0 of 39.
+- **Handing the parts to auto kept the main agent smallest and got full marks in all 20 runs.** Quality was higher than inline (+11.1 points, 95% CI 1.1 to 25.5, Holm p = 0.006) and the same as with subagents (equivalent within ±5 points). The main agent's peak was 103k tokens lower than inline and 7k lower than with subagents, and it re-read less than half as much as with subagents.
+- **Subagents were slightly cheaper:** $0.008 a run: each auto worker is a full agent session with its own start-up, while a subagent's is smaller. Both cost about a quarter of doing everything inline.
 
-## Rerun on auto 0.3.8 (2026-12-15)
+## Parts 1 and 2 on auto 0.3.9 (2026-12-16)
 
-Parts 1 and 2 again, unchanged ([plan.txt](plan.txt) and [plan2.txt](plan2.txt), 260 runs), on auto 0.3.8 with Claude Code 2.1.319, so that every number this benchmark reports comes from the same version. Results: [results-038/summary.md](results-038/summary.md).
+Parts 1 and 2, unchanged ([plan.txt](plan.txt) and [plan2.txt](plan2.txt), 260 runs), on auto 0.3.9 with Claude Code 2.1.319, so that every number this benchmark reports comes from the same version. Results: [results-039/summary.md](results-039/summary.md).
 
 **Part 1, five everyday tasks (200 runs)**
 
 | Arm | Quality | Full marks | Cost per run |
 |---|---|---|---|
-| single | 99% | 42/50 | $0.014 |
-| subagent | 99% | 41/50 | $0.022 |
-| auto_check | 99% | 42/50 | $0.014 |
-| auto | 100% | 46/50 | $0.030 |
+| single | 100% | 46/50 | $0.015 |
+| subagent | 99% | 45/50 | $0.024 |
+| auto_check | 100% | 46/50 | $0.015 |
+| auto | 99% | 47/50 | $0.032 |
 
-Every comparison is equivalent within ±5 points, as before (auto against single: +0.7 points, 90% CI 0.1 to 1.3; against subagent: +0.4, 0.1 to 0.7). auto cost about twice as much as one agent, and its check cost nothing extra (`auto_check` and `single` both $0.014).
+Every comparison is equivalent within ±5 points (auto against single: −0.6 points, 90% CI −1.3 to 0.1; against subagent: +0.2, −0.9 to 1.2). auto cost about twice as much as one agent, and its check cost nothing extra (`auto_check` and `single` both $0.015).
 
 **Part 2, two long jobs (60 runs)**
 
 | Task | Arm | Quality | Main agent's peak context | Main tokens re-read | Cost per run |
 |---|---|---|---|---|---|
-| Ten service logs (`x1_triage`) | inline | 100% | 37.6k | 212k | $0.013 |
-| | subagent | 100% | 32.4k | 244k | $0.042 |
-| | auto | 100% | **24.9k** | **75k** | $0.043 |
-| Ten modules (`x2_rollout`) | inline | 100% | 35.3k | 235k | $0.016 |
-| | subagent | 100% | 31.2k | 332k | $0.051 |
-| | auto | 100% | **22.9k** | **67k** | $0.065 |
+| Ten service logs (`x1_triage`) | inline | 100% | 39.2k | 240k | $0.015 |
+| | subagent | 91% | 35.0k | 257k | $0.043 |
+| | auto | 100% | **25.9k** | **72k** | $0.051 |
+| Ten modules (`x2_rollout`) | inline | 100% | 42.2k | 370k | $0.020 |
+| | subagent | 100% | 29.1k | 230k | $0.051 |
+| | auto | 100% | **23.0k** | **70k** | $0.065 |
 
-Quality was the same in every arm. auto's main agent peaked 12.5k tokens lower than inline and 7.9k lower than with subagents, and re-read about a third as much as inline. No arm compacted at these sizes; Part 2b's larger jobs are where doing it all inline fills the context.
+auto's main agent peaked 16.2k tokens lower than inline and 7.6k lower than with subagents, and re-read less than a third as much as either. Quality was equivalent to inline; against subagents it couldn't be shown equivalent, because one subagent run of `x1_triage` scored 3 of 33. No arm compacted at these sizes; Part 2b's larger jobs are where doing it all inline fills the context.
 

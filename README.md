@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.8"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.9"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.8"><b>Download v0.3.8</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.3.9"><b>Download v0.3.9</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -107,7 +107,7 @@ Every run gets the same safety net:
 | Find the best agent for a job | `auto compare <flow> -b claude,codex` | [Comparing](docs/guides/comparing-agents.md) |
 | Move work to another agent | `auto handover --to codex` | [Handover](docs/guides/agent-handover.md) |
 | Use flows as slash commands | `auto export --to claude` | [Inside agents](docs/guides/flows-inside-agents.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.3.8` | [CI](docs/guides/automation-and-ci.md#github-actions) |
+| Run in GitHub Actions | `uses: leondavi/auto@v0.3.9` | [CI](docs/guides/automation-and-ci.md#github-actions) |
 | See runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
 <p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
@@ -116,21 +116,21 @@ Every command is in the [CLI reference](docs/technical/cli-reference.md), and ev
 
 ## Benchmarks
 
-Measured on 693 real agent runs, all on auto 0.3.8. A hidden check grades every run, and every run is published, good results and bad.
+Measured on 693 real agent runs, all on auto 0.3.9. A hidden check grades every run, and every run is published, good results and bad.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-longjobs-dark.svg">
-  <img src="assets/benchmark-longjobs-light.svg" alt="Main agent's peak context on a long job, mean of 10 runs. Ten bugs in ten modules: all in one agent 128.4k tokens, subagents 31.1k, auto 24.6k. Twelve contracts against a policy: all in one agent 107.9k, subagents 37.0k, auto 17.9k." width="820">
+  <img src="assets/benchmark-longjobs-light.svg" alt="Main agent's peak context on a long job, mean of 10 runs. Ten bugs in ten modules: all in one agent 128.9k tokens, subagents 27.3k, auto 25.4k. Twelve contracts against a policy: all in one agent 129.3k, subagents 39.8k, auto 26.9k." width="820">
 </picture>
 
 | What we found | The numbers |
 |---|---|
-| **A long job keeps your main agent focused** | 18–25k tokens with auto, against 108–128k doing every part itself, and full marks in 20 of 20 runs against 11 of 20 |
+| **A long job keeps your main agent focused** | 25–27k tokens with auto, against about 129k doing every part itself, and full marks in 20 of 20 runs against 12 of 20 |
 | **Broken work resumes instead of restarting** | `auto resume` costs a third to a fifth of starting over, and less than an agent redoing the work |
-| **A retry picks up where it left off** | 15 of 15 passed, retries 29% cheaper than starting over (14 of 15) |
-| **Checked findings save the next agent reading** | The fixer read 40k tokens with KAT findings, against 61k alone, and it was the cheapest way |
+| **A retry picks up where it left off** | Retries 28% cheaper than starting over, with fewer turns (7.4 against 11) |
+| **Checked findings save the next agent reading** | The fixer read 41k tokens with KAT findings, against 64k alone, and it was the cheapest way |
 | **Work one agent already does well stays the same** | Equal quality within ±5 points, at about twice the cost |
-| **A small job is cheapest with one agent** | $0.106 a bug fix alone, against $0.232 for the cheapest split |
+| **A small job is cheapest with one agent** | $0.105 a bug fix alone, against $0.215 for the cheapest split |
 
 Every task, its results and the limits: [Benchmarks](docs/benchmarks/README.md).
 
@@ -140,7 +140,7 @@ Every task, its results and the limits: [Benchmarks](docs/benchmarks/README.md).
 - **Only the folders it needs:** never your home folder or `~/.ssh`.
 - **Only the tools it needs:** `"tools": ["read", "edit"]` loads no shell, web, subagents, skills or MCP servers.
 - **Only the commands you allow:** a headless run refuses anything outside `allow_commands`.
-- **Limits you set:** `--max-cost` caps what a run may spend, and `--timeout` stops a stuck agent.
+- **Limits you set:** `--max-cost` caps what a run may spend (Claude Code reports cost; auto says before the run when another agent can't be counted), and `--timeout` stops a stuck agent.
 - **Downloads you can check:** every release file has a signed build-provenance attestation (`gh attestation verify <file> --repo leondavi/auto`).
 
 [Safety and permissions](docs/guides/safety.md)
@@ -161,11 +161,12 @@ There are also installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) on the [latest rel
 
 Agents use auto too. They list flows with `auto list --json`, run them, read the JSON reports, and write new flows. Start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
 
-## What's new in 0.3.8
+## What's new in 0.3.9
 
-- **Agents are told which files are large,** so they search a big log instead of reading it whole.
-- **Two new kinds of benchmark:** long jobs of many parts, and recovering broken work with `auto resume`.
-- **Every benchmark was rerun on this version,** and every number in this README is its own.
+- **Read-only folders are checked after each step,** for agents that can't enforce them, and a changed folder fails the step.
+- **Copilot command rules that match,** and a warning before a paid run about anything the chosen agent can't do: command rules it widens, costs it can't count, folders it can't protect.
+- **Chains fill in their placeholders and resume after a crash at link 1,** and reports for flows and chains share one shape (`kind`, `id`, `status`) with refused tool calls counted.
+- **Fixes from a full review of the engine,** and every benchmark rerun on this version. See [CHANGELOG.md](CHANGELOG.md#039-2026-12-16).
 
 Earlier releases: [CHANGELOG.md](CHANGELOG.md)
 

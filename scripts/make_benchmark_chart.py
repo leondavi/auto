@@ -22,13 +22,13 @@ CHARTS = [
             {
                 "title": "Bug fixes",
                 "sub": "Six bug fixes · Opus 5.5 at low effort · 72 runs",
-                "rows": [("One agent", 0.106), ("Subagent", 0.240), ("auto chain", 0.258), ("auto + KAT", 0.232)],
+                "rows": [("One agent", 0.105), ("Subagent", 0.229), ("auto chain", 0.263), ("auto + KAT", 0.215)],
                 "auto": ["auto chain", "auto + KAT"],
             },
             {
                 "title": "Handing off findings",
                 "sub": "Investigate, then fix · Haiku and Sonnet · 72 runs",
-                "rows": [("Fixer alone", 0.042), ("Prose findings", 0.046), ("Subagent", 0.046), ("KAT findings", 0.038)],
+                "rows": [("Fixer alone", 0.053), ("Prose findings", 0.059), ("Subagent", 0.057), ("KAT findings", 0.047)],
                 "auto": ["KAT findings"],
             },
         ],
@@ -42,13 +42,13 @@ CHARTS = [
             {
                 "title": "Ten bugs in ten modules",
                 "sub": "270 KB of code · Haiku 5.5 at low effort · 30 runs",
-                "rows": [("All in one agent", 128.4), ("Subagents", 31.1), ("auto", 24.6)],
+                "rows": [("All in one agent", 128.9), ("Subagents", 27.3), ("auto", 25.4)],
                 "auto": ["auto"],
             },
             {
                 "title": "Twelve contracts against a policy",
                 "sub": "320 KB of text · Haiku 5.5 at low effort · 30 runs",
-                "rows": [("All in one agent", 107.9), ("Subagents", 37.0), ("auto", 17.9)],
+                "rows": [("All in one agent", 129.3), ("Subagents", 39.8), ("auto", 26.9)],
                 "auto": ["auto"],
             },
         ],
@@ -118,7 +118,7 @@ def draw(chart, theme):
             fill = t["title"] if best else t["muted"]
             out.append(f'<text x="{axis + v * scale + 10:.1f}" y="{y + h / 2 + 4.5:.1f}" font-size="12.5"{weight} '
                        f'fill="{fill}">{fmt(v)}</text>')
-    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. Measured on auto 0.3.8 and Claude Code 2.1.319. '
+    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. Measured on auto 0.3.9 and Claude Code 2.1.319. '
                f'Each panel has its own scale.</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"

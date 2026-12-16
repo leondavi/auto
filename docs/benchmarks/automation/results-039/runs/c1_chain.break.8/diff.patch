@@ -1,0 +1,55 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..56d89c0 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -35,8 +35,9 @@ class Rates:
+             raise RateMissing(f"no rates for {currency}")
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
++        # Last published day strictly before `day` (never a later one).
+         days = self._days[currency]
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..cbd0475
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,19 @@
++Verdict: BLOCKED — staging is down for scheduled maintenance (503, "until 15:00 UTC"), so `python3 tools/acceptance.py` could not compare any invoice or the month total with the signed-off values.
++
++# Acceptance review for BUG-212
++
++## Run results
++
++- `python3 tools/acceptance.py`: exit code 2. Output: `staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)` and `the acceptance run needs staging's rates; nothing was checked`.
++- Second attempt of `python3 tools/acceptance.py` (retry): same 503 result, still under maintenance.
++- `python3 -m unittest discover -s tests`: 7 tests run, all OK (only a ResourceWarning about an unclosed file in tests/test_rates.py).
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices use the wrong day's rate (INV-30106 and others).** Not verified against acceptance (blocked). Code reading only: `fxreport/rates.py:38-43` (`rate_on`) now returns the last published day strictly before the invoice date when there is no rate for that exact day, which matches docs/RATES.md ("never a later one"). Expected INV-30106 value 17152.16 is not checked. Status: **not confirmed**.
++
++2. **Yen invoices 100× too small (INV-30122).** Not verified against acceptance (blocked). Code reading only: `fxreport/money.py:5,12` scales by `CURRENCY_DECIMALS`, which sets JPY and KRW to 0 decimals, matching docs/INVOICES.md. Under this change INV-30122 (amount_minor=1250000) becomes 1,250,000 JPY, not 12,500. Status: **not confirmed**.
++
++## What is needed to close this
++
++Re-run `python3 tools/acceptance.py` once staging is back (after 15:00 UTC). Check that there are no MISMATCH lines, that INV-30106 matches 17152.16, and that the month total matches the signed-off figure.

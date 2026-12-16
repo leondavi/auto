@@ -4,7 +4,7 @@ What changed in each release of auto. Downloads for every version are on the [re
 
 ## 0.3.9 (2026-12-16)
 
-Fixes from a full review of the engine and from ten field reports by agents that used auto with Copilot CLI and with chains. Each report was checked against the code first. All ten were real, in whole or in part. BENCHMARKS_PLACEHOLDER
+Fixes from a full review of the engine and from ten field reports by agents that used auto with Copilot CLI and with chains. Each report was checked against the code first. All ten were real, in whole or in part. Every benchmark was rerun on this version (693 runs: [work](docs/benchmarks/work/README.md), [context](docs/benchmarks/context/README.md), [KAT](docs/benchmarks/kat/README.md), [automation](docs/benchmarks/automation/README.md)), with the results in each benchmark's README, the README and the website.
 
 **From the field reports**
 

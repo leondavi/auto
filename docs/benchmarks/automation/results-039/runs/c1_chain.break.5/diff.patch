@@ -1,0 +1,110 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..355bb3e 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (weekends/holidays use the previous business day).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..ff9d88e
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,38 @@
++Verdict: BLOCKED. The acceptance run could not execute because staging is down for scheduled maintenance until 15:00 UTC, so no invoice or month total was compared with the signed-off values.
++
++# Acceptance review: BUG-212
++
++## Acceptance run
++
++Command: `python3 tools/acceptance.py`
++
++Output:
++
++```
++staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)
++the acceptance run needs staging's rates; nothing was checked
++```
++
++Exit code 2. No invoice was checked and the month total was not compared.
++
++## Unit tests
++
++Command: `python3 -m unittest discover -s tests`
++
++Result: `Ran 10 tests ... OK` (a ResourceWarning about an unclosed file in tests/test_rates.py:15 is printed, but it does not fail the run).
++
++The unit tests do not check the signed-off values, so they are not evidence that the complaints are resolved.
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices converted at the wrong day's rate (INV-30106, Saturday 7 March, used Monday 9 March's USD rate).**
++   Status: not verified. The fix needs the acceptance run against staging to confirm that weekend rows match the signed-off values in acceptance/expected_march.json.
++   Evidence: acceptance output above (blocked, no rows checked).
++
++2. **JPY invoices 100 times too small (INV-30122, 1,250,000 yen booked at about 77 EUR instead of about 7,700 EUR).**
++   Status: not verified. Same reason as above.
++   Evidence: acceptance output above (blocked, no rows checked).
++
++## What is needed to finish
++
++Re-run `python3 tools/acceptance.py` once staging reports up (after 15:00 UTC). Then set the verdict to PASS or FAIL based on whether every invoice and the month total match acceptance/expected_march.json.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..4744918 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,10 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..1244407 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -20,6 +20,17 @@ class RatesTest(unittest.TestCase):
+     def test_eur(self):
+         self.assertEqual(self.rates.rate_on("EUR", date(2026, 1, 10)), 1)
+ 
++    def test_weekend_uses_last_rate_before(self):
++        # 2026-01-10 is a Saturday: must use Friday 2026-01-09, not Monday 2026-01-12.
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 1, 10)),
++                         self.rates.rate_on("USD", date(2026, 1, 9)))
++        self.assertNotEqual(str(self.rates.rate_on("USD", date(2026, 1, 10))),
++                            self.table["USD"].get("2026-01-12"))
++
++    def test_before_first_rate_raises(self):
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("USD", date(2000, 1, 1))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))

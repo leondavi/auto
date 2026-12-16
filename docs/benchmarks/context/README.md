@@ -11,21 +11,21 @@ The four ways:
 | `auto` | An auto chain: an investigator writes `findings.md`, a second agent reads it and fixes. | 2, two sessions |
 | `auto_kat` | The same chain with `"kat": true`: the investigator's findings reach the fixer as a [KAT](../../architecture/kat.md) packet, every quote checked against its file. | 2, two sessions |
 
-## Round on auto 0.3.8 (2026-12-15)
+## Round on auto 0.3.9 (2026-12-16)
 
-The same 72 runs (6 tasks × 4 ways × 3 repeats), same flows, model (Opus 5.5 at low effort) and Claude Code version (2.1.319), on auto 0.3.8. Results: [results-038/summary.md](results-038/summary.md).
+72 runs (6 tasks × 4 ways × 3 repeats), every agent Opus 5.5 at low effort, Claude Code 2.1.319, on auto 0.3.9. Results: [results-039/summary.md](results-039/summary.md).
 
 | Way | Passed | Cost per run | Turns (all agents) | Peak context, any agent | Tokens re-read |
 |---|---|---|---|---|---|
-| One agent | 18/18 | $0.106 | 6.6 | 13.1k | 77k |
-| Subagent | 17/18 | $0.240 | 12.9 | 17.9k | 182k |
-| auto chain | 18/18 | $0.258 | 12.7 | 16.5k | 162k |
-| auto + KAT | 18/18 | **$0.232** | 12.1 | **15.1k** | 153k |
+| One agent | 16/18 | $0.105 | 6.7 | 13.0k | 78k |
+| Subagent | 17/18 | $0.229 | 12.2 | 16.8k | 164k |
+| auto chain | 18/18 | $0.263 | 13.7 | 16.8k | 176k |
+| auto + KAT | 17/18 | **$0.215** | **10.4** | **14.9k** | **130k** |
 
-- **auto + KAT is the cheapest way to split the job, and it passed every run.** It cost $0.008 a run less than Claude Code's subagent (which missed one run of the three-fault task) and peaked lowest of the split ways. One agent alone is still cheapest for a fix this size: splitting adds a second agent's start-up.
-- **Why 0.3.8 names large files.** On 0.3.7 the KAT chain had cost more ($0.254, against $0.232 for the subagent). The cause was one task: investigators start with `ls -R`, which shows names but not sizes, and 3 of 6 read the 142 KB log whole, writing about 24k tokens to the prompt cache each time ($0.19). Since 0.3.8 the prompt lists the work folder's large files with their sizes. In this round no investigator read that log whole. In a 12-run check of the fix on that task, the KAT chain cost $0.152, against $0.299 on 0.3.7.
-- **What the fixer read:** 81k tokens after KAT findings, 93k for the subagent arm's main session after the report, 77k for one agent doing everything.
-- **Retries, rerun on 0.3.8** (the extension's 30 retry runs, [results-ext-038/summary.md](results-ext-038/summary.md)): a retry that continues its conversation passed 15 of 15 and its retries cost $0.125 a run, against 14 of 15 and $0.176 for a retry that starts over (29% less; 7.7 turns against 11.7).
+- **auto + KAT is the cheapest way to split the job.** It cost $0.014 a run less than Claude Code's subagent, with the fewest turns, the lowest peak and the least re-read of the split ways. One agent alone is still cheapest for a fix this size: splitting adds a second agent's start-up.
+- **What the fixer read:** 64k tokens after KAT findings, 93k for the subagent arm's main session after the report, 78k for one agent doing everything.
+- **Every failure is on the three-fault task** (`t8_three_faults`), and all miss the same fault: `lib/invoice.awk` prints a refund-only day's negative total as `-2.-50`. The night's logs never hold such a day, so running the pipeline can't show it; only reading the code does. One agent alone saw it and left it ("`invoice.awk` may print it oddly … I didn't change that"). In 5 of 6 KAT chains the investigator named `invoice.awk` in its findings and the fixer fixed it; in the sixth it read the file but didn't name it, and the fixer read only the files it was given. The auto chain without KAT passed all three.
+- **Retries** (the extension's 30 retry runs, [results-ext-039/summary.md](results-ext-039/summary.md)): a retry that continues its conversation passed 14 of 15 and its retries cost $0.113 a run, against 15 of 15 and $0.157 for a retry that starts over (28% less; 7.4 turns against 11).
 
 ## Extension: retries and investigate, review, fix (2026-12-15)
 
