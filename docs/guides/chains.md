@@ -121,7 +121,7 @@ Turn it on for the link that investigates:
 4. The next link's prompt gets the findings as one fenced block, with the words: citations checked, conclusions not; confirm the claim your plan depends on most; the repository wins.
 5. **Findings travel past links that change nothing.** A packet goes to the next link, and on through every link after it that changed none of its files (read-only reviewers, say), so in `investigate → review → fix` the fixer gets both the investigator's and the reviewer's findings, each titled with its link. A packet goes past a link only when auto can tell that link changed nothing: none of its files and, in a git repository, nothing else in the working tree (outside git, only a link with `"autonomy": "plan"` counts). Writing its own declared `outputs` doesn't count as a change, nor do auto's own files (its home and run history, when they are inside the repository). Any other link stops the packets made before it: they could point at lines it just rewrote. Each one is looked at again on delivery anyway.
 
-The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), so `auto resume` delivers it again, looked at afresh, hours later. A link that breaks on its own `check` keeps its findings too: put an [approval gate](#waiting-for-a-person) on the investigating link (so a person can answer its open questions first), and after `auto resume <id> --recheck` the next link receives them. To see what a link handed over: `auto kat show <that kat.json>`. To test a packet yourself: `auto kat check <file>` (exit 1 when refused).
+The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), so `auto resume` delivers it again, looked at afresh, hours later. A link that breaks on its own `check` keeps its findings too: put an [approval gate](#waiting-for-a-person) on the investigating link (so a person can answer its open questions first), and after `auto resume <id> --recheck` the next link receives them. If the gate refused a link's findings, a recheck checks the block it wrote again, as the files are now; when no block was kept, the link fails (resume without `--recheck` to run its agent again). To see what a link handed over: `auto kat show <that kat.json>`. To test a packet yourself: `auto kat check <file>` (exit 1 when refused).
 
 **When to turn it on:** when the next link would otherwise re-read what this one read: diagnose then fix, triage logs then act, review then revise. **Leave it off** when the output file already says everything (draft then polish): the file is the whole message.
 
@@ -154,11 +154,11 @@ Fix the cause (usually the broken link's prompt), then:
 
 | Command | What it does |
 |---|---|
-| `auto resume` | Resume the newest unfinished chain started in this folder. |
+| `auto resume` | Resume the newest unfinished chain started in this folder (or a folder inside it). A run from another folder is resumed only by its id. |
 | `auto resume <id>` | Resume a particular chain run. The start or end of the id is enough. |
 | `auto resume <id> --recheck` | You fixed the files by hand: re-check the refused handover without running that link's agent again, then continue. |
 | `auto resume <id> --from 1` | Start again from an earlier link, for example when link 1's output was the real problem. |
-| `auto resume <id> --note "…"` | Add an instruction for the links that run again (it's added to the chain's own note). |
+| `auto resume <id> --note "…"` | Add an instruction for the link the resume starts at (it's added to the chain's own note). |
 | `auto resume <id> --brand codex --max-cost 5` | Change options for the resumed run. Everything else comes from the original run. |
 | `auto resume <id> --as-is` | Use the handed-over files exactly as they are now (see below). |
 
@@ -166,6 +166,8 @@ Resuming:
 
 - Runs in the original folder and auto home, with the original options, and with your flows as they are *now*, so a prompt you just fixed is used.
 - Reuses the links that already succeeded. They aren't run or paid for again.
+- Continues a chain that was stopped while a link ran (Ctrl+C, a closed terminal, a crash) from that link, on what it received (link 1: the `--path` you gave).
+- Keeps the chain flow's own settings, such as `"live_notes": false`.
 - Gives the broken link exactly what it received the first time. A link that edits in place has usually changed those files before it broke, so auto restores them from a copy it took at handover time (up to 20 MB per link). Your current versions are saved next to the copy first. `--as-is` skips the restore.
 - A handed-over **folder** (a whole project) is never copied. If its content changed since the handover, resuming stops and says so; pass `--as-is` to continue on the folder as it is now. (In a git repository, files git ignores, such as build output, don't count as changes.)
 - Can't change *what* is resumed: `--path`, `--each`, `--jobs` and `--then` are refused (run the chain again instead). `--dry-run` shows the plan without restoring or running anything.

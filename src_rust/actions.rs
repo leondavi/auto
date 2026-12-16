@@ -76,6 +76,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         max_cost: args.max_cost.or(flow.max_cost),
         raise_cost: args.raise_cost,
         resume: None,
+        saved_chain: None,
     };
     let base = run_options(&args);
 

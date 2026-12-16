@@ -26,6 +26,9 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     // fix for an agent's rate limit), so a given --jobs always counts.
     let jobs = o.overrides.jobs;
     let _lock = Lock::take(&ws.home, &id, "run")?;
+    // Another resume may have finished with this run while we waited.
+    let record = &super::reread(&ws.home, record)?;
+    refuse(record, &o)?;
 
     // Run where, and with the auto home, it ran before.
     if !record.cwd.is_empty() {

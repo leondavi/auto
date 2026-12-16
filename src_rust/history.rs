@@ -148,6 +148,10 @@ pub struct RunMeta {
     /// How `auto resume` continued an earlier flow run (on the new run).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<ResumeMeta>,
+    /// A chain run: the saved chain flow it comes from (even when `--then`
+    /// added links), so a resume keeps that flow's settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_chain: Option<String>,
 }
 
 /// What a flow run made by `auto resume` did differently.

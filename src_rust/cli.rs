@@ -194,7 +194,8 @@ pub enum Command {
     /// succeeded: a flow run's failed units run again, told why they failed
     /// (add --note to say what to do differently); a chain continues from
     /// the link that broke. Without an id: the newest unfinished run started
-    /// in this folder.
+    /// in this folder (or a folder inside it); a run from another folder
+    /// needs its id.
     Resume {
         /// The run's id (or a unique start or end of it).
         id: Option<String>,

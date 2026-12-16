@@ -135,8 +135,27 @@ fn without_an_id_the_newest_unfinished_run_here_is_picked() {
     assert_eq!(find(&records, None).unwrap().id, "2");
     let elsewhere = &records[2..3];
     assert!(find(elsewhere, None).is_err());
-    // A chain from another folder still is, as before.
-    assert_eq!(find(&records[4..], None).unwrap().id, "1");
+    // Nor is a chain from another folder: resuming it would run an agent
+    // in that other project. The error names it, with its id.
+    let err = find(&records[4..], None).unwrap_err().to_string();
+    assert!(
+        err.contains("resumed only by their id") && err.contains("auto resume 1"),
+        "{err}"
+    );
+    assert!(err.contains("/elsewhere"), "{err}");
+    // A run started in a folder inside this one is.
+    let below = std::env::current_dir().unwrap().join("sub");
+    let inner = [run(
+        "6",
+        "chain",
+        Status::Error,
+        &below.display().to_string(),
+        &[],
+    )];
+    assert_eq!(find(&inner, None).unwrap().id, "6");
+    // Nothing unfinished anywhere.
+    let err = find(&records[1..2], None).unwrap_err().to_string();
+    assert!(err.contains("no failed or interrupted run"), "{err}");
     // By id: in full, or a unique start or end.
     assert_eq!(find(&records, Some("3")).unwrap().id, "3");
     assert!(find(&records, Some("9")).is_err());
@@ -160,6 +179,29 @@ fn a_run_whose_process_is_gone_is_resumable_at_once() {
     };
     check_process(&mut old).unwrap();
     assert_eq!(old.status, Some(Status::Running));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_process_id_reused_since_the_run_started_is_not_the_run() {
+    // A live process (the one that started these tests), as if it had run
+    // a run that started a day before it did: its id was reused.
+    let other = std::os::unix::process::parent_id();
+    let mut reused = RunRecord {
+        id: "r".into(),
+        status: Some(Status::Interrupted),
+        pid: Some(other),
+        started_at: history::now_ms() - 86_400_000,
+        ..RunRecord::default()
+    };
+    check_process(&mut reused).unwrap();
+    // The same process, for a run started after it: still running.
+    let mut live = RunRecord {
+        started_at: history::now_ms(),
+        ..reused.clone()
+    };
+    let err = check_process(&mut live).unwrap_err().to_string();
+    assert!(err.contains("is still running"), "{err}");
 }
 
 #[test]
@@ -190,4 +232,50 @@ fn live_units_mark_what_was_running() {
     let work = units::work_out(&record, &flow()).unwrap();
     assert!(matches!(work.redo[1].before, Before::NotStarted));
     assert!(matches!(work.redo[2].before, Before::Interrupted));
+}
+
+#[test]
+fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
+    // a.md's agent finished its turn (exit 0); b.md's timed out.
+    let record: RunRecord = serde_json::from_value(json!({
+        "id": "r", "kind": "flow", "status": "error",
+        "meta": { "each": true },
+        "planned": [["/w/a.md"], ["/w/b.md"]],
+        "units": [
+            { "index": 0, "targets": ["/w/a.md"], "ok": false,
+              "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
+                  "steps": [{ "label": "p", "ok": false, "session": "s-a", "exit_code": 0 }] }] },
+            { "index": 1, "targets": ["/w/b.md"], "ok": false,
+              "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
+                  "steps": [{ "label": "p", "ok": false, "session": "s-b", "exit_code": 1,
+                              "timed_out": true }] }] }
+        ]
+    }))
+    .unwrap();
+    let home = std::env::temp_dir().join(format!("auto-resume-continue-{}", std::process::id()));
+    let ws = Workspace {
+        home: home.clone(),
+        config: crate::config::Config::default(),
+    };
+    let cat = crate::catalog::Catalog::load(&ws);
+    let mut work = units::work_out(&record, &flow()).unwrap();
+    let warnings = units::conversations(
+        &ws,
+        &cat,
+        &flow(),
+        &crate::compose::RunOptions::default(),
+        "claude",
+        &mut work.redo,
+    );
+    assert_eq!(
+        work.redo[0].spec.conversation,
+        Some(("claude".to_string(), "s-a".to_string()))
+    );
+    assert_eq!(work.redo[1].spec.conversation, None);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("b.md") && warnings[0].contains("may not have been saved"),
+        "{warnings:?}"
+    );
+    let _ = std::fs::remove_dir_all(&home);
 }
