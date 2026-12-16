@@ -85,6 +85,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             stopped_for_note: false,
             stopped_for_cost: false,
             duration_ms: 10_000,
+            model: None,
             usage,
             output: None,
             error: None,

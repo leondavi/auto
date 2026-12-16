@@ -63,6 +63,7 @@ Nobody is there to approve a command in a headless run. With the default autonom
 - **Keep entries narrow.** `git -C * log *`, not `git *`, which would also allow `git push`.
 - **Joined commands** with `&&`, `;` or `|` need every part allowed. So do `$(…)`, variables and loops. Redirects outside the allowed folders are refused, `/tmp` included.
 - **Refused calls are reported** as `denied` in the JSON report. When a run was refused a command, auto suggests the narrowest `allow_commands` entry that would allow it.
+- **Each agent matches entries its own way.** Claude Code matches them as written. Copilot CLI and Gemini CLI match only a command's start, so some entries allow more than they say (Copilot: `python -m pytest *` allows every `python` command; Gemini: `git -C * log *` allows every `git -C` command), and an entry that starts with a pattern (`*check.sh`) allows nothing. Codex doesn't read `allow_commands` at all: under `edits` its sandbox lets the agent run any command, writing only to its folders. auto warns about each of these before the run, in `--dry-run` and in `auto show <flow>`.
 
 | Autonomy | What the agent may do |
 |---|---|
@@ -72,7 +73,7 @@ Nobody is there to approve a command in a headless run. With the default autonom
 
 ## Limits you set
 
-- `--max-cost 2.00` (or `"max_cost"` in the flow) caps what a run may spend. auto checks it before each step. In a terminal it asks whether to raise the cap; without one, it stops.
+- `--max-cost 2.00` (or `"max_cost"` in the flow) caps what a run may spend. auto checks it before each step. In a terminal it asks whether to raise the cap; without one, it stops. **Only Claude Code's steps are counted**: it is the only agent CLI that reports a cost (Gemini and Codex report tokens only; Copilot and custom agents nothing). Other agents' steps run uncapped, and auto says so before the run.
 - `--timeout 600` (or `"timeout"`) stops a stuck agent step.
 - **Nesting is limited.** An agent that runs auto again is one level deeper, and auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`).
 - **Live notes** let a person steer or stop a run while it works ([Live notes](live-notes.md)). A flow can refuse them with `"live_notes": false`.
@@ -98,6 +99,9 @@ Releases before 0.3.5 have no attestation; check those against the release's `SH
 
 - **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one, and checks the folder after each step.
 - **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, auto warns, and a changed folder fails the step afterwards. auto can tell you it changed; it can't stop the change or undo it.
+- **Codex under `edits` ignores `allow_commands`**: its sandbox, not the list, decides which commands run.
+- **Cost caps count only Claude Code.** A run on another agent isn't stopped by `--max-cost`.
+- **Custom agents** get no autonomy setting and no command rules: they do what their command line allows.
 - **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
 - **auto uses your agent's own sign-in.** No API key goes through auto, and auto sends nothing anywhere itself. What the agent sends to its own provider is between you and that provider.
 

@@ -51,6 +51,10 @@ pub struct RunOptions {
     /// In a chain: every tool any link's flow loads (`None` when a link
     /// loads its agent's whole set). See [`AgentRequest::shared_tools`].
     pub chain_tools: Option<Vec<crate::catalog::Tool>>,
+    /// The run's cost cap from the command line (`--max-cost`; the flow's
+    /// own `max_cost` counts too). Only for warnings: an agent that reports
+    /// no cost can't be counted. The cap itself is `ExecOptions::budget`.
+    pub max_cost: Option<f64>,
 }
 
 /// A run that can't be composed for want of something the user gives.
@@ -106,6 +110,10 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Non-fatal notes for the user (e.g. targets that do not exist yet).
     pub warnings: Vec<String>,
+    /// What the agent's CLI can't do of what the run asks (command rules,
+    /// the cost cap, autonomy, tools; see [`capability_gaps`]), also in
+    /// `warnings`. A captured run says these at its start too.
+    pub gaps: Vec<String>,
     /// Every template variable (built-ins, defaults, `--var`, skill dirs),
     /// also used to render the `check` command.
     pub vars: BTreeMap<String, String>,
@@ -470,56 +478,35 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // Read-only folders: kept read-only as far as the agent's CLI allows,
     // and the agent is told in any case. Never claim more than that.
     base.read_only_dirs = read_only.clone();
-    let mut unenforced = Vec::new();
-    for dir in &read_only {
-        let gap = match &adapter {
-            Some(a) => a.read_only_gap(dir, &base, &workdir),
-            None => Some(format!("{brand} is not a known agent")),
-        };
-        if let Some(why) = gap {
-            warnings.push(format!(
-                "{} is meant to be read-only, but {why} — auto checks it after each step and fails the step if it changed",
-                dir.display()
-            ));
-            unenforced.push(dir.clone());
-        }
-    }
-    // A read-only folder is protected from the agent's file edits, not from
-    // the shell commands the flow allows (`git -C *` can also reset or push).
-    // Codex's sandbox covers commands too; elsewhere it isn't enforced at all.
-    let commands_unchecked = brand != "codex"
-        && !base.allow_commands.is_empty()
-        && read_only.iter().any(|d| !unenforced.contains(d));
+    let writes = !outputs.is_empty() || flow.must_edit;
+    let capped = opts.max_cost.or(flow.max_cost).is_some();
+    let Gaps {
+        read_only: read_only_gaps,
+        unenforced,
+        commands_unchecked,
+        other: gaps,
+    } = capability_gaps(adapter.as_deref(), &brand, &base, &workdir, writes, capped);
+    warnings.extend(read_only_gaps);
     if commands_unchecked {
         warnings.push(commands_reach_read_only(&base.allow_commands));
     }
     if let Some(tools) = &base.tools {
-        warnings.extend(tool_gaps(
-            tools,
-            &base.allow_commands,
-            !outputs.is_empty() || flow.must_edit,
-            autonomy,
-        ));
-        match &adapter {
-            Some(a) if !a.narrows_tools() => warnings.push(format!(
-                "{} has no setting that limits its tools: it loads its full tool set, not just the flow's \"tools\"",
-                a.display_name()
-            )),
-            _ => {}
-        }
+        warnings.extend(tool_gaps(tools, &base.allow_commands, writes, autonomy));
     }
+    warnings.extend(gaps.iter().cloned());
     // Only a CLI that really narrows its tools goes without a shell.
     let no_shell = base
         .tools
         .as_ref()
         .is_some_and(|t| !t.contains(&crate::catalog::Tool::Shell))
         && adapter.as_ref().is_some_and(|a| a.narrows_tools());
+    let refuses = adapter.as_ref().is_some_and(|a| a.reads_allow_commands());
     let large = large_files(&workdir, &targets);
     let extras = Extras {
         note: opts.note.as_deref(),
         outputs: &outputs,
         read_only: &read_only,
-        commands: shell_rules(&brand, autonomy, &base.allow_commands, no_shell),
+        commands: shell_rules(refuses, autonomy, &base.allow_commands, no_shell),
         findings: opts.kat_findings.as_deref(),
         produce: opts.kat_produce.as_deref(),
         large: &large,
@@ -585,6 +572,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         workdir,
         steps,
         warnings,
+        gaps,
         vars,
         user_vars,
         home: ws.home.clone(),
@@ -1076,6 +1064,171 @@ pub(crate) fn tool_gaps(
     out
 }
 
+/// What an agent's CLI can't do of what a run asks, or does wider than
+/// asked ([`capability_gaps`]).
+#[derive(Debug, Default)]
+pub(crate) struct Gaps {
+    /// One warning per read-only folder the CLI can't keep read-only.
+    pub read_only: Vec<String>,
+    /// Those folders.
+    pub unenforced: Vec<PathBuf>,
+    /// Read-only folders are kept from the agent's file edits, but not from
+    /// the commands the flow allows (they need [`commands_reach_read_only`]).
+    pub commands_unchecked: bool,
+    /// The rest: command rules, the cost cap, autonomy, tools.
+    pub other: Vec<String>,
+}
+
+/// Every gap between what `req` asks of agent `brand` (`adapter`: `None`
+/// when it is unknown) and what its CLI does, worked out from the brand's
+/// capabilities in one place: read-only folders it can't enforce, command
+/// rules it can't match or matches wider, a cost cap (`capped`) it can't
+/// be counted against, an autonomy it doesn't get, a flow that must write
+/// (`writes`) under `plan`, and tools it can't narrow.
+pub(crate) fn capability_gaps(
+    adapter: Option<&dyn crate::brands::Brand>,
+    brand: &str,
+    req: &AgentRequest,
+    workdir: &Path,
+    writes: bool,
+    capped: bool,
+) -> Gaps {
+    let mut gaps = Gaps::default();
+    // Kept read-only as far as the CLI allows; the agent is told in any
+    // case. Never claim more than that.
+    for dir in &req.read_only_dirs {
+        let gap = match adapter {
+            Some(a) => a.read_only_gap(dir, req, workdir),
+            None => Some(format!("{brand} is not a known agent")),
+        };
+        if let Some(why) = gap {
+            gaps.read_only.push(format!(
+                "{} is meant to be read-only, but {why} — auto checks it after each step and fails the step if it changed",
+                dir.display()
+            ));
+            gaps.unenforced.push(dir.clone());
+        }
+    }
+    let Some(a) = adapter else {
+        return gaps;
+    };
+    // A read-only folder is protected from the agent's file edits, not from
+    // the shell commands the flow allows (`git -C *` can also reset or
+    // push). A CLI that doesn't read them (Codex) keeps every command in
+    // its sandbox.
+    gaps.commands_unchecked = a.reads_allow_commands()
+        && !req.allow_commands.is_empty()
+        && req
+            .read_only_dirs
+            .iter()
+            .any(|d| !gaps.unenforced.contains(d));
+    // Command rules: entries with the same gap are said together.
+    let mut by_gap: Vec<(String, Vec<String>)> = Vec::new();
+    for pattern in &req.allow_commands {
+        let Some(gap) = a.command_rule_gap(pattern, req.autonomy) else {
+            continue;
+        };
+        let quoted = format!("\"{pattern}\"");
+        match by_gap.iter_mut().find(|(g, _)| *g == gap) {
+            Some((_, list)) => list.push(quoted),
+            None => by_gap.push((gap, vec![quoted])),
+        }
+    }
+    for (gap, list) in by_gap {
+        gaps.other
+            .push(format!("allow_commands {}: {gap}", list.join(", ")));
+    }
+    if capped {
+        gaps.other.extend(cost_gap(a));
+    }
+    // Only `plan` promises something a custom agent can't keep (no edits);
+    // under `edits`, its command line is what decides, as it always was.
+    if !a.honors_autonomy() && req.autonomy == Autonomy::Plan {
+        gaps.other.push(format!(
+            "{brand} is a custom agent and gets no autonomy setting: it edits as its command line allows, not as autonomy {} says",
+            req.autonomy.label()
+        ));
+    }
+    if writes && req.autonomy == Autonomy::Plan && a.honors_autonomy() {
+        gaps.other.push(
+            "autonomy is plan (read-only), but the flow must write files (outputs or must_edit): the agent can't — use edits".into(),
+        );
+    }
+    if req.tools.is_some() && !a.narrows_tools() {
+        gaps.other.push(format!(
+            "{} has no setting that limits its tools: it loads its full tool set, not just the flow's \"tools\"",
+            a.display_name()
+        ));
+    }
+    gaps
+}
+
+/// How a cost cap falls short for agent `a`: it can't be counted (no cost
+/// reported), or it is only checked between steps. `None` for Claude Code.
+pub(crate) fn cost_gap(a: &dyn crate::brands::Brand) -> Option<String> {
+    let brand = a.id();
+    if !a.reports_cost() {
+        Some(format!(
+            "--max-cost can't count {brand}'s steps (it reports no cost); they run uncapped"
+        ))
+    } else if !a.caps_cost_in_step() {
+        Some(format!(
+            "--max-cost is checked between {brand}'s steps only: a step always finishes, so a run can end over its cap"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The [`capability_gaps`] of running `flow` on its own agent, for `auto
+/// show`: folders as written (a relative one in the flow's work folder, or
+/// here), skipping those with `{{placeholders}}`, and the flow's own cap.
+pub fn flow_gaps(ws: &Workspace, flow: &Flow) -> Vec<String> {
+    let requested = flow
+        .brand
+        .clone()
+        .unwrap_or_else(|| ws.config.default_brand.clone());
+    let adapter = crate::brands::find(&ws.config, &requested);
+    let brand = adapter.as_ref().map_or(requested, |a| a.id().to_string());
+    let autonomy = flow.autonomy.unwrap_or(ws.config.autonomy);
+    let workdir = match &flow.workdir {
+        Some(dir) => absolutize(&ws.home, &crate::config::expand_tilde(dir)),
+        None => std::env::current_dir().unwrap_or_default(),
+    };
+    let req = AgentRequest {
+        // `plan` gets none of them (see `plan`).
+        allow_commands: if autonomy == Autonomy::Plan {
+            Vec::new()
+        } else {
+            flow.allow_commands.clone()
+        },
+        autonomy,
+        tools: flow.tools.clone(),
+        read_only_dirs: flow
+            .dirs
+            .iter()
+            .filter(|d| d.read_only && !d.path.contains("{{") && !d.path.trim().is_empty())
+            .map(|d| absolutize(&workdir, &crate::config::expand_tilde(d.path.trim())))
+            .collect(),
+        ..AgentRequest::default()
+    };
+    let writes = !flow.outputs.is_empty() || flow.must_edit;
+    let gaps = capability_gaps(
+        adapter.as_deref(),
+        &brand,
+        &req,
+        &workdir,
+        writes,
+        flow.max_cost.is_some(),
+    );
+    let mut out = gaps.read_only;
+    if gaps.commands_unchecked {
+        out.push(commands_reach_read_only(&req.allow_commands));
+    }
+    out.extend(gaps.other);
+    out
+}
+
 /// The `allow_commands` warning for a flow with read-only folders.
 pub(crate) fn commands_reach_read_only(allowed: &[String]) -> String {
     format!(
@@ -1204,20 +1357,20 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// The shell commands to list in the prompt: under `edits`, Claude Code,
-/// Copilot and Gemini refuse every command that isn't allowed (or read-only)
-/// because nobody can approve it, so the agent should know before it tries.
-/// Codex's sandbox allows commands, `plan` allows none, `full` allows all.
-/// An agent with no shell at all (its CLI narrows tools and the flow's
-/// `tools` leave out `shell`) gets no rules: they would cost tokens on every
-/// turn and describe commands it can't run.
+/// The shell commands to list in the prompt: under `edits`, a CLI that
+/// reads `allow_commands` (`refuses`: Claude Code, Copilot, Gemini) refuses
+/// every command that isn't allowed (or read-only) because nobody can
+/// approve it, so the agent should know before it tries. Codex's sandbox
+/// allows commands, `plan` allows none, `full` allows all. An agent with no
+/// shell at all (its CLI narrows tools and the flow's `tools` leave out
+/// `shell`) gets no rules: they would cost tokens on every turn and
+/// describe commands it can't run.
 fn shell_rules(
-    brand: &str,
+    refuses: bool,
     autonomy: Autonomy,
     allowed: &[String],
     no_shell: bool,
 ) -> Option<Vec<String>> {
-    let refuses = matches!(brand, "claude" | "copilot" | "gemini");
     (refuses && autonomy == Autonomy::Edits && !no_shell).then(|| allowed.to_vec())
 }
 
@@ -1409,26 +1562,68 @@ mod tests {
     #[test]
     fn the_agent_is_told_which_commands_it_may_run() {
         let allowed = vec!["git -C * log *".to_string()];
-        let told = |brand: &str, autonomy: Autonomy| {
+        use crate::brands::Brand;
+        let refuses = |brand: &dyn Brand| brand.reads_allow_commands();
+        let claude = refuses(&crate::brands::claude::Claude);
+        let told = |refuses: bool, autonomy: Autonomy| {
             let extras = Extras {
-                commands: shell_rules(brand, autonomy, &allowed, false),
+                commands: shell_rules(refuses, autonomy, &allowed, false),
                 ..Extras::default()
             };
             finish_prompt("Review it", &[], &extras)
         };
-        let claude = told("claude", Autonomy::Edits);
-        assert!(claude.contains("# Shell commands") && claude.contains("`git -C * log *`"));
+        let text = told(claude, Autonomy::Edits);
+        assert!(text.contains("# Shell commands") && text.contains("`git -C * log *`"));
         // Codex's sandbox allows commands; plan and full need no list.
-        assert!(!told("codex", Autonomy::Edits).contains("# Shell commands"));
-        assert!(!told("claude", Autonomy::Plan).contains("# Shell commands"));
-        assert!(!told("claude", Autonomy::Full).contains("# Shell commands"));
+        let codex = refuses(&crate::brands::codex::Codex);
+        assert!(!told(codex, Autonomy::Edits).contains("# Shell commands"));
+        assert!(!told(claude, Autonomy::Plan).contains("# Shell commands"));
+        assert!(!told(claude, Autonomy::Full).contains("# Shell commands"));
         let none = Extras {
-            commands: shell_rules("gemini", Autonomy::Edits, &[], false),
+            commands: shell_rules(
+                refuses(&crate::brands::gemini::Gemini),
+                Autonomy::Edits,
+                &[],
+                false,
+            ),
             ..Extras::default()
         };
         assert!(finish_prompt("x", &[], &none).contains("No other commands are allowed"));
         // No shell at all: no rules about commands.
-        assert!(shell_rules("claude", Autonomy::Edits, &allowed, true).is_none());
+        assert!(shell_rules(claude, Autonomy::Edits, &allowed, true).is_none());
+    }
+
+    #[test]
+    fn capability_gaps_say_what_each_agent_can_t_do() {
+        use crate::brands::{claude::Claude, codex::Codex, copilot::Copilot, Brand};
+        let req = AgentRequest {
+            allow_commands: vec!["python -m pytest *".into(), "make *".into()],
+            autonomy: Autonomy::Edits,
+            ..AgentRequest::default()
+        };
+        let gaps = |a: &dyn Brand, capped: bool| {
+            capability_gaps(Some(a), a.id(), &req, Path::new("/w"), false, capped).other
+        };
+        assert!(gaps(&Claude, true).is_empty());
+        let copilot = gaps(&Copilot, true);
+        assert_eq!(copilot.len(), 2, "{copilot:?}");
+        assert!(copilot[0].starts_with("allow_commands \"python -m pytest *\": "));
+        assert_eq!(
+            copilot[1],
+            "--max-cost can't count copilot's steps (it reports no cost); they run uncapped"
+        );
+        assert_eq!(gaps(&Copilot, false).len(), 1);
+        // Codex reads none of them: one warning for both.
+        let codex = gaps(&Codex, false);
+        assert_eq!(codex.len(), 1, "{codex:?}");
+        assert!(codex[0].starts_with("allow_commands \"python -m pytest *\", \"make *\": "));
+        // A plan run can't write what the flow must write.
+        let plan = AgentRequest {
+            autonomy: Autonomy::Plan,
+            ..AgentRequest::default()
+        };
+        let g = capability_gaps(Some(&Claude), "claude", &plan, Path::new("/w"), true, false);
+        assert!(g.other.iter().any(|w| w.contains("must write files")));
     }
 
     #[test]

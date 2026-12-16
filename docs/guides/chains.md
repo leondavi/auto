@@ -183,12 +183,13 @@ The same gate lets a person settle what an investigating link couldn't. Give the
 
 `--max-cost 2.00` (or `"max_cost"` in a flow or chain) caps what one run may spend, in US dollars, as reported by the agent. With no cap, nothing changes.
 
-- Before every paid agent step, auto compares the run's spend so far with the cap. Claude Code is also given what is left of the cap (`--max-budget-usd`), so it stops itself there in the middle of a step; while the run still has money left (or you raise the cap at the prompt), that step goes on in the same conversation, up to three times; a step stopped a fourth time stops the run. Other agents' steps always finish once started, so a run can end slightly over the cap. With `--jobs N`, each running step is given what is left, so up to N steps can together go over the cap.
+- Before every paid agent step, auto compares the run's spend so far with the cap. Claude Code is also given what is left of the cap (`--max-budget-usd`), so it stops itself there in the middle of a step; while the run still has money left (or you raise the cap at the prompt), that step goes on in the same conversation, up to three times; a step stopped a fourth time stops the run. With `--jobs N`, each running step is given what is left, so up to N steps can together go over the cap.
 - A `check` that starts another auto run (an acceptance reviewer, say) is a run of its own: its cost is in its own record, not counted against this run's cap. Give it its own `--max-cost`.
 - In a terminal, reaching the cap pauses and asks you to raise it by the `--raise-cost` amount (default: the cap again), raise it by an amount you type, or stop. Without a terminal (CI, agents, `--json`), the run stops.
 - A run stopped by its cap fails with "cost limit reached". A chain stopped that way can be resumed with a higher cap: `auto resume <id> --max-cost 5`.
 - For a chain, the cap covers the whole chain. A resumed chain counts only what it spends itself.
-- With a cap, agent output is shown when each step finishes instead of live, because auto reads the cost from the agent's JSON output. Agents that don't report cost (most custom ones) can't be counted, and auto says so.
+- With a cap, agent output is shown when each step finishes instead of live, because auto reads the cost from the agent's JSON output.
+- **Only Claude Code reports a cost.** Gemini CLI and Codex report tokens without a price, and Copilot CLI and custom agents report nothing, so their steps can't be counted and run uncapped. auto says so before the run, in `--dry-run` and in `auto show`. A report whose cost leaves such steps out says so (`(partial: copilot reports no cost)`; `cost_partial` in the JSON totals), and each step's report names the `model` it asked for.
 
 ## On the dashboard
 

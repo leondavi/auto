@@ -88,6 +88,16 @@ impl Brand for Gemini {
             .then(|| "Gemini CLI can't keep one folder read-only".to_string())
     }
 
+    fn reads_allow_commands(&self) -> bool {
+        true
+    }
+
+    fn command_rule_gap(&self, pattern: &str, autonomy: Autonomy) -> Option<String> {
+        (autonomy == Autonomy::Edits)
+            .then(|| shell_prefix(pattern).1)
+            .flatten()
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = vec!["-p".to_string(), NUDGE.to_string()];
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -111,12 +121,9 @@ impl Brand for Gemini {
                 .collect();
             args.push(format!("--include-directories={}", dirs.join(",")));
         }
-        // Gemini allows shell commands by program prefix.
-        for pattern in &req.allow_commands {
-            args.push(format!(
-                "--allowed-tools=run_shell_command({})",
-                super::command_head(pattern)
-            ));
+        // Gemini allows shell commands by how they start.
+        for prefix in req.allow_commands.iter().filter_map(|p| shell_prefix(p).0) {
+            args.push(format!("--allowed-tools=run_shell_command({prefix})"));
         }
         super::session::apply("gemini", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
@@ -125,6 +132,45 @@ impl Brand for Gemini {
             stdin: Some(req.full_prompt()),
         }
     }
+}
+
+/// The start of a command that Gemini's `run_shell_command(<start>)` rule
+/// allows for an `allow_commands` pattern: its words up to the first one
+/// that is a pattern (a word like `status*` keeps `status`; an option like
+/// `--file=*` keeps nothing), and how that differs from the pattern (for
+/// the warning; `None` when it allows no more). `git status*` →
+/// `git status`; `git -C * log *` → `git -C`, which allows every `git -C`
+/// command. A pattern that starts with a pattern gets no rule: refused,
+/// never widened.
+fn shell_prefix(pattern: &str) -> (Option<String>, Option<String>) {
+    let words: Vec<&str> = super::command_words(pattern).collect();
+    let mut prefix: Vec<&str> = Vec::new();
+    let mut rest: &[&str] = &[];
+    for (i, word) in words.iter().enumerate() {
+        if !super::is_glob(word) {
+            prefix.push(word);
+            continue;
+        }
+        let literal = word.trim_end_matches('*');
+        if !literal.is_empty() && !super::is_glob(literal) && !literal.starts_with('-') {
+            prefix.push(literal);
+            rest = &words[i + 1..];
+        } else {
+            rest = &words[i..];
+        }
+        break;
+    }
+    if prefix.is_empty() {
+        let why = (!words.is_empty()).then(|| {
+            "Gemini CLI matches a command by how it starts, and this one starts with a pattern — no rule given, so the command is refused".to_string()
+        });
+        return (None, why);
+    }
+    let start = prefix.join(" ");
+    let gap = (!super::only_any(rest)).then(|| {
+        format!("Gemini CLI matches a command by how it starts: it allows every command that starts \"{start}\"")
+    });
+    (Some(start), gap)
 }
 
 fn approval_mode(autonomy: Autonomy) -> &'static str {
@@ -149,6 +195,45 @@ mod tests {
         assert_eq!(p.usage.input_tokens, Some(1000));
         assert_eq!(p.usage.output_tokens, Some(45));
         assert_eq!(p.usage.cache_read_tokens, Some(600));
+    }
+
+    #[test]
+    fn allowed_commands_match_by_how_they_start() {
+        let quiet = |p: &str, want: &str| {
+            assert_eq!(shell_prefix(p), (Some(want.to_string()), None), "{p}");
+        };
+        quiet("git status*", "git status");
+        quiet("git *", "git");
+        quiet("auto handover next*", "auto handover next");
+        quiet("cargo test", "cargo test");
+        quiet("GAME_SMOKE=1 godot *", "godot");
+        let (start, gap) = shell_prefix("git -C * log *");
+        assert_eq!(start.as_deref(), Some("git -C"));
+        assert!(gap.is_some_and(|g| g.contains("starts \"git -C\"")));
+        let (start, gap) = shell_prefix("python3 *check.py --out=* *");
+        assert_eq!(start.as_deref(), Some("python3"));
+        assert!(gap.is_some());
+        assert_eq!(
+            shell_prefix("pytest --rootdir=* *").0.as_deref(),
+            Some("pytest")
+        );
+        let (start, gap) = shell_prefix("*check.sh *");
+        assert_eq!(start, None);
+        assert!(gap.is_some_and(|g| g.contains("refused")));
+
+        let req = AgentRequest {
+            allow_commands: vec!["git status*".into(), "*check.sh".into()],
+            ..Default::default()
+        };
+        let args = Gemini.build(&req).args;
+        assert!(args.contains(&"--allowed-tools=run_shell_command(git status)".to_string()));
+        assert!(!args.iter().any(|a| a.contains("check")), "{args:?}");
+        assert!(Gemini
+            .command_rule_gap("git -C * log *", Autonomy::Edits)
+            .is_some());
+        assert!(Gemini
+            .command_rule_gap("git log*", Autonomy::Edits)
+            .is_none());
     }
 
     #[test]

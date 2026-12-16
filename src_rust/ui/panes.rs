@@ -851,14 +851,13 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
             let yes_no = |b: bool| if b { "yes" } else { "no" };
             lines.push(Line::from(""));
             section(&mut lines, "Supports");
-            kv(
-                &mut lines,
-                "usage",
-                &format!(
-                    "{} (tokens / cost in reports)",
-                    yes_no(brand.supports_structured())
-                ),
-            );
+            // Gemini and Codex report tokens but no price.
+            let usage = match (brand.supports_structured(), brand.reports_cost()) {
+                (_, true) => "yes (tokens and cost in reports)",
+                (true, false) => "tokens only (no cost, so --max-cost can't count it)",
+                (false, false) => "no (nothing in reports; --max-cost can't count it)",
+            };
+            kv(&mut lines, "usage", usage);
             kv(
                 &mut lines,
                 "export",

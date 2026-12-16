@@ -65,6 +65,12 @@ pub struct Totals {
     pub refused_units: usize,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
+    /// `usage.cost_usd` leaves out steps whose agent reported no cost.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cost_partial: bool,
+    /// Those agents, for the summary.
+    #[serde(skip)]
+    pub uncosted: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,7 +102,8 @@ pub fn report(
     let reason = broken_at.map(|i| links[i].problems.join("; "));
     let ran = reports.iter().flatten();
     let refused = ran.clone().map(|r| r.totals.refused).sum();
-    let refused_units = ran.map(|r| r.totals.refused_units).sum();
+    let refused_units = ran.clone().map(|r| r.totals.refused_units).sum();
+    let uncosted = crate::exec::report::uncosted(ran.flat_map(|r| &r.units));
     ChainReport {
         kind: "chain",
         chain: chain.name.clone(),
@@ -118,6 +125,8 @@ pub fn report(
             failed,
             refused,
             refused_units,
+            cost_partial: usage.cost_usd.is_some() && !uncosted.is_empty(),
+            uncosted,
             usage,
         },
         links: links
@@ -269,6 +278,14 @@ fn summary(r: &ChainReport) {
         .cost_usd
         .map(|c| format!(" · ${c:.2}"))
         .unwrap_or_default();
+    let cost = if r.totals.cost_partial {
+        format!(
+            "{cost}{}",
+            crate::exec::report::partial_text(&r.totals.uncosted)
+        )
+    } else {
+        cost
+    };
     let cost = match r.totals.refused {
         0 => cost,
         n => format!(

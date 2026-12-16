@@ -289,6 +289,7 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         kat_produce: None,
         kat_findings: None,
         chain_tools: None,
+        max_cost: args.max_cost,
     }
 }
 

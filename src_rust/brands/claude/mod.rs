@@ -43,13 +43,21 @@ impl Brand for Claude {
     }
 
     /// File edits are refused in every mode; with full autonomy its shell
-    /// commands aren't checked, so a command could still write there.
+    /// commands aren't checked, so a command could still write there. A
+    /// folder whose name a rule would read as a pattern can't be named in
+    /// one at all.
     fn read_only_gap(
         &self,
-        _dir: &std::path::Path,
+        dir: &std::path::Path,
         req: &AgentRequest,
         _workdir: &std::path::Path,
     ) -> Option<String> {
+        if !nameable(dir) {
+            return Some(
+                "Claude Code can't name it in a permission rule (its name has *, ?, [, ] or !)"
+                    .into(),
+            );
+        }
         (req.autonomy == Autonomy::Full).then(|| {
             "with full autonomy Claude Code refuses only file edits there, not shell commands that write"
                 .to_string()
@@ -57,6 +65,24 @@ impl Brand for Claude {
     }
 
     fn narrows_tools(&self) -> bool {
+        true
+    }
+
+    fn reads_allow_commands(&self) -> bool {
+        true
+    }
+
+    /// `Bash(<pattern>)` uses the same glob style as `allow_commands`.
+    fn command_rule_gap(&self, _pattern: &str, _autonomy: Autonomy) -> Option<String> {
+        None
+    }
+
+    fn reports_cost(&self) -> bool {
+        true
+    }
+
+    /// `--max-budget-usd`.
+    fn caps_cost_in_step(&self) -> bool {
         true
     }
 
@@ -81,7 +107,9 @@ impl Brand for Claude {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
-        for dir in &req.read_only_dirs {
+        // A folder a rule can't name gets none: as a pattern it could match
+        // other folders instead (`data[1]` matches `data1`), not itself.
+        for dir in req.read_only_dirs.iter().filter(|d| nameable(d)) {
             args.push("--disallowedTools".into());
             args.push(format!("Edit({}/**)", rule_path(dir)));
         }
@@ -144,6 +172,13 @@ fn rule_path(dir: &std::path::Path) -> String {
         }
         _ => format!("/{text}"),
     }
+}
+
+/// Can a permission rule name `dir`? Rules are gitignore-style patterns, so
+/// a folder named `data[1]` or `a*b` would be read as a pattern, not as
+/// itself. Escaping isn't relied on: such a folder is reported unenforced.
+fn nameable(dir: &std::path::Path) -> bool {
+    !dir.to_string_lossy().contains(['*', '?', '[', ']', '!'])
 }
 
 /// Claude Code's names for a flow's tools, comma-separated ("" for none).
@@ -224,6 +259,36 @@ mod tests {
         assert_eq!(
             rule_path(std::path::Path::new("C:\\Users\\a\\logs")),
             "//c/Users/a/logs"
+        );
+        assert_eq!(
+            Claude.read_only_gap(&PathBuf::from("/data/ref"), &req, &PathBuf::from("/w")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_folder_a_rule_would_read_as_a_pattern_is_not_enforced() {
+        let odd = PathBuf::from("/data/run[1]");
+        let req = AgentRequest {
+            read_only_dirs: vec![odd.clone()],
+            ..Default::default()
+        };
+        let args = Claude.build(&req).args;
+        // Readable, but no rule that could match other folders instead.
+        assert!(args.windows(2).any(|w| w == ["--add-dir", "/data/run[1]"]));
+        assert!(!args.iter().any(|a| a.starts_with("Edit(")), "{args:?}");
+        assert!(Claude
+            .read_only_gap(&odd, &req, &PathBuf::from("/w"))
+            .is_some_and(|w| w.contains("permission rule")));
+    }
+
+    #[test]
+    fn claude_reports_and_caps_cost() {
+        assert!(Claude.reports_cost() && Claude.caps_cost_in_step());
+        assert!(Claude.reads_allow_commands());
+        assert_eq!(
+            Claude.command_rule_gap("git -C * log *", Autonomy::Edits),
+            None
         );
     }
 

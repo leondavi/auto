@@ -42,6 +42,14 @@ impl Brand for Codex {
         Some(export::render(cmd))
     }
 
+    /// Codex has no command allowlist: under `edits` its sandbox lets the
+    /// agent run any command (writing only where the sandbox allows).
+    fn command_rule_gap(&self, _pattern: &str, autonomy: Autonomy) -> Option<String> {
+        (autonomy == Autonomy::Edits).then(|| {
+            "OpenAI Codex CLI doesn't read allow_commands: under edits it may run any command inside its sandbox".to_string()
+        })
+    }
+
     fn read_only_gap(
         &self,
         dir: &std::path::Path,
@@ -151,6 +159,17 @@ mod tests {
             .is_some_and(|w| w.contains("temp")));
         req.autonomy = Autonomy::Full;
         assert!(Codex.read_only_gap(&ro, &req, Path::new("/w")).is_some());
+    }
+
+    #[test]
+    fn allowed_commands_are_not_read_and_cost_is_not_reported() {
+        assert!(Codex
+            .command_rule_gap("git status*", Autonomy::Edits)
+            .is_some_and(|w| w.contains("any command")));
+        assert_eq!(Codex.command_rule_gap("git status*", Autonomy::Plan), None);
+        assert_eq!(Codex.command_rule_gap("git status*", Autonomy::Full), None);
+        // Tokens, but no price.
+        assert!(Codex.supports_structured() && !Codex.reports_cost());
     }
 
     #[test]

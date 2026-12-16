@@ -520,10 +520,24 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
         let seals: Vec<&crate::tree::Seal> =
             sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
         // A streamed run shows the plan's warnings in its header; a captured
-        // one must still say which read-only folders aren't enforced.
-        if ctx.output != Output::Tee {
+        // one (or a fallback agent) must still say which read-only folders
+        // aren't enforced, and what else this agent can't do of the run.
+        if ctx.output != Output::Tee || brand_id != &ctx.chain[0] {
             if let Some(w) = unenforced_warning(&plan) {
                 warn_once(ctx, w);
+            }
+            for w in &plan.gaps {
+                warn_once(ctx, w.clone());
+            }
+        }
+        // The run's cap can't count this agent's steps: said now, once (the
+        // cap may come from elsewhere than the plan knows, a chain's link).
+        if let Some(b) = &ctx.budget {
+            if let Some(w) = compose::cost_gap(brand.as_ref()) {
+                warn_once(ctx, w);
+            }
+            if !brand.reports_cost() && !ctx.quiet {
+                b.said_unpriced(brand.id());
             }
         }
         let hooks = live::gets_hooks(brand.as_ref(), &plan, ctx.notes.as_ref());
@@ -840,7 +854,7 @@ fn run_attempt(
             env: &env,
             workdir: &plan.workdir,
         };
-        req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
+        req.max_budget_usd = in_step_cap(ctx, brand);
         let mut report = run_step(ctx, &agent, &req, &step.label, t.unit);
         charge_own_share(&mut report, &req.session, &mut counted);
         // A hard note stopped the agent: continue the same step with it.
@@ -924,7 +938,7 @@ fn run_attempt(
                     };
                 }
             }
-            req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
+            req.max_budget_usd = in_step_cap(ctx, brand);
             report = run_step(ctx, &agent, &req, &step.label, t.unit);
             charge_own_share(&mut report, &req.session, &mut counted);
         }
@@ -1081,8 +1095,18 @@ fn admit(ctx: &Ctx) -> std::result::Result<(), String> {
     }
 }
 
-/// Run one agent step and report it: its output, usage and conversation.
-/// A hard note can stop it (`stopped_for_note`).
+/// What is left of the run's cost cap, for an agent CLI that can stop
+/// itself there (Claude Code's `--max-budget-usd`).
+fn in_step_cap(ctx: &Ctx, brand: &dyn Brand) -> Option<f64> {
+    ctx.budget
+        .as_ref()
+        .filter(|_| brand.caps_cost_in_step())
+        .map(|b| b.remaining())
+}
+
+/// Run one agent step and report it: its output, usage, conversation and
+/// the model it was asked to use. A hard note can stop it
+/// (`stopped_for_note`).
 fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) -> StepReport {
     let settings = ctx.ws.config.brand(a.brand.id());
     let assigned = brands::session::known_id(&req.session);
@@ -1111,11 +1135,13 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
                 brands::session::resume_line(a.brand.id(), id, &a.workdir.display().to_string())
             });
             rep.session = id;
+            rep.model.clone_from(&req.model);
             rep
         }
         Err(e) => StepReport {
             label: label.to_string(),
             error: Some(format!("{e:#}")),
+            model: req.model.clone(),
             ..StepReport::default()
         },
     }
@@ -1229,6 +1255,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         session: parsed.as_ref().and_then(|p| p.session_id.clone()),
         session_cost_usd: None,
         resume: None,
+        model: None,
         denied: parsed
             .as_ref()
             .map(|p| p.denied.clone())
@@ -1430,6 +1457,34 @@ fn short(paths: &[String]) -> String {
     } else {
         first
     }
+}
+
+/// `--dry-run`: what each fallback agent can't do of what the run asks
+/// (a real run plans a fallback only when it gets to it), each warning
+/// prefixed with the agent's id.
+pub fn fallback_gaps(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    fallback: &[String],
+) -> Vec<String> {
+    let Ok(chain) = brand_chain(ws, flow, base, fallback) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for id in chain.iter().skip(1) {
+        let opts = RunOptions {
+            brand: Some(id.clone()),
+            ..base.clone()
+        };
+        if let Ok(plan) = compose::plan(ws, cat, flow, &opts) {
+            for w in unenforced_warning(&plan).into_iter().chain(plan.gaps) {
+                out.push(format!("if it falls back to {id}: {w}"));
+            }
+        }
+    }
+    out
 }
 
 /// Print what would run without running it.
