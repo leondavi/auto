@@ -32,7 +32,8 @@ function agentCell(run, links) {
       : run.brand || (run.meta && run.meta.brand) || ((run.current || []).find((c) => c.brand) || {}).brand || "—";
   // Long lists ("claude vs codex vs gemini") may wrap; the table must fit.
   return h("span", { class: "agent-cell" }, name,
-    run.fallbacks > 0 ? [" ", badge("↪ fallback", "warn", `${plural(run.fallbacks, "unit")} rescued by a fallback agent`)] : null);
+    run.fallbacks > 0 ? [" ", badge("↪ fallback", "warn", `${plural(run.fallbacks, "unit")} rescued by a fallback agent`)] : null,
+    run.refused > 0 ? [" ", badge(`refused ${run.refused}`, "warn", `${plural(run.refused, "tool call")} refused for want of an approval, in ${plural(run.refused_units, "unit")} — see allow_commands`)] : null);
 }
 
 function flowCell(ctx, run, opts) {
@@ -324,6 +325,7 @@ function flowCard(name, f, rs, now) {
     rs.length ? h("div", { class: "stats" },
       stat("Runs", String(rs.length)),
       stat("Success", finished.length ? `${Math.round((100 * ok) / finished.length)}%` : "—"),
+      stat("Refused", finished.length ? `${finished.filter((r) => r.refused > 0).length} of ${finished.length}` : "—"),
       stat("Median", med == null ? "—" : fmtDuration(med)),
       stat("Cost", fmtCost(usage)),
       stat("Tokens", fmtTokens(usage)),

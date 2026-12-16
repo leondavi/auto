@@ -202,24 +202,61 @@ impl UnitReport {
     }
 }
 
+/// " · 3 tool calls refused" (in 2 of 5 runs), or nothing.
+pub fn refused_text(t: &Totals) -> String {
+    match (t.refused, t.refused_units) {
+        (0, _) => String::new(),
+        (n, u) if t.units > 1 => format!(
+            " · {n} tool call{} refused (in {u} of {} runs)",
+            if n == 1 { "" } else { "s" },
+            t.units
+        ),
+        (n, _) => format!(" · {n} tool call{} refused", if n == 1 { "" } else { "s" }),
+    }
+}
+
 /// Totals across all units.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Totals {
     pub units: usize,
     pub ok: usize,
     pub failed: usize,
+    /// Tool calls the agents were refused for want of an approval (each
+    /// unit's repeats counted once). Only Claude Code reports them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub refused: usize,
+    /// Units with at least one refused tool call.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub refused_units: usize,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+pub(crate) fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The whole run.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
+    /// `"flow"`; a chain's report says `"chain"`. Both reports share
+    /// `kind`, `id`, `status`, `ok`, `reason`, `totals` and `resume`.
+    pub kind: &'static str,
     pub flow: String,
     /// The run's `--tag`s.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The run's id in the run history (when history is on); the same as
+    /// `run_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// `"done"` or `"error"`, the values of the run history's record.
+    pub status: &'static str,
     pub ok: bool,
+    /// On a failed run: why, on one line (as `failure_summary`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub duration_ms: u64,
     pub totals: Totals,
     pub units: Vec<UnitReport>,
@@ -246,7 +283,17 @@ impl Report {
             .filter(|u| !u.reused)
             .fold(Usage::default(), |acc, u| acc.add(u.usage));
         let ok = units.iter().filter(|u| u.ok).count();
-        Report {
+        let refused: Vec<usize> = units
+            .iter()
+            .filter(|u| !u.reused)
+            .map(|u| u.denied().len())
+            .filter(|&n| n > 0)
+            .collect();
+        let mut report = Report {
+            kind: "flow",
+            id: None,
+            status: if ok == units.len() { "done" } else { "error" },
+            reason: None,
             tags: vec![],
             flow: flow.to_string(),
             ok: ok == units.len(),
@@ -255,6 +302,8 @@ impl Report {
                 units: units.len(),
                 ok,
                 failed: units.len() - ok,
+                refused: refused.iter().sum(),
+                refused_units: refused.len(),
                 usage,
             },
             units,
@@ -262,7 +311,15 @@ impl Report {
             resume: None,
             resumed_from: None,
             live_notes: Vec::new(),
-        }
+        };
+        report.reason = report.failure_summary();
+        report
+    }
+
+    /// Set the run's history id (`id` and `run_id`).
+    pub fn set_id(&mut self, id: Option<String>) {
+        self.id.clone_from(&id);
+        self.run_id = id;
     }
 
     /// Why the run failed, on one line: how many units failed and the first
@@ -321,10 +378,14 @@ impl Report {
                         term::muted("rechecked, no agent")
                     );
                 } else if u.ok {
+                    let refused = match u.denied().len() {
+                        0 => String::new(),
+                        n => format!(" · {n} refused"),
+                    };
                     eprintln!(
                         "  {} {what}  {}",
                         term::green("✓"),
-                        term::muted(&format!("{brand} · {}", secs(u.duration_ms)))
+                        term::muted(&format!("{brand} · {}{refused}", secs(u.duration_ms)))
                     );
                 } else {
                     eprintln!("  {} {what}  {}", term::red("✗"), term::muted(&u.failure()));
@@ -334,7 +395,7 @@ impl Report {
         let usage = usage_text(&self.totals.usage);
         let kept = self.units.iter().filter(|u| u.reused).count();
         let line = format!(
-            "{} of {} ok{} · {}{}",
+            "{} of {} ok{}{} · {}{}",
             self.totals.ok,
             self.totals.units,
             if kept > 0 {
@@ -342,6 +403,7 @@ impl Report {
             } else {
                 String::new()
             },
+            refused_text(&self.totals),
             secs(self.duration_ms),
             if usage.is_empty() {
                 String::new()
@@ -376,11 +438,12 @@ impl Report {
     /// GitHub-flavoured Markdown for CI job summaries.
     pub fn markdown(&self) -> String {
         let mut md = format!(
-            "### {} auto · `{}`\n\n**{} of {} ok** · {}{}\n\n",
+            "### {} auto · `{}`\n\n**{} of {} ok**{} · {}{}\n\n",
             if self.ok { "✅" } else { "❌" },
             self.flow,
             self.totals.ok,
             self.totals.units,
+            refused_text(&self.totals),
             secs(self.duration_ms),
             match usage_text(&self.totals.usage) {
                 u if u.is_empty() => String::new(),

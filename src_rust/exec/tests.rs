@@ -382,6 +382,38 @@ fn outputs_outside_the_workdir_get_write_access() {
 }
 
 #[test]
+fn an_outputs_missing_folder_inside_the_workdir_is_created_before_the_step() {
+    // An agent whose file tool can't make folders (Copilot CLI's), or with
+    // no shell for `mkdir`, must still be able to write a declared output.
+    let (ws, root) = fixture(
+        "outdir",
+        "cat > /dev/null; test -d reports/new && echo ok > reports/new/r.md",
+    );
+    fs::write(
+        root.join("flows/f.json"),
+        r#"{"prompts":["p"],"workdir":"work","outputs":["reports/new/r.md"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+    let want = root.join("work/reports/new");
+    assert!(plan.create_dirs.contains(&want), "{:?}", plan.create_dirs);
+    assert!(!want.exists(), "planning must not touch the disk");
+    let x = ExecOptions {
+        capture: true,
+        quiet: true,
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("f").unwrap(), &base, &x).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+    assert!(want.join("r.md").is_file());
+}
+
+#[test]
 fn failing_check_fails_the_run() {
     let (ws, root) = fixture("check", "cat > /dev/null");
     let x = ExecOptions {

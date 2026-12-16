@@ -25,8 +25,13 @@ pub struct ChainReport {
     pub chain: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The chain's id in the run history; the same as `chain_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chain_id: Option<String>,
+    /// `"done"` or `"error"`, as in a flow's report.
+    pub status: &'static str,
     pub ok: bool,
     /// The link that broke (1-based), and why.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,6 +57,12 @@ pub struct Totals {
     pub units: usize,
     pub ok: usize,
     pub failed: usize,
+    /// Tool calls refused across the links that ran in this run.
+    #[serde(skip_serializing_if = "crate::exec::report::is_zero")]
+    pub refused: usize,
+    /// Units (across those links) with a refused tool call.
+    #[serde(skip_serializing_if = "crate::exec::report::is_zero")]
+    pub refused_units: usize,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
 }
@@ -83,6 +94,9 @@ pub fn report(
         .filter(|l| matches!(l.status.as_str(), "failed" | "broken"))
         .count();
     let reason = broken_at.map(|i| links[i].problems.join("; "));
+    let ran = reports.iter().flatten();
+    let refused = ran.clone().map(|r| r.totals.refused).sum();
+    let refused_units = ran.map(|r| r.totals.refused_units).sum();
     ChainReport {
         kind: "chain",
         chain: chain.name.clone(),
@@ -90,7 +104,9 @@ pub fn report(
         resume: broken_at
             .and(chain_id.as_ref())
             .map(|id| format!("auto resume {id}")),
+        id: chain_id.clone(),
         chain_id,
+        status: if broken_at.is_none() { "done" } else { "error" },
         ok: broken_at.is_none(),
         broken_at: broken_at.map(|i| i + 1),
         reason,
@@ -100,12 +116,20 @@ pub fn report(
             units: links.len(),
             ok: ok_links,
             failed,
+            refused,
+            refused_units,
             usage,
         },
         links: links
             .into_iter()
             .zip(reports)
-            .map(|(link, report)| LinkReport { link, report })
+            .map(|(link, mut report)| {
+                // A link's own flow report carries its run's id too.
+                if let Some(r) = report.as_mut().filter(|r| r.id.is_none()) {
+                    r.set_id(link.run_id.clone());
+                }
+                LinkReport { link, report }
+            })
             .collect(),
         live_notes: Vec::new(),
     }
@@ -245,6 +269,13 @@ fn summary(r: &ChainReport) {
         .cost_usd
         .map(|c| format!(" · ${c:.2}"))
         .unwrap_or_default();
+    let cost = match r.totals.refused {
+        0 => cost,
+        n => format!(
+            "{cost} · {n} tool call{} refused",
+            if n == 1 { "" } else { "s" }
+        ),
+    };
     eprintln!();
     match r.broken_at {
         None => {

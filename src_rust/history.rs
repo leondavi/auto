@@ -1051,6 +1051,10 @@ pub struct Summary {
     /// (listings carry no unit details to find it in).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_limit: Option<String>,
+    /// Tool calls refused for want of an approval (each unit's repeats
+    /// counted once), and the units that had any.
+    pub refused: usize,
+    pub refused_units: usize,
 }
 
 #[derive(Deserialize, Default)]
@@ -1082,6 +1086,7 @@ struct AttemptLite {
 #[serde(default)]
 struct StepLite {
     usage: Usage,
+    denied: Vec<String>,
 }
 
 fn summarize(mut record: RunRecord) -> Summary {
@@ -1101,6 +1106,7 @@ fn summarize(mut record: RunRecord) -> Summary {
     // Listings don't need every unit's targets.
     record.planned = Vec::new();
     let (mut retries, mut fallbacks) = (0, 0);
+    let (mut refused, mut refused_units) = (0, 0);
     let mut cost_limit: Option<String> = None;
     let mut by_brand: BTreeMap<String, BrandAgg> = BTreeMap::new();
     for v in std::mem::take(&mut record.units) {
@@ -1113,6 +1119,19 @@ fn summarize(mut record: RunRecord) -> Summary {
             continue;
         }
         retries += u.attempts.iter().filter(|a| a.attempt > 1).count();
+        let mut denied: Vec<&str> = Vec::new();
+        for d in u
+            .attempts
+            .iter()
+            .flat_map(|a| &a.steps)
+            .flat_map(|s| &s.denied)
+        {
+            if !denied.contains(&d.as_str()) {
+                denied.push(d);
+            }
+        }
+        refused += denied.len();
+        refused_units += usize::from(!denied.is_empty());
         let first = u.attempts.first().map(|a| a.brand.as_str());
         if u.ok && u.brand.as_deref() != first {
             fallbacks += 1;
@@ -1155,6 +1174,8 @@ fn summarize(mut record: RunRecord) -> Summary {
         fallbacks,
         by_brand,
         cost_limit,
+        refused,
+        refused_units,
     }
 }
 

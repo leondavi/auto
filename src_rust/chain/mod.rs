@@ -525,6 +525,21 @@ pub fn execute(
                     links[i].findings = Some(record);
                 }
             } else {
+                if record.claims_dropped > 0 && !args.json {
+                    crate::term::warn(&format!(
+                        "link {}'s findings lost {} of {} claims to the {} budget — the next link gets the first {} and can read the rest in {}; raise \"max_bytes\" to keep them",
+                        i + 1,
+                        record.claims_dropped,
+                        record.claims + record.claims_dropped,
+                        crate::kat::gate::size(record.max_bytes),
+                        record.claims,
+                        record
+                            .file
+                            .as_deref()
+                            .map(|f| Path::new(f).with_file_name(findings::WHOLE_FILE).display().to_string())
+                            .unwrap_or_else(|| "the whole packet".into())
+                    ));
+                }
                 if record.verdict == "none" && !args.json {
                     crate::term::warn(&format!(
                         "link {} hands no findings to link {}: {}",

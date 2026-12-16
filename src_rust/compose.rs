@@ -385,6 +385,19 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 || base.add_dirs.iter().any(|d| dir.starts_with(d))
                 || read_only.iter().any(|d| dir.starts_with(d));
             if covered || dir.as_os_str().is_empty() {
+                // An output inside a folder the agent may write gets its
+                // missing parent folders made before the step: not every
+                // agent's file tool can create one (Copilot CLI's can't),
+                // and an agent without a shell has no `mkdir`. Only the
+                // parent: the output itself must still be written.
+                if kind == Access::Output
+                    && covered
+                    && !dir.is_dir()
+                    && !read_only.iter().any(|d| dir.starts_with(d))
+                    && !create_dirs.contains(&dir)
+                {
+                    create_dirs.push(dir.clone());
+                }
                 continue;
             }
             if too_broad(&dir) {

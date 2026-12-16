@@ -183,13 +183,47 @@ fn open_questions_and_first_leads_outlast_claims_when_trimming() {
     assert_eq!(
         a.hypotheses.len(),
         1,
-        "the first hypotheses outlast every claim but the first"
+        "the first hypotheses outlast every claim past the third"
     );
     assert_eq!(
         a.open_questions.len(),
         2,
         "every open question is delivered while claims can still go"
     );
+}
+
+#[test]
+fn a_reviewers_first_three_claims_outlast_the_leads_when_trimming() {
+    // A reviewer's must-fix list is its first claims: they go after the
+    // hypotheses and where-to-look entries, never before.
+    let (_dir, mut ctx) = folder("mustfix", LOG);
+    let claims: Vec<String> = (0..10)
+        .map(|i| {
+            format!(
+                r#"{{"claim": "MUST-FIX {i} {}", "evidence": [{{"path": "log.txt", "exact": "step=20 loss=1.92"}}]}}"#,
+                "x".repeat(150)
+            )
+        })
+        .collect();
+    let leads: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                r#"{{"claim": "guess {i} {}", "test": "t"}}"#,
+                "h".repeat(300)
+            )
+        })
+        .collect();
+    let raw = format!(
+        r#"{{"summary": "s", "claims": [{}], "hypotheses": [{}]}}"#,
+        claims.join(","),
+        leads.join(",")
+    );
+    ctx.max_bytes = 3200;
+    let a = admit(&raw, &ctx).unwrap();
+    assert_eq!(a.verdict, "trimmed");
+    assert_eq!(a.claims.len(), 3, "{:?}", a.notes);
+    assert!(a.hypotheses.len() < 3, "leads went before the top claims");
+    assert!(a.claims[2].claim.starts_with("MUST-FIX 2"));
 }
 
 #[test]

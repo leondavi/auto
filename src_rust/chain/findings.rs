@@ -26,7 +26,7 @@ use crate::kat::{self, fresh, gate, quote::Roots, render, HandoffChain, Held, Ka
 const PACKET_FILE: &str = "kat.json";
 const RAW_FILE: &str = "kat.raw.txt";
 /// A trimmed packet's whole version, as checked (read with `auto kat show`).
-const WHOLE_FILE: &str = "kat.whole.json";
+pub(crate) const WHOLE_FILE: &str = "kat.whole.json";
 
 /// The packet budget when link `i` hands findings on (`None`: it doesn't).
 /// The link's own `"kat"` wins over its flow's. The last link has nobody
@@ -195,6 +195,9 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
             packet: admitted,
             whole,
         }) => {
+            let claims_dropped = whole
+                .as_ref()
+                .map_or(0, |w| w.claims.len().saturating_sub(admitted.claims.len()));
             if let Some(w) = whole {
                 let json = serde_json::to_string_pretty(&w).unwrap_or_default() + "\n";
                 save(&folder, WHOLE_FILE, &json);
@@ -209,6 +212,7 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
                     max_bytes: admitted.max_bytes,
                     claims: admitted.claims.len(),
                     hypotheses: admitted.hypotheses.len(),
+                    claims_dropped,
                     notes: admitted.notes.clone(),
                 },
                 None => refused(
