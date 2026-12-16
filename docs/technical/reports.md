@@ -4,10 +4,13 @@
 
 ```json
 {
+  "kind": "flow",
   "flow": "polish_docs",
+  "id": "20261216-101500-1230000-4f2a",
+  "status": "done",
   "ok": true,
   "duration_ms": 41210,
-  "totals": { "units": 2, "ok": 2, "failed": 0,
+  "totals": { "units": 2, "ok": 2, "failed": 0, "refused": 1, "refused_units": 1,
               "usage": { "input_tokens": 120400, "output_tokens": 4100, "cost_usd": 0.142 } },
   "units": [
     {
@@ -38,7 +41,9 @@
 - **usage** appears when the agent CLI reports it: Claude Code reports tokens and cost; Gemini CLI and Codex report tokens; Copilot CLI reports neither. Fields that are unknown are omitted, never guessed. `input_tokens` counts every prompt token; `cache_read_tokens` and `cache_write_tokens` say how many of them the provider's prompt cache served and wrote (Claude Code reports both, Codex and Gemini CLI the reads). Cache writes cost more than plain input and reads a small fraction of it, so a run's cost depends more on them than on the total. A step that continued a conversation (a retry, a step continued after a note or after stopping at the cost cap, `auto resume --continue`) is charged only what it added: Claude Code reports a continued conversation's cost including the one it continued, which auto had counted already, so that total is kept as the step's `session_cost_usd`.
 - **output** is the agent's final message. When a step fails, **error** says why: the agent's own `AUTO_FAILED:` reason, "timed out", the exit code with the end of stderr, or the signal that ended the agent (e.g. `terminated by signal 9 (SIGKILL: …)`). A check stopped by `--timeout` ends its output with "timed out after Ns".
 - **reason** appears on a failed unit: one short line saying why it failed (the last attempt's error, a failing check's last line, or the failed step's error), so you don't have to dig through the attempts.
-- **run_id** is the run's id in the run history (when history is on). On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
+- **kind**, **id** and **status** are the same in flow and chain reports: `kind` is `flow` or `chain`, `id` is the run's id in the run history (when history is on), and `status` is `done` or `error`, as in the run's history record. A failed run also has a top-level **reason**, one line saying why. So a script can read `.id`, `.status`, `.ok`, `.reason`, `.totals` and `.resume` without asking which kind of run it was.
+- **totals.refused** counts the tool calls the agents were refused for want of an approval (a command not in `allow_commands`, say), each unit's repeats once, and **totals.refused_units** the units that had any. Both are left out when zero. Each step lists its own as **denied**. Only Claude Code reports refused calls. The terminal summary and the dashboard show the count too.
+- **run_id** is the run's id in the run history (when history is on); the same as `id`. On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
 - **live_notes** lists the notes added while the run ran (`auto note`; see [Live notes](../guides/live-notes.md)): `{id, level, text, file?, added_at, units?, from_agent?, deliveries: [{link?, unit, at, how}], status}`. `level` is `soft`, `now` or `hard`; `status` is `delivered` or `not delivered` (it never reached an agent). Absent when there were none. Chain reports have it too.
 - A step a hard note stopped has `"stopped_for_note": true` and no `error`: the step went on with the note (the next step in the list), and it isn't a failed attempt.
 - A step Claude Code stopped at the run's cost cap has `"stopped_for_cost": true`. While the run has money left (or the cap was raised), the next step in the list continues the same conversation and the attempt goes on, up to three times in one step; if not, if the conversation can't be continued, or if it stops a fourth time, the run stops and the attempt fails with "cost limit reached".
@@ -48,12 +53,13 @@
 
 ## Chain reports
 
-A chain's `--json` / `--report` has the same `ok` and `totals` (`units` = links) as a flow report, plus:
+A chain's `--json` / `--report` has the same `kind`, `id`, `status`, `ok`, `reason`, `resume` and `totals` (`units` = links; `refused` and `refused_units` across the links that ran) as a flow report, plus:
 
 ```text
 kind            "chain"
 chain           the chain's name (or "a → b" for --then)
-chain_id        its run id (resume it with `auto resume <id>`)
+id, chain_id    its run id (resume it with `auto resume <id>`)
+status          done · error
 broken_at       the link that broke (1-based), when it broke
 reason          why
 resume          the exact command to continue
@@ -62,7 +68,7 @@ live_notes      notes added while it ran (as in a flow report)
 links[]         per link: flow, status (ok · failed · broken · skipped · reused),
                 inputs, handover (files passed on), problems, check, check_ok,
                 changed, duration_ms, usage, run_id, kat, findings,
-                and `report` (its flow report)
+                and `report` (its flow report, with the link's run id as `id`)
 ```
 
 ### Findings (KAT)
@@ -97,6 +103,8 @@ bytes        their size at the gate, with room kept for the freshness labels
              added on delivery
 max_bytes    the budget it had to fit (12288 unless the link or flow sets another)
 claims       claims that kept their checked evidence
+claims_dropped  claims the budget cut (absent when none); the terminal warns
+             too, and the whole packet beside `file` still has them
 hypotheses   hypotheses, including claims auto demoted
 notes        in plain words: each demotion, each part left out, or why it was refused
 ```

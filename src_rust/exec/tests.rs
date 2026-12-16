@@ -1345,6 +1345,18 @@ fn a_continued_conversation_is_charged_only_for_what_it_added() {
     let mut own_only = step("e", 0.0005);
     charge_own_share(&mut own_only, &resumed("c"), &mut counted);
     assert_eq!(own_only.usage.cost_usd, Some(0.0005));
+    // A fork a hard note killed prints no cost, but carries what was
+    // counted forward: the fork after it is charged only what it added.
+    let mut killed = StepReport {
+        session: Some("f".into()),
+        ..StepReport::default()
+    };
+    charge_own_share(&mut killed, &resumed("c"), &mut counted);
+    assert_eq!(killed.usage.cost_usd, None);
+    assert_eq!(killed.session_cost_usd, Some(0.0020));
+    let mut after = step("g", 0.0026);
+    charge_own_share(&mut after, &resumed("f"), &mut counted);
+    assert!((after.usage.cost_usd.unwrap() - 0.0006).abs() < 1e-12);
 }
 
 #[test]

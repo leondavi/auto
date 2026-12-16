@@ -613,7 +613,10 @@ fn retry_session(
         return None;
     }
     let gate_only = a.check.is_none()
-        && a.steps.iter().all(|s| s.ok)
+        && a.steps
+            .iter()
+            .filter(|s| !s.stopped_for_note && !s.stopped_for_cost)
+            .all(|s| s.ok)
         && a.error
             .as_deref()
             .is_some_and(|e| e.starts_with(FINDINGS_REFUSED));
@@ -660,6 +663,11 @@ fn charge_own_share(
         } else {
             total
         });
+    } else if report.usage.cost_usd.is_none() && report.session.is_some() {
+        // A step that printed no cost (stopped by a hard note, timed out)
+        // still carries its conversation's counted total forward, so the
+        // fork after it isn't charged the whole conversation again.
+        report.session_cost_usd = before;
     }
     counted.extend(conversation_costs(std::slice::from_ref(report)));
 }
@@ -805,7 +813,13 @@ fn run_attempt(
         // raised (a person at the terminal), continue the same conversation.
         let mut cost_stops = 0;
         while report.stopped_for_note || report.stopped_for_cost {
-            if let Some(b) = &ctx.budget {
+            // A step a note stopped prints no cost: that is no reason to
+            // say the agent never reports one.
+            if let Some(b) = ctx
+                .budget
+                .as_ref()
+                .filter(|_| report.usage.cost_usd.is_some() || !report.stopped_for_note)
+            {
                 b.add(&report.usage, brand.id());
             }
             let cost_stop = report.stopped_for_cost;
