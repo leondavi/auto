@@ -1388,3 +1388,65 @@ printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true
         "{error}"
     );
 }
+
+#[test]
+fn a_cost_cap_an_agent_can_t_count_is_said_before_the_run() {
+    let (ws, root) = fixture("cost-gap", "cat > /dev/null");
+    fs::write(
+        root.join("flows/c.json"),
+        r#"{"prompts":["p"],"allow_commands":["python -m pytest *"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("c").unwrap();
+    let opts = |brand: &str, max_cost: Option<f64>| RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        brand: Some(brand.into()),
+        max_cost,
+        ..Default::default()
+    };
+    let uncounted =
+        "--max-cost can't count copilot's steps (it reports no cost); they run uncapped";
+    let copilot = compose::plan(&ws, &cat, flow, &opts("copilot", Some(2.0))).unwrap();
+    assert!(
+        copilot.gaps.iter().any(|w| w == uncounted),
+        "{:?}",
+        copilot.gaps
+    );
+    let json = dry_run_json(&ws, &copilot, &[]).unwrap();
+    let warnings = json["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w == uncounted), "{warnings:?}");
+    // Its rule for the command is wider than the entry: said too.
+    let wider =
+        "allow_commands \"python -m pytest *\": GitHub Copilot CLI can match only \"python\"";
+    assert!(warnings
+        .iter()
+        .any(|w| w.as_str().is_some_and(|w| w.starts_with(wider))));
+    // No cap, no cost warning; Claude Code counts (and caps) its own steps.
+    let uncapped = compose::plan(&ws, &cat, flow, &opts("copilot", None)).unwrap();
+    assert!(!uncapped.warnings.iter().any(|w| w.contains("--max-cost")));
+    let claude = compose::plan(&ws, &cat, flow, &opts("claude", Some(2.0))).unwrap();
+    assert!(
+        !claude.warnings.iter().any(|w| w.contains("--max-cost")),
+        "{:?}",
+        claude.warnings
+    );
+    assert!(claude.gaps.is_empty(), "{:?}", claude.gaps);
+    // A flow's own cap counts too, and a dry run names a fallback's gaps.
+    fs::write(
+        root.join("flows/d.json"),
+        r#"{"prompts":["p"],"max_cost":1,"fallback":["codex"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("d").unwrap();
+    let base = opts("claude", None);
+    assert!(compose::plan(&ws, &cat, flow, &base)
+        .unwrap()
+        .gaps
+        .is_empty());
+    assert_eq!(
+        fallback_gaps(&ws, &cat, flow, &base, &[]),
+        ["if it falls back to codex: --max-cost can't count codex's steps (it reports no cost); they run uncapped"]
+    );
+}

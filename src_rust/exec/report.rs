@@ -28,6 +28,10 @@ pub struct StepReport {
     #[serde(skip_serializing_if = "is_false")]
     pub stopped_for_cost: bool,
     pub duration_ms: u64,
+    /// The model the step asked for (flow, `--model` or the agent's
+    /// settings); none: the agent CLI's own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
     /// The agent's final message (captured runs only).
@@ -230,6 +234,41 @@ pub struct Totals {
     pub refused_units: usize,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
+    /// `usage.cost_usd` leaves out steps whose agent reported no cost
+    /// ([`uncosted`]): the run cost more than it says.
+    #[serde(skip_serializing_if = "is_false")]
+    pub cost_partial: bool,
+}
+
+/// The agents (ids) of steps that ran to an exit in `units` without
+/// reporting a cost (Copilot, custom agents; Gemini and Codex report
+/// tokens only), in the order they first appear. Kept units ran in an
+/// earlier run.
+pub fn uncosted<'a>(units: impl IntoIterator<Item = &'a UnitReport>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in units
+        .into_iter()
+        .filter(|u| !u.reused)
+        .flat_map(|u| &u.attempts)
+    {
+        let unpriced = a
+            .steps
+            .iter()
+            .any(|s| s.exit_code.is_some() && s.usage.cost_usd.is_none());
+        if unpriced && !out.contains(&a.brand) {
+            out.push(a.brand.clone());
+        }
+    }
+    out
+}
+
+/// " (partial: copilot reports no cost)", or nothing.
+pub fn partial_text(brands: &[String]) -> String {
+    match brands {
+        [] => String::new(),
+        [one] => format!(" (partial: {one} reports no cost)"),
+        many => format!(" (partial: {} report no cost)", many.join(", ")),
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -304,6 +343,7 @@ impl Report {
                 failed: units.len() - ok,
                 refused: refused.iter().sum(),
                 refused_units: refused.len(),
+                cost_partial: usage.cost_usd.is_some() && !uncosted(&units).is_empty(),
                 usage,
             },
             units,
@@ -314,6 +354,15 @@ impl Report {
         };
         report.reason = report.failure_summary();
         report
+    }
+
+    /// Tokens, cache and cost, saying when the cost leaves steps out.
+    fn usage_line(&self) -> String {
+        let mut text = usage_text(&self.totals.usage);
+        if self.totals.cost_partial {
+            text.push_str(&partial_text(&uncosted(&self.units)));
+        }
+        text
     }
 
     /// Set the run's history id (`id` and `run_id`).
@@ -392,7 +441,7 @@ impl Report {
                 }
             }
         }
-        let usage = usage_text(&self.totals.usage);
+        let usage = self.usage_line();
         let kept = self.units.iter().filter(|u| u.reused).count();
         let line = format!(
             "{} of {} ok{}{} · {}{}",
@@ -445,7 +494,7 @@ impl Report {
             self.totals.units,
             refused_text(&self.totals),
             secs(self.duration_ms),
-            match usage_text(&self.totals.usage) {
+            match self.usage_line() {
                 u if u.is_empty() => String::new(),
                 u => format!(" · {u}"),
             }
@@ -603,6 +652,67 @@ mod tests {
         assert!(md.contains("| ✅ | a.md | claude | 1.5s | 100 / 20 | $0.0100 |"));
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["totals"]["failed"], 1);
+    }
+
+    /// A unit whose one step ran with `brand` and `model`, costing `cost`.
+    fn ran(brand: &str, model: Option<&str>, cost: Option<f64>) -> UnitReport {
+        let usage = Usage {
+            cost_usd: cost,
+            input_tokens: Some(10),
+            ..Usage::default()
+        };
+        UnitReport {
+            ok: true,
+            brand: Some(brand.into()),
+            usage,
+            attempts: vec![Attempt {
+                brand: brand.into(),
+                attempt: 1,
+                ok: true,
+                steps: vec![StepReport {
+                    ok: true,
+                    exit_code: Some(0),
+                    model: model.map(str::to_string),
+                    usage,
+                    ..StepReport::default()
+                }],
+                ..Attempt::default()
+            }],
+            ..UnitReport::default()
+        }
+    }
+
+    #[test]
+    fn a_cost_that_leaves_out_steps_is_marked_partial() {
+        let mixed = Report::new(
+            "f",
+            vec![
+                ran("claude", Some("opus"), Some(0.5)),
+                ran("copilot", None, None),
+            ],
+            Duration::ZERO,
+        );
+        assert!(mixed.totals.cost_partial);
+        assert_eq!(
+            mixed.usage_line(),
+            "20 / ? tokens · $0.5000 (partial: copilot reports no cost)"
+        );
+        let json = serde_json::to_value(&mixed).unwrap();
+        assert_eq!(json["totals"]["cost_partial"], true);
+        assert_eq!(json["units"][0]["attempts"][0]["steps"][0]["model"], "opus");
+        assert!(json["units"][1]["attempts"][0]["steps"][0]
+            .get("model")
+            .is_none());
+        // Every step priced, or none: nothing partial to say.
+        for units in [
+            vec![ran("claude", None, Some(0.1))],
+            vec![ran("gemini", None, None)],
+        ] {
+            let r = Report::new("f", units, Duration::ZERO);
+            assert!(!r.totals.cost_partial);
+            let json = serde_json::to_value(&r).unwrap();
+            assert!(json["totals"].get("cost_partial").is_none());
+        }
     }
 
     /// A failed unit whose (only) attempt failed with `error`.

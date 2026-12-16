@@ -41,6 +41,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         kat_produce: None,
         kat_findings: None,
         chain_tools: None,
+        max_cost: args.max_cost,
     }
 }
 
@@ -80,7 +81,9 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     let base = run_options(&args);
 
     if args.dry_run {
-        let plan = compose::plan(ws, &cat, flow, &base)?;
+        let mut plan = compose::plan(ws, &cat, flow, &base)?;
+        let fallback = exec::fallback_gaps(ws, &cat, flow, &base, &args.fallback);
+        plan.warnings.extend(fallback);
         if args.json {
             let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
             let value = exec::dry_run_json(ws, &plan, &checks)?;

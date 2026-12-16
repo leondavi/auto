@@ -106,6 +106,10 @@ pub fn show_json(ws: &Workspace, name: &str) -> Result<()> {
     let flow = cat.require_flow(name)?;
     let mut v = flow_json(flow, true, &cat);
     v["default_brand"] = serde_json::json!(ws.config.default_brand);
+    if !flow.is_chain() {
+        // What the flow's agent can't do of what the flow asks.
+        v["warnings"] = serde_json::json!(crate::compose::flow_gaps(ws, flow));
+    }
     println!("{}", serde_json::to_string_pretty(&v)?);
     Ok(())
 }
@@ -305,6 +309,18 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
                 "  {:<14} {need}  {}",
                 term::silver(&format!("--var {}=…", v.name)),
                 term::muted(&v.description)
+            );
+        }
+    }
+    // What the flow's agent can't do of what the flow asks.
+    let gaps = crate::compose::flow_gaps(ws, flow);
+    if !gaps.is_empty() {
+        println!("\n  {}", term::accent("Warnings"));
+        for w in &gaps {
+            println!(
+                "  {} {}",
+                term::paint("!", term::palette::AMBER, true),
+                term::muted(w)
             );
         }
     }

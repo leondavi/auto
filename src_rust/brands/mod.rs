@@ -67,17 +67,21 @@ pub struct AgentRequest {
     pub shared_tools: Option<Vec<crate::catalog::Tool>>,
 }
 
-/// The program a command pattern starts with (`python3 *x.py *` →
-/// `python3`), after any leading `NAME=value` environment settings
-/// (`GAME_SMOKE=1 godot *` → `godot`).
-pub(crate) fn command_head(pattern: &str) -> &str {
-    command_words(pattern).next().unwrap_or(pattern)
-}
-
 /// A command pattern's words from its program on (leading `NAME=value`
-/// environment settings skipped).
+/// environment settings skipped: `GAME_SMOKE=1 godot *` → `godot`, `*`).
 pub(crate) fn command_words(pattern: &str) -> impl Iterator<Item = &str> {
     pattern.split_whitespace().skip_while(|w| is_assignment(w))
+}
+
+/// Does a word of a command pattern match more than itself (`*`, `?`, `[`)?
+pub(crate) fn is_glob(word: &str) -> bool {
+    word.contains(['*', '?', '['])
+}
+
+/// Are the words after a command's matched part nothing, or one `*` (any
+/// arguments)? Then a rule on that part allows what the pattern allows.
+pub(crate) fn only_any(rest: &[&str]) -> bool {
+    matches!(rest, [] | ["*"])
 }
 
 /// `NAME=value` (a shell variable set for one command).
@@ -197,6 +201,45 @@ pub trait Brand: Send + Sync {
         false
     }
 
+    /// Does this CLI take `allow_commands` as the commands it may run, and
+    /// refuse the rest under `edits` (a headless run can't approve them)?
+    /// Then the prompt lists them, and they are what can reach a read-only
+    /// folder past its file-edit rules.
+    fn reads_allow_commands(&self) -> bool {
+        false
+    }
+
+    /// Can this CLI allow exactly the commands `pattern` (an
+    /// `allow_commands` entry) matches, under `autonomy`? `None` when it
+    /// can, or when autonomy makes the list moot (`plan` gets none, `full`
+    /// runs anything); otherwise what it does instead, in a few words, for
+    /// the warning. Brands must not claim more than their CLI matches.
+    fn command_rule_gap(&self, _pattern: &str, autonomy: Autonomy) -> Option<String> {
+        (autonomy == Autonomy::Edits).then(|| {
+            format!(
+                "{} has no setting for allowed commands",
+                self.display_name()
+            )
+        })
+    }
+
+    /// Does this CLI report what a step cost in US dollars? Only then can
+    /// `--max-cost` count its steps (tokens alone have no price here).
+    fn reports_cost(&self) -> bool {
+        false
+    }
+
+    /// Can this CLI stop itself at a cost (`AgentRequest::max_budget_usd`),
+    /// so a cap holds inside a step and not only between steps?
+    fn caps_cost_in_step(&self) -> bool {
+        false
+    }
+
+    /// Does `AgentRequest::autonomy` reach the CLI as a permission setting?
+    fn honors_autonomy(&self) -> bool {
+        true
+    }
+
     fn is_custom(&self) -> bool {
         false
     }
@@ -303,10 +346,12 @@ mod tests {
 
     #[test]
     fn a_command_s_program_comes_after_its_environment_settings() {
-        assert_eq!(command_head("python3 -I *x.py *"), "python3");
-        assert_eq!(command_head("GAME_SMOKE=1 godot *"), "godot");
-        assert_eq!(command_head("A=1 B_2=* cargo test*"), "cargo");
-        assert_eq!(command_head("--flag=x run"), "--flag=x");
+        let head = |p| command_words(p).next();
+        assert_eq!(head("python3 -I *x.py *"), Some("python3"));
+        assert_eq!(head("GAME_SMOKE=1 godot *"), Some("godot"));
+        assert_eq!(head("A=1 B_2=* cargo test*"), Some("cargo"));
+        assert_eq!(head("--flag=x run"), Some("--flag=x"));
+        assert!(only_any(&[]) && only_any(&["*"]) && !only_any(&["log", "*"]));
     }
 
     #[test]
