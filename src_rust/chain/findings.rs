@@ -26,7 +26,7 @@ use crate::kat::{self, fresh, gate, quote::Roots, render, HandoffChain, Held, Ka
 const PACKET_FILE: &str = "kat.json";
 const RAW_FILE: &str = "kat.raw.txt";
 /// A trimmed packet's whole version, as checked (read with `auto kat show`).
-const WHOLE_FILE: &str = "kat.whole.json";
+pub(crate) const WHOLE_FILE: &str = "kat.whole.json";
 
 /// The packet budget when link `i` hands findings on (`None`: it doesn't).
 /// The link's own `"kat"` wins over its flow's. The last link has nobody
@@ -135,6 +135,9 @@ pub struct Producer<'a> {
     pub max_bytes: usize,
     /// When the link's agent started (files changed since get a note).
     pub started: SystemTime,
+    /// `auto resume --recheck`: the earlier run this resumes, and what it
+    /// recorded of the link's findings (their raw block is gated again).
+    pub earlier: Option<(&'a str, Option<&'a KatRecord>)>,
 }
 
 /// Gate what a producing link wrote. The record says what happened; a
@@ -160,28 +163,40 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
         notes: vec![reason],
         ..KatRecord::default()
     };
-    if outcome.rechecked {
-        // Nobody ran, so there is no reply to read findings from.
-        return KatRecord {
-            verdict: "none".into(),
-            max_bytes: p.max_bytes,
-            notes: vec![
-                "re-checked by hand: the agent didn't run, so it handed over no findings".into(),
-            ],
-            ..KatRecord::default()
-        };
-    }
     let Some(plan) = &outcome.plan else {
         return refused("the link did not run".into(), None);
     };
-    let Some(reply) = final_reply(outcome) else {
-        return refused("the agent's final reply was not captured".into(), None);
-    };
-    let Some(raw) = kat::extract(&reply) else {
-        return refused(
-            "the agent's final reply has no ```kat block (it was asked to end with one)".into(),
-            None,
-        );
+    let raw = if outcome.rechecked {
+        // Nobody ran, so there is no new reply: the block the agent wrote
+        // last time is gated again, as the files are now.
+        match earlier_raw(p) {
+            Some(raw) => raw,
+            None => {
+                let why = p
+                    .earlier
+                    .and_then(|(_, rec)| rec)
+                    .and_then(|r| r.notes.first())
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default();
+                return refused(
+                    format!(
+                        "re-checked by hand, but the findings this link wrote last time weren't kept{why}, so there are none to check again — resume without --recheck to run its agent again"
+                    ),
+                    None,
+                );
+            }
+        }
+    } else {
+        let Some(reply) = final_reply(outcome) else {
+            return refused("the agent's final reply was not captured".into(), None);
+        };
+        let Some(raw) = kat::extract(&reply) else {
+            return refused(
+                "the agent's final reply has no ```kat block (it was asked to end with one)".into(),
+                None,
+            );
+        };
+        raw
     };
     let raw_file = save(&folder, RAW_FILE, &raw);
     let ctx = gate::GateCtx {
@@ -195,6 +210,9 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
             packet: admitted,
             whole,
         }) => {
+            let claims_dropped = whole
+                .as_ref()
+                .map_or(0, |w| w.claims.len().saturating_sub(admitted.claims.len()));
             if let Some(w) = whole {
                 let json = serde_json::to_string_pretty(&w).unwrap_or_default() + "\n";
                 save(&folder, WHOLE_FILE, &json);
@@ -209,6 +227,7 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
                     max_bytes: admitted.max_bytes,
                     claims: admitted.claims.len(),
                     hypotheses: admitted.hypotheses.len(),
+                    claims_dropped,
                     notes: admitted.notes.clone(),
                 },
                 None => refused(
@@ -223,6 +242,16 @@ pub fn collect(p: &Producer, outcome: &LinkOutcome) -> KatRecord {
             rec
         }
     }
+}
+
+/// The raw findings block a link wrote in the run a recheck resumes: where
+/// its record says, else where that run keeps it.
+fn earlier_raw(p: &Producer) -> Option<String> {
+    let (id, rec) = p.earlier?;
+    rec.and_then(|r| r.raw.as_ref())
+        .and_then(|f| fs::read_to_string(f).ok())
+        .or_else(|| fs::read_to_string(kat::folder(p.home, id, p.index).join(RAW_FILE)).ok())
+        .filter(|raw| !raw.trim().is_empty())
 }
 
 /// The packets carried over by a resume: the chain holds the last one a

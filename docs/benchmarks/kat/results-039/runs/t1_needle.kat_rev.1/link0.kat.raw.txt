@@ -1,0 +1,25 @@
+{
+  "summary": "lib/parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\"); the 9 such rows logged as dropped sum to exactly 19522.25, the gap between the reported total and the bank statement.",
+  "claims": [
+    {"claim": "parse.awk's amount regex allows only digits with an optional decimal part, so comma-grouped amounts are dropped as 'not a number'.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no comma handling"}
+    ]},
+    {"claim": "The log records comma-formatted amounts being dropped by parse (9 such lines in total).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "a valid amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another dropped amount"}
+    ]},
+    {"claim": "Dropped rows are never added to the total: sum.awk adds only the rows that parse and dedupe pass through.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "only surviving rows are summed"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Empty-id and bad-date drops in parse.awk may also lose real money, but the log can't show their amounts.", "test": "Ask the bank or a source system for those rows. Check whether the batch generator can emit an empty id or date for valid transactions."}
+  ],
+  "open_questions": ["Are the 'bad date \"\"' and 'empty id' drops legitimate rejects? The 19522.25 gap is already fully explained by the comma amounts, which suggests they are."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip thousands commas from amount (after the trim at line 5, before the check at line 14), then keep the numeric validation."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Large. I searched it for WARN parse/dedupe lines and did not read the INFO lines or the dedupe warnings individually."}
+  ]
+}

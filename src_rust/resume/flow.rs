@@ -26,6 +26,9 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     // fix for an agent's rate limit), so a given --jobs always counts.
     let jobs = o.overrides.jobs;
     let _lock = Lock::take(&ws.home, &id, "run")?;
+    // Another resume may have finished with this run while we waited.
+    let record = &super::reread(&ws.home, record)?;
+    refuse(record, &o)?;
 
     // Run where, and with the auto home, it ran before.
     if !record.cwd.is_empty() {
@@ -276,6 +279,7 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         paths: args.paths.clone(),
         literal: false,
         vars: args.vars.clone(),
+        defaults: Vec::new(),
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy,
@@ -286,6 +290,7 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         kat_produce: None,
         kat_findings: None,
         chain_tools: None,
+        max_cost: args.max_cost,
     }
 }
 

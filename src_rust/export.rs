@@ -460,8 +460,19 @@ fn write(
     content: &str,
     opts: &ExportOptions,
 ) -> Result<Written> {
+    write_bytes(brand, path, kind, content.as_bytes(), opts)
+}
+
+/// `write` for any content, text or binary.
+fn write_bytes(
+    brand: &str,
+    path: &Path,
+    kind: &'static str,
+    content: &[u8],
+    opts: &ExportOptions,
+) -> Result<Written> {
     let exists = path.exists();
-    let unchanged = exists && fs::read_to_string(path).is_ok_and(|c| c == content);
+    let unchanged = exists && fs::read(path).is_ok_and(|c| c == content);
     let status = if unchanged {
         "unchanged"
     } else if opts.check {
@@ -533,6 +544,27 @@ fn write_skill(
             fs::remove_file(&dir).with_context(|| format!("replacing link {}", dir.display()))?;
         }
     }
+    // A link to some other folder (another skill's source, exported earlier
+    // with --link): writing through it would overwrite that source. Only
+    // --force replaces the link itself, never what it points to.
+    let foreign_link = fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
+    if foreign_link {
+        if opts.check || opts.dry_run || !opts.force {
+            return Ok(vec![Written {
+                brand: brand.to_string(),
+                path: dir,
+                kind: "skill link",
+                status: if opts.check {
+                    "out of date"
+                } else if opts.dry_run && opts.force {
+                    "would replace link"
+                } else {
+                    "skipped (a link to another folder — use --force)"
+                },
+            }]);
+        }
+        fs::remove_file(&dir).with_context(|| format!("replacing link {}", dir.display()))?;
+    }
     let mut out = vec![write(
         brand,
         &dir.join("SKILL.md"),
@@ -551,32 +583,13 @@ fn write_skill(
                     &text,
                     opts,
                 )?),
-                Err(raw) => {
-                    // Binary resource: copy bytes directly.
-                    let dest = dir.join(&rel);
-                    let exists = dest.exists();
-                    let status = if exists && !opts.force {
-                        "skipped (exists — use --force)"
-                    } else if opts.dry_run {
-                        if exists {
-                            "would overwrite"
-                        } else {
-                            "would create"
-                        }
-                    } else {
-                        if let Some(parent) = dest.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-                        fs::write(&dest, raw.into_bytes())?;
-                        "copied"
-                    };
-                    out.push(Written {
-                        brand: brand.to_string(),
-                        path: dest,
-                        kind: "skill resource",
-                        status,
-                    });
-                }
+                Err(raw) => out.push(write_bytes(
+                    brand,
+                    &dir.join(&rel),
+                    "skill resource",
+                    raw.as_bytes(),
+                    opts,
+                )?),
             }
         }
     }
@@ -852,6 +865,59 @@ mod tests {
         // --check without --link: the link is up to date, not "out of date".
         let checked = write_skill("claude", &skills_dir, &skill, &opts(false, true)).unwrap();
         assert_eq!(checked[0].status, "unchanged");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn force_replaces_a_link_to_another_skill_never_its_source() {
+        let root = std::env::temp_dir().join(format!("auto-foreign-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // A global skill exported earlier with --link ...
+        let global = root.join("home/skills/style");
+        fs::create_dir_all(&global).unwrap();
+        fs::write(global.join("SKILL.md"), "global rules").unwrap();
+        let skills_dir = root.join("proj/.claude/skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+        symlink_dir(&global, &skills_dir.join("style")).unwrap();
+        // ... and now the project's own skill of the same name, with a
+        // binary resource.
+        let local = root.join("proj/skills/style");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("SKILL.md"), "local").unwrap();
+        fs::write(local.join("logo.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
+        let skill = Skill {
+            name: "style".into(),
+            description: String::new(),
+            body: "local".into(),
+            path: local.join("SKILL.md"),
+            dir: Some(local.clone()),
+        };
+        let opts = |force, check| ExportOptions {
+            brands: vec![],
+            user: false,
+            out: root.join("proj"),
+            force,
+            dry_run: false,
+            link: false,
+            check,
+        };
+        let checked = write_skill("claude", &skills_dir, &skill, &opts(false, true)).unwrap();
+        assert_eq!(checked[0].status, "out of date");
+        write_skill("claude", &skills_dir, &skill, &opts(true, false)).unwrap();
+        assert_eq!(
+            fs::read_to_string(global.join("SKILL.md")).unwrap(),
+            "global rules",
+            "the global source is untouched"
+        );
+        assert!(!fs::symlink_metadata(skills_dir.join("style"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        // --check writes nothing, binary resources included.
+        fs::remove_file(skills_dir.join("style/logo.bin")).unwrap();
+        let checked = write_skill("claude", &skills_dir, &skill, &opts(true, true)).unwrap();
+        assert!(checked.iter().any(|w| w.status == "missing"), "{checked:?}");
+        assert!(!skills_dir.join("style/logo.bin").exists());
     }
 
     #[test]

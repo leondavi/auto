@@ -63,24 +63,25 @@ Per recovery, from auto's report and from each agent's Claude Code transcript ([
 
 The break's own cost and time are listed apart: every arm pays it once, before recovering.
 
-## Results (auto 0.3.8, 2026-12-15)
+## Results (auto 0.3.9, 2026-12-16)
 
-The full plan: 10 breaks and 40 recoveries per task, Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results/summary.md](results/summary.md).
+The full plan: 10 breaks and 40 recoveries per task, Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results-039/summary.md](results-039/summary.md).
 
 | Task | Recovery | All pass | Cost | Wall | Agents | Turns |
 |---|---|---|---|---|---|---|
-| Batch of 12 files, stopped by a cost cap | `auto resume` | 10/10 | **$0.005** | **9 s** | 3.2 | 10.2 |
-| | Run the batch again with auto | 10/10 | $0.017 | 24 s | 12 | 38.2 |
-| | A plain session redoes it | 10/10 | $0.007 | 29 s | 1 | 4.9 |
-| | A plain session told what failed | 9/10 | $0.003 | 14 s | 1 | 4.5 |
-| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.003** | **12 s** | 1 | 4.2 |
-| | Restart the chain | 10/10 | $0.015 | 68 s | 3 | 16.6 |
-| | A plain session redoes it | 10/10 | $0.006 | 21 s | 1 | 7.6 |
-| | A plain session told what failed | 10/10 | $0.004 | 17 s | 1 | 6.7 |
+| Batch of 12 files, stopped by a cost cap | `auto resume` | 10/10 | $0.006 | **10 s** | 3.4 | 11.3 |
+| | Run the batch again with auto | 10/10 | $0.018 | 27 s | 12 | 40.6 |
+| | A plain session redoes it | 10/10 | $0.008 | 34 s | 1 | 5.3 |
+| | A plain session told what failed | 10/10 | $0.003 | 15 s | 1 | 4.7 |
+| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.004** | **15 s** | 1 | 5.2 |
+| | Restart the chain | 10/10 | $0.019 | 82 s | 3.1 | 18.9 |
+| | A plain session redoes it | 10/10 | $0.009 | 35 s | 1 | 10.4 |
+| | A plain session told what failed | 10/10 | $0.005 | 20 s | 1 | 7.0 |
 
 - **`auto resume` costs a third to a fifth of starting over** and is the fastest way back to all-pass. On the batch it kept 8 or 9 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
 - **Cheaper and faster than an agent redoing the work** on both tasks. A plain session told exactly what failed is as cheap or a little cheaper, but someone has to tell it, and what it is told is what auto's report says.
 - Every chain resume needed `--as-is` (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on.
+- One break was made twice: rep 10's first chain break stopped at link 1, where the investigator ended with `AUTO_FAILED` because staging was down, instead of reaching link 3. As the procedure below says, the rep was broken again and its four recoveries run on the new break.
 
 ## Pilot results
 

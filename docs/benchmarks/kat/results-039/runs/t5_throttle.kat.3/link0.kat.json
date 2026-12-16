@@ -1,0 +1,184 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4898,
+  "max_bytes": 12288,
+  "admitted_at": 1797451549059,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work"
+  ],
+  "git_head": "068798e92dd6",
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which truncates client ids at the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min allowance. The limiter (LIMIT=10, 60s window) matches the plan and is not the cause. The fix belongs in bucket_of, not in the limiter.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything from the first dash, so distinct environment ids collapse into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix after first dash is removed for every id",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test is rejected with 429 while the shared bucket 'customer' is over the limit",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "429 for customer-test at req=001511",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "bucket is 'customer' and its count is above the limit of 10",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod is also rejected with 429 from the same shared bucket",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod gets 429 in the same window",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter never sees a per-environment bucket for customer ids",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/logs/gateway.log",
+          "absent": "bucket=customer-",
+          "shows": "no bucket named customer-prod or customer-test appears in the log",
+          "matches": 0,
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter parameters match the plan of 10 per client per minute",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "per-bucket limit",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "WINDOW=60",
+          "shows": "60 second fixed window",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "WINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The bucket_of comment says its purpose is to strip only SDK release suffixes, such as mobile-ios to mobile",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "shows": "intended scope is release suffixes only",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Changing bucket_of to keep environment-distinguishing ids (keep the full lowercased id, or strip only version-like suffixes) will stop customer-prod and customer-test sharing a bucket and stop the spurious 429s",
+      "test": "Build a requests file with 11 requests in one minute alternating customer-prod and customer-test, and run sh bin/serve.sh on it before and after the change; each id should get 200 up to 10 per minute."
+    },
+    {
+      "claim": "zeta-prod and zeta-staging (and mobile-ios and mobile-android) are merged the same way and are likely also throttled too early",
+      "test": "Count 429s per id in logs/gateway.log for zeta-* and mobile-*; the log already shows 'DEBUG limiter bucket=zeta window=29939605 count=19 limit=10'."
+    }
+  ],
+  "open_questions": [
+    "The first debug line for the customer bucket reports count=13 at req=001511, which is higher than the customer requests I could count in the visible lines of that window; I did not read the full window to confirm.",
+    "The exact set of real release suffixes versus environment names (prod, test, staging) is not defined anywhere in the repo.",
+    "The git history has a single commit, so the change that started the 'since Tuesday' problem cannot be identified from the repo."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of strips at the first dash; the fix belongs here"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replays requests through bucket_of and allow; use it to reproduce the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; I read lines 1-30 and 1505-1530 and used grep for status=429, bucket= and absence checks, not a full read"
+    }
+  ],
+  "notes": []
+}

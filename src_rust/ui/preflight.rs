@@ -66,16 +66,18 @@ pub fn check(
     }
 }
 
-/// Do the prompts of `flow` (of a chain: its first link) work on a target
-/// (`{{path}}` or `{{files}}`)? Then a run needs files or a folder.
+/// Does `flow` (a chain: its first link) work on a target (`{{path}}` or
+/// `{{files}}` in a prompt, an output, a folder, the check or a variable
+/// default)? Then a run needs files or a folder.
 pub fn needs_target(cat: &Catalog, flow: &Flow) -> bool {
     let first = match flow.chain.first() {
         Some(link) => cat.flow(link.flow()),
         None => Some(flow),
     };
-    first
-        .and_then(|f| crate::catalog::resolve_prompts(cat, f).ok())
-        .is_some_and(|prompts| prompts.iter().any(|(_, body)| compose::needs_target(body)))
+    first.is_some_and(|f| {
+        crate::catalog::resolve_prompts(cat, f)
+            .is_ok_and(|prompts| compose::uses_targets(f, &prompts, &[]))
+    })
 }
 
 /// Required variables (a chain's links' too) without a value.

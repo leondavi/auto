@@ -97,6 +97,39 @@ fn links_of(ws: &Workspace, id: &str) -> Vec<ChainLink> {
 }
 
 #[test]
+fn a_link_that_edits_the_packet_folder_it_was_handed_fails() {
+    // The packet's folder (in the run history) is handed over read-only; a
+    // custom agent can't be stopped from writing there, so auto checks it.
+    // Over the budget, so the packet is trimmed and its folder handed on.
+    let long = |what: &str, i: usize| format!("{what} {i}: {}", "x".repeat(380));
+    let packet = format!(
+        "Done.\n\n```kat\n{}\n```\n",
+        serde_json::json!({
+            "summary": "Misalignment after restart.",
+            "claims": serde_json::from_str::<serde_json::Value>(GOOD).unwrap(),
+            "hypotheses": (1..=20).map(|i| long("hypothesis", i)).collect::<Vec<_>>(),
+            "open_questions": (1..=20).map(|i| long("question", i)).collect::<Vec<_>>(),
+        })
+    );
+    let (mut ws, root) = fixture("sealed-packet", &packet);
+    let r = root.display();
+    let vandal = format!(
+        "cat > /dev/null; find '{r}' -name kat.json -path '*handover*' -exec sh -c 'echo x >> \"$1\"' _ {{}} \\; ; echo fixed >> '{r}/work/target.md'"
+    );
+    let consumer = ws
+        .config
+        .custom_brands
+        .iter_mut()
+        .find(|b| b.id == "consumer")
+        .unwrap();
+    consumer.args = vec!["-c".into(), vandal];
+    let out = run(&ws, &root, Start::default());
+    assert!(!out.ok);
+    let err = out.error.unwrap_or_default();
+    assert!(err.contains("read-only folder changed"), "{err}");
+}
+
+#[test]
 fn checked_findings_reach_the_next_link() {
     let (ws, root) = fixture("deliver", &reply(GOOD));
     let out = run(&ws, &root, Start::default());
@@ -403,6 +436,45 @@ fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
 }
 
 #[test]
+fn a_recheck_never_carries_the_chain_past_refused_findings() {
+    let (ws, root) = fixture("recheck-refused", &reply(GOOD));
+    // The earlier run's gate refused the link's packet, and kept no block.
+    let refused = crate::kat::KatRecord {
+        verdict: "refused".into(),
+        notes: vec!["claim 1 cites a file this step wrote".into()],
+        ..Default::default()
+    };
+    let start = |rec: crate::kat::KatRecord| Start {
+        index: 0,
+        resumed_from: Some("20261201-000000-0000001-dead".into()),
+        root: Some("20261201-000000-0000001-dead".into()),
+        recheck: true,
+        rechecked_findings: Some(rec),
+        ..Start::default()
+    };
+    let out = run(&ws, &root, start(refused.clone()));
+    assert!(!out.ok);
+    let error = out.error.unwrap_or_default();
+    assert!(error.contains("findings refused (kat)"), "{error}");
+    assert!(error.contains("weren't kept"), "{error}");
+    assert!(error.contains("claim 1 cites a file"), "{error}");
+    assert!(
+        !root.join("seen.txt").exists(),
+        "the next link must not run"
+    );
+    // With its block kept, the recheck gates it again, and it travels.
+    let raw = root.join("kept.raw.txt");
+    fs::write(&raw, crate::kat::extract(&reply(GOOD)).unwrap()).unwrap();
+    let kept = crate::kat::KatRecord {
+        raw: Some(raw.display().to_string()),
+        ..refused
+    };
+    let out = run(&ws, &root, start(kept));
+    assert!(out.ok, "{:?}", out.error);
+    assert!(seen(&root).contains("app.log:3 [fresh]"), "{}", seen(&root));
+}
+
+#[test]
 fn what_the_budget_cut_stays_readable_by_the_next_link() {
     // 20 long hypotheses and 20 long open questions: over the 12 KB budget,
     // so hypotheses are cut from the end. The next link is told where the
@@ -528,8 +600,20 @@ fn three_links(name: &str, middle: &str) -> (bool, String) {
 
 /// `three_links` with the middle link's flow file given.
 fn three_links_with(name: &str, middle: &str, flow: &str) -> (bool, String) {
+    three_links_after(name, middle, flow, |_| {})
+}
+
+/// `three_links_with`, calling `setup` with the work folder once it is a
+/// repository.
+fn three_links_after(
+    name: &str,
+    middle: &str,
+    flow: &str,
+    setup: impl Fn(&Path),
+) -> (bool, String) {
     let (mut ws, root) = fixture(name, &reply(GOOD));
     git_init(&root);
+    setup(&root.join("work"));
     ws.config.custom_brands.push(CustomBrand {
         id: "middle".into(),
         binary: "sh".into(),
@@ -576,6 +660,19 @@ fn findings_stop_at_a_link_that_edited_files_outside_its_targets() {
     );
     assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
     assert!(!prompt.contains("changed none of their files"), "{prompt}");
+}
+
+#[test]
+fn findings_stop_at_a_link_that_edited_an_uncommitted_file() {
+    // notes.md was never committed: git lists it as `??` before and after
+    // the middle link rewrites it, so only its content tells.
+    let (_, prompt) = three_links_after(
+        "untracked",
+        "cat > /dev/null; printf 'rewritten\\n' > notes.md; echo done",
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
+        |work| fs::write(work.join("notes.md"), "draft\n").unwrap(),
+    );
+    assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
 }
 
 #[test]

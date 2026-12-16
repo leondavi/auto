@@ -1,0 +1,34 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly the nine comma-formatted amounts that lib/parse.awk drops as 'not a number'; they sum to 19522.25, the reported gap. The fix belongs in lib/parse.awk, which must strip thousands separators before validating amounts.",
+  "claims": [
+    {"claim": "parse.awk only accepts plain numeric amounts, so comma-formatted amounts are rejected.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount regex has no comma allowance"},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is trimmed; commas are kept"}
+    ]},
+    {"claim": "The log records nine rows dropped because their amount contains a thousands separator.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma-formatted amount rejected"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another comma-formatted amount rejected"}
+    ]},
+    {"claim": "Duplicate-id drops happen 374 times in this run, but the log does not record their amounts.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id", "shows": "dedupe drops are logged without amount"}
+    ]},
+    {"claim": "The batch files are deleted after each run, so the run log is the only record.", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run; the run log in `logs/` is kept.", "shows": "batches cannot be re-read locally"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The nine comma-formatted amounts sum to 19522.25, exactly the reported gap, so they are the full cause of the shortfall.", "test": "Re-fetch the 2026-11-30 batches and confirm the nine rows; after stripping commas, the rerun total should be 1482913.27 (assuming dedupe and bad-date drops contribute nothing)."},
+    {"claim": "Dedupe or bad-date/empty-id drops could also have removed real amounts, offsetting or adding to the gap.", "test": "Log the dropped row amounts in dedupe.awk and parse.awk, or check against the bank statement for the ids that were dropped."}
+  ],
+  "open_questions": [
+    "The dropped dedupe rows and bad-date/empty-id rows have no amounts in the log, so their contribution cannot be verified from the log alone.",
+    "The 1482913.27 and 1463391.02 figures come from the report, not from a file in the repo."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 14 amount regex and line 5 trimming: add comma removal before validation."},
+    {"path": "lib/dedupe.awk", "why": "Confirm duplicate ids are true re-sends and not separate transactions sharing an id."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read in targeted searches only (197 KB); no per-batch totals or final sum line were found."}
+  ]
+}

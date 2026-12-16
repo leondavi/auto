@@ -189,9 +189,20 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Settings for `brand`, falling back to an empty default.
+    /// Settings for `brand`, falling back to an empty default. The id is
+    /// matched ignoring case, so settings saved as `brands.Claude` (by an
+    /// older auto, or by hand) still reach `claude`.
     pub fn brand(&self, brand: &str) -> BrandSettings {
-        self.brands.get(brand).cloned().unwrap_or_default()
+        self.brands
+            .get(brand)
+            .or_else(|| {
+                self.brands
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(brand))
+                    .map(|(_, v)| v)
+            })
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Mutable settings for `brand`, inserting an empty entry if needed.

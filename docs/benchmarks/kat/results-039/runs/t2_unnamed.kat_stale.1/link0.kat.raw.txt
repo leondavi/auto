@@ -1,0 +1,26 @@
+{
+  "summary": "The leaderboard order is wrong because lib/order.sh sorts with `sort -k 2,2nr` without a tab separator, so multi-word names get a non-numeric sort key of 0. The fix belongs in lib/order.sh; merge, rank and format look correct.",
+  "claims": [
+    {"claim": "The ordering step sorts by field 2 numerically with no field separator set.", "evidence": [
+      {"path": "lib/order.sh", "exact": "sort -k 2,2nr -k 1,1", "shows": "sort key with no -t, so whitespace splits fields"}
+    ]},
+    {"claim": "Player names in the results data contain spaces, so the default whitespace split breaks the points key for them.", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "multi-word player name"},
+      {"path": "results/chess.txt", "exact": "Carla de Souza: 12", "shows": "multi-word player name"}
+    ]},
+    {"claim": "Merge emits tab-separated name and points, which is the input order.sh receives.", "evidence": [
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "tab-separated output"}
+    ]},
+    {"claim": "The pipeline ends with rank.sh delegating to order.sh, and format.sh prints lines in received order.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "exec sh \"$(dirname \"$0\")/order.sh\"", "shows": "ranking delegates to order.sh"},
+      {"path": "lib/format.sh", "exact": "printf \"%2d. %-22s %5d\\n\", NR, $1, $2", "shows": "numbering follows input order"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Default whitespace field splitting makes field 2 of `Ana Lima<TAB>105` equal `Lima`, so the numeric key is 0 for multi-word names.", "test": "Run printf 'Ana Lima\\t105\\nBo\\t73\\n' | sh lib/order.sh and check that Bo is listed first (currently expected to be wrong)."},
+    {"claim": "Setting the sort field separator to a tab (sort -t) would fix the ordering.", "test": "After the change, rerun sh repro.sh and confirm Ana Lima 105 is first."}
+  ],
+  "open_questions": ["I could not run sort or a piped command, so the mechanism is inferred from code and output, not observed directly.", "Totals for go.txt and shogi.txt were not checked by hand."],
+  "next_focus": [{"path": "lib/order.sh", "why": "sort key definition in by_points is the bug location"}],
+  "not_examined": [{"path": "results/go.txt", "reason": "not needed to locate the sort bug"}, {"path": "results/shogi.txt", "reason": "not needed to locate the sort bug"}]
+}

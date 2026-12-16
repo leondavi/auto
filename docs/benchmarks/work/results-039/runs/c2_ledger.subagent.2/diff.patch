@@ -1,0 +1,191 @@
+diff --git a/ledgerkit/__pycache__/__init__.cpython-314.pyc b/ledgerkit/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..0bedef7
+Binary files /dev/null and b/ledgerkit/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/__main__.cpython-314.pyc b/ledgerkit/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..f52004b
+Binary files /dev/null and b/ledgerkit/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/amounts.cpython-314.pyc b/ledgerkit/__pycache__/amounts.cpython-314.pyc
+new file mode 100644
+index 0000000..6459f66
+Binary files /dev/null and b/ledgerkit/__pycache__/amounts.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/dates.cpython-314.pyc b/ledgerkit/__pycache__/dates.cpython-314.pyc
+new file mode 100644
+index 0000000..b554f56
+Binary files /dev/null and b/ledgerkit/__pycache__/dates.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/merge.cpython-314.pyc b/ledgerkit/__pycache__/merge.cpython-314.pyc
+new file mode 100644
+index 0000000..c42f04c
+Binary files /dev/null and b/ledgerkit/__pycache__/merge.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/parse.cpython-314.pyc b/ledgerkit/__pycache__/parse.cpython-314.pyc
+new file mode 100644
+index 0000000..e0c7563
+Binary files /dev/null and b/ledgerkit/__pycache__/parse.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/summary.cpython-314.pyc b/ledgerkit/__pycache__/summary.cpython-314.pyc
+new file mode 100644
+index 0000000..53e9ce2
+Binary files /dev/null and b/ledgerkit/__pycache__/summary.cpython-314.pyc differ
+diff --git a/ledgerkit/amounts.py b/ledgerkit/amounts.py
+index f4ea9c9..61135d3 100644
+--- a/ledgerkit/amounts.py
++++ b/ledgerkit/amounts.py
+@@ -2,13 +2,24 @@
+ from decimal import Decimal, InvalidOperation
+ 
+ 
+-def parse_amount(text):
+-    """'1234.50', '-12.00', '1.234,50' (European) -> Decimal."""
++def parse_amount(text, decimal_mark=None):
++    """'1234.50', '1,234.50', '1.234,50' (European), '(35.00)' (negative) -> Decimal.
++
++    decimal_mark: '.' or ',' as configured per bank. If None, a comma means European style.
++    """
+     s = text.strip().replace(" ", "")
+-    if "," in s:
+-        # European style: '.' groups thousands, ',' is the decimal mark
++    negative = False
++    if s.startswith("(") and s.endswith(")"):
++        negative = True
++        s = s[1:-1]
++    if decimal_mark == ",":
++        s = s.replace(".", "").replace(",", ".")
++    elif decimal_mark == ".":
++        s = s.replace(",", "")
++    elif "," in s:
+         s = s.replace(".", "").replace(",", ".")
+     try:
+-        return Decimal(s)
++        value = Decimal(s)
+     except InvalidOperation:
+         raise ValueError(f"bad amount: {text!r}")
++    return -value if negative else value
+diff --git a/ledgerkit/banks.json b/ledgerkit/banks.json
+index 452972b..e489544 100644
+--- a/ledgerkit/banks.json
++++ b/ledgerkit/banks.json
+@@ -1,5 +1,5 @@
+ {
+-  "northbank": {"date_order": "MDY", "columns": {"date": "Date", "description": "Payee", "amount": "Amount", "ref": "Reference"}},
+-  "eastbank":  {"date_order": "DMY", "columns": {"date": "Booking date", "description": "Text", "amount": "Value", "ref": "Transaction ID"}},
+-  "westcoop":  {"date_order": "MDY", "columns": {"date": "date", "description": "memo", "amount": "amount"}}
++  "northbank": {"date_order": "MDY", "decimal_mark": ".", "columns": {"date": "Date", "description": "Payee", "amount": "Amount", "ref": "Reference"}},
++  "eastbank":  {"date_order": "DMY", "decimal_mark": ",", "columns": {"date": "Booking date", "description": "Text", "amount": "Value", "ref": "Transaction ID"}},
++  "westcoop":  {"date_order": "MDY", "decimal_mark": ".", "columns": {"date": "date", "description": "memo", "amount": "amount"}}
+ }
+diff --git a/ledgerkit/merge.py b/ledgerkit/merge.py
+index e55f929..b46ae57 100644
+--- a/ledgerkit/merge.py
++++ b/ledgerkit/merge.py
+@@ -1,15 +1,20 @@
+-"""Merge statements into one ledger, dropping transactions imported twice."""
++"""Merge statements into one ledger, dropping transactions imported twice.
+ 
+-
+-def key(t):
+-    return (t.source, t.date, t.amount, t.description, t.account)
++The file name is not part of the key, so a re-download ("x (1).csv") is recognised.
++Identical rows inside one statement are numbered, so two genuine identical purchases
++on the same day are both kept, while the same rows from a second copy are dropped.
++"""
++from collections import Counter
+ 
+ 
+ def merge(statements):
+     seen, out = set(), []
+     for stmt in statements:
++        occurrences = Counter()
+         for t in stmt:
+-            k = key(t)
++            base = (t.date, t.amount, t.description, t.account)
++            occurrences[base] += 1
++            k = base + (occurrences[base],)
+             if k in seen:
+                 continue
+             seen.add(k)
+diff --git a/ledgerkit/parse.py b/ledgerkit/parse.py
+index 57e4476..b6cab37 100644
+--- a/ledgerkit/parse.py
++++ b/ledgerkit/parse.py
+@@ -8,7 +8,7 @@ from decimal import Decimal
+ from typing import Optional
+ 
+ from .amounts import parse_amount
+-from .dates import detect_order, parse_date
++from .dates import parse_date
+ 
+ BANKS = json.load(open(os.path.join(os.path.dirname(__file__), "banks.json")))
+ 
+@@ -26,17 +26,21 @@ class Transaction:
+ def read_statement(path, bank):
+     cfg = BANKS[bank]
+     cols = cfg["columns"]
+-    with open(path, newline="") as f:
+-        rows = list(csv.DictReader(f))
+-    if not rows:
+-        return []
+-    order = detect_order([r[cols["date"]] for r in rows])
++    order = cfg["date_order"]
++    mark = cfg.get("decimal_mark")
+     out = []
+-    for r in rows:
+-        d = parse_date(r[cols["date"]], order)
+-        if d is None:
+-            continue
+-        ref = r.get(cols["ref"]) if "ref" in cols else None
+-        out.append(Transaction(d, r[cols["description"]].strip(), parse_amount(r[cols["amount"]]), bank,
+-                               (ref or "").strip() or None, os.path.basename(path)))
++    with open(path, newline="") as f:
++        reader = csv.DictReader(f)
++        for r in reader:
++            where = f"{path}, line {reader.line_num}"
++            try:
++                d = parse_date(r[cols["date"]], order)
++                if d is None:
++                    raise ValueError(f"bad date: {r[cols['date']]!r}")
++                amount = parse_amount(r[cols["amount"]], mark)
++            except (ValueError, KeyError, TypeError) as e:
++                raise ValueError(f"{where}: cannot read row ({e})") from e
++            ref = r.get(cols["ref"]) if "ref" in cols else None
++            out.append(Transaction(d, r[cols["description"]].strip(), amount, bank,
++                                   (ref or "").strip() or None, os.path.basename(path)))
+     return out
+diff --git a/ledgerkit/summary.py b/ledgerkit/summary.py
+index e8697cc..0ec468a 100644
+--- a/ledgerkit/summary.py
++++ b/ledgerkit/summary.py
+@@ -4,7 +4,11 @@ from decimal import Decimal
+ 
+ 
+ def monthly(transactions):
+-    """{'2026-01': {'in': Decimal, 'out': Decimal, 'count': int}, ...} in month order."""
++    """{'2026-01': {'in': Decimal, 'out': Decimal, 'count': int}, ...} in month order.
++
++    Every month from the first to the last transaction is present, including months
++    with no transactions (zero totals).
++    """
+     m = {}
+     for t in transactions:
+         k = f"{t.date.year:04d}-{t.date.month:02d}"
+@@ -14,4 +18,16 @@ def monthly(transactions):
+         else:
+             b["out"] += -t.amount
+         b["count"] += 1
+-    return OrderedDict(sorted(m.items()))
++    if not m:
++        return OrderedDict()
++    first, last = min(m), max(m)
++    y, mo = int(first[:4]), int(first[5:])
++    end_y, end_mo = int(last[:4]), int(last[5:])
++    filled = OrderedDict()
++    while (y, mo) <= (end_y, end_mo):
++        k = f"{y:04d}-{mo:02d}"
++        filled[k] = m.get(k, {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
++        mo += 1
++        if mo == 13:
++            y, mo = y + 1, 1
++    return filled
+diff --git a/tests/__pycache__/test_ledgerkit.cpython-314.pyc b/tests/__pycache__/test_ledgerkit.cpython-314.pyc
+new file mode 100644
+index 0000000..40c2414
+Binary files /dev/null and b/tests/__pycache__/test_ledgerkit.cpython-314.pyc differ

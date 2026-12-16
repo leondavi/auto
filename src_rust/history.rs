@@ -131,6 +131,10 @@ pub struct RunMeta {
     /// what a re-run or `auto resume` needs to repeat the run faithfully.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vars: Vec<(String, String)>,
+    /// A saved chain's own variable defaults (templates, filled in per
+    /// link), kept apart from `--var` values so a resume fills them in too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub var_defaults: Vec<crate::compose::VarDefault>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -148,6 +152,10 @@ pub struct RunMeta {
     /// How `auto resume` continued an earlier flow run (on the new run).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<ResumeMeta>,
+    /// A chain run: the saved chain flow it comes from (even when `--then`
+    /// added links), so a resume keeps that flow's settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_chain: Option<String>,
 }
 
 /// What a flow run made by `auto resume` did differently.
@@ -972,6 +980,11 @@ impl FileStamp {
                 hash: fnv_hex(listing.as_bytes()),
             });
         }
+        // Only a regular file is read: a FIFO or a link to `/dev/zero`
+        // would never end.
+        if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
         let bytes = fs::read(path).ok()?;
         Some(FileStamp {
             path: path.display().to_string(),
@@ -1051,6 +1064,10 @@ pub struct Summary {
     /// (listings carry no unit details to find it in).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_limit: Option<String>,
+    /// Tool calls refused for want of an approval (each unit's repeats
+    /// counted once), and the units that had any.
+    pub refused: usize,
+    pub refused_units: usize,
 }
 
 #[derive(Deserialize, Default)]
@@ -1082,6 +1099,7 @@ struct AttemptLite {
 #[serde(default)]
 struct StepLite {
     usage: Usage,
+    denied: Vec<String>,
 }
 
 fn summarize(mut record: RunRecord) -> Summary {
@@ -1101,6 +1119,7 @@ fn summarize(mut record: RunRecord) -> Summary {
     // Listings don't need every unit's targets.
     record.planned = Vec::new();
     let (mut retries, mut fallbacks) = (0, 0);
+    let (mut refused, mut refused_units) = (0, 0);
     let mut cost_limit: Option<String> = None;
     let mut by_brand: BTreeMap<String, BrandAgg> = BTreeMap::new();
     for v in std::mem::take(&mut record.units) {
@@ -1113,6 +1132,19 @@ fn summarize(mut record: RunRecord) -> Summary {
             continue;
         }
         retries += u.attempts.iter().filter(|a| a.attempt > 1).count();
+        let mut denied: Vec<&str> = Vec::new();
+        for d in u
+            .attempts
+            .iter()
+            .flat_map(|a| &a.steps)
+            .flat_map(|s| &s.denied)
+        {
+            if !denied.contains(&d.as_str()) {
+                denied.push(d);
+            }
+        }
+        refused += denied.len();
+        refused_units += usize::from(!denied.is_empty());
         let first = u.attempts.first().map(|a| a.brand.as_str());
         if u.ok && u.brand.as_deref() != first {
             fallbacks += 1;
@@ -1155,6 +1187,8 @@ fn summarize(mut record: RunRecord) -> Summary {
         fallbacks,
         by_brand,
         cost_limit,
+        refused,
+        refused_units,
     }
 }
 

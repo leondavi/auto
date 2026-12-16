@@ -106,6 +106,17 @@ pub fn show_json(ws: &Workspace, name: &str) -> Result<()> {
     let flow = cat.require_flow(name)?;
     let mut v = flow_json(flow, true, &cat);
     v["default_brand"] = serde_json::json!(ws.config.default_brand);
+    if !flow.is_chain() {
+        // What the flow's agent can't do of what the flow asks.
+        // After its unknown-key warnings, if any.
+        let mut all: Vec<serde_json::Value> = v["warnings"].as_array().cloned().unwrap_or_default();
+        all.extend(
+            crate::compose::flow_gaps(ws, flow)
+                .into_iter()
+                .map(serde_json::Value::from),
+        );
+        v["warnings"] = serde_json::Value::Array(all);
+    }
     println!("{}", serde_json::to_string_pretty(&v)?);
     Ok(())
 }
@@ -142,6 +153,9 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "kind": if f.is_chain() { "chain" } else { "flow" },
         "source": f.source.display().to_string(),
     });
+    if !f.unknown_keys.is_empty() {
+        v["warnings"] = serde_json::json!(f.key_warnings());
+    }
     if f.is_chain() {
         v["links"] = crate::chain::links_json(f, cat);
         v["requires_vars"] = serde_json::json!(crate::chain::required_vars(f, cat));
@@ -175,6 +189,9 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     println!("{} {}", term::accent("◆"), term::accent(&flow.name));
     if !flow.description.is_empty() {
         println!("  {}\n", term::silver(&flow.description));
+    }
+    for w in flow.key_warnings() {
+        term::warn(&w);
     }
     if flow.is_chain() {
         return print_chain(cat, flow);
@@ -305,6 +322,18 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
                 "  {:<14} {need}  {}",
                 term::silver(&format!("--var {}=…", v.name)),
                 term::muted(&v.description)
+            );
+        }
+    }
+    // What the flow's agent can't do of what the flow asks.
+    let gaps = crate::compose::flow_gaps(ws, flow);
+    if !gaps.is_empty() {
+        println!("\n  {}", term::accent("Warnings"));
+        for w in &gaps {
+            println!(
+                "  {} {}",
+                term::paint("!", term::palette::AMBER, true),
+                term::muted(w)
             );
         }
     }

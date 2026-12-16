@@ -1,0 +1,78 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..2e985d1 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day`; never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..a62aae2
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,11 @@
++Verdict: PASS
++
++BUG-212 complaints against the fix:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106, Sat 7 March, used Mon 9 March's rate). **Resolved.** Cause: `Rates.rate_on` (fxreport/rates.py) took the next published rate on or after the invoice date. It now takes the last rate strictly before a non-published date, as docs/RATES.md requires, and raises `RateMissing` when none exists. Evidence: `python3 tools/acceptance.py` printed `acceptance: 30 of 30 invoices match, month totals match: PASS` with no MISMATCH lines, so INV-30106 and the other weekend invoices match the signed-off values.
++
++2. Japanese yen invoices 100 times too small (INV-30122, 1,250,000 yen, should be about 7,700 EUR, was about 77 EUR). **Resolved.** Cause: `from_minor` (fxreport/money.py) always divided by 100. It now divides by 10 to the power of `CURRENCY_DECIMALS[currency]` (0 for JPY and KRW, per docs/INVOICES.md). Evidence: the same acceptance run, 30 of 30 invoices match, including INV-30122 and the month total.
++
++Unit tests: `python3 -m unittest discover -s tests` passes (10 tests), including new regression tests for the weekend rate, the before-first-rate case, and JPY amounts.
++
++Acceptance data (acceptance/expected_march.json, data/invoices_march.csv) was not changed.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..7689b02 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,9 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currency(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..8c0e681 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -23,3 +23,13 @@ class RatesTest(unittest.TestCase):
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))
++
++    def test_weekend_uses_last_rate_before(self):
++        rates = Rates({"USD": {"2026-03-06": "1.10", "2026-03-09": "1.07"}})
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 7))), "1.10")
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 8))), "1.10")
++
++    def test_before_first_rate_is_missing(self):
++        rates = Rates({"USD": {"2026-03-06": "1.10"}})
++        with self.assertRaises(RateMissing):
++            rates.rate_on("USD", date(2026, 3, 5))

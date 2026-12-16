@@ -1,0 +1,32 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY to YYYY-MM-DD with day and month swapped (prints d[1] as month, d[2] as day), so December dates like 15/12 become 2026-15-12 and are rejected, and early ones (2/12) become wrong valid dates (Feb 12). Fix is swapping the printf args in import.sh; dates.sh and schedule.sh are fine.",
+  "claims": [
+    {"claim": "import.sh prints the first split field as the month and the second as the day, though the export is DD/MM/YYYY.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "d[1] used as month, d[2] as day"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input format"}
+    ]},
+    {"claim": "The log shows rejections where the month slot holds a day number.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "swapped fields rejected by validator"}
+    ]},
+    {"claim": "The CSV has day-first dates without leading zeros, including days above 12.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "day 15, month 12"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "ambiguous date silently becomes 12 Feb"}
+    ]},
+    {"claim": "The validator checks the month against 1-12 and the day against days_in_month, so it correctly rejects the swapped output.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month range check"}
+    ]},
+    {"claim": "bin/remind.sh --iso bypasses import.sh, so the fix doesn't touch that path.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso path skips import"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The 2026-11-31 error on 2026-11-29 is a separate genuinely invalid entry, not caused by this bug.", "test": "Read logs/remind.log lines 1-15 and find the source of that input."}
+  ],
+  "open_questions": ["Whether other callers or tests rely on import.sh's current output order (none found in the repo)."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11: change d[1], d[2] to d[2], d[1]; then run sh bin/remind.sh imports/team-december.csv to check all six entries come out as 2026-12-DD."}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "Only grepped for 'invalid'; didn't read in full."}
+  ]
+}

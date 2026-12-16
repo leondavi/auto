@@ -1,0 +1,234 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5134,
+  "max_bytes": 12288,
+  "admitted_at": 1797455182305,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work"
+  ],
+  "git_head": "fe91e28b3f75",
+  "summary": "All five complaints trace to four code locations: amount parsing (items 1 and 4), date order and silent row skipping (item 2), the merge dedupe key (item 3), and monthly() gap filling (item 5). Existing tests pass (5), but they don't cover these cases. No files were changed.",
+  "claims": [
+    {
+      "claim": "Eastbank date order is detected from the first row and ignores the bank's configured DMY, so day-first dates are read as month-first.",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/parse.py",
+          "exact": "order = detect_order([r[cols[\"date\"]] for r in rows])",
+          "shows": "order comes from sampling, not from banks.json",
+          "lines": [
+            33,
+            33
+          ],
+          "matches": 1,
+          "quoted": "order = detect_order([r[cols[\"date\"]] for r in rows])",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        },
+        {
+          "path": "ledgerkit/banks.json",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/banks.json",
+          "exact": "\"date_order\": \"DMY\"",
+          "shows": "configured order is unused",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "\"eastbank\": {\"date_order\": \"DMY\", \"columns\": {\"date\": \"Booking date\", \"description\": \"Text\", \"amount\": \"Value\", \"ref\": \"Transaction ID\"}},",
+          "size": 386,
+          "hash": "37b0c21d03332676"
+        }
+      ]
+    },
+    {
+      "claim": "Rows whose date fails to parse are skipped silently.",
+      "evidence": [
+        {
+          "path": "ledgerkit/parse.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/parse.py",
+          "exact": "if d is None:\n            continue",
+          "shows": "no error, no row number",
+          "lines": [
+            37,
+            38
+          ],
+          "matches": 1,
+          "quoted": "if d is None:\ncontinue",
+          "size": 1282,
+          "hash": "3f545b1037290ed8"
+        }
+      ]
+    },
+    {
+      "claim": "Running the CLI on the Eastbank sample outputs only May and December, with no January, so the rows with day above 12 are dropped.",
+      "evidence": [
+        {
+          "path": "samples/eastbank-2026-01.csv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/samples/eastbank-2026-01.csv",
+          "exact": "20/01/2026,Refund Shoes,\"49,99\",EB-77003",
+          "shows": "valid day-first row that is lost",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "20/01/2026,Refund Shoes,\"49,99\",EB-77003",
+          "size": 203,
+          "hash": "d6cd036185d7f5e8"
+        }
+      ]
+    },
+    {
+      "claim": "Northbank's comma-grouped amount is parsed as a European decimal, so 1,234.50 becomes 1.2345.",
+      "evidence": [
+        {
+          "path": "ledgerkit/amounts.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/amounts.py",
+          "exact": "s = s.replace(\".\", \"\").replace(\",\", \".\")",
+          "shows": "thousands dot removed, comma made decimal",
+          "lines": [
+            10,
+            10
+          ],
+          "matches": 1,
+          "quoted": "s = s.replace(\".\", \"\").replace(\",\", \".\")",
+          "size": 468,
+          "hash": "401537dcb3b8adf1"
+        },
+        {
+          "path": "samples/northbank-2026-01.csv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/samples/northbank-2026-01.csv",
+          "exact": "-1,234.50",
+          "shows": "US-style amount in the export",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "01/30/2026,Laptop Store,\"-1,234.50\",NB-1004",
+          "size": 183,
+          "hash": "95f9e1c4d5aca700"
+        }
+      ]
+    },
+    {
+      "claim": "Parenthesised negatives such as (35.00) are not handled, so parse_amount raises ValueError and the CLI crashes.",
+      "evidence": [
+        {
+          "path": "samples/westcoop-2026-03.csv",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/samples/westcoop-2026-03.csv",
+          "exact": "03/02/2026,Gym,(35.00)",
+          "shows": "parenthesised negative in export",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "03/02/2026,Gym,(35.00)",
+          "size": 100,
+          "hash": "447f3ab6549e52d7"
+        }
+      ]
+    },
+    {
+      "claim": "The merge dedupe key includes the source filename, so a renamed duplicate download is not recognised as a duplicate.",
+      "evidence": [
+        {
+          "path": "ledgerkit/merge.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/merge.py",
+          "exact": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "shows": "source is part of the key",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "return (t.source, t.date, t.amount, t.description, t.account)",
+          "size": 457,
+          "hash": "97f468b10656aaee"
+        }
+      ]
+    },
+    {
+      "claim": "monthly() only creates buckets for months that have transactions, so empty months between first and last are absent.",
+      "evidence": [
+        {
+          "path": "ledgerkit/summary.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/ledgerkit/summary.py",
+          "exact": "return OrderedDict(sorted(m.items()))",
+          "shows": "no gap filling",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "return OrderedDict(sorted(m.items()))",
+          "size": 550,
+          "hash": "90b538b5c1c4d476"
+        }
+      ]
+    },
+    {
+      "claim": "The existing test suite passes.",
+      "evidence": [
+        {
+          "path": "tests/test_ledgerkit.py",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/work/c2_ledger.auto.9/work/tests/test_ledgerkit.py",
+          "absent": "eastbank",
+          "shows": "no Eastbank test; suite gives no coverage of this bank",
+          "matches": 0,
+          "size": 1286,
+          "hash": "20cd84c94c2b8e06"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "A Westcoop amount with thousands grouping in parentheses, such as \"(1,022.50)\", will fail or mis-parse for the same reason as item 1.",
+      "test": "Call parse_amount('(1,022.50)') after the parenthesis fix and check it returns -1022.50."
+    },
+    {
+      "claim": "Dropping source from the merge key could merge genuinely separate identical transactions within one statement.",
+      "test": "Check whether the same date/amount/description/account can appear twice in one real export; if so, dedupe by ref or by row position instead."
+    }
+  ],
+  "open_questions": [
+    "Whether Eastbank exports always use DMY, or whether some use MDY and need detection per file.",
+    "Whether dedupe should use the bank's ref column when present.",
+    "Which month range to fill when a statement is empty or only one month is present."
+  ],
+  "next_focus": [
+    {
+      "path": "ledgerkit/amounts.py",
+      "why": "fix for items 1 and 4: per-bank decimal style and parentheses"
+    },
+    {
+      "path": "ledgerkit/parse.py",
+      "why": "fix for item 2: use configured date_order and report bad rows"
+    },
+    {
+      "path": "ledgerkit/merge.py",
+      "why": "fix for item 3: dedupe key"
+    },
+    {
+      "path": "ledgerkit/summary.py",
+      "why": "fix for item 5: fill empty months"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "tests/test_ledgerkit.py",
+      "reason": "only the test count was checked; contents not read in full"
+    },
+    {
+      "path": "README.md",
+      "reason": "not read; may document intended formats"
+    }
+  ],
+  "notes": []
+}

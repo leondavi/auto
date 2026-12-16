@@ -271,6 +271,18 @@ pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
             out.push(format!("tool '{t}' is not one of {}", known.join(", ")));
         }
     }
+    // The file as it would be saved must load (`"autonomy": "read-only"`
+    // would be saved, then skipped by the catalog). A bad tool is named
+    // above already.
+    let tools_ok = !out.iter().any(|o| o.starts_with("tool '"));
+    if let (Err(e), true) = (
+        serde_json::from_str::<crate::catalog::Flow>(&flow_json(p)),
+        tools_ok,
+    ) {
+        let why = e.to_string();
+        let why = why.split(" at line ").next().unwrap_or(&why);
+        out.push(format!("the flow would not load: {why}"));
+    }
     for d in &p.prompts {
         if cat.prompt(&d.name).is_some() {
             out.push(format!("a prompt named '{}' already exists", d.name));
@@ -518,6 +530,24 @@ mod tests {
             issues.contains("Bad Name") && issues.contains("ghost"),
             "{issues}"
         );
+    }
+
+    #[test]
+    fn a_flow_that_would_not_load_is_not_saved() {
+        let (ws, _) = ws("badenum");
+        let mut p = parse_proposal(REPLY).unwrap();
+        p.flow.autonomy = Some("read-only".into());
+        let issues = problems(&ws, &p).join(" | ");
+        assert!(
+            issues.contains("the flow would not load") && issues.contains("read-only"),
+            "{issues}"
+        );
+        assert!(save_to(&ws, &p, &Place::home(&ws)).is_err());
+        p.flow.autonomy = Some("plan".into());
+        p.flow.mode = Some("parallel".into());
+        assert!(problems(&ws, &p).join(" | ").contains("parallel"));
+        p.flow.mode = Some("sequential".into());
+        assert!(problems(&ws, &p).is_empty(), "{:?}", problems(&ws, &p));
     }
 
     #[test]

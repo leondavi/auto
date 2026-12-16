@@ -1,0 +1,28 @@
+{
+  "summary": "Per-player totals are correct (Ana Lima = 30+35+40 = 105). The ordering is wrong: lib/order.sh sorts on field 2 with default whitespace splitting, but merge.sh emits 'Name<TAB>points' where names contain spaces, so the sort key for 'Ana Lima', 'Carla de Souza' and 'Femi Okafor' becomes a word like 'Lima' and numerically 0. Those three sink to the bottom, sorted by name. The fix belongs in lib/order.sh (use a tab field separator), not in merge.sh or the totals.",
+  "claims": [
+    {"claim": "The sort in lib/order.sh uses -k 2,2 with no -t separator, so fields are split on whitespace, not on the tab that merge.sh emits.", "evidence": [
+      {"path": "lib/order.sh", "exact": "sort -k 2,2nr -k 1,1", "shows": "sort key is field 2 with default whitespace splitting"},
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "merge emits name, TAB, points (names may contain spaces)"}
+    ]},
+    {"claim": "Ana Lima's per-game points are 30 (shogi), 35 (go), 40 (chess), summing to 105, which matches the reported total.", "evidence": [
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi points"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go points"},
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess points"}
+    ]},
+    {"claim": "Other two-word names (Carla de Souza, Femi Okafor) also have totals that the whitespace sort would mis-key the same way.", "evidence": [
+      {"path": "results/chess.txt", "exact": "Carla de Souza: 12", "shows": "Carla's points; multi-word name"},
+      {"path": "results/bridge.txt", "exact": "Femi Okafor: 16", "shows": "Femi's points; multi-word name"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Because 'Ana Lima', 'Carla de Souza' and 'Femi Okafor' key on 'Lima', 'Souza'/'de', 'Okafor' (numeric value 0), they sort after Eli (38), which matches the repro order Bo 73, Dee 69, Eli 38, Ana 105, Carla 57, Femi 47.", "test": "Run `printf 'Ana Lima\\t105\\nBo\\t73\\n' | sort -k 2,2nr -k 1,1` and check Ana sorts after Bo; then with `sort -t \"$(printf '\\t')\" -k 2,2nr -k 1,1` check Ana comes first."},
+    {"claim": "Fix: give sort an explicit tab separator in lib/order.sh (e.g. sort -t \"$(printf '\\t')\" -k 2,2nr -k 1,1). Nothing else needs to change; the totals are already correct.", "test": "Run sh repro.sh and check Ana Lima (105) is first, then Bo (73), Dee (69), Carla (57), Femi (47), Eli (38)."}
+  ],
+  "open_questions": ["Whether the recent commit 8cd2b41 ('Move ordering into lib/order.sh') introduced the whitespace split or whether it was already there; I did not check git history.", "I could not run sort or repro variants myself beyond sh repro.sh; the hypotheses are unverified."],
+  "next_focus": [
+    {"path": "lib/order.sh", "why": "The sort key line; add a tab separator here"},
+    {"path": "lib/merge.sh", "why": "Confirm output separator is a tab (it is: printf \\t) so the fix in order.sh matches it"}
+  ],
+  "not_examined": []
+}

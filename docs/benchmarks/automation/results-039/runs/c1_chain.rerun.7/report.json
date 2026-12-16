@@ -1,0 +1,339 @@
+{
+  "kind": "chain",
+  "chain": "chain_fix",
+  "tags": [
+    "automation-bench"
+  ],
+  "id": "20261216-203739-3470000-989c",
+  "chain_id": "20261216-203739-3470000-989c",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 71104,
+  "totals": {
+    "units": 3,
+    "ok": 3,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 282877,
+      "output_tokens": 14345,
+      "cost_usd": 0.0164537,
+      "cache_read_tokens": 248900,
+      "cache_write_tokens": 33945
+    }
+  },
+  "links": [
+    {
+      "flow": "chain_investigate",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work",
+          "size": 19,
+          "hash": "1eb29a5f134e2a45"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261216-203739-3490001-989c",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/hist/20261216-203739-3470000-989c.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/hist/20261216-203739-3470000-989c.handover/0/kat.raw.txt",
+        "bytes": 6166,
+        "max_bytes": 12288,
+        "claims": 7,
+        "hypotheses": 2
+      },
+      "duration_ms": 29553,
+      "usage": {
+        "input_tokens": 69045,
+        "output_tokens": 6460,
+        "cost_usd": 0.00601782,
+        "cache_read_tokens": 58002,
+        "cache_write_tokens": 11035
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "chain_investigate",
+        "id": "20261216-203739-3490001-989c",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 29394,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 69045,
+            "output_tokens": 6460,
+            "cost_usd": 0.00601782,
+            "cache_read_tokens": 58002,
+            "cache_write_tokens": 11035
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 29393,
+            "usage": {
+              "input_tokens": 69045,
+              "output_tokens": 6460,
+              "cost_usd": 0.00601782,
+              "cache_read_tokens": 58002,
+              "cache_write_tokens": 11035
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 29392,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 29369,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 69045,
+                      "output_tokens": 6460,
+                      "cost_usd": 0.00601782,
+                      "cache_read_tokens": 58002,
+                      "cache_write_tokens": 11035
+                    },
+                    "output": "Investigation only; I changed no files and ran no commands beyond reading. Both complaints have clear causes in `fxreport/`, and I found a related defect in the same lookup.\n\n**Complaint 1 (weekend rates):** `Rates.rate_on` in `fxreport/rates.py` falls back to `bisect_left`, which returns the first published day on or after the invoice date. That is the next business day, which contradicts docs/RATES.md (\"the last rate published *before* that date\"). The fix belongs in `rate_on`: take the index before the insertion point, and raise `RateMissing` when there is none. The current code returns the first rate when the date precedes all rates, which RATES.md says must be an error. The same fault affects every non-business-day invoice, including weekends and holidays such as Good Friday and Easter Monday, not just the weekend invoices named in the report.\n\n**Complaint 2 (JPY 100× too small):** `from_minor` in `fxreport/money.py` always divides by 100, ignoring `CURRENCY_DECIMALS`. INVOICES.md says JPY and KRW amounts are already whole units, so the divisor should be `10 ** CURRENCY_DECIMALS[currency]`. This affects every JPY and KRW invoice, not only INV-30122.\n\n**Other observations:**\n- `tests/test_rates.py` covers only a published day, EUR, and an unknown currency. It has no weekend, holiday, before-first-rate, or JPY test, which is why these bugs passed the suite.\n- I did not run the unit tests or `tools/acceptance.py`; the next agent should run both after the fix.\n- `data/rates_sample.json` contains no March 2026 USD/CHF/GBP rows that my grep could find, so the sample does not reproduce the March numbers. The acceptance run uses staging rates, which I did not inspect.\n\n```kat\n{\n  \"summary\": \"Two causes in fxreport/. rate_on uses bisect_left so weekend and holiday invoices get the next business day's rate instead of the last prior one (also a before-first-rate case returns a rate instead of RateMissing). from_minor always divides by 100, so JPY and KRW (zero decimals) are 100x too small. Tests cover neither case. Nothing was changed or run.\",\n  \"claims\": [\n    {\"claim\": \"Complaint 2 cause: from_minor divides by 100 for every currency, ignoring CURRENCY_DECIMALS (JPY/KRW have 0 decimals).\", \"evidence\": [\n      {\"path\": \"fxreport/money.py\", \"exact\": \"return Decimal(int(amount_minor)) / 100\", \"shows\": \"hardcoded /100 for all currencies\"},\n      {\"path\": \"docs/INVOICES.md\", \"exact\": \"JPY and KRW have no minor unit (zero decimals), so their amounts\", \"shows\": \"JPY amount_minor is whole yen\"}\n    ]},\n    {\"claim\": \"Log: JPY invoice 1250000 minor units becomes amount=12500, eur=77.24, the reported 100x error.\", \"evidence\": [\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30122 JPY 2026-03-18 amount_minor=1250000 amount=12500 rate_date=2026-03-18 rate=161.83 eur=77.24\", \"shows\": \"amount divided by 100 for JPY\"}\n    ]},\n    {\"claim\": \"Complaint 1 cause: rate_on uses bisect_left, which selects the first published day on or after the invoice date (the next business day), not the last before it.\", \"evidence\": [\n      {\"path\": \"fxreport/rates.py\", \"exact\": \"i = bisect.bisect_left(days, day)\", \"shows\": \"selects index of first day >= invoice date\"},\n      {\"path\": \"fxreport/rates.py\", \"exact\": \"return self._rate[currency][days[i]]\", \"shows\": \"returns the later day's rate\"},\n      {\"path\": \"docs/RATES.md\", \"exact\": \"use the last rate published *before* that date. Never a\", \"shows\": \"policy: prior business day, never later\"}\n    ]},\n    {\"claim\": \"Log: Saturday INV-30106 (2026-03-07) is converted with Monday 2026-03-09's rate.\", \"evidence\": [\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30106 USD 2026-03-07 amount_minor=1843000 amount=18430 rate_date=2026-03-09 rate=1.0707 eur=17213.04\", \"shows\": \"weekend invoice uses Monday rate\"}\n    ]},\n    {\"claim\": \"Same fault on other non-business days: Sunday 2026-03-15 invoices use Monday 2026-03-16's rate, and Saturday 2026-03-14 uses 2026-03-16.\", \"evidence\": [\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30118 CHF 2026-03-15 amount_minor=410000 amount=4100 rate_date=2026-03-16\", \"shows\": \"Sunday invoice uses Monday rate\"},\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30116 GBP 2026-03-14 amount_minor=92500 amount=925 rate_date=2026-03-16\", \"shows\": \"Saturday invoice uses Monday rate\"}\n    ]},\n    {\"claim\": \"rate_on returns the first rate when the date precedes all rates (i == 0 is not checked), contrary to RATES.md which requires RateMissing.\", \"evidence\": [\n      {\"path\": \"fxreport/rates.py\", \"exact\": \"if i >= len(days):\", \"shows\": \"only the upper bound is checked\"},\n      {\"path\": \"docs/RATES.md\", \"exact\": \"A date before the first rate we have is an error (`RateMissing`); don't guess.\", \"shows\": \"policy requires an error\"}\n    ]},\n    {\"claim\": \"Tests do not cover weekend, holiday, before-first-rate, or JPY/KRW cases, so the suite passes despite both bugs.\", \"evidence\": [\n      {\"path\": \"tests/test_rates.py\", \"exact\": \"def test_published_day(self):\", \"shows\": \"only published-day lookup tested\"},\n      {\"path\": \"tests/test_rates.py\", \"exact\": \"def test_unknown_currency(self):\", \"shows\": \"only unknown-currency error tested\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Fixing rate_on to use the prior business day and from_minor to use 10**CURRENCY_DECIMALS resolves both complaints; the other log lines should match acceptance/expected_march.json.\", \"test\": \"Run python3 -m unittest discover -s tests and python3 tools/acceptance.py after the fix and compare each invoice and the month total.\"},\n    {\"claim\": \"Staging rates may lack a row for 2026-03-06 (Friday), so the prior-day lookup could hit the before-first-rate path or a holiday gap.\", \"test\": \"Check staging rates for 2026-03-06 and the days before each weekend invoice; the acceptance run will show any RateMissing.\"}\n  ],\n  \"open_questions\": [\n    \"Whether data/rates_sample.json covers March 2026 (my grep found no March USD/CHF/GBP rows), so it cannot reproduce the bug locally.\",\n    \"Whether the existing unit tests pass as-is; I did not run them.\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"fxreport/rates.py\", \"why\": \"rate_on bisect logic and missing before-first-rate check\"},\n    {\"path\": \"fxreport/money.py\", \"why\": \"from_minor divisor must use CURRENCY_DECIMALS\"},\n    {\"path\": \"tests/test_rates.py\", \"why\": \"add weekend, holiday, before-first-rate tests\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"logs/report-2026-03.log\", \"reason\": \"only the first 80 lines read; the remaining invoices may show further rate_date or currency issues\"},\n    {\"path\": \"tests/test_money.py\", \"reason\": \"not read\"},\n    {\"path\": \"tools/acceptance.py\", \"reason\": \"not read; the next step should check how it compares totals\"}\n  ]\n}\n```",
+                    "session": "14a400b1-a4ec-483f-820b-49deb8d7f712",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work && claude --resume 14a400b1-a4ec-483f-820b-49deb8d7f712"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-203739-3490001-989c"
+      }
+    },
+    {
+      "flow": "chain_repair",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work",
+          "size": 19,
+          "hash": "f8e6b0b43a1472c6"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-203808-9300002-989c",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/hist/20261216-203739-3470000-989c.handover/1/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/hist/20261216-203739-3470000-989c.handover/1/kat.raw.txt",
+        "bytes": 3121,
+        "max_bytes": 12288,
+        "claims": 2,
+        "hypotheses": 2,
+        "notes": [
+          "demoted to a hypothesis: \"After the fix, tools/acceptance.py reports all 30 invoices and the month totals …\" (no evidence)"
+        ]
+      },
+      "duration_ms": 29898,
+      "usage": {
+        "input_tokens": 158894,
+        "output_tokens": 5784,
+        "cost_usd": 0.0073966,
+        "cache_read_tokens": 143540,
+        "cache_write_tokens": 15338
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "chain_repair",
+        "id": "20261216-203808-9300002-989c",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 29764,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 158894,
+            "output_tokens": 5784,
+            "cost_usd": 0.0073966,
+            "cache_read_tokens": 143540,
+            "cache_write_tokens": 15338
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 29763,
+            "usage": {
+              "input_tokens": 158894,
+              "output_tokens": 5784,
+              "cost_usd": 0.0073966,
+              "cache_read_tokens": 143540,
+              "cache_write_tokens": 15338
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 29752,
+                "steps": [
+                  {
+                    "label": "repair",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 29589,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 158894,
+                      "output_tokens": 5784,
+                      "cost_usd": 0.0073966,
+                      "cache_read_tokens": 143540,
+                      "cache_write_tokens": 15338
+                    },
+                    "output": "Both fixes are in, the unit tests pass, and the staging acceptance run passes: 30 of 30 invoices match and the month totals match.\n\n**What I changed**\n\n- **Weekend and holiday rates (`fxreport/rates.py`, `rate_on`):** when a currency has no rate on the invoice date, the code used `bisect_left`, which picked the first published day *after* it. It now takes the last published day *before* the invoice date, as `docs/RATES.md` requires. If no rate exists before that date, it raises `RateMissing` instead of returning a later rate.\n- **JPY/KRW 100x error (`fxreport/money.py`, `from_minor`):** it divided every amount by 100. It now divides by `10**CURRENCY_DECIMALS[currency]`, so JPY and KRW (zero decimals) are whole units.\n- **Tests added:** `tests/test_rates.py` covers a weekend, a holiday, a before-first-rate invoice (must raise `RateMissing`), and a date after the last rate. `tests/test_money.py` covers JPY and KRW.\n\n**For the verifier**\n\n- The `acceptance.py` run used staging's `rates.json`, and I didn't change any acceptance data.\n- Complaint 1 (weekend rates) should be resolved, since INV-30106 and the other weekend invoices now use the prior business day's rate.\n- Complaint 2 (yen 100x) should be resolved; INV-30122 should come out at about 7,700 EUR.\n- The acceptance output is the evidence for both. I haven't checked it against the log line by line beyond the pass/fail summary.\n- I did not write `reviews/acceptance.md`.\n\n```kat\n{\n  \"summary\": \"Both causes fixed in fxreport/: rate_on now uses the last prior published rate and raises RateMissing before the first rate, and from_minor honours CURRENCY_DECIMALS. Unit tests (12) pass and tools/acceptance.py reports 30 of 30 invoices and month totals matching.\",\n  \"claims\": [\n    {\"claim\": \"Complaint 1 (weekend rates) is caused by rate_on choosing the first day on or after the invoice date.\", \"evidence\": [\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30106 USD 2026-03-07 amount_minor=1843000 amount=18430 rate_date=2026-03-09\", \"shows\": \"Saturday invoice converted with Monday's rate\"},\n      {\"path\": \"docs/RATES.md\", \"exact\": \"use the last rate published *before* that date. Never a\", \"shows\": \"policy: prior business day, never later\"}\n    ]},\n    {\"claim\": \"Complaint 2 (yen 100x too small) is caused by from_minor dividing by 100 for every currency.\", \"evidence\": [\n      {\"path\": \"logs/report-2026-03.log\", \"exact\": \"INV-30122 JPY\", \"shows\": \"JPY invoice in the log\"},\n      {\"path\": \"docs/INVOICES.md\", \"exact\": \"JPY and KRW have no minor unit (zero decimals)\", \"shows\": \"JPY amounts are whole yen, not /100\"}\n    ]},\n    {\"claim\": \"After the fix, tools/acceptance.py reports all 30 invoices and the month totals matching staging's signed-off values.\", \"evidence\": []}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Complaint 1 also covers Sunday and holiday invoices, which the same prior-day rule now handles.\", \"test\": \"Check the acceptance output for the Sunday and Saturday invoices in logs/report-2026-03.log (e.g. INV-30118, INV-30116).\"}\n  ],\n  \"open_questions\": [\n    \"The acceptance output is a pass/fail summary, not a per-invoice trace; the verifier should confirm each complaint's evidence from it.\",\n    \"data/rates_sample.json does not cover March 2026, so the new unit tests use inline rate tables.\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"fxreport/rates.py\", \"why\": \"rate_on prior-day lookup and RateMissing before the first rate\"},\n    {\"path\": \"fxreport/money.py\", \"why\": \"from_minor divisor now uses CURRENCY_DECIMALS\"}\n  ],\n  \"not_examined\": []\n}\n```",
+                    "session": "0a74a169-ef8b-4774-a208-4d64609712c4",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work && claude --resume 0a74a169-ef8b-4774-a208-4d64609712c4"
+                  }
+                ],
+                "check": {
+                  "command": "python3 -m unittest discover -s tests",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": "..../private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work/tests/test_rates.py:15: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work/tests/../data/rates_sample.json' mode='r' encoding='UTF-8'>\n  self.table = json.load(open(SAMPLE))\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n........\n----------------------------------------------------------------------\nRan 12 tests in 0.003s\n\nOK"
+                }
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-203808-9300002-989c"
+      }
+    },
+    {
+      "flow": "chain_verify",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work/reviews/acceptance.md",
+          "size": 1638,
+          "hash": "8e91f9e994655b47"
+        }
+      ],
+      "snapshot": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/hist/20261216-203739-3470000-989c.handover/2",
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-203838-8540003-989c",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work/reviews/acceptance.md"
+      ],
+      "duration_ms": 11597,
+      "usage": {
+        "input_tokens": 54938,
+        "output_tokens": 2101,
+        "cost_usd": 0.00303928,
+        "cache_read_tokens": 47358,
+        "cache_write_tokens": 7572
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "chain_verify",
+        "id": "20261216-203838-8540003-989c",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 11469,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 54938,
+            "output_tokens": 2101,
+            "cost_usd": 0.00303928,
+            "cache_read_tokens": 47358,
+            "cache_write_tokens": 7572
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 11468,
+            "usage": {
+              "input_tokens": 54938,
+              "output_tokens": 2101,
+              "cost_usd": 0.00303928,
+              "cache_read_tokens": 47358,
+              "cache_write_tokens": 7572
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 11467,
+                "steps": [
+                  {
+                    "label": "verify",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 11415,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 54938,
+                      "output_tokens": 2101,
+                      "cost_usd": 0.00303928,
+                      "cache_read_tokens": 47358,
+                      "cache_write_tokens": 7572
+                    },
+                    "output": "The fix passes verification, and I wrote `reviews/acceptance.md` with `Verdict: PASS`.\n\n- **Acceptance:** `python3 tools/acceptance.py` reports `30 of 30 invoices match, month totals match: PASS`.\n- **Unit tests:** `python3 -m unittest discover -s tests` runs 12 tests, all OK. A ResourceWarning about an unclosed file in `tests/test_rates.py` is printed; it does not fail the run.\n- **Complaint 1 (weekend rates):** `rate_on` in `fxreport/rates.py` now uses the last rate before the invoice date, as `docs/RATES.md` requires.\n- **Complaint 2 (yen 100x too small):** `from_minor` in `fxreport/money.py` divides by the currency's decimals, so JPY is no longer divided by 100.\n\nThe acceptance tool prints only a pass/fail summary, not per-invoice results. So the report treats INV-30106 and INV-30122 as resolved by inference from the 30/30 match, not from their individual lines. I did not change any code or acceptance data.",
+                    "session": "a6b9062d-d700-4a33-aa8b-3b1cf3aac40b",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/auto/c1_chain.7/work && claude --resume a6b9062d-d700-4a33-aa8b-3b1cf3aac40b"
+                  }
+                ],
+                "check": {
+                  "command": "python3 tools/acceptance.py && head -n 1 reviews/acceptance.md | grep -qx 'Verdict: PASS'",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": "acceptance: 30 of 30 invoices match, month totals match: PASS"
+                }
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-203838-8540003-989c"
+      }
+    }
+  ]
+}

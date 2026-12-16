@@ -4,20 +4,21 @@
 
 This folder holds the benchmark that answers that question for [KAT](../../architecture/kat.md), the checked findings one chain link hands to the next. It holds the tasks, the flows for each arm, the harness, every run's raw results, and what we learned. Bad results are reported next to good ones, and every run that was made is in `results/`.
 
-## Round on auto 0.3.8 (2026-12-15)
+## Round on auto 0.3.9 (2026-12-16)
 
-The whole matrix again, 171 runs, on auto 0.3.8 (Claude Code 2.1.319): the same tasks, arms and models (a Haiku investigator and a Sonnet fixer, unless an arm says otherwise). Results: [results-038/summary.md](results-038/summary.md).
+The whole matrix, 171 runs, on auto 0.3.9 (Claude Code 2.1.319): a Haiku investigator and a Sonnet fixer, unless an arm says otherwise. Results: [results-039/summary.md](results-039/summary.md).
 
 | Way | Passed | Cost per run | Tokens the fixer read | Fixer tool calls |
 |---|---|---|---|---|
-| Fixer alone | 18/18 | $0.042 | 61k | 7.6 |
-| Prose findings | 18/18 | $0.046 | 49k | 6.1 |
-| Claude subagent | 18/18 | $0.046 | 46k | 4.0 |
-| KAT findings | 18/18 | **$0.038** | **40k** | 4.6 |
+| Fixer alone | 18/18 | $0.053 | 64k | 9.1 |
+| Prose findings | 17/18 | $0.059 | 56k | 6.3 |
+| Claude subagent | 18/18 | $0.057 | 45k | 3.9 |
+| KAT findings | 18/18 | **$0.047** | **41k** | 4.3 |
 
 - **KAT findings are the cheapest way, and the fixer reads least with them,** a third less than the fixer working alone.
-- **Findings that arrive after the code changed** (the stale arms): the fixer passed 6 of 6 with KAT findings, reading 43k tokens at $0.042 a run, against 57k and $0.053 with a prose findings file.
-- **A planted wrong claim** misled the cheap Haiku fixer in 1 of 9 runs with KAT findings and 2 of 9 with prose findings, and the strong fixer in none.
+- **Findings that arrive after the code changed** (the stale arms): the fixer passed 6 of 6 with KAT findings, reading 49k tokens at $0.050 a run, against 54k and $0.062 with a prose findings file.
+- **A planted wrong claim** misled no fixer this round: 9 of 9 passed with KAT findings and 9 of 9 with prose findings, for the cheap Haiku fixer and for the strong one alike.
+- **The one failure** (`t4_polish`, prose findings) was the polisher's own: it rewrote a 16-word line into 17 words against a 16-word limit, and said so in its reply.
 
 ## Rerun with least-privilege tools (2026-12-13)
 

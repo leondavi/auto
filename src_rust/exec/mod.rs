@@ -39,7 +39,10 @@ pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
 pub use verify::FAILED_MARKER;
-use verify::{declared_failure, fingerprint, missing_outputs, run_check, NOT_PRODUCED};
+use verify::{
+    declared_failure, fingerprint, guarded_dirs, missing_outputs, read_only_changed, run_check,
+    NOT_PRODUCED,
+};
 
 /// How to execute; `None` fields fall back to the flow's own settings.
 #[derive(Debug, Clone, Default)]
@@ -256,6 +259,9 @@ struct Try<'a> {
     /// only fixes what the check complained about has not "changed nothing".
     unit_started: std::time::SystemTime,
     baseline: Option<&'a [(PathBuf, u64)]>,
+    /// Read-only folders the agent's CLI can't keep read-only, as they
+    /// were when the unit started: checked after the steps.
+    seals: &'a [&'a crate::tree::Seal],
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -443,6 +449,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let label = unit_label(ctx.flow, &paths);
     let unit_started = std::time::SystemTime::now();
     let mut baseline: Option<Vec<(PathBuf, u64)>> = None;
+    // Read-only folders auto checks itself after each attempt, as they
+    // were when the unit started (taken once, when an agent first needs it).
+    let mut sealed: Vec<crate::tree::Seal> = Vec::new();
     // A conversation an earlier run recorded: what it had cost then.
     let mut counted: Vec<(String, f64)> = spec
         .conversation
@@ -488,11 +497,45 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
         if plan.must_edit && baseline.is_none() {
             baseline = Some(fingerprint(&plan.targets));
         }
+        let guarded = guarded_dirs(&plan);
+        let unsealed: Vec<PathBuf> = guarded
+            .iter()
+            .filter(|d| !sealed.iter().any(|s| &s.dir == *d))
+            .cloned()
+            .collect();
+        for seal in crate::tree::seal(&unsealed) {
+            if seal.capped {
+                warn_once(
+                    ctx,
+                    format!(
+                        "{} holds more than {} files: auto checks only the first {} for changes after each step",
+                        seal.dir.display(),
+                        seal.limit(),
+                        seal.limit()
+                    ),
+                );
+            }
+            sealed.push(seal);
+        }
         // A streamed run shows the plan's warnings in its header; a captured
-        // one must still say which read-only folders aren't enforced.
-        if ctx.output != Output::Tee {
+        // one (or a fallback agent) must still say which read-only folders
+        // aren't enforced, and what else this agent can't do of the run.
+        if ctx.output != Output::Tee || brand_id != &ctx.chain[0] {
             if let Some(w) = unenforced_warning(&plan) {
                 warn_once(ctx, w);
+            }
+            for w in &plan.gaps {
+                warn_once(ctx, w.clone());
+            }
+        }
+        // The run's cap can't count this agent's steps: said now, once (the
+        // cap may come from elsewhere than the plan knows, a chain's link).
+        if let Some(b) = &ctx.budget {
+            if let Some(w) = compose::cost_gap(brand.as_ref()) {
+                warn_once(ctx, w);
+            }
+            if !brand.reports_cost() && !ctx.quiet {
+                b.said_unpriced(brand.id());
             }
         }
         let hooks = live::gets_hooks(brand.as_ref(), &plan, ctx.notes.as_ref());
@@ -546,6 +589,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 Some((c, r)) => (Some(c), r),
                 None => (None, false),
             };
+            let seals: Vec<&crate::tree::Seal> =
+                sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -562,9 +607,12 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     hooks,
                     unit_started,
                     baseline: baseline.as_deref(),
+                    seals: &seals,
                 },
             );
             let ok = result.ok;
+            // A changed read-only folder can't be undone by trying again.
+            let sealed_broken = !result.read_only_changed.is_empty();
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
@@ -577,10 +625,16 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     &label,
                 );
             }
-            // Out of budget: no retries, no fallback agents.
-            if ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
+            // Out of budget, or a read-only folder changed: no retries, no
+            // fallback agents.
+            if sealed_broken || ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
                 let last = attempts.last().map(|a| a.brand.clone());
                 return finish(ctx, targets, last, attempts, started, &label);
+            }
+            // The folders passed; what the check wrote there since (a test
+            // run's caches) is not the next attempt's doing.
+            for s in sealed.iter_mut().filter(|s| guarded.contains(&s.dir)) {
+                s.retake();
             }
             if attempt <= ctx.retries {
                 let delay = ctx.retry_delay * 2u32.saturating_pow(attempt - 1);
@@ -613,7 +667,10 @@ fn retry_session(
         return None;
     }
     let gate_only = a.check.is_none()
-        && a.steps.iter().all(|s| s.ok)
+        && a.steps
+            .iter()
+            .filter(|s| !s.stopped_for_note && !s.stopped_for_cost)
+            .all(|s| s.ok)
         && a.error
             .as_deref()
             .is_some_and(|e| e.starts_with(FINDINGS_REFUSED));
@@ -660,6 +717,11 @@ fn charge_own_share(
         } else {
             total
         });
+    } else if report.usage.cost_usd.is_none() && report.session.is_some() {
+        // A step that printed no cost (stopped by a hard note, timed out)
+        // still carries its conversation's counted total forward, so the
+        // fork after it isn't charged the whole conversation again.
+        report.session_cost_usd = before;
     }
     counted.extend(conversation_costs(std::slice::from_ref(report)));
 }
@@ -797,7 +859,7 @@ fn run_attempt(
             env: &env,
             workdir: &plan.workdir,
         };
-        req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
+        req.max_budget_usd = in_step_cap(ctx, brand);
         let mut report = run_step(ctx, &agent, &req, &step.label, t.unit);
         charge_own_share(&mut report, &req.session, &mut counted);
         // A hard note stopped the agent: continue the same step with it.
@@ -805,7 +867,13 @@ fn run_attempt(
         // raised (a person at the terminal), continue the same conversation.
         let mut cost_stops = 0;
         while report.stopped_for_note || report.stopped_for_cost {
-            if let Some(b) = &ctx.budget {
+            // A step a note stopped prints no cost: that is no reason to
+            // say the agent never reports one.
+            if let Some(b) = ctx
+                .budget
+                .as_ref()
+                .filter(|_| report.usage.cost_usd.is_some() || !report.stopped_for_note)
+            {
                 b.add(&report.usage, brand.id());
             }
             let cost_stop = report.stopped_for_cost;
@@ -875,7 +943,7 @@ fn run_attempt(
                     };
                 }
             }
-            req.max_budget_usd = ctx.budget.as_ref().map(|b| b.remaining());
+            req.max_budget_usd = in_step_cap(ctx, brand);
             report = run_step(ctx, &agent, &req, &step.label, t.unit);
             charge_own_share(&mut report, &req.session, &mut counted);
         }
@@ -911,6 +979,15 @@ fn run_attempt(
     };
     let mut error =
         (!missing.is_empty()).then(|| format!("{NOT_PRODUCED}: {}", missing.join(", ")));
+    // A read-only folder the agent's CLI can't protect: checked whether the
+    // steps succeeded or not, since a change is there either way.
+    let runs = crate::history::runs_dir(&ctx.ws.home);
+    let own = [runs.as_path(), scratch.0.as_path()];
+    let (read_only_error, read_only_changed) =
+        read_only_changed(t.seals, plan, brand.display_name(), &own).unzip();
+    if read_only_error.is_some() {
+        error = read_only_error;
+    }
     // The final reply must pass its gate (a KAT packet, say), like an output.
     if let (true, None, Some(gate)) = (steps_ok, &error, &ctx.reply_gate) {
         let reply = steps
@@ -964,6 +1041,7 @@ fn run_attempt(
         steps,
         check,
         rechecked: false,
+        read_only_changed: read_only_changed.unwrap_or_default(),
     }
 }
 
@@ -1022,8 +1100,18 @@ fn admit(ctx: &Ctx) -> std::result::Result<(), String> {
     }
 }
 
-/// Run one agent step and report it: its output, usage and conversation.
-/// A hard note can stop it (`stopped_for_note`).
+/// What is left of the run's cost cap, for an agent CLI that can stop
+/// itself there (Claude Code's `--max-budget-usd`).
+fn in_step_cap(ctx: &Ctx, brand: &dyn Brand) -> Option<f64> {
+    ctx.budget
+        .as_ref()
+        .filter(|_| brand.caps_cost_in_step())
+        .map(|b| b.remaining())
+}
+
+/// Run one agent step and report it: its output, usage, conversation and
+/// the model it was asked to use. A hard note can stop it
+/// (`stopped_for_note`).
 fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) -> StepReport {
     let settings = ctx.ws.config.brand(a.brand.id());
     let assigned = brands::session::known_id(&req.session);
@@ -1052,11 +1140,13 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
                 brands::session::resume_line(a.brand.id(), id, &a.workdir.display().to_string())
             });
             rep.session = id;
+            rep.model.clone_from(&req.model);
             rep
         }
         Err(e) => StepReport {
             label: label.to_string(),
             error: Some(format!("{e:#}")),
+            model: req.model.clone(),
             ..StepReport::default()
         },
     }
@@ -1170,6 +1260,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
         session: parsed.as_ref().and_then(|p| p.session_id.clone()),
         session_cost_usd: None,
         resume: None,
+        model: None,
         denied: parsed
             .as_ref()
             .map(|p| p.denied.clone())
@@ -1241,18 +1332,46 @@ fn identity_env(brand: &str) -> Vec<(String, String)> {
     .collect()
 }
 
+/// The longest `AUTO_TARGETS` value (bytes); see [`env_for`].
+const TARGETS_ENV_MAX: usize = 64 * 1024;
+
 pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
         .iter()
         .map(|t| t.display().to_string())
         .collect();
+    let all = targets.join("\n");
+    // One environment string is capped (128 KiB on Linux): past that the
+    // agent couldn't even start. The whole list goes in a file named by
+    // AUTO_TARGETS_FILE, and AUTO_TARGETS keeps the targets that fit.
+    let mut file_env = None;
+    let listed = if all.len() > TARGETS_ENV_MAX {
+        let file = std::env::temp_dir().join(format!(
+            "auto-targets-{}.txt",
+            crate::history::fnv_hex(all.as_bytes())
+        ));
+        if std::fs::write(&file, &all).is_ok() {
+            file_env = Some(("AUTO_TARGETS_FILE".to_string(), file.display().to_string()));
+        }
+        let mut cut = 0;
+        for t in &targets {
+            if cut + t.len() + 1 > TARGETS_ENV_MAX {
+                break;
+            }
+            cut += t.len() + 1;
+        }
+        all[..cut.saturating_sub(1)].to_string()
+    } else {
+        all
+    };
     let mut env = vec![
         ("AUTO_FLOW".to_string(), plan.flow.clone()),
-        ("AUTO_TARGETS".to_string(), targets.join("\n")),
+        ("AUTO_TARGETS".to_string(), listed),
         ("AUTO_HOME".to_string(), plan.home.display().to_string()),
         child_depth(),
     ];
+    env.extend(file_env);
     if let Some(path) = path_with_auto() {
         env.push(("PATH".to_string(), path));
     }
@@ -1282,6 +1401,7 @@ pub(crate) fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attemp
         steps: vec![],
         check: None,
         rechecked: false,
+        read_only_changed: Vec::new(),
     }
 }
 
@@ -1370,6 +1490,34 @@ fn short(paths: &[String]) -> String {
     } else {
         first
     }
+}
+
+/// `--dry-run`: what each fallback agent can't do of what the run asks
+/// (a real run plans a fallback only when it gets to it), each warning
+/// prefixed with the agent's id.
+pub fn fallback_gaps(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    fallback: &[String],
+) -> Vec<String> {
+    let Ok(chain) = brand_chain(ws, flow, base, fallback) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for id in chain.iter().skip(1) {
+        let opts = RunOptions {
+            brand: Some(id.clone()),
+            ..base.clone()
+        };
+        if let Ok(plan) = compose::plan(ws, cat, flow, &opts) {
+            for w in unenforced_warning(&plan).into_iter().chain(plan.gaps) {
+                out.push(format!("if it falls back to {id}: {w}"));
+            }
+        }
+    }
+    out
 }
 
 /// Print what would run without running it.
@@ -1473,12 +1621,18 @@ pub fn folders_line(plan: &Plan) -> Option<String> {
             .read_only_dirs
             .iter()
             .map(|d| {
-                let how = if plan.unenforced.contains(d) {
-                    "not enforced, the agent is only told"
+                let how = if plan.skill_dirs.contains(d) {
+                    "a skill's folder; the agent is told not to change it".to_string()
+                } else if plan.unenforced.contains(d) {
+                    format!(
+                        "not enforced by {}; auto checks it after the step",
+                        plan.brand
+                    )
                 } else if plan.commands_unchecked {
-                    "file edits blocked; allowed commands aren't checked"
+                    "file edits blocked; allowed commands aren't, so auto checks it after the step"
+                        .to_string()
                 } else {
-                    "enforced"
+                    "enforced".to_string()
                 };
                 format!("{} ({how})", d.display())
             })
@@ -1501,7 +1655,7 @@ pub fn unenforced_warning(plan: &Plan) -> Option<String> {
             .map(|d| d.display().to_string())
             .collect();
         parts.push(format!(
-            "{} can't keep {} read-only — the agent is only told not to change it",
+            "{} can't keep {} read-only — auto checks it after each step and fails the step if it changed",
             plan.brand,
             list.join(", ")
         ));

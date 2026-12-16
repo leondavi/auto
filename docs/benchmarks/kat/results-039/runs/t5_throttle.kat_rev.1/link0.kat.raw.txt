@@ -1,0 +1,32 @@
+{
+  "summary": "Limiter is correct (10/min); bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (also zeta-prod/zeta-staging) share one bucket 'customer' and exhaust the limit together.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, merging distinct clients that share a prefix.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "everything after first dash dropped"}
+    ]},
+    {"claim": "The limiter itself enforces 10 per 60s per bucket, matching the plan; it is keyed on the bucket from bucket_of.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"},
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "limiter keyed by bucket_of"}
+    ]},
+    {"claim": "Both customer environments and both zeta environments get 429s in the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled too"}
+    ]},
+    {"claim": "The comment justifying the dash-stripping refers to SDK release suffixes, but the log shows mobile-ios and mobile-android, which may be separate clients.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix after a dash", "shows": "stated intent of the stripping"},
+      {"path": "logs/gateway.log", "exact": "client=mobile-android", "shows": "dash ids in use"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Dash-stripping was introduced recently (Tuesday) and caused the regression; git history has only one commit, so this is unconfirmed.", "test": "Check git log; replay 11 requests across customer-prod and customer-test within 60s through sh bin/serve.sh and see the 11th get 429."},
+    {"claim": "No real release-suffix ids exist, so the bucket could simply be the lowercased full id.", "test": "List distinct client= values in logs/gateway.log and look for version-like suffixes."}
+  ],
+  "open_questions": ["Should mobile-ios and mobile-android share one bucket (intended suffix merge) or be separate?"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of: keep lowercasing, stop collapsing at first dash."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "large; only searched for 429 and client names, not the full list of distinct clients"}
+  ]
+}

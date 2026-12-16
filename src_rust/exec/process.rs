@@ -296,8 +296,16 @@ fn wait(
             return Ok(ended(Some(status), false, false));
         }
         if timeout.is_some_and(|limit| started.elapsed() >= limit) {
-            kill_tree(child, own_group);
-            let _ = child.wait();
+            if own_group {
+                kill_tree(child, own_group);
+                let _ = child.wait();
+            } else {
+                // A streamed agent shares auto's process group, so its
+                // tools (a build, a test run) can't be killed with it: ask
+                // the CLI to stop first, so it ends what it started, and
+                // only then kill it.
+                let _ = interrupt(child, own_group);
+            }
             return Ok(ended(None, true, false));
         }
         if let Some(check) = stop.filter(|_| asked.elapsed() >= STOP_EVERY) {

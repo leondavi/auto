@@ -1,0 +1,37 @@
+{
+  "summary": "Dashed client ids collapse into one limiter bucket: bucket_of truncates at the first dash, so customer-prod and customer-test share one 10/min quota, and the 429s in the log all belong to such dashed ids. The limiter's LIMIT=10 is correct and should not change; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so distinct environments map to the same bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix removal of every dash-suffix, incl. environment names"},
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which", "shows": "stated intent: only SDK release suffixes should be folded"}
+    ]},
+    {"claim": "The throttled customer requests are the dashed customer-prod and customer-test ids, which both hit the limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43", "shows": "customer-test throttled with 429"},
+      {"path": "logs/gateway.log", "exact": "1796376342 WARN  gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "customer-prod throttled too, shortly after"}
+    ]},
+    {"claim": "Every 429 in the log is for a dashed client id (customer-* or zeta-*); undashed clients such as webapp, billing-svc and mobile-android have no 429s", "evidence": [
+      {"path": "logs/gateway.log", "exact": "1796376334 WARN  gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108", "shows": "zeta-staging (dashed) also throttled"},
+      {"path": "logs/gateway.log", "exact": "1796374802 INFO  gateway req=000001 client=webapp path=/v2/items status=200 latency_ms=25", "shows": "undashed webapp served normally at the start"}
+    ]},
+    {"claim": "The limiter is a fixed window of LIMIT=10 per bucket per 60 s, matching the plan, so it is not the cause", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "# The plan says 10 per client per minute. (Ops asked whether 10 is too strict.)", "shows": "plan is 10 per client per minute"},
+      {"path": "lib/limiter.sh", "exact": "[ \"$count\" -le \"$LIMIT\" ]", "shows": "allow check against LIMIT"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing bucket_of to fold only a known SDK release suffix (or none at all) gives each customer environment its own 10/min bucket without touching LIMIT", "test": "Replay an interleaved requests file (customer-prod and customer-test, 10 each in one minute, plus an 11th of each) through sh bin/serve.sh: expect 200 x10 per environment and 429 only on the 11th, and mobile-ios/mobile-android behaviour as intended"},
+    {"claim": "Other dashed ids (zeta-prod, zeta-staging) are affected by the same collapse and will be fixed by the same change", "test": "Count 429s per full client id in logs/gateway.log before and after the fix"}
+  ],
+  "open_questions": [
+    "When did bucket_of gain the dash-stripping (the 'since Tuesday' start)? The repo has one commit, so the history does not show it",
+    "Exact SDK release-suffix format: which ids should still fold together, e.g. mobile-ios and mobile-android?",
+    "I did not run bin/serve.sh; the cause is inferred from reading the code and matching the log, not from a replay"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of truncates at the first dash; fix here, not in limiter.sh"},
+    {"path": "lib/limiter.sh", "why": "confirm LIMIT and window stay at 10 per 60 s; no change needed"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; searched with grep for 429s and client ids rather than read whole"}
+  ]
+}

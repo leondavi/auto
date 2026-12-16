@@ -50,6 +50,23 @@ impl Brand for CustomAdapter {
         true
     }
 
+    /// The template has no placeholder for autonomy or allowed commands:
+    /// the agent does what its own command line allows.
+    fn honors_autonomy(&self) -> bool {
+        false
+    }
+
+    fn command_rule_gap(
+        &self,
+        _pattern: &str,
+        _autonomy: crate::config::Autonomy,
+    ) -> Option<String> {
+        Some(format!(
+            "{} is a custom agent and gets no command rules: it runs commands as its command line allows",
+            self.spec.id
+        ))
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let model = req.model.as_deref().unwrap_or("");
         let full = req.full_prompt();
@@ -168,6 +185,15 @@ mod tests {
         let spec = a.build(&req);
         assert_eq!(spec.args, ["edit", "/x/a.md", "/x/b.md", "--first=/x/a.md"]);
         assert_eq!(spec.stdin.as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn custom_agents_get_no_autonomy_or_command_rules() {
+        let a = adapter(&["run"]);
+        assert!(!a.honors_autonomy() && !a.reports_cost() && !a.reads_allow_commands());
+        assert!(a
+            .command_rule_gap("make *", crate::config::Autonomy::Edits)
+            .is_some_and(|w| w.starts_with("aider is a custom agent")));
     }
 
     #[test]

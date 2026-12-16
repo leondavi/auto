@@ -1,0 +1,38 @@
+{
+  "summary": "The report's day window ignores each store's UTC offset: lib/window.sh computes start/end from the raw UTC midnight, so Sydney's day is shifted 11 hours late and drops its early sales. Rounding is not the cause. The logged SYD total does not match the sales data, which is unexplained.",
+  "claims": [
+    {"claim": "day_window reads the store offset but never applies it to start or end", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus 86400, no offset"},
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the raw UTC midnight; offset is set but unused"}
+    ]},
+    {"claim": "The logged SYD window is the UTC day with no offset applied, although Sydney's offset is 39600", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start equals UTC midnight despite tz_offset=39600"}
+    ]},
+    {"claim": "Sydney sales from the local day's early hours fall before the logged window start and are excluded", "evidence": [
+      {"path": "data/sales.tsv", "exact": "1796217556", "shows": "SYD row at 1796217556, inside the corrected window [1796216400, 1796302800) but before the logged start 1796256000"}
+    ]},
+    {"claim": "The logged SYD total does not match sales.tsv for the logged window", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged total"}
+    ]},
+    {"claim": "The README defines a store's day as local midnight to the next one, which the code does not implement", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start = utc_midnight - offset (NYC: + 18000), end = start + 86400, in day_window in lib/window.sh", "test": "Run sh bin/report.sh SYD 1796256000 before and after the change; the window should become 1796216400-1796302800 and include the 1796217556 row"},
+    {"claim": "Rounding is not the cause: sum_amounts rounds once with %.2f and logged drift is about 0.001 per partial", "test": "Compare the corrected awk total (2192.90) with the sum from bin/report.sh after the fix"},
+    {"claim": "stores.tsv uses a fixed offset, so DST-observing stores will be wrong for part of the year", "test": "Confirm whether the finance team needs DST handling; out of scope for this bug"}
+  ],
+  "open_questions": [
+    "Why the logged SYD total (141236.17) does not match the data: 2106.81 for the logged window and 2192.90 for the corrected one. Check whether sales.tsv or the log came from different runs.",
+    "Whether other stores (LON, NYC) are also wrong: LON has offset 0, so only NYC is affected. NYC's logged window also lacks the offset (1796256000 to 1796342400, tz_offset=-18000)."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window: apply the offset to start and end"},
+    {"path": "bin/report.sh", "why": "passes the window to sum; check nothing else depends on the unshifted start"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "144 lines; I checked it with targeted greps and two awk sums rather than reading it whole"},
+    {"path": "logs/report.log", "reason": "139 KB; I searched for SYD, NYC and window lines only"}
+  ]
+}

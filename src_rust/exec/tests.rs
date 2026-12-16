@@ -173,6 +173,23 @@ fn agent_can_fail_a_step_itself() {
     assert!(err.contains("the notes file is empty"), "{err}");
     assert_eq!(declared_failure("all good\nno marker"), None);
     assert_eq!(declared_failure("**AUTO_FAILED: x**").as_deref(), Some("x"));
+    // An agent saying it did not fail is not a failure.
+    for no in [
+        "AUTO_FAILED: none — the fix was made and tested",
+        "AUTO_FAILED: none",
+        "AUTO_FAILED: N/A.",
+        "AUTO_FAILED: no failure",
+        "AUTO_FAILED: nothing",
+    ] {
+        assert_eq!(declared_failure(no), None, "{no}");
+    }
+    // A real reason that starts the same way still is.
+    for yes in [
+        "AUTO_FAILED: no input file",
+        "AUTO_FAILED: nonexistent path",
+    ] {
+        assert!(declared_failure(yes).is_some(), "{yes}");
+    }
 }
 
 #[test]
@@ -379,6 +396,38 @@ fn outputs_outside_the_workdir_get_write_access() {
     );
     assert!(plan.steps[0].request.add_dirs.contains(&elsewhere));
     assert!(plan.steps[0].request.prompt.contains("# Expected output"));
+}
+
+#[test]
+fn an_outputs_missing_folder_inside_the_workdir_is_created_before_the_step() {
+    // An agent whose file tool can't make folders (Copilot CLI's), or with
+    // no shell for `mkdir`, must still be able to write a declared output.
+    let (ws, root) = fixture(
+        "outdir",
+        "cat > /dev/null; test -d reports/new && echo ok > reports/new/r.md",
+    );
+    fs::write(
+        root.join("flows/f.json"),
+        r#"{"prompts":["p"],"workdir":"work","outputs":["reports/new/r.md"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+    let want = root.join("work/reports/new");
+    assert!(plan.create_dirs.contains(&want), "{:?}", plan.create_dirs);
+    assert!(!want.exists(), "planning must not touch the disk");
+    let x = ExecOptions {
+        capture: true,
+        quiet: true,
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("f").unwrap(), &base, &x).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+    assert!(want.join("r.md").is_file());
 }
 
 #[test]
@@ -825,13 +874,254 @@ fn read_only_dirs_are_readable_and_enforced_where_the_agent_can() {
     // Gemini can't enforce it: said in a warning, the dry run and the prompt.
     let gemini = compose::plan(&ws, &cat, cat.flow("r").unwrap(), &base("gemini")).unwrap();
     assert_eq!(gemini.unenforced.len(), 3);
-    assert!(gemini.warnings.iter().any(|w| w.contains("only told")));
-    assert!(folders_line(&gemini).unwrap().contains("not enforced"));
+    assert!(gemini
+        .warnings
+        .iter()
+        .any(|w| w.contains("auto checks it after each step")));
+    let line = folders_line(&gemini).unwrap();
+    assert!(
+        line.contains("not enforced by gemini; auto checks it after the step"),
+        "{line}"
+    );
     assert!(unenforced_warning(&gemini).is_some());
     assert!(gemini.steps[0]
         .request
         .prompt
         .contains("# Read-only folders"));
+    // auto checks the folders Gemini can't keep read-only itself, and
+    // never walks the ones Claude Code keeps read-only.
+    assert_eq!(guarded_dirs(&gemini).len(), 3);
+    assert!(guarded_dirs(&claude).is_empty());
+    // Unless an allowed command could reach them.
+    fs::write(
+        root.join("flows/c.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}],"allow_commands":["git -C *"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let commands = compose::plan(&ws, &cat, cat.flow("c").unwrap(), &base("claude")).unwrap();
+    assert!(commands.commands_unchecked);
+    assert!(guarded_dirs(&commands).contains(&reference));
+}
+
+/// A flow `r` in `work` with `ref` read-only, run by the custom `fake`
+/// agent, which runs `script` in `work`.
+fn read_only_run(name: &str, script: &str, x: ExecOptions) -> (Report, PathBuf) {
+    read_only_run_after(name, script, x, |_| {})
+}
+
+/// `read_only_run`, calling `setup` with the read-only folder first.
+fn read_only_run_after(
+    name: &str,
+    script: &str,
+    x: ExecOptions,
+    setup: impl Fn(&std::path::Path),
+) -> (Report, PathBuf) {
+    let (ws, root) = fixture(name, script);
+    fs::create_dir_all(root.join("ref")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    setup(&root.join("ref"));
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("r").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    (run(&ws, &cat, &flow, &base, &x).unwrap(), root)
+}
+
+#[test]
+fn a_writable_folder_inside_a_read_only_one_may_be_written() {
+    let (ws, root) = fixture(
+        "ro-nested",
+        "cat > /dev/null; echo r > ../ref/out/report.md; echo done",
+    );
+    fs::create_dir_all(root.join("ref/out")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true},{"path":"../ref/out"}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("r").unwrap(), &base, &retrying()).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+}
+
+#[test]
+fn what_a_check_writes_in_a_read_only_folder_isnt_blamed_on_the_retry() {
+    // The check writes a log into the read-only folder and fails once; the
+    // retry's agent changes nothing there and must pass.
+    let (ws, root) = fixture(
+        "ro-check",
+        "cat > /dev/null; if [ -e tried ]; then touch flag; fi; touch tried; echo ok",
+    );
+    fs::create_dir_all(root.join("ref")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}],"check":"date >> ../ref/check.log; test -e flag"}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("r").unwrap(), &base, &retrying()).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+    assert_eq!(r.units[0].attempts.len(), 2);
+}
+
+#[test]
+fn a_target_list_too_long_for_one_variable_goes_in_a_file() {
+    let (ws, root) = fixture("manytargets", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let long: Vec<String> = (0..3000)
+        .map(|i| {
+            root.join(format!("work/{i:04}-{}.md", "x".repeat(30)))
+                .display()
+                .to_string()
+        })
+        .collect();
+    let base = RunOptions {
+        paths: long.clone(),
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+    let env = env_for(&plan);
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let listed = get("AUTO_TARGETS").unwrap();
+    assert!(listed.len() <= 64 * 1024);
+    let file = get("AUTO_TARGETS_FILE").expect("the whole list in a file");
+    assert_eq!(fs::read_to_string(file).unwrap().lines().count(), 3000);
+}
+
+fn retrying() -> ExecOptions {
+    ExecOptions {
+        retries: Some(2),
+        fallback: vec!["good".into()],
+        capture: true,
+        quiet: true,
+        retry_delay: Some(Duration::ZERO),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_changed_read_only_folder_fails_the_attempt_without_a_retry() {
+    let (r, root) = read_only_run(
+        "ro-write",
+        "cat > /dev/null; echo more >> ../ref/data.md; echo new > ../ref/added.md; echo done",
+        retrying(),
+    );
+    assert!(!r.ok, "{r:?}");
+    let unit = &r.units[0];
+    // No retry and no fallback agent: neither can undo the change.
+    assert_eq!(unit.attempts.len(), 1, "{:?}", unit.attempts);
+    let a = &unit.attempts[0];
+    let error = a.error.as_deref().unwrap();
+    let reference = root.join("ref");
+    assert_eq!(
+        error,
+        format!(
+            "read-only folder changed: {} (2 files: added.md, data.md) — fake can't keep it read-only, so auto checked it after the step",
+            reference.display()
+        )
+    );
+    assert_eq!(
+        a.read_only_changed,
+        vec![
+            reference.join("added.md").display().to_string(),
+            reference.join("data.md").display().to_string()
+        ]
+    );
+    let json = serde_json::to_string(a).unwrap();
+    assert!(json.contains("\"read_only_changed\""), "{json}");
+}
+
+#[test]
+fn reading_a_read_only_folder_passes() {
+    let (r, _) = read_only_run(
+        "ro-read",
+        "cat > /dev/null; cat ../ref/data.md; echo more >> a.md",
+        retrying(),
+    );
+    assert!(r.ok, "{r:?}");
+    let a = &r.units[0].attempts[0];
+    assert!(a.read_only_changed.is_empty());
+    let json = serde_json::to_string(a).unwrap();
+    assert!(!json.contains("read_only_changed"), "{json}");
+}
+
+#[test]
+fn a_change_to_a_file_git_ignores_in_a_read_only_folder_is_caught() {
+    // The folder is a repository whose cache/ git ignores: `git status`
+    // run there by the agent rewrites only .git, which isn't compared.
+    let (r, _) = read_only_run_after(
+        "ro-ignored",
+        "cat > /dev/null; git -C ../ref status > /dev/null 2>&1; echo y > ../ref/cache/blob",
+        retrying(),
+        |reference| {
+            fs::create_dir_all(reference.join("cache")).unwrap();
+            fs::write(reference.join("cache/blob"), "x\n").unwrap();
+            fs::write(reference.join(".gitignore"), "cache/\n").unwrap();
+            let _ = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(reference)
+                .status();
+        },
+    );
+    assert!(!r.ok);
+    let a = &r.units[0].attempts[0];
+    assert_eq!(r.units[0].attempts.len(), 1);
+    assert!(
+        a.error.as_deref().unwrap().contains("(1 file: cache/blob)"),
+        "{:?}",
+        a.error
+    );
+}
+
+#[test]
+fn a_read_only_folder_too_large_to_compare_whole_says_so() {
+    let (ws, root) = fixture("ro-cap", "cat > /dev/null");
+    let reference = root.join("ref");
+    fs::create_dir_all(&reference).unwrap();
+    for f in ["a.md", "b.md", "c.md"] {
+        fs::write(reference.join(f), "x").unwrap();
+    }
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let opts = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        brand: Some("gemini".into()),
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("r").unwrap(), &opts).unwrap();
+    let seals = crate::tree::seal_up_to(&guarded_dirs(&plan), 2);
+    let seals: Vec<&crate::tree::Seal> = seals.iter().collect();
+    fs::write(reference.join("a.md"), "changed").unwrap();
+    let (error, files) = read_only_changed(&seals, &plan, "Gemini CLI", &[]).unwrap();
+    assert_eq!(files, vec![reference.join("a.md").display().to_string()]);
+    assert!(
+        error.ends_with(
+            "Gemini CLI can't keep it read-only, so auto checked it after the step (it holds more files than auto compares: checked the first 2)"
+        ),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1313,6 +1603,18 @@ fn a_continued_conversation_is_charged_only_for_what_it_added() {
     let mut own_only = step("e", 0.0005);
     charge_own_share(&mut own_only, &resumed("c"), &mut counted);
     assert_eq!(own_only.usage.cost_usd, Some(0.0005));
+    // A fork a hard note killed prints no cost, but carries what was
+    // counted forward: the fork after it is charged only what it added.
+    let mut killed = StepReport {
+        session: Some("f".into()),
+        ..StepReport::default()
+    };
+    charge_own_share(&mut killed, &resumed("c"), &mut counted);
+    assert_eq!(killed.usage.cost_usd, None);
+    assert_eq!(killed.session_cost_usd, Some(0.0020));
+    let mut after = step("g", 0.0026);
+    charge_own_share(&mut after, &resumed("f"), &mut counted);
+    assert!((after.usage.cost_usd.unwrap() - 0.0006).abs() < 1e-12);
 }
 
 #[test]
@@ -1355,4 +1657,317 @@ printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true
         error.contains("stopped at the cost cap 4 times in one step"),
         "{error}"
     );
+}
+
+#[test]
+fn a_cost_cap_an_agent_can_t_count_is_said_before_the_run() {
+    let (ws, root) = fixture("cost-gap", "cat > /dev/null");
+    fs::write(
+        root.join("flows/c.json"),
+        r#"{"prompts":["p"],"allow_commands":["python -m pytest *"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("c").unwrap();
+    let opts = |brand: &str, max_cost: Option<f64>| RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        brand: Some(brand.into()),
+        max_cost,
+        ..Default::default()
+    };
+    let uncounted =
+        "--max-cost can't count copilot's steps (it reports no cost); they run uncapped";
+    let copilot = compose::plan(&ws, &cat, flow, &opts("copilot", Some(2.0))).unwrap();
+    assert!(
+        copilot.gaps.iter().any(|w| w == uncounted),
+        "{:?}",
+        copilot.gaps
+    );
+    let json = dry_run_json(&ws, &copilot, &[]).unwrap();
+    let warnings = json["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w == uncounted), "{warnings:?}");
+    // Its rule for the command is wider than the entry: said too.
+    let wider =
+        "allow_commands \"python -m pytest *\": GitHub Copilot CLI can match only \"python\"";
+    assert!(warnings
+        .iter()
+        .any(|w| w.as_str().is_some_and(|w| w.starts_with(wider))));
+    // No cap, no cost warning; Claude Code counts (and caps) its own steps.
+    let uncapped = compose::plan(&ws, &cat, flow, &opts("copilot", None)).unwrap();
+    assert!(!uncapped.warnings.iter().any(|w| w.contains("--max-cost")));
+    let claude = compose::plan(&ws, &cat, flow, &opts("claude", Some(2.0))).unwrap();
+    assert!(
+        !claude.warnings.iter().any(|w| w.contains("--max-cost")),
+        "{:?}",
+        claude.warnings
+    );
+    assert!(claude.gaps.is_empty(), "{:?}", claude.gaps);
+    // A flow's own cap counts too, and a dry run names a fallback's gaps.
+    fs::write(
+        root.join("flows/d.json"),
+        r#"{"prompts":["p"],"max_cost":1,"fallback":["codex"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("d").unwrap();
+    let base = opts("claude", None);
+    assert!(compose::plan(&ws, &cat, flow, &base)
+        .unwrap()
+        .gaps
+        .is_empty());
+    assert_eq!(
+        fallback_gaps(&ws, &cat, flow, &base, &[]),
+        ["if it falls back to codex: --max-cost can't count codex's steps (it reports no cost); they run uncapped"]
+    );
+}
+
+/// Compose the flow `t` (written from `json`) with `opts`.
+fn plan_of(
+    ws: &Workspace,
+    root: &std::path::Path,
+    json: &str,
+    opts: RunOptions,
+) -> anyhow::Result<compose::Plan> {
+    fs::write(root.join("flows/t.json"), json).unwrap();
+    let cat = Catalog::load(ws);
+    compose::plan(ws, &cat, cat.flow("t").unwrap(), &opts)
+}
+
+fn on_a(root: &std::path::Path) -> RunOptions {
+    RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_placeholder_left_in_a_path_stops_the_run() {
+    let (ws, root) = fixture("leftover", "cat > /dev/null");
+    let given = |v: &str| RunOptions {
+        vars: vec![("out".into(), v.into())],
+        ..on_a(&root)
+    };
+    // A path variable: a --var value is used as written.
+    let err = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"outputs":["{{out}}"],"vars":{"out":{}}}"#,
+        given("{{cwd}}/f.md"),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{err:#}")
+            .contains("--var out={{cwd}}/f.md is a path, but a --var value is used as written"),
+        "{err:#}"
+    );
+    // Not a path variable, but an output: still refused.
+    let err = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"outputs":["{{out}}"],"vars":{"out":{"path":false}}}"#,
+        given("{{cwd}}/f.md"),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("output '{{out}}' became '{{cwd}}/f.md'"),
+        "{err:#}"
+    );
+    // Elsewhere a --var placeholder is only reported.
+    let plan = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"vars":{"out":{"path":false}}}"#,
+        given("say {{hi}}"),
+    )
+    .unwrap();
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.contains("--var out=say {{hi}} is used as written")),
+        "{:?}",
+        plan.warnings
+    );
+}
+
+#[test]
+fn a_check_placeholder_nothing_fills_is_a_warning() {
+    let (ws, root) = fixture("checkph", "cat > /dev/null");
+    let plan = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"check":"test -f {{nope}}"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.starts_with("the flow's check has {{nope}}")),
+        "{:?}",
+        plan.warnings
+    );
+    // A command's own braces: reported, never refused.
+    let plan = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"check":"docker inspect --format '{{.State}}' x"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("has {{.State}}")),
+        "{:?}",
+        plan.warnings
+    );
+    // Filled placeholders say nothing.
+    let plan = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"check":"test -f {{path}}"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    assert!(
+        plan.warnings
+            .iter()
+            .all(|w| !w.contains("the flow's check")),
+        "{:?}",
+        plan.warnings
+    );
+}
+
+#[test]
+fn target_placeholders_outside_prompts_need_a_target() {
+    let (ws, root) = fixture("needtarget", "cat > /dev/null");
+    for json in [
+        r#"{"prompts":[{"inline":"hi"}],"outputs":["{{path}}.md"]}"#,
+        r#"{"prompts":[{"inline":"hi"}],"outputs":["{{out}}"],"vars":{"out":{"default":"{{path}}.review.md"}}}"#,
+    ] {
+        let err = plan_of(&ws, &root, json, RunOptions::default()).unwrap_err();
+        assert!(
+            matches!(
+                err.downcast_ref::<compose::Missing>(),
+                Some(compose::Missing::Target { .. })
+            ),
+            "{json}: {err:#}"
+        );
+    }
+    // A check alone needs none: `pytest {{files}}` with no files runs the
+    // whole suite.
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":[{"inline":"hi"}],"check":"wc -l {{files}}"}"#,
+        RunOptions::default(),
+    )
+    .unwrap();
+    // A --var in place of the default needs none.
+    let given = RunOptions {
+        vars: vec![("out".into(), root.join("work/o.md").display().to_string())],
+        ..Default::default()
+    };
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":[{"inline":"hi"}],"outputs":["{{out}}"],"vars":{"out":{"default":"{{path}}.review.md"}}}"#,
+        given,
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_work_folder_is_never_the_root_or_the_home_folder() {
+    let (ws, root) = fixture("workroot", "cat > /dev/null");
+    let err = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"workdir":"/"}"#,
+        on_a(&root),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("won't run the agent in /"),
+        "{err:#}"
+    );
+    if crate::config::user_dir().is_some_and(|h| h.is_dir()) {
+        let err = plan_of(
+            &ws,
+            &root,
+            r#"{"prompts":["p"],"workdir":"~"}"#,
+            on_a(&root),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("cd into a project folder"),
+            "{err:#}"
+        );
+    }
+    // A folder of its own (here in the temp folder) is fine, and so is a
+    // top-level one (`/app` in a container).
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"workdir":"work"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"workdir":"/usr"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+}
+
+#[test]
+fn skill_folders_are_read_only() {
+    let (ws, root) = fixture("skillro", "cat > /dev/null");
+    let skill = root.join("skills/tools");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "---\nname: tools\n---\nUse it.\n").unwrap();
+    for brand in ["claude", "codex", "fake"] {
+        let plan = plan_of(
+            &ws,
+            &root,
+            r#"{"prompts":["p"],"skills":["tools"]}"#,
+            RunOptions {
+                brand: Some(brand.into()),
+                ..on_a(&root)
+            },
+        )
+        .unwrap();
+        let req = &plan.steps[0].request;
+        assert!(req.read_only_dirs.contains(&skill), "{brand}: {req:?}");
+        assert!(!req.add_dirs.contains(&skill), "{brand}: {req:?}");
+        // auto's own folder: no warning about it.
+        let shown = skill.display().to_string();
+        assert!(
+            plan.warnings.iter().all(|w| !w.contains(&shown)),
+            "{brand}: {:?}",
+            plan.warnings
+        );
+    }
+}
+
+#[test]
+fn unknown_flow_keys_are_warned_about() {
+    let (ws, root) = fixture("unknownkey", "cat > /dev/null");
+    let plan = plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"tool":["read"],"max_costs":0.5}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    for hint in [
+        "\"tool\" (did you mean \"tools\"?)",
+        "\"max_costs\" (did you mean \"max_cost\"?)",
+    ] {
+        assert!(
+            plan.warnings.iter().any(|w| w.contains(hint)),
+            "{hint}: {:?}",
+            plan.warnings
+        );
+    }
 }

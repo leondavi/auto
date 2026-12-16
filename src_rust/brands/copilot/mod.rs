@@ -4,6 +4,10 @@
 //! prompt (with skills prepended — there is no system-prompt flag) goes on
 //! stdin. `edits` allows the file-writing tool; `full` allows every tool,
 //! path and URL.
+//!
+//! It reports no cost. `copilot --usage-output-file` (1.0.120) writes a
+//! usage file, a possible follow-up for `--max-cost`, but its layout
+//! couldn't be checked here.
 
 mod export;
 
@@ -13,13 +17,15 @@ use crate::export::{CommandDoc, NativeFile, NativeLayout};
 
 pub struct Copilot;
 
+const NAME: &str = "GitHub Copilot CLI";
+
 impl Brand for Copilot {
     fn id(&self) -> &str {
         "copilot"
     }
 
     fn display_name(&self) -> &str {
-        "GitHub Copilot CLI"
+        NAME
     }
 
     fn default_binary(&self) -> &str {
@@ -47,6 +53,16 @@ impl Brand for Copilot {
             .then(|| "GitHub Copilot CLI can't keep one folder read-only".to_string())
     }
 
+    fn reads_allow_commands(&self) -> bool {
+        true
+    }
+
+    fn command_rule_gap(&self, pattern: &str, autonomy: Autonomy) -> Option<String> {
+        (autonomy == Autonomy::Edits)
+            .then(|| shell_rule(pattern).1)
+            .flatten()
+    }
+
     fn build(&self, req: &AgentRequest) -> Spec {
         let mut args = Vec::new();
         push_opt(&mut args, "--model", req.model.as_deref());
@@ -64,9 +80,14 @@ impl Brand for Copilot {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
-        for pattern in &req.allow_commands {
-            args.push("--allow-tool".into());
-            args.push(shell_rule(pattern));
+        let mut rules: Vec<String> = Vec::new();
+        for rule in req.allow_commands.iter().filter_map(|p| shell_rule(p).0) {
+            // `cargo test *` and `cargo test` are one rule for Copilot.
+            if !rules.contains(&rule) {
+                args.push("--allow-tool".into());
+                args.push(rule.clone());
+                rules.push(rule);
+            }
         }
         super::session::apply("copilot", req, &mut args);
         args.extend(req.extra_args.iter().cloned());
@@ -77,35 +98,62 @@ impl Brand for Copilot {
     }
 }
 
-/// Tools Copilot matches together with their first subcommand
-/// (`shell(git status)`), per `copilot help permissions`.
-const SUBCOMMAND_TOOLS: &[&str] = &[
-    "git", "gh", "npm", "pnpm", "yarn", "cargo", "go", "pip", "mvn", "gradle", "dotnet",
+/// Programs Copilot names together with the word after them (`git status`,
+/// `npx vitest`, `git -C`), as its own command matcher does; any other
+/// program is named alone, as typed (`python3`, `./check.sh`). For `git`,
+/// a leading `--no-pager` is skipped.
+const STEMS: &[&str] = &[
+    "git", "gh", "glab", "npm", "npx", "yarn", "pnpm", "cargo", "go", "composer", "pip", "pipenv",
+    "poetry", "conda", "mvn", "gradle", "gradlew", "dotnet", "bundle", "swift", "sbt", "flutter",
+    "mix", "cabal", "stack",
 ];
 
-/// The Copilot rule for an `allow_commands` pattern. Copilot matches most
-/// commands by program only (`python3 -I *` → `shell(python3)`). For tools
-/// it matches with their subcommand, a fixed subcommand is kept, so
-/// `git status*` allows `git status` and not `git push`. A pattern with no
-/// fixed subcommand (`git *`) still allows the whole tool. A pair Copilot
-/// doesn't recognise is refused, never widened.
-fn shell_rule(pattern: &str) -> String {
+/// The Copilot rule for an `allow_commands` pattern, and how it differs
+/// from the pattern (for the warning; `None` when it allows no more).
+///
+/// Copilot names a command by its program, or by its program and the next
+/// word for the [`STEMS`]; `shell(name)` must equal that name, and
+/// `shell(name:*)` also allows anything starting with `name `. No globs.
+/// So `git status*` becomes `shell(git status)` (`git push` stays
+/// refused), `git *` becomes `shell(git:*)`, and `python -m pytest *`
+/// becomes `shell(python)`, which allows every python command: wider, so
+/// it is warned about. A program that is itself a pattern (`*check.sh`)
+/// gets no rule at all: refused, never widened.
+fn shell_rule(pattern: &str) -> (Option<String>, Option<String>) {
     // Leading `NAME=value` words set the environment; the program comes
     // after them (`GAME_SMOKE=1 godot *` → `shell(godot)`).
-    let mut words = super::command_words(pattern);
-    let head = words.next().unwrap_or(pattern);
-    let sub = words
-        .next()
-        .map(|w| w.trim_end_matches('*'))
-        .filter(|w| !w.is_empty() && !w.starts_with('-'))
-        .filter(|w| {
-            w.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        });
-    match sub {
-        Some(sub) if SUBCOMMAND_TOOLS.contains(&head) => format!("shell({head} {sub})"),
-        _ => format!("shell({head})"),
+    let words: Vec<&str> = super::command_words(pattern).collect();
+    let Some((&head, mut rest)) = words.split_first() else {
+        return (None, None);
+    };
+    let wider = |name: &str| {
+        format!("{NAME} can match only \"{name}\", so it allows every \"{name} …\" command")
+    };
+    if super::is_glob(head) {
+        let why = format!(
+            "{NAME} can't match a program name that is a pattern — no rule given, so the command is refused"
+        );
+        return (None, Some(why));
     }
+    if !STEMS.contains(&head) {
+        let gap = (!super::only_any(rest)).then(|| wider(head));
+        return (Some(format!("shell({head})")), gap);
+    }
+    if head == "git" && rest.first() == Some(&"--no-pager") {
+        rest = &rest[1..];
+    }
+    let Some((&sub, after)) = rest.split_first() else {
+        return (Some(format!("shell({head})")), None);
+    };
+    // `test*` keeps `test` (narrower: `mix test.watch` stays refused).
+    let literal = sub.trim_end_matches('*');
+    if literal.is_empty() || super::is_glob(literal) {
+        let gap = (sub != "*" || !after.is_empty()).then(|| wider(head));
+        return (Some(format!("shell({head}:*)")), gap);
+    }
+    let name = format!("{head} {literal}");
+    let gap = (!super::only_any(after)).then(|| wider(&name));
+    (Some(format!("shell({name})")), gap)
 }
 
 #[cfg(test)]
@@ -113,25 +161,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowed_commands_keep_a_fixed_subcommand() {
-        assert_eq!(shell_rule("git status*"), "shell(git status)");
-        assert_eq!(shell_rule("git diff *"), "shell(git diff)");
-        assert_eq!(shell_rule("npm test"), "shell(npm test)");
-        assert_eq!(shell_rule("git *"), "shell(git)");
-        assert_eq!(shell_rule("git -C *"), "shell(git)");
-        assert_eq!(shell_rule("python3 -I *check.py *"), "shell(python3)");
-        assert_eq!(shell_rule("auto handover *"), "shell(auto)");
-        assert_eq!(shell_rule("GAME_SMOKE=1 godot *"), "shell(godot)");
-        assert_eq!(shell_rule("A=1 B_2=x cargo test*"), "shell(cargo test)");
-        assert_eq!(shell_rule("GAME_SHOT=* godot *"), "shell(godot)");
+    fn allowed_commands_match_as_copilot_names_them() {
+        let quiet = |p: &str, want: &str| {
+            assert_eq!(shell_rule(p), (Some(want.to_string()), None), "{p}");
+        };
+        quiet("git status*", "shell(git status)");
+        quiet("git diff *", "shell(git diff)");
+        quiet("npm test", "shell(npm test)");
+        quiet("git *", "shell(git:*)");
+        quiet("git -C *", "shell(git -C)");
+        quiet("git --no-pager log *", "shell(git log)");
+        quiet("npx vitest *", "shell(npx vitest)");
+        quiet("mix test*", "shell(mix test)");
+        quiet("cargo test *", "shell(cargo test)");
+        quiet("A=1 B_2=x cargo test*", "shell(cargo test)");
+        quiet("make *", "shell(make)");
+        quiet("GAME_SMOKE=1 godot *", "shell(godot)");
+        quiet("GAME_SHOT=* godot *", "shell(godot)");
+        quiet("./check.sh *", "shell(./check.sh)");
+        // Wider than asked: allowed, and said.
+        let wide = |p: &str, want: &str, name: &str| {
+            let (rule, gap) = shell_rule(p);
+            assert_eq!(rule.as_deref(), Some(want), "{p}");
+            let gap = gap.unwrap_or_default();
+            assert!(
+                gap.contains(&format!("every \"{name} …\" command")),
+                "{gap}"
+            );
+        };
+        wide("poetry run pytest *", "shell(poetry run)", "poetry run");
+        wide("python -m pytest *", "shell(python)", "python");
+        wide("git -C * log *", "shell(git -C)", "git -C");
+        wide("auto handover *", "shell(auto)", "auto");
+        wide("git t?g *", "shell(git:*)", "git");
+        // A program that is a pattern: no rule (refused), and said.
+        let (rule, gap) = shell_rule("*check.sh *");
+        assert_eq!(rule, None);
+        assert!(gap.is_some_and(|g| g.contains("refused")));
+
         let req = AgentRequest {
-            allow_commands: vec!["git status*".into()],
+            allow_commands: vec!["git status*".into(), "*check.sh *".into()],
             autonomy: Autonomy::Edits,
             ..Default::default()
         };
         let args = Copilot.build(&req).args;
         assert!(args.contains(&"shell(git status)".to_string()), "{args:?}");
-        assert!(!args.contains(&"shell(git)".to_string()));
+        assert!(!args
+            .iter()
+            .any(|a| a == "shell(git)" || a.contains("check")));
+        assert!(Copilot
+            .command_rule_gap("python -m pytest *", Autonomy::Edits)
+            .is_some());
+        assert!(Copilot
+            .command_rule_gap("make *", Autonomy::Edits)
+            .is_none());
+        // `full` allows every command anyway.
+        assert!(Copilot
+            .command_rule_gap("python -m pytest *", Autonomy::Full)
+            .is_none());
     }
 
     #[test]

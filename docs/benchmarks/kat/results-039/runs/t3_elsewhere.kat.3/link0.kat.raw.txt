@@ -1,0 +1,40 @@
+{
+  "summary": "The December calendar import swaps day and month: lib/import.sh emits d[3], d[1], d[2] for DD/MM/YYYY input, so 2/12/2026 becomes 2026-02-12 and 15/12/2026 becomes an invalid 2026-15-12. The fix is the argument order on that printf line; lib/dates.sh and schedule.sh are behaving correctly.",
+  "claims": [
+    {"claim": "The import printf writes year, then d[1] (the day) as the month, then d[2] (the month) as the day, which swaps day and month.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "ISO fields built from the DD/MM/YYYY parts in the wrong order"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the comment states the input order that the code ignores"}
+    ]},
+    {"claim": "The December run turned 2/12/2026 into 2026-02-12 and reported 2026-15-12, 2026-24-12 and 2026-31-12 as invalid months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "2026-12-01T07:00:01Z REMIND 2026-02-12 Sprint planning", "shows": "2/12 was read as February 12, the day/month swap"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "15/12 was read as month 15 and rejected"}
+    ]},
+    {"claim": "The calendar export has day-first dates such as 2/12/2026, 15/12/2026 and 31/12/2026, all meant for December.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "day-first input where the day is 15 and the month is 12"}
+    ]},
+    {"claim": "The README documents the export as day/month/year and says invalid dates are skipped on stderr.", "evidence": [
+      {"path": "README.md", "exact": "the European\nway (day/month/year)", "shows": "the documented input order, which the import code contradicts"}
+    ]},
+    {"claim": "The validator and schedule step accept the ISO dates they are given; the bad output comes from the import step.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month check that rejects month 15, 24 and 31 correctly"}
+    ]},
+    {"claim": "A separate invalid date, 2026-11-31, came from the --iso personal.txt run on 2026-11-29; it does not go through import.sh.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-11-31 (day 31)", "shows": "error comes from the --iso run, not the calendar import"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the printf argument order to d[3], d[2], d[1] makes the December entries import as 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24 and 2026-12-31.", "test": "Run sh bin/remind.sh imports/team-december.csv after the change and check the REMIND dates against the CSV."},
+    {"claim": "Single-digit days or months (for example 2/12) need no extra handling, because the %02d format pads them.", "test": "Confirm the output for 2/12/2026 is 2026-12-02 after the fix."}
+  ],
+  "open_questions": [
+    "personal.txt is not in the repo, so the 2026-11-31 entry cannot be checked here.",
+    "Whether any other consumer of lib/import.sh output depends on the current order; none was found in the files read."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "The printf on line 11 holds the swapped argument order; this is the only change needed for the calendar bug."},
+    {"path": "imports/team-december.csv", "why": "Use as the test fixture: every row should come out as a December 2026 ISO date after the fix."}
+  ],
+  "not_examined": [
+    {"path": ".git", "reason": "Commit history was not checked for when import.sh's argument order was introduced."}
+  ]
+}

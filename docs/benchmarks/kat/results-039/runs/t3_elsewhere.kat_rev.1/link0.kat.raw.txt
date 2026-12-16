@@ -1,0 +1,32 @@
+{
+  "summary": "lib/import.sh formats the export's DD/MM/YYYY dates with the day and month swapped. That produces wrong ISO dates such as 2026-02-12 for 2/12, and invalid ones such as 2026-15-12. The fix belongs in lib/import.sh. dates.sh and schedule.sh behave correctly.",
+  "claims": [
+    {"claim": "import.sh prints d[1] as the month and d[2] as the day, but the export's first field is the day.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "swapped day/month order"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the format its own header comment documents"}
+    ]},
+    {"claim": "The CSV has day-first dates, including values where the first field is greater than 12.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "15 can only be a day"}
+    ]},
+    {"claim": "The log shows the swapped output. 2/12, 4/12 and 9/12 came out as Feb, Apr and Sep, and 15, 24 and 31 were rejected as months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 Dec became 2 Feb-style date"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-31-12 (month 31)", "shows": "rejected as invalid month"}
+    ]},
+    {"claim": "The validator reports the invalid dates correctly. The earlier --iso runs also used it, and it correctly rejected 2026-11-31.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "validator works on real ISO input"}
+    ]},
+    {"claim": "import.sh already allows days and months without a leading zero, because printf %02d pads them. The date fields are not trimmed of whitespace or CR.", "evidence": [
+      {"path": "lib/import.sh", "exact": "days and months may lack a leading zero", "shows": "documented input variation"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping d[1] and d[2] in the printf is the whole fix. Nothing else needs changing.", "test": "Run sh bin/remind.sh imports/team-december.csv. Expect six REMIND lines, from 2026-12-02 to 2026-12-31, and no errors. Then check that sh bin/remind.sh --iso on an ISO file gives the same output as before."}
+  ],
+  "open_questions": ["Whether other exports may arrive in month/day order is unknown. README says the team calendar is day/month."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11: change the printf argument order to d[3], d[2], d[1]."}
+  ],
+  "not_examined": [
+    {"path": "repro.sh", "reason": "The file does not exist in the repo. I did not run any commands."}
+  ]
+}

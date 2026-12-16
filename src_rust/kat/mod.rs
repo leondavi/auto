@@ -161,6 +161,9 @@ pub struct KatRecord {
     pub claims: usize,
     #[serde(default)]
     pub hypotheses: usize,
+    /// Claims the budget cut (the whole packet has them all).
+    #[serde(default, skip_serializing_if = "crate::exec::report::is_zero")]
+    pub claims_dropped: usize,
     /// Demotions, trims and the reason for a refusal, in plain words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,

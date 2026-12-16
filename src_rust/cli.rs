@@ -194,7 +194,8 @@ pub enum Command {
     /// succeeded: a flow run's failed units run again, told why they failed
     /// (add --note to say what to do differently); a chain continues from
     /// the link that broke. Without an id: the newest unfinished run started
-    /// in this folder.
+    /// in this folder (or a folder inside it); a run from another folder
+    /// needs its id.
     Resume {
         /// The run's id (or a unique start or end of it).
         id: Option<String>,
@@ -494,6 +495,11 @@ pub struct FlowArgs {
     /// Template variable for prompts, `{{key}}` → value (repeatable).
     #[arg(long = "var", value_name = "KEY=VALUE", value_parser = parse_var)]
     pub vars: Vec<(String, String)>,
+
+    /// A saved chain's own variable defaults (not a flag): filled in for
+    /// each link like a flow's defaults, where `--var` values are literal.
+    #[arg(skip)]
+    pub var_defaults: Vec<crate::compose::VarDefault>,
 
     /// Agent brand to use (overrides flow and config).
     #[arg(short, long)]

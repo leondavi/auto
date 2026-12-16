@@ -1,0 +1,35 @@
+{
+  "summary": "Ana Lima is ranked 4th because lib/order.sh sorts on the default whitespace-separated field 2, which for names containing a space is part of the name, not the points. The fix belongs in by_points in lib/order.sh, which needs a tab field separator.",
+  "claims": [
+    {"claim": "The ordering step sorts with the default blank separator on field 2, but the records are tab-separated.", "evidence": [
+      {"path": "lib/order.sh", "exact": "sort -k 2,2nr -k 1,1", "shows": "sort key with no -t tab separator"}
+    ]},
+    {"claim": "The loader emits name and points separated by a tab, so names containing spaces break the blank-separated key.", "evidence": [
+      {"path": "lib/load.sh", "exact": "\\1$tab\\2", "shows": "output separator is a tab"}
+    ]},
+    {"claim": "The merge step also writes name and points separated by a tab.", "evidence": [
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "merge output is tab-separated"}
+    ]},
+    {"claim": "rank.sh does no sorting itself; it hands off to order.sh.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "exec sh \"$(dirname \"$0\")/order.sh\"", "shows": "rank step execs order.sh"}
+    ]},
+    {"claim": "The repro output puts Ana Lima (105) after Eli (38), which is the symptom reported.", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro runs the full pipeline; observed output shows Ana Lima 4th at 105 (from the run in this step)"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the sort to use a tab separator (sort -t with a literal tab, keys -k2,2nr -k1,1) puts Ana Lima first and orders the rest by points.", "test": "Edit lib/order.sh in a scratch copy, run sh repro.sh, and check Ana Lima is 1st with 105 and Carla/Femi sort by their points."},
+    {"claim": "The move of ordering into lib/order.sh (commit c2a7800) dropped a tab separator that the previous ordering code had.", "test": "Compare the sort line in commit d6925ca with the one in c2a7800 (git show) to see whether -t was removed."}
+  ],
+  "open_questions": [
+    "Whether the sort tool on this machine treats a literal tab in -t the same way in the fix (not run here).",
+    "Whether ties should break by name only as currently coded (not a reported problem)."
+  ],
+  "next_focus": [
+    {"path": "lib/order.sh", "why": "by_points sort line is the bug; add -t with a tab"},
+    {"path": "lib/rank.sh", "why": "confirms rank just execs order.sh"}
+  ],
+  "not_examined": [
+    {"path": "results/chess.txt", "reason": "input data; the separator bug does not depend on its contents"}
+  ]
+}

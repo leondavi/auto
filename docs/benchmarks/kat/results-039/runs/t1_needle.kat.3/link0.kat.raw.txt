@@ -1,0 +1,42 @@
+{
+  "summary": "The 2026-11-30 undercount is explained by parse.awk rejecting comma-formatted amounts like \"1,204.50\". The nine such rows sum to exactly the 19522.25 gap. The fix belongs in lib/parse.awk: strip commas before the amount regex check.",
+  "claims": [
+    {"claim": "parse.awk validates amount against a plain-digits regex with no comma handling, so comma-formatted amounts are rejected", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount regex allows digits and an optional decimal only"},
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is stripped from amount; commas are not"}
+    ]},
+    {"claim": "The run log records comma-formatted amounts being dropped as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "a valid-looking amount rejected by the regex"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,486.20\" is not a number", "shows": "another comma amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "a comma amount dropped"}
+    ]},
+    {"claim": "The run reports 48266 records out of 48685 rows read, and total 1463391.02", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "the reported total and record count"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "rows read before filtering"}
+    ]},
+    {"claim": "Dedupe drops by id alone and logs each dropped row as a duplicate; the README says ids are unique across batches", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "dedupe keyed only on transaction id"},
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption for dedupe"}
+    ]},
+    {"claim": "Stale-cache ERROR lines appear in the log but do not explain the gap", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "stale entry evicted key=batch-0002 age=3963s", "shows": "cache noise; the gap matches the comma rows exactly"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Comma-formatted amounts in the bank batches are the full cause; the nine dropped rows sum to exactly 19522.25 (computed by hand from the logged strings)", "test": "Add a parse test with \"1,204.50\" and confirm it is accepted; sum the nine logged amounts and compare with 1482913.27 − 1463391.02"},
+    {"claim": "The 374 dedupe drops are legitimate mirror re-sends, since they are not part of the gap", "test": "Compare against bank statement line counts or re-check the bank's id uniqueness if the batches are recovered"},
+    {"claim": "The bad-date and empty-id parse drops (about 40 rows) are real transactions but do not change the total", "test": "Check the raw batch rows if they are recovered; they may carry data that was mis-columned"}
+  ],
+  "open_questions": [
+    "The batch files are deleted, so the nine comma rows cannot be checked against the raw source",
+    "Whether the bad-date and empty-id rows are real transactions was not settled",
+    "The drop counts do not reconcile exactly: 374 dedupe plus about 44 parse drops against 419 missing rows (48685 − 48266); a recount of the log is needed"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip thousands separators from amount before the regex check at line 14"},
+    {"path": "bin/ingest.sh", "why": "Pipeline order: clean, parse, dedupe, sum; parse stderr goes to the log"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; searched with grep and read in parts, not in full"}
+  ]
+}

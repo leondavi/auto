@@ -1,0 +1,41 @@
+{
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which truncates client ids at the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min allowance. The limiter (LIMIT=10, 60s window) matches the plan and is not the cause. The fix belongs in bucket_of, not in the limiter.",
+  "claims": [
+    {"claim": "bucket_of strips everything from the first dash, so distinct environment ids collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash is removed for every id"}
+    ]},
+    {"claim": "customer-test is rejected with 429 while the shared bucket 'customer' is over the limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "429 for customer-test at req=001511"},
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "bucket is 'customer' and its count is above the limit of 10"}
+    ]},
+    {"claim": "customer-prod is also rejected with 429 from the same shared bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod gets 429 in the same window"}
+    ]},
+    {"claim": "The limiter never sees a per-environment bucket for customer ids", "evidence": [
+      {"path": "logs/gateway.log", "absent": "bucket=customer-", "shows": "no bucket named customer-prod or customer-test appears in the log"}
+    ]},
+    {"claim": "The limiter parameters match the plan of 10 per client per minute", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "per-bucket limit"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60 second fixed window"}
+    ]},
+    {"claim": "The bucket_of comment says its purpose is to strip only SDK release suffixes, such as mobile-ios to mobile", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which", "shows": "intended scope is release suffixes only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing bucket_of to keep environment-distinguishing ids (keep the full lowercased id, or strip only version-like suffixes) will stop customer-prod and customer-test sharing a bucket and stop the spurious 429s", "test": "Build a requests file with 11 requests in one minute alternating customer-prod and customer-test, and run sh bin/serve.sh on it before and after the change; each id should get 200 up to 10 per minute."},
+    {"claim": "zeta-prod and zeta-staging (and mobile-ios and mobile-android) are merged the same way and are likely also throttled too early", "test": "Count 429s per id in logs/gateway.log for zeta-* and mobile-*; the log already shows 'DEBUG limiter bucket=zeta window=29939605 count=19 limit=10'."}
+  ],
+  "open_questions": [
+    "The first debug line for the customer bucket reports count=13 at req=001511, which is higher than the customer requests I could count in the visible lines of that window; I did not read the full window to confirm.",
+    "The exact set of real release suffixes versus environment names (prod, test, staging) is not defined anywhere in the repo.",
+    "The git history has a single commit, so the change that started the 'since Tuesday' problem cannot be identified from the repo."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of strips at the first dash; the fix belongs here"},
+    {"path": "bin/serve.sh", "why": "replays requests through bucket_of and allow; use it to reproduce the fix"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; I read lines 1-30 and 1505-1530 and used grep for status=429, bucket= and absence checks, not a full read"}
+  ]
+}

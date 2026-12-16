@@ -2,8 +2,8 @@
 //! that already succeeded (and was paid for).
 //!
 //! - **Which run:** a full id, or a unique start or end of one. Without an
-//!   id: the newest unfinished run started in this folder (for chains,
-//!   anywhere when this folder has none). A chain goes to
+//!   id: the newest unfinished run started in this folder or one inside
+//!   it (a run from elsewhere only by its id). A chain goes to
 //!   [`crate::chain::resume`], a flow run to [`flow`].
 //! - **A flow run:** units that succeeded are kept; failed units run again,
 //!   and so do units an interrupted run never finished. Each one's first
@@ -24,6 +24,7 @@
 
 mod flow;
 mod lock;
+mod process;
 mod units;
 
 use std::path::Path;
@@ -75,7 +76,7 @@ pub fn resume(ws: &Workspace, mut o: ResumeOptions) -> Result<()> {
 /// until its heartbeat goes stale, and a suspended run looks interrupted
 /// while its process waits to carry on. Trust the process when it's known.
 fn check_process(record: &mut RunRecord) -> Result<()> {
-    let alive = record.process_alive();
+    let alive = still_running(record);
     match record.status {
         Some(Status::Running | Status::Interrupted) if alive => bail!(
             "run {} is still running (process {}) — stop it before resuming it",
@@ -91,6 +92,25 @@ fn check_process(record: &mut RunRecord) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// The run as it is on disk now, once its resume lock is held: another
+/// resume may have finished with it in the meantime.
+pub(crate) fn reread(home: &Path, record: &RunRecord) -> Result<RunRecord> {
+    let mut now = history::get(home, &record.id).unwrap_or_else(|| record.clone());
+    check_process(&mut now)?;
+    Ok(now)
+}
+
+/// Whether the run's process is still alive. A process id can be reused
+/// (after a crash or a restart, and soon on Windows): a process that
+/// started after the run did is another program, not the run.
+fn still_running(record: &RunRecord) -> bool {
+    if !record.process_alive() {
+        return false;
+    }
+    let started = record.pid.and_then(process::started_ms);
+    !matches!(started, Some(t) if record.started_at > 0 && t > record.started_at + 5_000)
 }
 
 /// Make relative report files and folders given to `auto resume` absolute.
@@ -133,30 +153,46 @@ fn explain_missing(ws: &Workspace, query: Option<&str>) -> Option<anyhow::Error>
 fn unfinished(r: &&RunRecord) -> bool {
     let stopped = match r.status {
         Some(Status::Error | Status::Interrupted) => true,
-        Some(Status::Running) => r.pid.is_some() && !r.process_alive(),
+        Some(Status::Running) => r.pid.is_some() && !still_running(r),
         _ => false,
     };
     stopped && r.resumed_by.is_none() && !r.tags.iter().any(|t| t.starts_with("handover:"))
 }
 
-/// The run `query` names, or the newest unfinished one: in this folder,
-/// else (chains only, as before) anywhere.
+/// The run `query` names, or the newest unfinished one started in this
+/// folder (or one inside it). A run from another folder is resumed only by
+/// its id: resuming it runs a paid agent in that other project.
 pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<&'r RunRecord> {
     let Some(q) = query else {
-        let here = std::env::current_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
-        return records
+        let here = std::env::current_dir().context("reading current directory")?;
+        // From the home folder (or above), "inside" is every project: only
+        // a run started right here counts then.
+        let broad = crate::access::too_broad(&here);
+        let inside = |r: &&RunRecord| {
+            !r.cwd.is_empty()
+                && if broad {
+                    Path::new(&r.cwd) == here
+                } else {
+                    Path::new(&r.cwd).starts_with(&here)
+                }
+        };
+        if let Some(r) = records.iter().filter(unfinished).find(inside) {
+            return Ok(r);
+        }
+        let elsewhere: Vec<String> = records
             .iter()
             .filter(unfinished)
-            .find(|r| r.cwd == here)
-            .or_else(|| {
-                records
-                    .iter()
-                    .filter(unfinished)
-                    .find(|r| r.kind == "chain")
-            })
-            .context("no failed or interrupted run to resume here (see `auto dashboard`, or pass a run id)");
+            .take(3)
+            .map(|r| format!("  auto resume {}   ({} in {})", r.id, r.flow, r.cwd))
+            .collect();
+        if elsewhere.is_empty() {
+            bail!("no failed or interrupted run to resume here (see `auto dashboard`, or pass a run id)");
+        }
+        bail!(
+            "no failed or interrupted run was started in {} — runs from other folders are resumed only by their id:\n{}",
+            here.display(),
+            elsewhere.join("\n")
+        );
     };
     if let Some(r) = records.iter().find(|r| r.id == q) {
         return Ok(r);

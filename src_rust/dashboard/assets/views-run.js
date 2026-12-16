@@ -343,6 +343,7 @@ function attempt(a, run, key) {
         h("strong", {}, s.label), s.stopped_for_note ? badge("stopped for a note", "info", "auto note --hard stopped the agent here; the step went on with the note")
           : s.ok ? badge("ok", "ok") : badge("failed", "err"),
         s.timed_out ? badge("timed out", "warn") : null,
+        s.denied && s.denied.length ? badge(`refused ${s.denied.length}`, "warn", `Refused for want of an approval:\n${s.denied.join("\n")}`) : null,
         s.exit_code != null ? h("span", {}, `exit ${s.exit_code}`) : null,
         h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null,
         s.resume ? conversation(s) : null),

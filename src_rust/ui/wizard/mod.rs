@@ -109,6 +109,9 @@ pub struct Ctx {
     /// Agents to cycle through (the installed ones).
     pub agents: Vec<String>,
     pub default_brand: String,
+    /// The model configured for each agent (`brands.<id>.model`), which a
+    /// run uses when the flow names none.
+    pub models: Vec<(String, String)>,
     pub default_autonomy: Autonomy,
     /// Where the UI was opened: "this folder".
     pub start_dir: PathBuf,

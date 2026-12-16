@@ -87,13 +87,44 @@ pub struct Found {
     pub span: (usize, usize),
 }
 
+/// A normalised text made ready for many [`Text::find`] calls: flattening
+/// a large log once instead of once per quote.
+pub struct Text {
+    pub norm: String,
+    flat: String,
+    at: Vec<usize>,
+}
+
+impl Text {
+    pub fn new(norm: String) -> Text {
+        let (flat, at) = flatten(&norm);
+        Text { norm, flat, at }
+    }
+
+    /// [`find`] in this text.
+    pub fn find(&self, exact: &str, prefix: Option<&str>, suffix: Option<&str>) -> Option<Found> {
+        find_flat(&self.norm, &self.flat, &self.at, exact, prefix, suffix)
+    }
+}
+
 /// Find `exact` in a normalised text. `None`: not there.
 pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>) -> Option<Found> {
+    let (flat, at_norm) = flatten(norm);
+    find_flat(norm, &flat, &at_norm, exact, prefix, suffix)
+}
+
+fn find_flat(
+    norm: &str,
+    flat: &str,
+    at_norm: &[usize],
+    exact: &str,
+    prefix: Option<&str>,
+    suffix: Option<&str>,
+) -> Option<Found> {
     let needle = normalise_quote(exact);
     if needle.is_empty() {
         return None;
     }
-    let (flat, at_norm) = flatten(norm);
     let starts: Vec<usize> = flat.match_indices(&needle).map(|(i, _)| i).collect();
     if starts.is_empty() {
         return None;

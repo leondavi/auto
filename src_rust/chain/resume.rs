@@ -2,7 +2,7 @@
 //! that broke, reusing the links that already succeeded (and were paid for).
 //!
 //! - **Which run:** a full id, or a unique start or end of one; without an
-//!   id, the newest unfinished chain started in this folder (else anywhere).
+//!   id, the newest unfinished run started in this folder or one inside it.
 //! - **Where it starts:** the first link that isn't ok, or `--from N`.
 //! - **What it receives:** exactly what the previous link handed over. A
 //!   link that edits in place has usually changed those files before it
@@ -38,16 +38,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         bail!("--continue reopens a flow run's agent conversations; a chain resumes from its broken link (leave out --continue)");
     }
     let id = record.id.clone();
-    match record.status {
-        Some(Status::Running) => bail!("chain {id} is still running"),
-        Some(Status::Done) if o.from.is_none() => {
-            bail!("chain {id} completed — nothing to resume (use --from N to run it again from link N)")
-        }
-        _ => {}
-    }
-    if let (Some(by), false) = (&record.resumed_by, o.again) {
-        bail!("chain {id} was already resumed as {by} — resume that one, or pass --again");
-    }
+    refuse(record, o.from, o.again)?;
     let overrides = o.overrides;
     // Options that would change *what* is resumed aren't taken.
     if !overrides.paths.is_empty()
@@ -58,6 +49,9 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         bail!("auto resume continues the recorded chain: --path, --each, --jobs and --then can't be changed (run the chain again instead)");
     }
     let _lock = Lock::take(&ws.home, &id, "chain")?;
+    // Another resume may have finished with this run while we waited.
+    let record = &crate::resume::reread(&ws.home, record)?;
+    refuse(record, o.from, o.again)?;
 
     // Run where, and with the auto home, it ran before.
     if !record.cwd.is_empty() {
@@ -74,7 +68,15 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         name: record.flow.clone(),
         description: record.description.clone(),
         links: record.chain.iter().map(spec_of).collect(),
-        saved: None,
+        // The saved chain flow it ran (its `live_notes`, say, still hold).
+        saved: record
+            .meta
+            .saved_chain
+            .as_deref()
+            .or(Some(record.flow.as_str()))
+            .and_then(|n| cat.flow(n))
+            .filter(|f| f.is_chain())
+            .map(|f| f.name.clone()),
     };
     let n = chain.links.len();
     let index = match o.from {
@@ -103,8 +105,16 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         );
     }
 
-    let args = options(record, overrides);
-    // What the first link to run receives.
+    let added_note = overrides.note.clone();
+    let mut args = options(record, overrides);
+    // The chain's own `--note` was for link 1: a resume that starts later
+    // gives that link only the note added for the resume.
+    if index > 0 {
+        args.note = add_note(None, added_note.as_deref());
+    }
+    // What the first link to run receives: what link 1 received (or, when
+    // the chain was stopped before that was recorded, its `--path` as
+    // given), else what the link before it handed over.
     let input: Vec<PathBuf> = if index == 0 {
         record.chain[0].inputs.iter().map(PathBuf::from).collect()
     } else {
@@ -114,8 +124,9 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
             .map(PathBuf::from)
             .collect()
     };
+    let input = (!input.is_empty()).then_some(input);
     // Check the chain can run before touching any file.
-    super::preflight(&ws, &cat, &chain, &args, index, &input)?;
+    super::preflight(&ws, &cat, &chain, &args, index, input.as_deref())?;
     if index > 0 && !o.as_is && !o.recheck {
         let prev = &record.chain[index - 1];
         if args.dry_run {
@@ -128,7 +139,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
             restore(prev, index)?;
         }
     }
-    for f in &input {
+    for f in input.iter().flatten() {
         if !f.exists() {
             bail!(
                 "{} no longer exists — run the chain again from the start",
@@ -139,7 +150,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
 
     let start = Start {
         index,
-        input: (!input.is_empty()).then_some(input),
+        input,
         reused: record.chain[..index].to_vec(),
         resumed_from: Some(id.clone()),
         root: Some(record.root.clone().unwrap_or_else(|| id.clone())),
@@ -165,6 +176,23 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
     outcome.result()
 }
 
+/// Chain runs a resume doesn't take: one still running, one that completed
+/// (without `--from`), one already resumed (without `--again`).
+fn refuse(record: &RunRecord, from: Option<usize>, again: bool) -> Result<()> {
+    let id = &record.id;
+    match record.status {
+        Some(Status::Running) => bail!("chain {id} is still running"),
+        Some(Status::Done) if from.is_none() => {
+            bail!("chain {id} completed — nothing to resume (use --from N to run it again from link N)")
+        }
+        _ => {}
+    }
+    if let (Some(by), false) = (&record.resumed_by, again) {
+        bail!("chain {id} was already resumed as {by} — resume that one, or pass --again");
+    }
+    Ok(())
+}
+
 fn spec_of(l: &ChainLink) -> LinkSpec {
     LinkSpec {
         flow: l.flow.clone(),
@@ -185,9 +213,18 @@ pub(crate) fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         vars.retain(|(key, _)| *key != k);
         vars.push((k, v));
     }
+    // The chain's own defaults stay templates, filled in per link; a value
+    // given now as --var replaces one.
+    let var_defaults = m
+        .var_defaults
+        .iter()
+        .filter(|d| !vars.iter().any(|(k, _)| *k == d.name))
+        .cloned()
+        .collect();
     FlowArgs {
         paths: m.paths.clone(),
         vars,
+        var_defaults,
         brand: o.brand.or_else(|| m.brand.clone()),
         model: o.model.or_else(|| m.model.clone()),
         autonomy: o

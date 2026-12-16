@@ -202,42 +202,55 @@ pub fn saved_defaults(cat: &Catalog, chain: &Chain, args: &mut FlowArgs) -> Resu
         if args.paths.is_empty() {
             args.paths = saved.files.clone();
         }
-        for v in &saved.vars {
-            if args.vars.iter().any(|(k, _)| *k == v.name) {
-                continue;
-            }
-            match &v.default {
-                Some(d) => args.vars.push((v.name.clone(), d.clone())),
-                None if v.required => bail!("{} needs --var {}=…", chain.name, v.name),
-                None => {}
-            }
+        if let Some(name) = var_defaults(saved, args) {
+            bail!("{} needs --var {name}=…", chain.name);
         }
     }
     Ok(())
 }
 
-/// Can `chain` run from link `index` with `input`? Checked before a resume
-/// touches any file (no agent runs, nothing is written).
+/// A saved chain's variable defaults, for every link: filled in like a
+/// flow's own defaults (`{{cwd}}/report.md`), where a `--var` is taken as
+/// written, and recorded apart from `--var`s so a resume does the same.
+/// Returns a required variable that has no value.
+fn var_defaults(saved: &Flow, args: &mut FlowArgs) -> Option<String> {
+    let mut missing = None;
+    for v in &saved.vars {
+        if args.vars.iter().any(|(k, _)| *k == v.name)
+            || args.var_defaults.iter().any(|d| d.name == v.name)
+        {
+            continue;
+        }
+        match &v.default {
+            Some(d) => args.var_defaults.push(compose::VarDefault {
+                name: v.name.clone(),
+                value: d.clone(),
+                path: v.path,
+            }),
+            None if v.required => missing = missing.or_else(|| Some(v.name.clone())),
+            None => {}
+        }
+    }
+    missing
+}
+
+/// Can `chain` run from link `index` with `input` (`None`: `--path`, as
+/// [`execute`] takes it)? Checked before a resume touches any file (no
+/// agent runs, nothing is written).
 pub fn preflight(
     ws: &Workspace,
     cat: &Catalog,
     chain: &Chain,
     args: &FlowArgs,
     index: usize,
-    input: &[PathBuf],
+    input: Option<&[PathBuf]>,
 ) -> Result<()> {
     let flows = check::flows(cat, chain)?;
-    let input: Vec<String> = input.iter().map(|p| p.display().to_string()).collect();
-    check::plan_ahead(
-        ws,
-        cat,
-        chain,
-        &flows,
-        args,
-        index,
-        &input,
-        !input.is_empty(),
-    )?;
+    let first: Vec<String> = match input {
+        Some(files) => files.iter().map(|p| p.display().to_string()).collect(),
+        None => args.paths.clone(),
+    };
+    check::plan_ahead(ws, cat, chain, &flows, args, index, &first, input.is_some())?;
     Ok(())
 }
 
@@ -358,7 +371,11 @@ pub fn execute(
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
             tags: history::run_tags(&args.tags),
             cwd: cwd(),
-            meta: run_meta(args, &args.paths, &args.vars),
+            meta: RunMeta {
+                saved_chain: chain.saved.clone(),
+                var_defaults: args.var_defaults.clone(),
+                ..run_meta(args, &args.paths, &args.vars)
+            },
             units_total: links.len(),
             chain: links.clone(),
             resumed_from: start.resumed_from.clone(),
@@ -403,6 +420,9 @@ pub fn execute(
             i,
             i > start.index || start.input.is_some(),
         );
+        // `--note` goes to the first link that runs: link 1, or where a
+        // resume starts (its note is the one added for the resume).
+        base.note = (i == start.index).then(|| args.note.clone()).flatten();
         base.chain_tools = compose::chain_tools(&flows, &link_brands(ws, args, chain, &flows));
         if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
             if !args.json {
@@ -420,6 +440,7 @@ pub fn execute(
             args,
             origin,
             chain_id: chain_id.as_deref(),
+            chain_recorder: recorder.as_ref(),
             index: i,
             last: i + 1 == links.len(),
             kat_budget: findings::budget(chain, &flows, i),
@@ -508,6 +529,12 @@ pub fn execute(
                 index: i,
                 max_bytes,
                 started: link_started_at,
+                // Re-checked: no deliverable packet came over, so the block
+                // the earlier run kept is gated again (or the link fails).
+                earlier: recheck
+                    .then_some(start.resumed_from.as_deref())
+                    .flatten()
+                    .map(|from| (from, start.rechecked_findings.as_ref())),
             };
             let record = carried.unwrap_or_else(|| findings::collect(&producer, &outcome));
             if failed_before {
@@ -525,6 +552,21 @@ pub fn execute(
                     links[i].findings = Some(record);
                 }
             } else {
+                if record.claims_dropped > 0 && !args.json {
+                    crate::term::warn(&format!(
+                        "link {}'s findings lost {} of {} claims to the {} budget — the next link gets the first {} and can read the rest in {}; raise \"max_bytes\" to keep them",
+                        i + 1,
+                        record.claims_dropped,
+                        record.claims + record.claims_dropped,
+                        crate::kat::gate::size(record.max_bytes),
+                        record.claims,
+                        record
+                            .file
+                            .as_deref()
+                            .map(|f| Path::new(f).with_file_name(findings::WHOLE_FILE).display().to_string())
+                            .unwrap_or_else(|| "the whole packet".into())
+                    ));
+                }
                 if record.verdict == "none" && !args.json {
                     crate::term::warn(&format!(
                         "link {} hands no findings to link {}: {}",
@@ -638,19 +680,40 @@ fn link_options(
     i: usize,
     literal_input: bool,
 ) -> RunOptions {
-    let mut vars: Vec<(String, String)> = args
+    // `--var` values are used as written; the link's own `vars` (they win
+    // over `--var`) and the chain's defaults are filled in like the flow's
+    // own defaults, so `{{cwd}}` or `{{path}}` there works for this link.
+    let vars: Vec<(String, String)> = args
         .vars
         .iter()
         .filter(|(k, _)| !spec.vars.contains_key(k))
         .cloned()
         .collect();
-    vars.extend(spec.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let mut defaults: Vec<compose::VarDefault> = args
+        .var_defaults
+        .iter()
+        .filter(|d| !spec.vars.contains_key(&d.name) && !vars.iter().any(|(k, _)| *k == d.name))
+        .cloned()
+        .collect();
+    defaults.extend(spec.vars.iter().map(|(k, v)| {
+        compose::VarDefault {
+            name: k.clone(),
+            value: v.clone(),
+            // The chain's own declaration of the name, if any.
+            path: args
+                .var_defaults
+                .iter()
+                .find(|d| d.name == *k)
+                .and_then(|d| d.path),
+        }
+    }));
     RunOptions {
         session: None,
         paths: paths.to_vec(),
         // Handed-over files (and a resume's inputs) are exact paths.
         literal: i > 0 || literal_input,
         vars,
+        defaults,
         brand: args.brand.clone().or_else(|| spec.brand.clone()),
         model: args.model.clone().or_else(|| spec.model.clone()),
         autonomy: args.autonomy,
@@ -671,6 +734,7 @@ fn link_options(
         kat_produce: None,
         kat_findings: None,
         chain_tools: None,
+        max_cost: args.max_cost,
     }
 }
 
@@ -682,6 +746,9 @@ struct LinkRun<'a> {
     args: &'a FlowArgs,
     origin: Origin,
     chain_id: Option<&'a str>,
+    /// The chain's own record, told what the link received before its
+    /// agent starts.
+    chain_recorder: Option<&'a Recorder>,
     index: usize,
     last: bool,
     /// KAT: this link hands findings on, with this byte budget.
@@ -758,13 +825,44 @@ impl LinkRun<'_> {
                 source: history::source_label(self.origin, |k| std::env::var(k).ok()).into(),
                 tags: history::run_tags(&args.tags),
                 cwd: cwd(),
-                meta: run_meta(args, &base.paths, &base.vars),
+                // The `--var`s, plus the link's and the chain's defaults
+                // as this link filled them in.
+                meta: run_meta(
+                    args,
+                    &base.paths,
+                    &base
+                        .vars
+                        .iter()
+                        .chain(
+                            plan.user_vars
+                                .iter()
+                                .filter(|(k, _)| base.defaults.iter().any(|d| d.name == *k)),
+                        )
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                ),
                 parent: self.chain_id.map(String::from),
                 link: Some(self.index),
                 ..RunRecord::default()
             },
         );
         let run_id = recorder.as_ref().map(Recorder::id);
+        // On the chain's record before the agent starts: a chain killed
+        // during this link resumes on exactly what the link received.
+        if let Some(chain) = self.chain_recorder {
+            let (i, id) = (self.index, run_id.clone());
+            let inputs: Vec<String> = plan
+                .targets
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            chain.edit(move |r| {
+                if let Some(link) = r.chain.get_mut(i) {
+                    link.inputs = inputs;
+                    link.run_id = id;
+                }
+            });
+        }
         let observer: &dyn exec::Observer = match &recorder {
             Some(r) => r,
             None => &exec::NoObserver,
@@ -975,6 +1073,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         check: args.check.clone(),
         paths: paths.to_vec(),
         vars: vars.to_vec(),
+        var_defaults: Vec::new(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
         dirs: dirspec::from_flags(&args.dirs, &args.read_dirs),
@@ -982,6 +1081,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         max_cost: args.max_cost,
         raise_cost: args.raise_cost,
         resume: None,
+        saved_chain: None,
     }
 }
 

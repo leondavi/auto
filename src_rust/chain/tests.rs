@@ -197,6 +197,324 @@ fn link_vars_win_and_typos_in_links_are_rejected() {
     let _ = root;
 }
 
+/// Resume `id` the way `auto resume <id> [--note …]` does (quiet).
+fn resume_run(ws: &Workspace, id: &str, note: Option<&str>) -> Result<()> {
+    crate::resume::resume(
+        ws,
+        crate::resume::ResumeOptions {
+            id: Some(id.to_string()),
+            overrides: FlowArgs {
+                note: note.map(String::from),
+                json: true,
+                ..FlowArgs::default()
+            },
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_chain_killed_during_its_first_link_resumes_on_its_path() {
+    let (mut ws, root) = fixture("killed");
+    ws.save().unwrap(); // a resume loads the run's home again
+    let notes = root.join("work/notes.md").display().to_string();
+    let out = root.join("work/r.md").display().to_string();
+    // What a chain killed while link 1 ran leaves: still "running", its
+    // process gone, link 1 running with nothing recorded but `--path`.
+    let now = history::now_ms();
+    let id = history::new_id(now);
+    let link = |flow: &str, status: &str| ChainLink {
+        flow: flow.into(),
+        status: status.into(),
+        ..ChainLink::default()
+    };
+    let killed = RunRecord {
+        id: id.clone(),
+        kind: "chain".into(),
+        flow: "draft → polish".into(),
+        status: Some(history::Status::Running),
+        pid: Some(u32::MAX - 1),
+        started_at: now,
+        updated_at: now,
+        home: root.display().to_string(),
+        meta: RunMeta {
+            paths: vec![notes.clone()],
+            vars: vec![("out".into(), out.clone())],
+            ..RunMeta::default()
+        },
+        units_total: 2,
+        chain: vec![link("draft", "running"), link("polish", "pending")],
+        ..RunRecord::default()
+    };
+    let dir = history::runs_dir(&ws.home);
+    fs::create_dir_all(&dir).unwrap();
+    assert!(history::write_atomic(
+        &dir.join(format!("{id}.json")),
+        &killed
+    ));
+    resume_run(&ws, &id, None).unwrap();
+    assert_eq!(fs::read_to_string(&out).unwrap(), "drafted\nedited\n");
+    let new_id = history::get(&ws.home, &id).unwrap().resumed_by.unwrap();
+    let new = history::get(&ws.home, &new_id).unwrap();
+    assert_eq!(new.status, Some(history::Status::Done));
+    assert_eq!(new.chain[0].inputs, [notes]);
+}
+
+#[test]
+fn a_link_records_what_it_received_before_its_agent_starts() {
+    let (mut ws, root) = fixture("early");
+    // `make` copies the history while it works (after the record writer's
+    // next write), as if the chain were killed right then.
+    let runs = history::runs_dir(&ws.home);
+    let snap = root.join("snap");
+    fs::create_dir_all(&snap).unwrap();
+    ws.config.custom_brands[0].args[1] = format!(
+        "cat > /dev/null; sleep 2; cp '{}'/*.json '{}'; echo drafted > \"$AUTO_VAR_OUT\"",
+        runs.display(),
+        snap.display()
+    );
+    let cat = Catalog::load(&ws);
+    let chain = chain_of(&cat, "draft", &["polish"]);
+    let out = execute(
+        &ws,
+        &cat,
+        &chain,
+        &args(&root, "r.md"),
+        Origin::Cli,
+        Start::default(),
+    )
+    .unwrap();
+    assert!(out.ok, "{:?}", out.error);
+    let during: RunRecord = serde_json::from_str(
+        &fs::read_to_string(snap.join(format!("{}.json", out.id.unwrap()))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(during.chain[0].status, "running");
+    assert_eq!(
+        during.chain[0].inputs,
+        [root.join("work/notes.md").display().to_string()]
+    );
+    assert!(during.chain[0].run_id.is_some());
+}
+
+#[test]
+fn a_chain_whose_first_links_first_step_failed_resumes() {
+    let (mut ws, root) = fixture("seq");
+    // `step` fails the first of two prompts until `ok1` exists.
+    let r = root.display();
+    ws.config.custom_brands.push(CustomBrand {
+        id: "step".into(),
+        binary: "sh".into(),
+        args: vec![
+            "-c".into(),
+            format!("p=$(cat); case \"$p\" in *STEPONE*) test -e '{r}/ok1' || exit 1;; esac; printf '%s\\n' \"$AUTO_TARGETS\" | while read f; do echo edited >> \"$f\"; done"),
+        ],
+        version_args: vec![],
+    });
+    ws.save().unwrap();
+    fs::write(root.join("prompts/one.md"), "STEPONE {{path}}").unwrap();
+    fs::write(
+        root.join("flows/seq.json"),
+        r#"{"prompts":["one","p"],"brand":"step"}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = chain_of(&cat, "seq", &["polish"]);
+    let args = FlowArgs {
+        paths: vec![root.join("work/notes.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    let first = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    let why = first.error.unwrap();
+    assert!(why.contains("broken at link 1 of 2"), "{why}");
+    let id = first.id.unwrap();
+    history::annotate(&ws.home, &id, |r| r.cwd.clear());
+    fs::write(root.join("ok1"), "").unwrap();
+    resume_run(&ws, &id, None).unwrap();
+    let new_id = history::get(&ws.home, &id).unwrap().resumed_by.unwrap();
+    let new = history::get(&ws.home, &new_id).unwrap();
+    assert_eq!(new.status, Some(history::Status::Done));
+    assert_eq!(
+        new.chain[0].inputs,
+        [root.join("work/notes.md").display().to_string()]
+    );
+}
+
+#[test]
+fn a_resume_note_reaches_the_link_the_resume_starts_at() {
+    let (mut ws, root) = fixture("note");
+    // `keep` saves its prompt, edits its targets, and fails while `fail`
+    // exists.
+    let r = root.display();
+    ws.config.custom_brands.push(CustomBrand {
+        id: "keep".into(),
+        binary: "sh".into(),
+        args: vec![
+            "-c".into(),
+            format!("cat > '{r}/seen.txt'; printf '%s\\n' \"$AUTO_TARGETS\" | while read f; do echo edited >> \"$f\"; done; test ! -e '{r}/fail'"),
+        ],
+        version_args: vec![],
+    });
+    ws.save().unwrap();
+    fs::write(
+        root.join("flows/review.json"),
+        r#"{"prompts":["p"],"brand":"keep","must_edit":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/report.json"),
+        r#"{"chain":["draft","review"],"live_notes":false}"#,
+    )
+    .unwrap();
+    fs::write(root.join("fail"), "").unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("report").unwrap(), &[]).unwrap();
+    let first = execute(
+        &ws,
+        &cat,
+        &chain,
+        &args(&root, "r.md"),
+        Origin::Cli,
+        Start::default(),
+    )
+    .unwrap();
+    let why = first.error.unwrap();
+    assert!(why.contains("broken at link 2 of 2"), "{why}");
+    let id = first.id.unwrap();
+    // Run where it is now (another test may move this process elsewhere).
+    history::annotate(&ws.home, &id, |r| r.cwd.clear());
+    fs::remove_file(root.join("fail")).unwrap();
+    resume_run(&ws, &id, Some("use the fixture")).unwrap();
+    let prompt = fs::read_to_string(root.join("seen.txt")).unwrap();
+    assert!(
+        prompt.contains("When resuming: use the fixture"),
+        "{prompt}"
+    );
+    // The resumed run still knows its saved chain flow (and so keeps its
+    // `live_notes: false`).
+    let new_id = history::get(&ws.home, &id).unwrap().resumed_by.unwrap();
+    let new = history::get(&ws.home, &new_id).unwrap();
+    assert_eq!(new.meta.saved_chain.as_deref(), Some("report"));
+    assert_eq!(new.status, Some(history::Status::Done));
+}
+
+#[test]
+fn chain_defaults_and_link_vars_are_filled_in_like_flow_defaults() {
+    let (ws, root) = fixture("defaults");
+    let flows = [
+        (
+            "draft_w",
+            r#"{"prompts":["p"],"brand":"make","workdir":"work","outputs":["{{out}}"],"vars":{"out":{"required":true}}}"#,
+        ),
+        (
+            "review_w",
+            r#"{"prompts":["p"],"workdir":"work","outputs":["{{out}}"],"vars":{"out":{"required":true}}}"#,
+        ),
+        (
+            "rep",
+            r#"{"chain":["draft_w",{"flow":"review_w","vars":{"out":"{{path}}.review.md"}}],
+                "vars":{"out":{"default":"{{cwd}}/r.md"},"dir":{"default":"reports","path":true}}}"#,
+        ),
+    ];
+    for (name, body) in flows {
+        fs::write(root.join("flows").join(format!("{name}.json")), body).unwrap();
+    }
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("rep").unwrap(), &[]).unwrap();
+    let mut a = FlowArgs {
+        paths: vec![root.join("work/notes.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    saved_defaults(&cat, &chain, &mut a).unwrap();
+    assert!(
+        a.vars.is_empty(),
+        "defaults are not --var values: {:?}",
+        a.vars
+    );
+    let links = check::flows(&cat, &chain).unwrap();
+    let paths = a.paths.clone();
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &links, &a, 0, &paths, false).unwrap();
+    let work = root.join("work");
+    let first = ahead.plans[0].as_ref().unwrap();
+    // `{{cwd}}` is the link's work folder.
+    assert_eq!(first.vars["out"], work.join("r.md").display().to_string());
+    assert_eq!(first.outputs, [work.join("r.md")]);
+    // The chain's `"path": true` reaches the link: made absolute.
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(
+        first.vars["dir"],
+        here.join("reports").display().to_string()
+    );
+    // The link's own var: `{{path}}` is what link 1 handed over.
+    let second = ahead.plans[1].as_ref().unwrap();
+    assert_eq!(second.outputs, [work.join("r.md.review.md")]);
+    let said: Vec<&String> = ahead
+        .warnings
+        .iter()
+        .chain(&first.warnings)
+        .chain(&second.warnings)
+        .collect();
+    assert!(
+        said.iter()
+            .all(|w| !w.contains("{{") && !w.contains("--var")),
+        "{said:?}"
+    );
+
+    // A real --var is used as written (a path keeps no placeholder).
+    let mut given = FlowArgs {
+        vars: vec![("out".into(), "{{cwd}}/x.md".into())],
+        ..a.clone()
+    };
+    given.var_defaults.retain(|d| d.name != "out");
+    let err = check::plan_ahead(&ws, &cat, &chain, &links, &given, 0, &paths, false)
+        .err()
+        .expect("a --var path with a placeholder is refused");
+    assert!(
+        format!("{err:#}").contains("a --var value is used as written"),
+        "{err:#}"
+    );
+
+    // A resume fills the chain's defaults in again; a --var replaces one.
+    let record = crate::history::RunRecord {
+        meta: crate::history::RunMeta {
+            var_defaults: a.var_defaults.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let again = resume::options(&record, FlowArgs::default());
+    assert_eq!(again.var_defaults, a.var_defaults);
+    let replaced = resume::options(
+        &record,
+        FlowArgs {
+            vars: vec![("out".into(), "o.md".into())],
+            ..FlowArgs::default()
+        },
+    );
+    assert!(replaced.var_defaults.iter().all(|d| d.name != "out"));
+
+    // A link check's placeholder that nothing fills: said before the run.
+    fs::write(
+        root.join("flows/rc.json"),
+        r#"{"chain":["polish",{"flow":"polish","check":"test -s {{nope}}"}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("rc").unwrap(), &[]).unwrap();
+    let links = check::flows(&cat, &chain).unwrap();
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &links, &a, 0, &paths, false).unwrap();
+    assert!(
+        ahead
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("link 2 (polish)'s check has {{nope}}")),
+        "{:?}",
+        ahead.warnings
+    );
+}
+
 #[test]
 fn handed_over_paths_with_glob_characters_are_taken_literally() {
     let (ws, root) = fixture("glob");

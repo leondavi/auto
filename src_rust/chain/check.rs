@@ -66,11 +66,18 @@ pub fn plan_ahead(
     literal_input: bool,
 ) -> Result<Ahead> {
     let mut plans = vec![None; flows.len()];
-    let mut warnings = Vec::new();
+    // The chain flow's own keys (each link's are checked by its plan).
+    let mut warnings = chain
+        .saved
+        .as_deref()
+        .and_then(|n| cat.flow(n))
+        .map(Flow::key_warnings)
+        .unwrap_or_default();
     let mut paths = input.to_vec();
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();
     for i in from..flows.len() {
         let mut base = link_options(args, &chain.links[i], &paths, i, i > from || literal_input);
+        base.note = (i == from).then(|| args.note.clone()).flatten();
         base.chain_tools = compose::chain_tools(flows, &super::link_brands(ws, args, chain, flows));
         super::findings::predict(&mut base, chain, flows, i);
         let plan = compose::plan(ws, cat, flows[i], &base).with_context(|| {
@@ -81,6 +88,12 @@ pub fn plan_ahead(
                 flows[i].name
             )
         })?;
+        // A link check runs with the link's variables (it may use its own
+        // braces, so only a warning).
+        if let Some(check) = &chain.links[i].check {
+            let label = format!("link {} ({})'s check", i + 1, flows[i].name);
+            warnings.extend(compose::check_placeholders(&label, check, &plan.vars));
+        }
         for out in &plan.outputs {
             if let Some((_, j)) = outputs_seen.iter().find(|(p, _)| p == out) {
                 warnings.push(format!(

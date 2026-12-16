@@ -325,3 +325,43 @@ fn folders_from_elsewhere_are_ignored() {
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].id, st.id);
 }
+
+#[test]
+fn editing_an_untracked_file_changes_the_fingerprint() {
+    use super::git::{fingerprint, fingerprint_without};
+    let (dir, _) = repo("fp-untracked");
+    fs::write(dir.join("new.md"), "draft\n").unwrap();
+    let before = fingerprint(&dir);
+    // Still `?? new.md` to git status: only its content tells.
+    fs::write(dir.join("new.md"), "rewritten\n").unwrap();
+    assert_ne!(before, fingerprint(&dir));
+    // A path left out stays left out.
+    let before = fingerprint_without(&dir, &["new.md".into()]);
+    fs::write(dir.join("new.md"), "again\n").unwrap();
+    assert_eq!(before, fingerprint_without(&dir, &["new.md".into()]));
+    // Ignored files and auto's own folder are not content.
+    fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
+    let before = fingerprint(&dir);
+    fs::write(dir.join("run.log"), "noise").unwrap();
+    fs::create_dir_all(dir.join(".auto")).unwrap();
+    fs::write(dir.join(".auto/state.json"), "{}").unwrap();
+    assert_eq!(before, fingerprint(&dir));
+}
+
+#[test]
+fn a_repository_with_no_commits_still_shows_edits() {
+    let dir = std::env::temp_dir().join(format!("auto-handover-fp-empty-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q"]);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    let before = super::git::fingerprint(&dir);
+    assert_eq!(before, super::git::fingerprint(&dir));
+    // Staged and edited again: still `AM a.txt`, and no HEAD to diff with.
+    fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    let edited = super::git::fingerprint(&dir);
+    assert_ne!(before, edited);
+    fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    assert_ne!(edited, super::git::fingerprint(&dir));
+}

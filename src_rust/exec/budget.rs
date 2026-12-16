@@ -15,8 +15,12 @@
 //! - Stopping fails the remaining work with "cost limit reached" (no
 //!   retries or fallback after that); a chain can be resumed later with a
 //!   higher cap.
-//! - Cost comes from what the agent CLI reports. An agent that reports none
-//!   can't be counted — auto says so once rather than pretend.
+//! - Cost comes from what the agent CLI reports ([`Brand::reports_cost`]:
+//!   Claude Code only; Gemini and Codex report tokens without a price). An
+//!   agent that reports none can't be counted — auto says so before the
+//!   run (and in `--dry-run`) rather than pretend.
+//!
+//! [`Brand::reports_cost`]: crate::brands::Brand::reports_cost
 
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Write};
@@ -115,6 +119,12 @@ impl Budget {
                 }
             }
         }
+    }
+
+    /// `brand` reports no cost, and the run already said so (at its start):
+    /// don't say it again after its first step.
+    pub fn said_unpriced(&self, brand: &str) {
+        self.lock().unpriced.insert(brand.to_string());
     }
 
     /// May the next paid step start? `Err` explains why not. Asks the user

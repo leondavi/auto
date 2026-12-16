@@ -28,6 +28,10 @@ pub struct StepReport {
     #[serde(skip_serializing_if = "is_false")]
     pub stopped_for_cost: bool,
     pub duration_ms: u64,
+    /// The model the step asked for (flow, `--model` or the agent's
+    /// settings); none: the agent CLI's own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
     /// The agent's final message (captured runs only).
@@ -81,6 +85,10 @@ pub struct Attempt {
     /// they are (the check, `outputs` and `must_edit`).
     #[serde(skip_serializing_if = "is_false")]
     pub rechecked: bool,
+    /// Files the attempt changed in read-only folders its agent's CLI
+    /// can't keep read-only (checked after the steps; at most 200).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_only_changed: Vec<String>,
 }
 
 /// What [`UnitReport::failure`] says when a failed unit's attempts hold no
@@ -202,24 +210,96 @@ impl UnitReport {
     }
 }
 
+/// " · 3 tool calls refused" (in 2 of 5 runs), or nothing.
+pub fn refused_text(t: &Totals) -> String {
+    match (t.refused, t.refused_units) {
+        (0, _) => String::new(),
+        (n, u) if t.units > 1 => format!(
+            " · {n} tool call{} refused (in {u} of {} runs)",
+            if n == 1 { "" } else { "s" },
+            t.units
+        ),
+        (n, _) => format!(" · {n} tool call{} refused", if n == 1 { "" } else { "s" }),
+    }
+}
+
 /// Totals across all units.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Totals {
     pub units: usize,
     pub ok: usize,
     pub failed: usize,
+    /// Tool calls the agents were refused for want of an approval (each
+    /// unit's repeats counted once). Only Claude Code reports them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub refused: usize,
+    /// Units with at least one refused tool call.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub refused_units: usize,
     #[serde(skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
+    /// `usage.cost_usd` leaves out steps whose agent reported no cost
+    /// ([`uncosted`]): the run cost more than it says.
+    #[serde(skip_serializing_if = "is_false")]
+    pub cost_partial: bool,
+}
+
+/// The agents (ids) of steps that ran to an exit in `units` without
+/// reporting a cost (Copilot, custom agents; Gemini and Codex report
+/// tokens only), in the order they first appear. Kept units ran in an
+/// earlier run.
+pub fn uncosted<'a>(units: impl IntoIterator<Item = &'a UnitReport>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in units
+        .into_iter()
+        .filter(|u| !u.reused)
+        .flat_map(|u| &u.attempts)
+    {
+        let unpriced = a
+            .steps
+            .iter()
+            .any(|s| s.exit_code.is_some() && s.usage.cost_usd.is_none());
+        if unpriced && !out.contains(&a.brand) {
+            out.push(a.brand.clone());
+        }
+    }
+    out
+}
+
+/// " (partial: copilot reports no cost)", or nothing.
+pub fn partial_text(brands: &[String]) -> String {
+    match brands {
+        [] => String::new(),
+        [one] => format!(" (partial: {one} reports no cost)"),
+        many => format!(" (partial: {} report no cost)", many.join(", ")),
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+pub(crate) fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The whole run.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
+    /// `"flow"`; a chain's report says `"chain"`. Both reports share
+    /// `kind`, `id`, `status`, `ok`, `reason`, `totals` and `resume`.
+    pub kind: &'static str,
     pub flow: String,
     /// The run's `--tag`s.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The run's id in the run history (when history is on); the same as
+    /// `run_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// `"done"` or `"error"`, the values of the run history's record.
+    pub status: &'static str,
     pub ok: bool,
+    /// On a failed run: why, on one line (as `failure_summary`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub duration_ms: u64,
     pub totals: Totals,
     pub units: Vec<UnitReport>,
@@ -246,7 +326,17 @@ impl Report {
             .filter(|u| !u.reused)
             .fold(Usage::default(), |acc, u| acc.add(u.usage));
         let ok = units.iter().filter(|u| u.ok).count();
-        Report {
+        let refused: Vec<usize> = units
+            .iter()
+            .filter(|u| !u.reused)
+            .map(|u| u.denied().len())
+            .filter(|&n| n > 0)
+            .collect();
+        let mut report = Report {
+            kind: "flow",
+            id: None,
+            status: if ok == units.len() { "done" } else { "error" },
+            reason: None,
             tags: vec![],
             flow: flow.to_string(),
             ok: ok == units.len(),
@@ -255,6 +345,9 @@ impl Report {
                 units: units.len(),
                 ok,
                 failed: units.len() - ok,
+                refused: refused.iter().sum(),
+                refused_units: refused.len(),
+                cost_partial: usage.cost_usd.is_some() && !uncosted(&units).is_empty(),
                 usage,
             },
             units,
@@ -262,7 +355,24 @@ impl Report {
             resume: None,
             resumed_from: None,
             live_notes: Vec::new(),
+        };
+        report.reason = report.failure_summary();
+        report
+    }
+
+    /// Tokens, cache and cost, saying when the cost leaves steps out.
+    fn usage_line(&self) -> String {
+        let mut text = usage_text(&self.totals.usage);
+        if self.totals.cost_partial {
+            text.push_str(&partial_text(&uncosted(&self.units)));
         }
+        text
+    }
+
+    /// Set the run's history id (`id` and `run_id`).
+    pub fn set_id(&mut self, id: Option<String>) {
+        self.id.clone_from(&id);
+        self.run_id = id;
     }
 
     /// Why the run failed, on one line: how many units failed and the first
@@ -321,20 +431,24 @@ impl Report {
                         term::muted("rechecked, no agent")
                     );
                 } else if u.ok {
+                    let refused = match u.denied().len() {
+                        0 => String::new(),
+                        n => format!(" · {n} refused"),
+                    };
                     eprintln!(
                         "  {} {what}  {}",
                         term::green("✓"),
-                        term::muted(&format!("{brand} · {}", secs(u.duration_ms)))
+                        term::muted(&format!("{brand} · {}{refused}", secs(u.duration_ms)))
                     );
                 } else {
                     eprintln!("  {} {what}  {}", term::red("✗"), term::muted(&u.failure()));
                 }
             }
         }
-        let usage = usage_text(&self.totals.usage);
+        let usage = self.usage_line();
         let kept = self.units.iter().filter(|u| u.reused).count();
         let line = format!(
-            "{} of {} ok{} · {}{}",
+            "{} of {} ok{}{} · {}{}",
             self.totals.ok,
             self.totals.units,
             if kept > 0 {
@@ -342,6 +456,7 @@ impl Report {
             } else {
                 String::new()
             },
+            refused_text(&self.totals),
             secs(self.duration_ms),
             if usage.is_empty() {
                 String::new()
@@ -376,13 +491,14 @@ impl Report {
     /// GitHub-flavoured Markdown for CI job summaries.
     pub fn markdown(&self) -> String {
         let mut md = format!(
-            "### {} auto · `{}`\n\n**{} of {} ok** · {}{}\n\n",
+            "### {} auto · `{}`\n\n**{} of {} ok**{} · {}{}\n\n",
             if self.ok { "✅" } else { "❌" },
             self.flow,
             self.totals.ok,
             self.totals.units,
+            refused_text(&self.totals),
             secs(self.duration_ms),
-            match usage_text(&self.totals.usage) {
+            match self.usage_line() {
                 u if u.is_empty() => String::new(),
                 u => format!(" · {u}"),
             }
@@ -542,6 +658,67 @@ mod tests {
         assert_eq!(json["totals"]["failed"], 1);
     }
 
+    /// A unit whose one step ran with `brand` and `model`, costing `cost`.
+    fn ran(brand: &str, model: Option<&str>, cost: Option<f64>) -> UnitReport {
+        let usage = Usage {
+            cost_usd: cost,
+            input_tokens: Some(10),
+            ..Usage::default()
+        };
+        UnitReport {
+            ok: true,
+            brand: Some(brand.into()),
+            usage,
+            attempts: vec![Attempt {
+                brand: brand.into(),
+                attempt: 1,
+                ok: true,
+                steps: vec![StepReport {
+                    ok: true,
+                    exit_code: Some(0),
+                    model: model.map(str::to_string),
+                    usage,
+                    ..StepReport::default()
+                }],
+                ..Attempt::default()
+            }],
+            ..UnitReport::default()
+        }
+    }
+
+    #[test]
+    fn a_cost_that_leaves_out_steps_is_marked_partial() {
+        let mixed = Report::new(
+            "f",
+            vec![
+                ran("claude", Some("opus"), Some(0.5)),
+                ran("copilot", None, None),
+            ],
+            Duration::ZERO,
+        );
+        assert!(mixed.totals.cost_partial);
+        assert_eq!(
+            mixed.usage_line(),
+            "20 / ? tokens · $0.5000 (partial: copilot reports no cost)"
+        );
+        let json = serde_json::to_value(&mixed).unwrap();
+        assert_eq!(json["totals"]["cost_partial"], true);
+        assert_eq!(json["units"][0]["attempts"][0]["steps"][0]["model"], "opus");
+        assert!(json["units"][1]["attempts"][0]["steps"][0]
+            .get("model")
+            .is_none());
+        // Every step priced, or none: nothing partial to say.
+        for units in [
+            vec![ran("claude", None, Some(0.1))],
+            vec![ran("gemini", None, None)],
+        ] {
+            let r = Report::new("f", units, Duration::ZERO);
+            assert!(!r.totals.cost_partial);
+            let json = serde_json::to_value(&r).unwrap();
+            assert!(json["totals"].get("cost_partial").is_none());
+        }
+    }
+
     /// A failed unit whose (only) attempt failed with `error`.
     fn failed(target: &str, error: &str) -> UnitReport {
         let mut u = unit(false, 0.0);
@@ -555,6 +732,7 @@ mod tests {
             steps: vec![],
             check: None,
             rechecked: false,
+            read_only_changed: Vec::new(),
         }];
         u
     }
