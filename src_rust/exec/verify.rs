@@ -61,6 +61,107 @@ pub(super) fn unchanged(targets: &[PathBuf]) -> String {
     )
 }
 
+/// How a failed attempt says a read-only folder was changed.
+pub(super) const READ_ONLY_CHANGED: &str = "read-only folder changed";
+/// The most changed files an attempt records under `read_only_changed`.
+const RECORDED: usize = 200;
+
+/// The read-only folders auto checks after each attempt: those the
+/// agent's CLI can't keep read-only, and, when the flow's allowed commands
+/// could reach them, every read-only folder. One the CLI enforces is never
+/// walked.
+pub(super) fn guarded_dirs(plan: &Plan) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = plan.unenforced.clone();
+    if plan.commands_unchecked {
+        for d in plan.steps.iter().flat_map(|s| &s.request.read_only_dirs) {
+            if !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The read-only folders an attempt changed: the failure to report and
+/// the changed files to record (none: unchanged). Files under `own` (auto's
+/// run history, the attempt's scratch folder) are auto's writes, not the
+/// agent's.
+pub(super) fn read_only_changed(
+    seals: &[&crate::tree::Seal],
+    plan: &Plan,
+    brand: &str,
+    own: &[&std::path::Path],
+) -> Option<(String, Vec<String>)> {
+    let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let own: Vec<PathBuf> = own.iter().map(|p| real(p)).collect();
+    let mut parts = Vec::new();
+    let mut recorded = Vec::new();
+    for seal in seals {
+        let base = real(&seal.dir);
+        let files: Vec<PathBuf> = seal
+            .changed()
+            .into_iter()
+            .filter(|f| {
+                let at = f
+                    .strip_prefix(&seal.dir)
+                    .map_or_else(|_| f.clone(), |r| base.join(r));
+                !own.iter().any(|o| at.starts_with(o))
+            })
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        parts.push(read_only_message(seal, plan, brand, &files));
+        recorded.extend(files.iter().map(|f| f.display().to_string()));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    recorded.truncate(RECORDED);
+    Some((parts.join("; "), recorded))
+}
+
+/// One changed folder, for the attempt's error: which files, and why auto
+/// had to check it itself.
+fn read_only_message(
+    seal: &crate::tree::Seal,
+    plan: &Plan,
+    brand: &str,
+    files: &[PathBuf],
+) -> String {
+    const SHOWN: usize = 3;
+    let mut names = files
+        .iter()
+        .take(SHOWN)
+        .map(|f| f.strip_prefix(&seal.dir).unwrap_or(f).display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > SHOWN {
+        names.push_str(&format!(" +{} more", files.len() - SHOWN));
+    }
+    let count = match files.len() {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    let why = if plan.unenforced.contains(&seal.dir) {
+        format!("{brand} can't keep it read-only")
+    } else {
+        format!("{brand} keeps file edits out of it, but not the commands the flow allows")
+    };
+    let capped = if seal.capped {
+        format!(
+            " (it holds more files than auto compares: checked the first {})",
+            seal.limit()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{READ_ONLY_CHANGED}: {} ({count}: {names}) — {why}, so auto checked it after the step{capped}",
+        seal.dir.display()
+    )
+}
+
 /// What went wrong in a failed attempt, written for the next attempt's
 /// prompt: the check and its output, a missing output, an untouched
 /// target, or the agent's own reason. Capped so retries stay affordable.

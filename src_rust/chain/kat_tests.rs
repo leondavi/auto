@@ -528,8 +528,20 @@ fn three_links(name: &str, middle: &str) -> (bool, String) {
 
 /// `three_links` with the middle link's flow file given.
 fn three_links_with(name: &str, middle: &str, flow: &str) -> (bool, String) {
+    three_links_after(name, middle, flow, |_| {})
+}
+
+/// `three_links_with`, calling `setup` with the work folder once it is a
+/// repository.
+fn three_links_after(
+    name: &str,
+    middle: &str,
+    flow: &str,
+    setup: impl Fn(&Path),
+) -> (bool, String) {
     let (mut ws, root) = fixture(name, &reply(GOOD));
     git_init(&root);
+    setup(&root.join("work"));
     ws.config.custom_brands.push(CustomBrand {
         id: "middle".into(),
         binary: "sh".into(),
@@ -576,6 +588,19 @@ fn findings_stop_at_a_link_that_edited_files_outside_its_targets() {
     );
     assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
     assert!(!prompt.contains("changed none of their files"), "{prompt}");
+}
+
+#[test]
+fn findings_stop_at_a_link_that_edited_an_uncommitted_file() {
+    // notes.md was never committed: git lists it as `??` before and after
+    // the middle link rewrites it, so only its content tells.
+    let (_, prompt) = three_links_after(
+        "untracked",
+        "cat > /dev/null; printf 'rewritten\\n' > notes.md; echo done",
+        r#"{"prompts":["p"],"brand":"middle","workdir":"work"}"#,
+        |work| fs::write(work.join("notes.md"), "draft\n").unwrap(),
+    );
+    assert!(!prompt.contains("# Findings from link 1"), "{prompt}");
 }
 
 #[test]

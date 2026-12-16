@@ -39,7 +39,10 @@ pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
 pub use verify::FAILED_MARKER;
-use verify::{declared_failure, fingerprint, missing_outputs, run_check, NOT_PRODUCED};
+use verify::{
+    declared_failure, fingerprint, guarded_dirs, missing_outputs, read_only_changed, run_check,
+    NOT_PRODUCED,
+};
 
 /// How to execute; `None` fields fall back to the flow's own settings.
 #[derive(Debug, Clone, Default)]
@@ -256,6 +259,9 @@ struct Try<'a> {
     /// only fixes what the check complained about has not "changed nothing".
     unit_started: std::time::SystemTime,
     baseline: Option<&'a [(PathBuf, u64)]>,
+    /// Read-only folders the agent's CLI can't keep read-only, as they
+    /// were when the unit started: checked after the steps.
+    seals: &'a [&'a crate::tree::Seal],
 }
 
 /// Run `flow` and return the report (never fails just because an agent
@@ -443,6 +449,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     let label = unit_label(ctx.flow, &paths);
     let unit_started = std::time::SystemTime::now();
     let mut baseline: Option<Vec<(PathBuf, u64)>> = None;
+    // Read-only folders auto checks itself after each attempt, as they
+    // were when the unit started (taken once, when an agent first needs it).
+    let mut sealed: Vec<crate::tree::Seal> = Vec::new();
     // A conversation an earlier run recorded: what it had cost then.
     let mut counted: Vec<(String, f64)> = spec
         .conversation
@@ -488,6 +497,28 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
         if plan.must_edit && baseline.is_none() {
             baseline = Some(fingerprint(&plan.targets));
         }
+        let guarded = guarded_dirs(&plan);
+        let unsealed: Vec<PathBuf> = guarded
+            .iter()
+            .filter(|d| !sealed.iter().any(|s| &s.dir == *d))
+            .cloned()
+            .collect();
+        for seal in crate::tree::seal(&unsealed) {
+            if seal.capped {
+                warn_once(
+                    ctx,
+                    format!(
+                        "{} holds more than {} files: auto checks only the first {} for changes after each step",
+                        seal.dir.display(),
+                        seal.limit(),
+                        seal.limit()
+                    ),
+                );
+            }
+            sealed.push(seal);
+        }
+        let seals: Vec<&crate::tree::Seal> =
+            sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
         // A streamed run shows the plan's warnings in its header; a captured
         // one must still say which read-only folders aren't enforced.
         if ctx.output != Output::Tee {
@@ -562,9 +593,12 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     hooks,
                     unit_started,
                     baseline: baseline.as_deref(),
+                    seals: &seals,
                 },
             );
             let ok = result.ok;
+            // A changed read-only folder can't be undone by trying again.
+            let sealed_broken = !result.read_only_changed.is_empty();
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
@@ -577,8 +611,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     &label,
                 );
             }
-            // Out of budget: no retries, no fallback agents.
-            if ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
+            // Out of budget, or a read-only folder changed: no retries, no
+            // fallback agents.
+            if sealed_broken || ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
                 let last = attempts.last().map(|a| a.brand.clone());
                 return finish(ctx, targets, last, attempts, started, &label);
             }
@@ -911,6 +946,15 @@ fn run_attempt(
     };
     let mut error =
         (!missing.is_empty()).then(|| format!("{NOT_PRODUCED}: {}", missing.join(", ")));
+    // A read-only folder the agent's CLI can't protect: checked whether the
+    // steps succeeded or not, since a change is there either way.
+    let runs = crate::history::runs_dir(&ctx.ws.home);
+    let own = [runs.as_path(), scratch.0.as_path()];
+    let (read_only_error, read_only_changed) =
+        read_only_changed(t.seals, plan, brand.display_name(), &own).unzip();
+    if read_only_error.is_some() {
+        error = read_only_error;
+    }
     // The final reply must pass its gate (a KAT packet, say), like an output.
     if let (true, None, Some(gate)) = (steps_ok, &error, &ctx.reply_gate) {
         let reply = steps
@@ -964,6 +1008,7 @@ fn run_attempt(
         steps,
         check,
         rechecked: false,
+        read_only_changed: read_only_changed.unwrap_or_default(),
     }
 }
 
@@ -1282,6 +1327,7 @@ pub(crate) fn failed_attempt(brand: &str, attempt: u32, error: String) -> Attemp
         steps: vec![],
         check: None,
         rechecked: false,
+        read_only_changed: Vec::new(),
     }
 }
 
@@ -1474,11 +1520,15 @@ pub fn folders_line(plan: &Plan) -> Option<String> {
             .iter()
             .map(|d| {
                 let how = if plan.unenforced.contains(d) {
-                    "not enforced, the agent is only told"
+                    format!(
+                        "not enforced by {}; auto checks it after the step",
+                        plan.brand
+                    )
                 } else if plan.commands_unchecked {
-                    "file edits blocked; allowed commands aren't checked"
+                    "file edits blocked; allowed commands aren't, so auto checks it after the step"
+                        .to_string()
                 } else {
-                    "enforced"
+                    "enforced".to_string()
                 };
                 format!("{} ({how})", d.display())
             })
@@ -1501,7 +1551,7 @@ pub fn unenforced_warning(plan: &Plan) -> Option<String> {
             .map(|d| d.display().to_string())
             .collect();
         parts.push(format!(
-            "{} can't keep {} read-only — the agent is only told not to change it",
+            "{} can't keep {} read-only — auto checks it after each step and fails the step if it changed",
             plan.brand,
             list.join(", ")
         ));

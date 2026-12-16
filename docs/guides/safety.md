@@ -23,7 +23,7 @@ An agent can reach:
 
 auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh` and `~/.aws`, even if a flow asks for one.
 
-**Read-only folders.** `{"path": "../data", "read_only": true}` in `dirs` (or `--read-dir ../data`) gives a folder the agent may read but not change. Claude Code blocks file edits there, and Codex's sandbox keeps it read-only. Gemini and Copilot have no such setting: the agent is only told, and auto warns.
+**Read-only folders.** `{"path": "../data", "read_only": true}` in `dirs` (or `--read-dir ../data`) gives a folder the agent may read but not change. Claude Code blocks file edits there, and Codex's sandbox keeps it read-only. Gemini and Copilot have no such setting: the agent is told, auto warns, and auto checks the folder after each step. If the agent changed anything there, the step fails, with no retry (see [flow format](../technical/flow-format.md)).
 
 ## Tools: only what the job needs
 
@@ -96,8 +96,8 @@ Releases before 0.3.5 have no attestation; check those against the release's `SH
 
 ## Where the protections end
 
-- **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one.
-- **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, and auto warns.
+- **Allowed commands aren't checked against read-only folders.** An allowed `git -C * checkout *` could still change a read-only folder. auto warns when an allowed command could reach one, and checks the folder after each step.
+- **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, auto warns, and a changed folder fails the step afterwards. auto can tell you it changed; it can't stop the change or undo it.
 - **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
 - **auto uses your agent's own sign-in.** No API key goes through auto, and auto sends nothing anywhere itself. What the agent sends to its own provider is between you and that provider.
 

@@ -972,6 +972,11 @@ impl FileStamp {
                 hash: fnv_hex(listing.as_bytes()),
             });
         }
+        // Only a regular file is read: a FIFO or a link to `/dev/zero`
+        // would never end.
+        if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
         let bytes = fs::read(path).ok()?;
         Some(FileStamp {
             path: path.display().to_string(),
