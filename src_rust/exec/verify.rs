@@ -105,7 +105,11 @@ pub(super) fn read_only_changed(
                 let at = f
                     .strip_prefix(&seal.dir)
                     .map_or_else(|_| f.clone(), |r| base.join(r));
-                !own.iter().any(|o| at.starts_with(o))
+                // auto's own folders inside a read-only folder; a
+                // read-only folder that is itself one of them (a KAT
+                // packet's folder in the run history) is checked whole.
+                !own.iter()
+                    .any(|o| at.starts_with(o) && !base.starts_with(o))
             })
             .collect();
         if files.is_empty() {

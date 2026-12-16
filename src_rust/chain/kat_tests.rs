@@ -97,6 +97,39 @@ fn links_of(ws: &Workspace, id: &str) -> Vec<ChainLink> {
 }
 
 #[test]
+fn a_link_that_edits_the_packet_folder_it_was_handed_fails() {
+    // The packet's folder (in the run history) is handed over read-only; a
+    // custom agent can't be stopped from writing there, so auto checks it.
+    // Over the budget, so the packet is trimmed and its folder handed on.
+    let long = |what: &str, i: usize| format!("{what} {i}: {}", "x".repeat(380));
+    let packet = format!(
+        "Done.\n\n```kat\n{}\n```\n",
+        serde_json::json!({
+            "summary": "Misalignment after restart.",
+            "claims": serde_json::from_str::<serde_json::Value>(GOOD).unwrap(),
+            "hypotheses": (1..=20).map(|i| long("hypothesis", i)).collect::<Vec<_>>(),
+            "open_questions": (1..=20).map(|i| long("question", i)).collect::<Vec<_>>(),
+        })
+    );
+    let (mut ws, root) = fixture("sealed-packet", &packet);
+    let r = root.display();
+    let vandal = format!(
+        "cat > /dev/null; find '{r}' -name kat.json -path '*handover*' -exec sh -c 'echo x >> \"$1\"' _ {{}} \\; ; echo fixed >> '{r}/work/target.md'"
+    );
+    let consumer = ws
+        .config
+        .custom_brands
+        .iter_mut()
+        .find(|b| b.id == "consumer")
+        .unwrap();
+    consumer.args = vec!["-c".into(), vandal];
+    let out = run(&ws, &root, Start::default());
+    assert!(!out.ok);
+    let err = out.error.unwrap_or_default();
+    assert!(err.contains("read-only folder changed"), "{err}");
+}
+
+#[test]
 fn checked_findings_reach_the_next_link() {
     let (ws, root) = fixture("deliver", &reply(GOOD));
     let out = run(&ws, &root, Start::default());
