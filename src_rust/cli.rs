@@ -495,6 +495,11 @@ pub struct FlowArgs {
     #[arg(long = "var", value_name = "KEY=VALUE", value_parser = parse_var)]
     pub vars: Vec<(String, String)>,
 
+    /// A saved chain's own variable defaults (not a flag): filled in for
+    /// each link like a flow's defaults, where `--var` values are literal.
+    #[arg(skip)]
+    pub var_defaults: Vec<crate::compose::VarDefault>,
+
     /// Agent brand to use (overrides flow and config).
     #[arg(short, long)]
     pub brand: Option<String>,

@@ -77,7 +77,7 @@ pub fn preview(
     cat: &Catalog,
     links: &[LinkSpec],
     files: &[String],
-    vars: &[(String, String)],
+    vars: &[compose::VarDefault],
 ) -> Preview {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut out = Preview::default();
@@ -201,15 +201,18 @@ fn plan_link(
     spec: &LinkSpec,
     input: Option<&[String]>,
     files: &[String],
-    vars: &[(String, String)],
+    vars: &[compose::VarDefault],
     i: usize,
 ) -> (Result<Plan, String>, Vec<String>) {
     let mut needs = required_without_value(flow, spec, vars);
     loop {
-        let mut given = vars.to_vec();
-        given.extend(needs.iter().map(|n| (n.clone(), format!("<{n}>"))));
+        // The chain's defaults are filled in per link, as in a real run.
         let args = FlowArgs {
-            vars: given,
+            vars: needs
+                .iter()
+                .map(|n| (n.clone(), format!("<{n}>")))
+                .collect(),
+            var_defaults: vars.to_vec(),
             ..FlowArgs::default()
         };
         let result = match input {
@@ -261,11 +264,15 @@ fn compose_link(
 }
 
 /// Required variables of `flow` that neither the link nor the chain sets.
-fn required_without_value(flow: &Flow, spec: &LinkSpec, vars: &[(String, String)]) -> Vec<String> {
+fn required_without_value(
+    flow: &Flow,
+    spec: &LinkSpec,
+    vars: &[compose::VarDefault],
+) -> Vec<String> {
     flow.vars
         .iter()
         .filter(|v| v.required && v.default.is_none())
-        .filter(|v| !spec.vars.contains_key(&v.name) && !vars.iter().any(|(k, _)| *k == v.name))
+        .filter(|v| !spec.vars.contains_key(&v.name) && !vars.iter().any(|d| d.name == v.name))
         .map(|v| v.name.clone())
         .collect()
 }

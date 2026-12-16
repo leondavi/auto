@@ -202,18 +202,36 @@ pub fn saved_defaults(cat: &Catalog, chain: &Chain, args: &mut FlowArgs) -> Resu
         if args.paths.is_empty() {
             args.paths = saved.files.clone();
         }
-        for v in &saved.vars {
-            if args.vars.iter().any(|(k, _)| *k == v.name) {
-                continue;
-            }
-            match &v.default {
-                Some(d) => args.vars.push((v.name.clone(), d.clone())),
-                None if v.required => bail!("{} needs --var {}=…", chain.name, v.name),
-                None => {}
-            }
+        if let Some(name) = var_defaults(saved, args) {
+            bail!("{} needs --var {name}=…", chain.name);
         }
     }
     Ok(())
+}
+
+/// A saved chain's variable defaults, for every link: filled in like a
+/// flow's own defaults (`{{cwd}}/report.md`), where a `--var` is taken as
+/// written, and recorded apart from `--var`s so a resume does the same.
+/// Returns a required variable that has no value.
+fn var_defaults(saved: &Flow, args: &mut FlowArgs) -> Option<String> {
+    let mut missing = None;
+    for v in &saved.vars {
+        if args.vars.iter().any(|(k, _)| *k == v.name)
+            || args.var_defaults.iter().any(|d| d.name == v.name)
+        {
+            continue;
+        }
+        match &v.default {
+            Some(d) => args.var_defaults.push(compose::VarDefault {
+                name: v.name.clone(),
+                value: d.clone(),
+                path: v.path,
+            }),
+            None if v.required => missing = missing.or_else(|| Some(v.name.clone())),
+            None => {}
+        }
+    }
+    missing
 }
 
 /// Can `chain` run from link `index` with `input`? Checked before a resume
@@ -358,7 +376,10 @@ pub fn execute(
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
             tags: history::run_tags(&args.tags),
             cwd: cwd(),
-            meta: run_meta(args, &args.paths, &args.vars),
+            meta: RunMeta {
+                var_defaults: args.var_defaults.clone(),
+                ..run_meta(args, &args.paths, &args.vars)
+            },
             units_total: links.len(),
             chain: links.clone(),
             resumed_from: start.resumed_from.clone(),
@@ -653,19 +674,40 @@ fn link_options(
     i: usize,
     literal_input: bool,
 ) -> RunOptions {
-    let mut vars: Vec<(String, String)> = args
+    // `--var` values are used as written; the link's own `vars` (they win
+    // over `--var`) and the chain's defaults are filled in like the flow's
+    // own defaults, so `{{cwd}}` or `{{path}}` there works for this link.
+    let vars: Vec<(String, String)> = args
         .vars
         .iter()
         .filter(|(k, _)| !spec.vars.contains_key(k))
         .cloned()
         .collect();
-    vars.extend(spec.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let mut defaults: Vec<compose::VarDefault> = args
+        .var_defaults
+        .iter()
+        .filter(|d| !spec.vars.contains_key(&d.name) && !vars.iter().any(|(k, _)| *k == d.name))
+        .cloned()
+        .collect();
+    defaults.extend(spec.vars.iter().map(|(k, v)| {
+        compose::VarDefault {
+            name: k.clone(),
+            value: v.clone(),
+            // The chain's own declaration of the name, if any.
+            path: args
+                .var_defaults
+                .iter()
+                .find(|d| d.name == *k)
+                .and_then(|d| d.path),
+        }
+    }));
     RunOptions {
         session: None,
         paths: paths.to_vec(),
         // Handed-over files (and a resume's inputs) are exact paths.
         literal: i > 0 || literal_input,
         vars,
+        defaults,
         brand: args.brand.clone().or_else(|| spec.brand.clone()),
         model: args.model.clone().or_else(|| spec.model.clone()),
         autonomy: args.autonomy,
@@ -773,7 +815,22 @@ impl LinkRun<'_> {
                 source: history::source_label(self.origin, |k| std::env::var(k).ok()).into(),
                 tags: history::run_tags(&args.tags),
                 cwd: cwd(),
-                meta: run_meta(args, &base.paths, &base.vars),
+                // The `--var`s, plus the link's and the chain's defaults
+                // as this link filled them in.
+                meta: run_meta(
+                    args,
+                    &base.paths,
+                    &base
+                        .vars
+                        .iter()
+                        .chain(
+                            plan.user_vars
+                                .iter()
+                                .filter(|(k, _)| base.defaults.iter().any(|d| d.name == *k)),
+                        )
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                ),
                 parent: self.chain_id.map(String::from),
                 link: Some(self.index),
                 ..RunRecord::default()
@@ -990,6 +1047,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         check: args.check.clone(),
         paths: paths.to_vec(),
         vars: vars.to_vec(),
+        var_defaults: Vec::new(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
         dirs: dirspec::from_flags(&args.dirs, &args.read_dirs),

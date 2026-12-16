@@ -198,6 +198,122 @@ fn link_vars_win_and_typos_in_links_are_rejected() {
 }
 
 #[test]
+fn chain_defaults_and_link_vars_are_filled_in_like_flow_defaults() {
+    let (ws, root) = fixture("defaults");
+    let flows = [
+        (
+            "draft_w",
+            r#"{"prompts":["p"],"brand":"make","workdir":"work","outputs":["{{out}}"],"vars":{"out":{"required":true}}}"#,
+        ),
+        (
+            "review_w",
+            r#"{"prompts":["p"],"workdir":"work","outputs":["{{out}}"],"vars":{"out":{"required":true}}}"#,
+        ),
+        (
+            "rep",
+            r#"{"chain":["draft_w",{"flow":"review_w","vars":{"out":"{{path}}.review.md"}}],
+                "vars":{"out":{"default":"{{cwd}}/r.md"},"dir":{"default":"reports","path":true}}}"#,
+        ),
+    ];
+    for (name, body) in flows {
+        fs::write(root.join("flows").join(format!("{name}.json")), body).unwrap();
+    }
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("rep").unwrap(), &[]).unwrap();
+    let mut a = FlowArgs {
+        paths: vec![root.join("work/notes.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    saved_defaults(&cat, &chain, &mut a).unwrap();
+    assert!(
+        a.vars.is_empty(),
+        "defaults are not --var values: {:?}",
+        a.vars
+    );
+    let links = check::flows(&cat, &chain).unwrap();
+    let paths = a.paths.clone();
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &links, &a, 0, &paths, false).unwrap();
+    let work = root.join("work");
+    let first = ahead.plans[0].as_ref().unwrap();
+    // `{{cwd}}` is the link's work folder.
+    assert_eq!(first.vars["out"], work.join("r.md").display().to_string());
+    assert_eq!(first.outputs, [work.join("r.md")]);
+    // The chain's `"path": true` reaches the link: made absolute.
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(
+        first.vars["dir"],
+        here.join("reports").display().to_string()
+    );
+    // The link's own var: `{{path}}` is what link 1 handed over.
+    let second = ahead.plans[1].as_ref().unwrap();
+    assert_eq!(second.outputs, [work.join("r.md.review.md")]);
+    let said: Vec<&String> = ahead
+        .warnings
+        .iter()
+        .chain(&first.warnings)
+        .chain(&second.warnings)
+        .collect();
+    assert!(
+        said.iter()
+            .all(|w| !w.contains("{{") && !w.contains("--var")),
+        "{said:?}"
+    );
+
+    // A real --var is used as written (a path keeps no placeholder).
+    let mut given = FlowArgs {
+        vars: vec![("out".into(), "{{cwd}}/x.md".into())],
+        ..a.clone()
+    };
+    given.var_defaults.retain(|d| d.name != "out");
+    let err = check::plan_ahead(&ws, &cat, &chain, &links, &given, 0, &paths, false)
+        .err()
+        .expect("a --var path with a placeholder is refused");
+    assert!(
+        format!("{err:#}").contains("a --var value is used as written"),
+        "{err:#}"
+    );
+
+    // A resume fills the chain's defaults in again; a --var replaces one.
+    let record = crate::history::RunRecord {
+        meta: crate::history::RunMeta {
+            var_defaults: a.var_defaults.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let again = resume::options(&record, FlowArgs::default());
+    assert_eq!(again.var_defaults, a.var_defaults);
+    let replaced = resume::options(
+        &record,
+        FlowArgs {
+            vars: vec![("out".into(), "o.md".into())],
+            ..FlowArgs::default()
+        },
+    );
+    assert!(replaced.var_defaults.iter().all(|d| d.name != "out"));
+
+    // A link check's placeholder that nothing fills: said before the run.
+    fs::write(
+        root.join("flows/rc.json"),
+        r#"{"chain":["polish",{"flow":"polish","check":"test -s {{nope}}"}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("rc").unwrap(), &[]).unwrap();
+    let links = check::flows(&cat, &chain).unwrap();
+    let ahead = check::plan_ahead(&ws, &cat, &chain, &links, &a, 0, &paths, false).unwrap();
+    assert!(
+        ahead
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("link 2 (polish)'s check has {{nope}}")),
+        "{:?}",
+        ahead.warnings
+    );
+}
+
+#[test]
 fn handed_over_paths_with_glob_characters_are_taken_literally() {
     let (ws, root) = fixture("glob");
     let cat = Catalog::load(&ws);

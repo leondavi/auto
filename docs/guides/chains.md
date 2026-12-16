@@ -39,13 +39,13 @@ Run it like any flow: `auto weekly_report --var out=report.md`. It shows up in `
 | Link option | What it does |
 |---|---|
 | `flow` | The flow to run. It can't be a chain itself. |
-| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted safely quoted, as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. |
-| `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. |
+| `check` | A shell command that must pass before the next link starts. It sees the handed-over files as `{{files}}` (all of them), `{{path}}` (the first one) and `AUTO_TARGETS` (one per line). Placeholders are inserted safely quoted, as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. A placeholder nothing fills is reported before the run (`--dry-run` shows it) and left as written, so a command's own braces, such as docker's `--format '{{.State}}'`, still work. |
+| `vars` | Variables for this link only. They take precedence over `--var`, so two links can each have their own `out`. Their values are filled in like a flow's own defaults, for this link: `{"out": "{{path}}.review.md"}` names a file next to what the previous link handed over, and `{{cwd}}` is this link's work folder. |
 | `brand`, `model` | The agent and model for this link. `--brand` / `--model` on the command line still override them. |
 | `dirs` | Extra folders for this link's agent, on top of the chain's. An entry `{"path": "…", "read_only": true}` may only be read. |
 | `kat` | This link hands the next one checked findings: `true` or `{"max_bytes": N}`. See [Findings (KAT)](#findings-kat). |
 
-The chain's own `dirs` (folders such as logs that every link may use), `--dir` and `--read-dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
+The chain's own `dirs` (folders such as logs that every link may use), `--dir` and `--read-dir` apply to every link, with each agent getting its own flag; relative paths are relative to where you run auto. The chain's own `files` and `vars` are defaults for the whole chain (also when you add links with `--then`), and `max_cost` caps its total spend. A chain variable's `default` is filled in for each link like a flow's own default (`"out": {"default": "{{cwd}}/report.md"}` is in that link's work folder), and its `"path": true` or `"path": false` applies in every link. A value you give with `--var` is used as written, placeholders included: auto warns about one, and stops when it would end up in a path. Without a chain cap, the strictest `max_cost` of its links applies. A misspelt link option is an error, never silently ignored.
 
 ## From auto ui
 

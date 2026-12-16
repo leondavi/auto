@@ -305,7 +305,7 @@ pub struct ResumeOffer {
 }
 
 impl ResumeOffer {
-    pub fn new(run: RunSummary, cat: &Catalog, default_brand: &str) -> ResumeOffer {
+    pub fn new(run: RunSummary, cat: &Catalog, config: &crate::config::Config) -> ResumeOffer {
         let flow = cat.flow(&run.flow);
         let can_recheck = if run.chain {
             run.refused_handover
@@ -313,12 +313,14 @@ impl ResumeOffer {
             run.has_check
                 || flow.is_some_and(|f| f.check.is_some() || !f.outputs.is_empty() || f.must_edit)
         };
-        // The agent a resume starts with, as `auto resume` picks it.
+        // The agent a resume starts with, as `auto resume` picks it: by its
+        // canonical id (`Claude` is `claude`), to match the recorded agents.
         let first = run
             .brand
             .clone()
             .or_else(|| flow.and_then(|f| f.brand.clone()))
-            .unwrap_or_else(|| default_brand.to_string());
+            .unwrap_or_else(|| config.default_brand.clone());
+        let first = crate::brands::find(config, &first).map_or(first, |b| b.id().to_string());
         let can_continue = !run.chain
             && crate::brands::session::caps(&first).resume
             && run.sessions.contains(&first);
@@ -474,7 +476,7 @@ impl App {
     // ----- the dialog ------------------------------------------------------
 
     fn open_offer(&mut self, run: RunSummary) {
-        let offer = ResumeOffer::new(run, &self.catalog, &self.ws.config.default_brand);
+        let offer = ResumeOffer::new(run, &self.catalog, &self.ws.config);
         self.mode = Mode::ResumeRun(Box::new(offer));
     }
 

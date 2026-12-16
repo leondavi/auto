@@ -49,7 +49,7 @@ pub struct Saved {
     pub raw: String,
     /// The chain's own default files and variable values (for the preview).
     pub files: Vec<String>,
-    pub vars: Vec<(String, String)>,
+    pub vars: Vec<crate::compose::VarDefault>,
 }
 
 /// Which part of the builder has the keyboard.
@@ -154,7 +154,13 @@ impl ChainBuilder {
             vars: flow
                 .vars
                 .iter()
-                .filter_map(|v| v.default.clone().map(|d| (v.name.clone(), d)))
+                .filter_map(|v| {
+                    v.default.clone().map(|value| crate::compose::VarDefault {
+                        name: v.name.clone(),
+                        value,
+                        path: v.path,
+                    })
+                })
                 .collect(),
         };
         let links = flow.chain.iter().map(LinkRef::spec).collect();
