@@ -207,9 +207,18 @@ pub(crate) fn options(record: &RunRecord, o: FlowArgs) -> FlowArgs {
         vars.retain(|(key, _)| *key != k);
         vars.push((k, v));
     }
+    // The chain's own defaults stay templates, filled in per link; a value
+    // given now as --var replaces one.
+    let var_defaults = m
+        .var_defaults
+        .iter()
+        .filter(|d| !vars.iter().any(|(k, _)| *k == d.name))
+        .cloned()
+        .collect();
     FlowArgs {
         paths: m.paths.clone(),
         vars,
+        var_defaults,
         brand: o.brand.or_else(|| m.brand.clone()),
         model: o.model.or_else(|| m.model.clone()),
         autonomy: o

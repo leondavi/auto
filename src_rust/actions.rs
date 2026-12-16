@@ -31,6 +31,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         paths: args.paths.clone(),
         literal: false,
         vars: args.vars.clone(),
+        defaults: args.var_defaults.clone(),
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy,
@@ -70,6 +71,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         check: args.check.clone(),
         paths: args.paths.clone(),
         vars: args.vars.clone(),
+        var_defaults: Vec::new(),
         note: args.note.clone(),
         passthrough: args.passthrough.clone(),
         dirs: crate::dirspec::from_flags(&args.dirs, &args.read_dirs),
@@ -478,19 +480,23 @@ fn save(ws: &Workspace, proposal: &Proposal, to: &Place) -> Result<()> {
 /// Print a proposal the way the user reviews it: every file it would
 /// write into `place`.
 fn show_proposal(place: &Place, p: &Proposal) {
+    // All of this is the agent's text: printed without control characters
+    // (an escape sequence could rewrite the terminal), line by line so the
+    // files still read as files.
+    let lines = |text: &str| text.lines().map(term::plain).collect::<Vec<_>>().join("\n");
     println!(
         "\n{} {}  {}",
         term::accent("◆"),
-        term::accent(&p.flow.name),
-        term::muted(&p.flow.description)
+        term::accent(&term::plain(&p.flow.name)),
+        term::muted(&term::plain(&p.flow.description))
     );
     if !p.notes.trim().is_empty() {
-        println!("\n  {}", p.notes.trim());
+        println!("\n  {}", lines(p.notes.trim()));
     }
     for (path, content) in authoring::preview_to(place, p) {
         term::section(
-            &format!("new file · {}", path.display()),
-            content.trim_end(),
+            &format!("new file · {}", term::plain(&path.display().to_string())),
+            &lines(content.trim_end()),
         );
     }
     let reused: Vec<&String> = p
@@ -506,7 +512,7 @@ fn show_proposal(place: &Place, p: &Proposal) {
             term::muted("reuses:"),
             reused
                 .iter()
-                .map(|s| s.as_str())
+                .map(|s| term::plain(s))
                 .collect::<Vec<_>>()
                 .join(", ")
         );

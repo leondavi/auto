@@ -146,6 +146,9 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         "kind": if f.is_chain() { "chain" } else { "flow" },
         "source": f.source.display().to_string(),
     });
+    if !f.unknown_keys.is_empty() {
+        v["warnings"] = serde_json::json!(f.key_warnings());
+    }
     if f.is_chain() {
         v["links"] = crate::chain::links_json(f, cat);
         v["requires_vars"] = serde_json::json!(crate::chain::required_vars(f, cat));
@@ -179,6 +182,9 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
     println!("{} {}", term::accent("◆"), term::accent(&flow.name));
     if !flow.description.is_empty() {
         println!("  {}\n", term::silver(&flow.description));
+    }
+    for w in flow.key_warnings() {
+        term::warn(&w);
     }
     if flow.is_chain() {
         return print_chain(cat, flow);

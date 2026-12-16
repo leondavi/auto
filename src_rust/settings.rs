@@ -151,7 +151,9 @@ pub fn get(config: &Config, key: &str) -> Result<String> {
             config.dirs(kind).join(&format!("{DIR_SEP} "))
         }
         Key::Brand(id, field) => {
-            let s = config.brand(id);
+            let id =
+                brands::find(config, id).map_or_else(|| id.to_string(), |b| b.id().to_string());
+            let s = config.brand(&id);
             match field {
                 "binary" => s.binary.unwrap_or_default(),
                 "model" => s.model.unwrap_or_default(),
@@ -201,14 +203,16 @@ pub fn set(config: &mut Config, key: &str, value: &str) -> Result<()> {
             *config.dirs_mut(kind) = dirs;
         }
         Key::Brand(id, field) => {
-            if brands::find(config, id).is_none() {
+            // Saved under the agent's own id (`brands.Claude.model` is
+            // `brands.claude.model`), where runs look for it.
+            let Some(id) = brands::find(config, id).map(|b| b.id().to_string()) else {
                 bail!(
                     "unknown brand '{id}' (known: {})",
                     brands::ids(config).join(", ")
                 );
-            }
+            };
             let opt = (!value.is_empty()).then(|| value.to_string());
-            let s = config.brand_mut(id);
+            let s = config.brand_mut(&id);
             match field {
                 "binary" => s.binary = opt,
                 "model" => s.model = opt,
@@ -279,6 +283,20 @@ mod tests {
         assert_eq!(cfg.brand("gemini").extra_args, ["--a", "--b"]);
         unset(&mut cfg, "brands.gemini.model").unwrap();
         assert_eq!(get(&cfg, "brands.gemini.model").unwrap(), "");
+    }
+
+    #[test]
+    fn brand_settings_are_saved_under_the_agents_own_id() {
+        let mut cfg = Config::default();
+        set(&mut cfg, "brands.Claude.model", "opus").unwrap();
+        assert!(cfg.brands.contains_key("claude"), "{:?}", cfg.brands.keys());
+        assert!(!cfg.brands.contains_key("Claude"));
+        assert_eq!(cfg.brand("claude").model.as_deref(), Some("opus"));
+        assert_eq!(get(&cfg, "brands.CLAUDE.model").unwrap(), "opus");
+        // Saved with the wrong case earlier (or by hand): still found.
+        cfg.brands.clear();
+        cfg.brand_mut("Codex").model = Some("o3".into());
+        assert_eq!(cfg.brand("codex").model.as_deref(), Some("o3"));
     }
 
     #[test]

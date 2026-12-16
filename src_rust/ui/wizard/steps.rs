@@ -471,7 +471,24 @@ pub fn review_facts(
         ));
     }
     let (agent, tone) = agent_value(ctx, choices);
-    let model = ctx.flow.model.as_deref().unwrap_or("the agent's default");
+    // As a run picks it: the flow's model, else the one configured for the
+    // agent (`brands.<id>.model`), else the agent's own default.
+    let brand = choices
+        .brand
+        .as_deref()
+        .or(ctx.flow.brand.as_deref())
+        .unwrap_or(&ctx.default_brand);
+    let model = ctx
+        .flow
+        .model
+        .as_deref()
+        .or_else(|| {
+            ctx.models
+                .iter()
+                .find(|(id, _)| id.eq_ignore_ascii_case(brand))
+                .map(|(_, m)| m.as_str())
+        })
+        .unwrap_or("the agent's default");
     out.push(("Agent", format!("{agent} · model: {model}"), tone));
     let (autonomy, tone) = autonomy_value(ctx, choices);
     let autonomy = match tone {

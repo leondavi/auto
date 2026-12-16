@@ -218,7 +218,44 @@ pub struct Flow {
     /// Where this flow was loaded from (not serialized).
     #[serde(skip)]
     pub source: PathBuf,
+    /// Top-level keys of the file that auto doesn't know (a typo such as
+    /// `"tool"` would otherwise be ignored silently). See [`Flow::key_warnings`].
+    #[serde(skip)]
+    pub unknown_keys: Vec<String>,
 }
+
+/// Every top-level key a flow file may have.
+const KNOWN_KEYS: &[&str] = &[
+    "auto",
+    "name",
+    "description",
+    "prompts",
+    "skills",
+    "files",
+    "brand",
+    "model",
+    "autonomy",
+    "mode",
+    "workdir",
+    "extra_args",
+    "retries",
+    "retry",
+    "fallback",
+    "timeout",
+    "check",
+    "vars",
+    "allow_commands",
+    "tools",
+    "dirs",
+    "add_dirs",
+    "include_directories",
+    "outputs",
+    "must_edit",
+    "max_cost",
+    "live_notes",
+    "kat",
+    "chain",
+];
 
 impl Flow {
     /// Load a flow from a JSON file, naming it after the file stem if needed.
@@ -236,13 +273,41 @@ impl Flow {
             ),
             super::header::Kind::Unknown(h) => anyhow::bail!(super::header::unknown_message(&h)),
         }
+        let unknown_keys: Vec<String> = doc
+            .as_object()
+            .map(|o| {
+                o.keys()
+                    .filter(|k| !KNOWN_KEYS.contains(&k.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut flow: Flow = serde_json::from_value(doc)
             .with_context(|| format!("parsing flow {}", path.display()))?;
         if flow.name.is_empty() {
             flow.name = stem(path);
         }
         flow.source = path.to_path_buf();
+        flow.unknown_keys = unknown_keys;
         Ok(flow)
+    }
+
+    /// One warning per key auto doesn't know, with the nearest known key:
+    /// the flow still loads (older files keep working), but a misspelt
+    /// `"tool"` or `"max_costs"` must not be ignored without a word.
+    pub fn key_warnings(&self) -> Vec<String> {
+        self.unknown_keys
+            .iter()
+            .map(|k| {
+                let hint = super::closest(k, KNOWN_KEYS)
+                    .map(|near| format!(" (did you mean \"{near}\"?)"))
+                    .unwrap_or_default();
+                format!(
+                    "flow '{}' has a key auto doesn't know, \"{k}\"{hint}: it is ignored",
+                    self.name
+                )
+            })
+            .collect()
     }
 }
 

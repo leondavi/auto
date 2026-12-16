@@ -279,6 +279,7 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         paths: args.paths.clone(),
         literal: false,
         vars: args.vars.clone(),
+        defaults: Vec::new(),
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy,

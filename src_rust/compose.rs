@@ -27,8 +27,12 @@ pub struct RunOptions {
     /// `paths` are exact file names, never patterns (a chain's handover:
     /// `notes[v2].md` is that file, even before it exists).
     pub literal: bool,
-    /// Extra template variables (`--var key=value`).
+    /// Extra template variables (`--var key=value`), used as written.
     pub vars: Vec<(String, String)>,
+    /// Variable values from outside the flow that are filled in like the
+    /// flow's own defaults: a chain's variable defaults and a link's `vars`.
+    /// A value in `vars` with the same name wins.
+    pub defaults: Vec<VarDefault>,
     pub brand: Option<String>,
     pub model: Option<String>,
     pub autonomy: Option<Autonomy>,
@@ -55,6 +59,21 @@ pub struct RunOptions {
     /// own `max_cost` counts too). Only for warnings: an agent that reports
     /// no cost can't be counted. The cap itself is `ExecOptions::budget`.
     pub max_cost: Option<f64>,
+}
+
+/// A variable value given from outside a flow that is filled in like the
+/// flow's own `default` (its `{{placeholders}}` and other variables are
+/// expanded for each run): a chain's own variable defaults, and a link's
+/// `vars`. A `--var` value, by contrast, is used as written.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct VarDefault {
+    pub name: String,
+    pub value: String,
+    /// The chain declares the variable a path (`true`) or never one
+    /// (`false`); the flow's own declaration wins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<bool>,
 }
 
 /// A run that can't be composed for want of something the user gives.
@@ -160,8 +179,27 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             workdir.display()
         );
     }
+    // The agent reaches everything in its work folder (and may change it
+    // under `edits`): never the filesystem root, a top-level folder, the
+    // home folder or a credentials folder, as for any folder auto shares.
+    if let Some(why) = unshareable(&workdir) {
+        bail!(
+            "won't run the agent in {}: {why}, and the agent could reach everything in it — \
+             cd into a project folder first, or set the flow's \"workdir\" to one",
+            workdir.display()
+        );
+    }
+    // Defaults from outside the flow (a chain's, a link's `vars`) work
+    // like the flow's own: they become its declared defaults.
+    let merged;
+    let flow = if opts.defaults.is_empty() {
+        flow
+    } else {
+        merged = with_defaults(flow, &opts.defaults);
+        &merged
+    };
 
-    let mut warnings = Vec::new();
+    let mut warnings = flow.key_warnings();
     let patterns: &[String] = if opts.paths.is_empty() {
         &flow.files
     } else {
@@ -189,7 +227,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     if prompts.is_empty() {
         bail!("flow '{}' has no prompts", flow.name);
     }
-    if targets.is_empty() && prompts.iter().any(|(_, body)| needs_target(body)) {
+    if targets.is_empty() && uses_targets(flow, &prompts, &opts.vars) {
         return Err(Missing::Target {
             flow: flow.name.clone(),
         }
@@ -224,6 +262,14 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     );
     warnings.extend(guessed_paths(flow, &opts.vars, &user_vars));
     let mut vars = variables(flow, &targets, &workdir, &user_vars);
+    unfilled_vars(
+        flow,
+        &opts.vars,
+        &user_vars,
+        &var_paths,
+        &vars,
+        &mut warnings,
+    )?;
     // Skills may name their own helper scripts as `{{skill_dir:<name>}}`,
     // as prompts and checks do. Only those placeholders: a skill is a
     // durable convention, not a task, so `{{path}}` there stays as written.
@@ -235,6 +281,9 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 "prompt '{name}' uses {{{{{missing}}}}} but no value was given — pass --var {missing}=… (or declare it in the flow's \"vars\")"
             ));
         }
+    }
+    if let Some(check) = &flow.check {
+        warnings.extend(check_placeholders("the flow's check", check, &vars));
     }
     let requested = opts
         .brand
@@ -272,7 +321,8 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         max_budget_usd: None,
         shared_tools: shared_tools(flow.tools.as_deref(), opts.chain_tools.as_deref()),
         prompt: String::new(),
-        add_dirs: skills.iter().filter_map(|s| s.dir.clone()).collect(),
+        // Skill folders are added as read-only below.
+        add_dirs: Vec::new(),
         read_only_dirs: Vec::new(),
         model: opts
             .model
@@ -302,6 +352,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 ),
             ));
         }
+        unfilled_path(&flow.name, &format!("output '{raw}'"), &rendered)?;
         outputs.push(absolutize(
             &workdir,
             &crate::config::expand_tilde(&rendered),
@@ -338,6 +389,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 ),
             ));
         }
+        unfilled_path(&flow.name, &format!("folder '{raw}'"), &rendered)?;
         if rendered.is_empty() {
             continue;
         }
@@ -482,7 +534,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     let capped = opts.max_cost.or(flow.max_cost).is_some();
     let Gaps {
         read_only: read_only_gaps,
-        unenforced,
+        mut unenforced,
         commands_unchecked,
         other: gaps,
     } = capability_gaps(adapter.as_deref(), &brand, &base, &workdir, writes, capped);
@@ -501,6 +553,28 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         .is_some_and(|t| !t.contains(&crate::catalog::Tool::Shell))
         && adapter.as_ref().is_some_and(|a| a.narrows_tools());
     let refuses = adapter.as_ref().is_some_and(|a| a.reads_allow_commands());
+    // Skill folders hold instructions and helper files: the agent reads
+    // them, never changes them. Kept from edits as far as the agent's CLI
+    // allows (Claude Code: an edit deny rule; Codex reads any folder, so it
+    // gets no writable `--add-dir`). The preamble tells the agent too, so
+    // no warning: these are auto's own folders, not ones the user named.
+    for dir in skills.iter().filter_map(|s| s.dir.clone()) {
+        // A skill inside the work folder is part of the project the agent
+        // works on (a repository that carries its own skills): left as is.
+        if base.read_only_dirs.contains(&dir)
+            || dir.starts_with(&workdir)
+            || adapter.as_ref().is_some_and(|a| !a.can_share(&dir))
+        {
+            continue;
+        }
+        base.read_only_dirs.push(dir.clone());
+        let gap = adapter.as_ref().map_or(Some(()), |a| {
+            a.read_only_gap(&dir, &base, &workdir).map(drop)
+        });
+        if gap.is_some() {
+            unenforced.push(dir);
+        }
+    }
     let large = large_files(&workdir, &targets);
     let extras = Extras {
         note: opts.note.as_deref(),
@@ -692,6 +766,127 @@ pub fn needs_target(body: &str) -> bool {
     compact.contains("{{path}}") || compact.contains("{{files}}")
 }
 
+/// Whether a run of `flow` needs a target: a prompt, an output, a folder,
+/// the check or a variable default (one `given` doesn't replace) uses
+/// `{{path}}` or `{{files}}`, which would be empty without one.
+pub fn uses_targets(flow: &Flow, prompts: &[(String, String)], given: &[(String, String)]) -> bool {
+    prompts.iter().any(|(_, body)| needs_target(body))
+        || flow.outputs.iter().any(|o| needs_target(o))
+        || flow.dirs.iter().any(|d| needs_target(&d.path))
+        || flow.check.as_deref().is_some_and(needs_target)
+        || flow.vars.iter().any(|v| {
+            !given.iter().any(|(k, _)| *k == v.name)
+                && v.default.as_deref().is_some_and(needs_target)
+        })
+}
+
+/// `flow` with `defaults` as its own declared defaults (a variable it
+/// doesn't declare is added). Its own `"path"` setting wins.
+fn with_defaults(flow: &Flow, defaults: &[VarDefault]) -> Flow {
+    let mut flow = flow.clone();
+    for d in defaults {
+        match flow.vars.iter_mut().find(|v| v.name == d.name) {
+            Some(v) => {
+                v.default = Some(d.value.clone());
+                v.path = v.path.or(d.path);
+            }
+            None => flow.vars.push(catalog::flow::VarDecl {
+                name: d.name.clone(),
+                default: Some(d.value.clone()),
+                path: d.path,
+                ..catalog::flow::VarDecl::default()
+            }),
+        }
+    }
+    flow
+}
+
+/// Every `{{placeholder}}` still in `text` (after rendering, nothing
+/// should be left in a path).
+fn leftovers(text: &str) -> Vec<String> {
+    unresolved(text, &BTreeMap::new())
+}
+
+/// A rendered output or folder path must not keep a placeholder: it came
+/// from a value used as written, and would make a folder named `{{cwd}}`.
+fn unfilled_path(flow: &str, what: &str, rendered: &str) -> Result<()> {
+    if let Some(key) = leftovers(rendered).first() {
+        bail!(
+            "flow '{flow}' {what} became '{rendered}', which still has {{{{{key}}}}} in it — \
+             a --var value is used as written, so give the path itself"
+        );
+    }
+    Ok(())
+}
+
+/// Variables whose value still has a placeholder after resolving: an error
+/// for a path (it would name a folder `{{cwd}}`), a warning otherwise (a
+/// `--var` value is used as written; a default may refer to nothing).
+fn unfilled_vars(
+    flow: &Flow,
+    given: &[(String, String)],
+    resolved: &[(String, String)],
+    var_paths: &[PathBuf],
+    vars: &BTreeMap<String, String>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    for (name, value) in resolved {
+        let Some(key) = leftovers(value).into_iter().next() else {
+            continue;
+        };
+        let as_given = given.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v);
+        let is_path = var_paths.iter().any(|p| p.display().to_string() == *value);
+        match (is_path, as_given) {
+            (true, None) if !vars.contains_key(&key) => {
+                return Err(Missing::var(
+                    &key,
+                    format!(
+                        "flow '{}' variable '{name}' is a path made with {{{{{key}}}}}, which has no value — pass --var {key}=…",
+                        flow.name
+                    ),
+                ))
+            }
+            (true, Some(raw)) => bail!(
+                "--var {name}={raw} is a path, but a --var value is used as written, so its \
+                 {{{{{key}}}}} would stay in the path — give the path itself"
+            ),
+            (true, None) => bail!(
+                "flow '{}' variable '{name}' is a path, but its value {value} still has \
+                 {{{{{key}}}}} in it (a default that refers back to itself?)",
+                flow.name
+            ),
+            (false, Some(raw)) => warnings.push(format!(
+                "--var {name}={raw} is used as written: the {{{{{key}}}}} in it is not filled in"
+            )),
+            (false, None) => warnings.push(format!(
+                "variable '{name}' is '{value}': nothing fills its {{{{{key}}}}}"
+            )),
+        }
+    }
+    Ok(())
+}
+
+/// A check command with a placeholder nothing fills: a warning only, since
+/// the braces may be the command's own (`docker inspect --format
+/// '{{.State}}'`); the check runs with them as written.
+pub fn check_placeholders(
+    label: &str,
+    cmd: &str,
+    vars: &BTreeMap<String, String>,
+) -> Option<String> {
+    let left = leftovers(&render(cmd, vars));
+    if left.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = left.iter().map(|k| format!("{{{{{k}}}}}")).collect();
+    Some(format!(
+        "{label} has {}, which no value fills: it runs with the braces as written \
+         (fine when they are the command's own, as in docker's --format '{{{{.State}}}}'; \
+         otherwise pass --var or fix the name)",
+        list.join(", ")
+    ))
+}
+
 /// Build the system preamble that loads every skill of the flow.
 pub fn skills_preamble(skills: &[&Skill]) -> Option<String> {
     if skills.is_empty() {
@@ -708,7 +903,7 @@ pub fn skills_preamble(skills: &[&Skill]) -> Option<String> {
         }
         if let Some(dir) = &skill.dir {
             text.push_str(&format!(
-                "Resources for this skill live in `{}`.\n",
+                "Resources for this skill live in `{}` (read them; don't change them).\n",
                 dir.display()
             ));
         }

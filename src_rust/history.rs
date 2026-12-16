@@ -131,6 +131,10 @@ pub struct RunMeta {
     /// what a re-run or `auto resume` needs to repeat the run faithfully.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vars: Vec<(String, String)>,
+    /// A saved chain's own variable defaults (templates, filled in per
+    /// link), kept apart from `--var` values so a resume fills them in too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub var_defaults: Vec<crate::compose::VarDefault>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

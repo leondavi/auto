@@ -80,9 +80,14 @@ impl Brand for Copilot {
             args.push("--add-dir".into());
             args.push(dir.display().to_string());
         }
+        let mut rules: Vec<String> = Vec::new();
         for rule in req.allow_commands.iter().filter_map(|p| shell_rule(p).0) {
-            args.push("--allow-tool".into());
-            args.push(rule);
+            // `cargo test *` and `cargo test` are one rule for Copilot.
+            if !rules.contains(&rule) {
+                args.push("--allow-tool".into());
+                args.push(rule.clone());
+                rules.push(rule);
+            }
         }
         super::session::apply("copilot", req, &mut args);
         args.extend(req.extra_args.iter().cloned());

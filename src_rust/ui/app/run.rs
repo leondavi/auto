@@ -166,6 +166,13 @@ impl App {
             own_files: own_files(cat, &flow),
             agents: self.chain_agents(),
             default_brand: self.ws.config.default_brand.clone(),
+            models: self
+                .ws
+                .config
+                .brands
+                .iter()
+                .filter_map(|(id, s)| s.model.clone().map(|m| (id.clone(), m)))
+                .collect(),
             default_autonomy: self.ws.config.autonomy,
             start_dir: self.start_dir.clone(),
             vars,
