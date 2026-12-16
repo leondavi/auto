@@ -260,6 +260,146 @@ fn what_a_resume_refuses() {
     );
 }
 
+/// A stand-in agent that, while `hold` exists, says it started (its pid in
+/// `hold.pid`) and waits, so the test can kill auto under it; otherwise it
+/// writes "ok" into its target.
+const SLOW: &str = r#"#!/bin/sh
+cat > /dev/null
+if [ -e "$AUTO_TEST_HOLD" ]; then
+  echo $$ > "$AUTO_TEST_HOLD.pid"
+  exec sleep 30
+fi
+echo ok > "$AUTO_TARGETS"
+"#;
+
+impl Fixture {
+    /// Add the `slow` agent, a flow `gen` that uses it, and a chain
+    /// `pipeline` of `gen` then `fix`.
+    fn with_slow_agent(self) -> Fixture {
+        let slow = self.root.join("slow.sh");
+        fs::write(&slow, SLOW).unwrap();
+        fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            self.root.join("home/auto.config.json"),
+            format!(
+                r#"{{"default_brand":"fake","custom_brands":[{{"id":"fake","binary":"{}","args":[]}},{{"id":"slow","binary":"{}","args":[]}}]}}"#,
+                self.root.join("agent.sh").display(),
+                slow.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            self.root.join("home/flows/gen.json"),
+            r#"{"prompts":["fix"],"brand":"slow","check":"grep -q ok {{path}}"}"#,
+        )
+        .unwrap();
+        fs::write(
+            self.root.join("home/flows/pipeline.json"),
+            r#"{"chain":["gen","fix"]}"#,
+        )
+        .unwrap();
+        self
+    }
+
+    /// Start `auto <args>`, wait until its agent is working and `ready`
+    /// holds for its records, then kill auto and its agent (as a closed
+    /// terminal or a crash would). Returns the killed run's id.
+    fn kill_during(&self, args: &[&str], ready: impl Fn(&serde_json::Value) -> bool) -> String {
+        let hold = self.root.join("hold");
+        fs::write(&hold, "").unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_auto"))
+            .arg("--home")
+            .arg(self.root.join("home"))
+            .args(args)
+            .current_dir(self.root.join("work"))
+            .env("AUTO_HISTORY_DIR", self.root.join("history"))
+            .env("AUTO_TEST_LOG", self.root.join("prompts.log"))
+            .env("AUTO_TEST_HOLD", &hold)
+            .env_remove("AUTO_DEPTH")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid_file = self.root.join("hold.pid");
+        let mut found = None;
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !pid_file.exists() {
+                continue;
+            }
+            found = fs::read_dir(self.root.join("history"))
+                .unwrap()
+                .filter_map(|e| fs::read_to_string(e.unwrap().path()).ok())
+                .filter_map(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .find(|r| r["parent"].is_null() && ready(r));
+            if found.is_some() {
+                break;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if let Ok(pid) = fs::read_to_string(&pid_file) {
+            let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+        }
+        fs::remove_file(&hold).unwrap();
+        let record = found.expect("the run got as far as its agent");
+        assert_eq!(record["status"], "running", "killed, not finished");
+        record["id"].as_str().unwrap().to_string()
+    }
+}
+
+#[test]
+fn a_chain_killed_during_its_first_link_can_be_resumed() {
+    let f = Fixture::new("killed-chain").with_slow_agent();
+    fs::write(f.root.join("work/in.md"), "todo\n").unwrap();
+    let id = f.kill_during(&["pipeline", "-p", "in.md"], |r| {
+        r["kind"] == "chain" && r["chain"][0]["run_id"].is_string()
+    });
+    let out = f.auto(&["resume", &id, "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = json(&out);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(f.file("in.md"), "ok\n");
+}
+
+#[test]
+fn a_flow_run_killed_during_its_first_unit_can_be_resumed() {
+    let f = Fixture::new("killed-flow").with_slow_agent();
+    fs::write(f.root.join("work/in.md"), "todo\n").unwrap();
+    let id = f.kill_during(&["gen", "-p", "in.md"], |r| {
+        r["kind"] == "flow" && !r["current"].as_array().is_none_or(Vec::is_empty)
+    });
+    let out = f.auto(&["resume", &id, "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(json(&out)["totals"]["ok"], 1);
+    assert_eq!(f.file("in.md"), "ok\n");
+}
+
+#[test]
+fn a_bare_resume_never_picks_a_run_from_another_folder() {
+    let f = Fixture::new("elsewhere");
+    let id = failed_run(&f);
+    let empty = f.root.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_auto"))
+        .arg("--home")
+        .arg(f.root.join("home"))
+        .arg("resume")
+        .current_dir(&empty)
+        .env("AUTO_HISTORY_DIR", f.root.join("history"))
+        .env("AUTO_TEST_LOG", f.root.join("prompts.log"))
+        .env_remove("AUTO_DEPTH")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("resumed only by their id"), "{err}");
+    assert!(err.contains(&format!("auto resume {id}")), "{err}");
+    assert_eq!(f.prompts().len(), 3, "no agent ran");
+}
+
 #[test]
 fn a_run_where_no_agent_started_is_not_offered_a_resume() {
     let f = Fixture::new("nothing-ran");

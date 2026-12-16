@@ -33,10 +33,10 @@ A failed run ends by saying how to continue:
 
 | Command | What it does |
 |---|---|
-| `auto resume [ID]` | Runs the failed units again, each told why it failed (the same feedback a retry gets: the check's output, the missing output, the agent's own reason). Units that succeeded are kept. Without an id: the newest unfinished run started in this folder. |
+| `auto resume [ID]` | Runs the failed units again, each told why it failed (the same feedback a retry gets: the check's output, the missing output, the agent's own reason). Units that succeeded are kept. Without an id: the newest unfinished run started in this folder (or a folder inside it); a run from another folder is resumed only by its id. |
 | `auto resume ID --note "…"` | The same, plus your correction: *"the fixture lives in tests/data"*, *"don't touch the public API"*. It's added to the run's own note, and every attempt sees it, retries included. |
 | `auto resume ID --recheck` | You fixed the files yourself. auto checks them again (the flow's `check`, its `outputs`, `must_edit`) without running an agent, and marks the units that pass as done. |
-| `auto resume ID --continue` | Each failed unit goes back into its own agent conversation, so the agent keeps everything it already read. Claude Code continues in a copy of the conversation (the original stays as it was); Gemini, Copilot and Codex continue the conversation itself. A unit with no recorded conversation, or one that last ran with another agent, starts fresh, with the failure as context. |
+| `auto resume ID --continue` | Each failed unit goes back into its own agent conversation, so the agent keeps everything it already read. Claude Code continues in a copy of the conversation (the original stays as it was); Gemini, Copilot and Codex continue the conversation itself. A unit with no recorded conversation, one that last ran with another agent, or one whose agent timed out or exited with an error (its conversation may not have been saved), starts fresh, with the failure as context. |
 | `auto resume ID --dry-run` | Shows what is kept, what runs again and why, the text the first unit would be given, and its agent command. Nothing runs. |
 
 Options such as `--brand`, `--model`, `--var`, `--retries`, `--fallback`, `--jobs` or `--max-cost` override the original run's; everything else is as it was: the same folder, auto home, targets, folders (read-only ones stay read-only) and tags. The flow is used as it is *now*, so a prompt you fixed after the failure is the one that runs. `--max-cost` covers what the resume spends.
@@ -66,8 +66,9 @@ Changes are judged by file modification times, so a `git checkout` or `touch` co
 
 ## Rules
 
+- `auto resume` without an id looks only at runs started in this folder or a folder inside it. A run from another folder is resumed only by its id: resuming it runs an agent in that other project.
 - A run is resumed once. The resume is a new run, linked to the old one; resume the newest one, or pass `--again`.
-- A run whose process is still alive (for example suspended with Ctrl+Z) is never resumed under it. A run stopped with Ctrl+C can be resumed straight away.
+- A run whose process is still alive (for example suspended with Ctrl+Z) is never resumed under it. A run stopped with Ctrl+C can be resumed straight away. (A process that started after the run did is another program that was given the same process id, and doesn't count.)
 - `--path`, `--each` and `--then` can't be changed: run the flow again for a different set of files.
 - Runs of an [agent handover](agent-handover.md) continue with `auto takeover`; a chain's link is resumed through its chain.
 - Resuming needs the run history. On throwaway CI runners keep `AUTO_HISTORY_DIR` between jobs, or run the flow again.

@@ -436,6 +436,45 @@ fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
 }
 
 #[test]
+fn a_recheck_never_carries_the_chain_past_refused_findings() {
+    let (ws, root) = fixture("recheck-refused", &reply(GOOD));
+    // The earlier run's gate refused the link's packet, and kept no block.
+    let refused = crate::kat::KatRecord {
+        verdict: "refused".into(),
+        notes: vec!["claim 1 cites a file this step wrote".into()],
+        ..Default::default()
+    };
+    let start = |rec: crate::kat::KatRecord| Start {
+        index: 0,
+        resumed_from: Some("20261201-000000-0000001-dead".into()),
+        root: Some("20261201-000000-0000001-dead".into()),
+        recheck: true,
+        rechecked_findings: Some(rec),
+        ..Start::default()
+    };
+    let out = run(&ws, &root, start(refused.clone()));
+    assert!(!out.ok);
+    let error = out.error.unwrap_or_default();
+    assert!(error.contains("findings refused (kat)"), "{error}");
+    assert!(error.contains("weren't kept"), "{error}");
+    assert!(error.contains("claim 1 cites a file"), "{error}");
+    assert!(
+        !root.join("seen.txt").exists(),
+        "the next link must not run"
+    );
+    // With its block kept, the recheck gates it again, and it travels.
+    let raw = root.join("kept.raw.txt");
+    fs::write(&raw, crate::kat::extract(&reply(GOOD)).unwrap()).unwrap();
+    let kept = crate::kat::KatRecord {
+        raw: Some(raw.display().to_string()),
+        ..refused
+    };
+    let out = run(&ws, &root, start(kept));
+    assert!(out.ok, "{:?}", out.error);
+    assert!(seen(&root).contains("app.log:3 [fresh]"), "{}", seen(&root));
+}
+
+#[test]
 fn what_the_budget_cut_stays_readable_by_the_next_link() {
     // 20 long hypotheses and 20 long open questions: over the 12 KB budget,
     // so hypotheses are cut from the end. The next link is told where the

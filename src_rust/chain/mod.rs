@@ -216,28 +216,23 @@ pub fn saved_defaults(cat: &Catalog, chain: &Chain, args: &mut FlowArgs) -> Resu
     Ok(())
 }
 
-/// Can `chain` run from link `index` with `input`? Checked before a resume
-/// touches any file (no agent runs, nothing is written).
+/// Can `chain` run from link `index` with `input` (`None`: `--path`, as
+/// [`execute`] takes it)? Checked before a resume touches any file (no
+/// agent runs, nothing is written).
 pub fn preflight(
     ws: &Workspace,
     cat: &Catalog,
     chain: &Chain,
     args: &FlowArgs,
     index: usize,
-    input: &[PathBuf],
+    input: Option<&[PathBuf]>,
 ) -> Result<()> {
     let flows = check::flows(cat, chain)?;
-    let input: Vec<String> = input.iter().map(|p| p.display().to_string()).collect();
-    check::plan_ahead(
-        ws,
-        cat,
-        chain,
-        &flows,
-        args,
-        index,
-        &input,
-        !input.is_empty(),
-    )?;
+    let first: Vec<String> = match input {
+        Some(files) => files.iter().map(|p| p.display().to_string()).collect(),
+        None => args.paths.clone(),
+    };
+    check::plan_ahead(ws, cat, chain, &flows, args, index, &first, input.is_some())?;
     Ok(())
 }
 
@@ -358,7 +353,10 @@ pub fn execute(
             source: history::source_label(origin, |k| std::env::var(k).ok()).into(),
             tags: history::run_tags(&args.tags),
             cwd: cwd(),
-            meta: run_meta(args, &args.paths, &args.vars),
+            meta: RunMeta {
+                saved_chain: chain.saved.clone(),
+                ..run_meta(args, &args.paths, &args.vars)
+            },
             units_total: links.len(),
             chain: links.clone(),
             resumed_from: start.resumed_from.clone(),
@@ -403,6 +401,9 @@ pub fn execute(
             i,
             i > start.index || start.input.is_some(),
         );
+        // `--note` goes to the first link that runs: link 1, or where a
+        // resume starts (its note is the one added for the resume).
+        base.note = (i == start.index).then(|| args.note.clone()).flatten();
         base.chain_tools = compose::chain_tools(&flows, &link_brands(ws, args, chain, &flows));
         if let Some(warning) = findings::prepare(&mut base, chain, &flows, i, &held) {
             if !args.json {
@@ -420,6 +421,7 @@ pub fn execute(
             args,
             origin,
             chain_id: chain_id.as_deref(),
+            chain_recorder: recorder.as_ref(),
             index: i,
             last: i + 1 == links.len(),
             kat_budget: findings::budget(chain, &flows, i),
@@ -508,6 +510,12 @@ pub fn execute(
                 index: i,
                 max_bytes,
                 started: link_started_at,
+                // Re-checked: no deliverable packet came over, so the block
+                // the earlier run kept is gated again (or the link fails).
+                earlier: recheck
+                    .then_some(start.resumed_from.as_deref())
+                    .flatten()
+                    .map(|from| (from, start.rechecked_findings.as_ref())),
             };
             let record = carried.unwrap_or_else(|| findings::collect(&producer, &outcome));
             if failed_before {
@@ -697,6 +705,9 @@ struct LinkRun<'a> {
     args: &'a FlowArgs,
     origin: Origin,
     chain_id: Option<&'a str>,
+    /// The chain's own record, told what the link received before its
+    /// agent starts.
+    chain_recorder: Option<&'a Recorder>,
     index: usize,
     last: bool,
     /// KAT: this link hands findings on, with this byte budget.
@@ -780,6 +791,22 @@ impl LinkRun<'_> {
             },
         );
         let run_id = recorder.as_ref().map(Recorder::id);
+        // On the chain's record before the agent starts: a chain killed
+        // during this link resumes on exactly what the link received.
+        if let Some(chain) = self.chain_recorder {
+            let (i, id) = (self.index, run_id.clone());
+            let inputs: Vec<String> = plan
+                .targets
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            chain.edit(move |r| {
+                if let Some(link) = r.chain.get_mut(i) {
+                    link.inputs = inputs;
+                    link.run_id = id;
+                }
+            });
+        }
         let observer: &dyn exec::Observer = match &recorder {
             Some(r) => r,
             None => &exec::NoObserver,
@@ -997,6 +1024,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         max_cost: args.max_cost,
         raise_cost: args.raise_cost,
         resume: None,
+        saved_chain: None,
     }
 }
 

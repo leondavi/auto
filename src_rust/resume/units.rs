@@ -230,15 +230,21 @@ pub(super) fn conversations(
                 let step = a.steps.iter().rev().find(|s| s.session.is_some())?;
                 let id = step.session.clone()?;
                 let cost = step.session_cost_usd.or(step.usage.cost_usd);
-                Some((a.brand.clone(), id, cost))
+                // As a retry: only a CLI that exited cleanly is known to
+                // have saved the conversation.
+                let saved = step.exit_code == Some(0) && !step.timed_out;
+                Some((a.brand.clone(), id, cost, saved))
             })
         });
         match session {
-            Some((brand, id, cost)) if brand == first => {
+            Some((_, _, _, false)) => warnings.push(format!(
+                "--continue: {label}'s agent timed out or exited with an error, so its conversation may not have been saved; it {fresh}"
+            )),
+            Some((brand, id, cost, true)) if brand == first => {
                 r.spec.conversation = Some((brand, id));
                 r.spec.conversation_cost = cost;
             }
-            Some((brand, _, _)) => warnings.push(format!(
+            Some((brand, _, _, _)) => warnings.push(format!(
                 "--continue: {label} last ran with {brand}, not {first}, so it {fresh}"
             )),
             None => warnings.push(format!(
