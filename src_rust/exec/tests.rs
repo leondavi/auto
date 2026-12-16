@@ -173,6 +173,23 @@ fn agent_can_fail_a_step_itself() {
     assert!(err.contains("the notes file is empty"), "{err}");
     assert_eq!(declared_failure("all good\nno marker"), None);
     assert_eq!(declared_failure("**AUTO_FAILED: x**").as_deref(), Some("x"));
+    // An agent saying it did not fail is not a failure.
+    for no in [
+        "AUTO_FAILED: none — the fix was made and tested",
+        "AUTO_FAILED: none",
+        "AUTO_FAILED: N/A.",
+        "AUTO_FAILED: no failure",
+        "AUTO_FAILED: nothing",
+    ] {
+        assert_eq!(declared_failure(no), None, "{no}");
+    }
+    // A real reason that starts the same way still is.
+    for yes in [
+        "AUTO_FAILED: no input file",
+        "AUTO_FAILED: nonexistent path",
+    ] {
+        assert!(declared_failure(yes).is_some(), "{yes}");
+    }
 }
 
 #[test]

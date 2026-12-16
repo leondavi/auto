@@ -25,6 +25,9 @@ pub(super) fn declared_failure(text: &str) -> Option<String> {
             l.strip_prefix(FAILED_MARKER)
                 .map(|reason| reason.trim().trim_end_matches(['*', '`']).to_string())
         })
+        // "AUTO_FAILED: none — the fix was made" is an agent saying it did
+        // NOT fail (Haiku writes this now and then): not a failure.
+        .filter(|r| !says_no_failure(r))
         .map(|r| {
             if r.is_empty() {
                 "the agent reported that it could not complete the task".into()
@@ -32,6 +35,18 @@ pub(super) fn declared_failure(text: &str) -> Option<String> {
                 r
             }
         })
+}
+
+/// A reason that says there was no failure: `none`, `n/a`, `no failure`,
+/// `nothing` (alone or followed by punctuation and an explanation).
+fn says_no_failure(reason: &str) -> bool {
+    let r = reason.trim().to_ascii_lowercase();
+    // The first word, up to punctuation or a space ("none —", "n/a.").
+    let first: String = r
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '/')
+        .collect();
+    matches!(first.as_str(), "none" | "n/a" | "nothing") || r == "no" || r.starts_with("no failure")
 }
 
 /// A content fingerprint of every file under `targets` (files, or the

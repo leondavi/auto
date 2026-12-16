@@ -35,6 +35,7 @@ Fixes from a full review of the engine and from ten field reports by agents that
 - **Fixed: `must_edit` missed edits in folders of more than 20,000 files,** failing the step ("no target file was changed") and paying for every retry. Files past the first 20,000 are now compared by size and modification time.
 - **Faster KAT checks on large files.** The gate reads each cited file once, however many quotes cite it (100 quotes on an 8 MB log: 4.4 s before). A quote past the first 8 MB of a file is now refused with that reason, not "not in the file".
 - **A long target list goes in a file.** Past 64 KB, `AUTO_TARGETS` holds the first targets that fit and `AUTO_TARGETS_FILE` names a file with all of them, so a run over thousands of files can still start its agent (one environment string is capped at 128 KB on Linux).
+- **Fixed: `AUTO_FAILED: none` failed a step that succeeded.** An agent (Haiku, now and then) that ends with "AUTO_FAILED: none — the fix was made" is saying it did not fail; auto took it as a failure and paid for a retry. A reason of `none`, `n/a`, `nothing` or `no failure` now counts as no failure.
 - **Smaller fixes:** `auto config set brands.Claude.model …` (any case) now takes effect; `auto create` refuses a drafted flow that wouldn't load (an unknown `autonomy`, say) and strips escape codes from its preview; the UI's Run wizard shows the model a run will really use; a retry after refused KAT findings goes back into its conversation even when a note had stopped a step.
 
 ## 0.3.8 (2026-12-15)
