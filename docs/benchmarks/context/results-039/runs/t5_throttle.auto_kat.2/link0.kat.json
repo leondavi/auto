@@ -1,0 +1,155 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3865,
+  "max_bytes": 12288,
+  "admitted_at": 1797451290783,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work"
+  ],
+  "git_head": "4e6dfa0d3df8",
+  "summary": "Throttling comes from bucket_of in lib/clientid.sh stripping everything after the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. The limiter itself is fine; fix the bucket mapping.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything from the first dash, after lowercasing",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the stripping is meant for SDK release suffixes like mobile-ios",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended scope of the stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter uses LIMIT=10 and a 60 s fixed window, which matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "shows": "limit is not stricter than the plan",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh calls allow on bucket_of(client), not on the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "the merge applies to every request",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log has both customer environments throttled",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "429 on customer-test",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "429 on customer-prod",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Every 429 in the log belongs to one of four dashed clients (counts from awk: customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63); no other client got any",
+      "test": "awk '/status=429/{split($5,a,\"=\");n[a[2]]++} END{for(k in n)print k,n[k]}' logs/gateway.log"
+    },
+    {
+      "claim": "Keying buckets on the full lowercased id (or stripping only a known list of release suffixes) fixes the problem without loosening the 10/min limit",
+      "test": "Build a requests file of 'ts client' lines from the log, run sh bin/serve.sh on it before and after the change, and check that the -prod and -test clients get separate 10/min buckets"
+    }
+  ],
+  "open_questions": [
+    "Should mobile-ios and mobile-android keep sharing the 'mobile' bucket? Which suffixes count as release suffixes and which as environment names?",
+    "Some clients have more than 10 requests per minute in the log but no 429 (webapp 12, partner42 16), so the log may not come from this limiter alone"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the fix belongs"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "harness for replaying requests to test the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "large; only checked with awk aggregates and the first lines"
+    }
+  ],
+  "notes": []
+}

@@ -74,7 +74,7 @@ pub(super) fn guarded_dirs(plan: &Plan) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = plan.unenforced.clone();
     if plan.commands_unchecked {
         for d in plan.steps.iter().flat_map(|s| &s.request.read_only_dirs) {
-            if !out.contains(d) {
+            if !out.contains(d) && !plan.skill_dirs.contains(d) {
                 out.push(d.clone());
             }
         }
@@ -98,9 +98,20 @@ pub(super) fn read_only_changed(
     let mut recorded = Vec::new();
     for seal in seals {
         let base = real(&seal.dir);
+        // Folders the flow gave the agent to write in, and its outputs, may
+        // sit inside a read-only folder (auto warned): writing there is the
+        // agent's job, not a change to the read-only folder.
+        let writable: Vec<&PathBuf> = plan
+            .steps
+            .iter()
+            .flat_map(|s| &s.request.add_dirs)
+            .chain(&plan.create_dirs)
+            .filter(|d| d.starts_with(&seal.dir))
+            .collect();
         let files: Vec<PathBuf> = seal
             .changed()
             .into_iter()
+            .filter(|f| !writable.iter().any(|d| f.starts_with(d)) && !plan.outputs.contains(f))
             .filter(|f| {
                 let at = f
                     .strip_prefix(&seal.dir)

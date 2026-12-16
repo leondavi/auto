@@ -108,7 +108,14 @@ pub fn show_json(ws: &Workspace, name: &str) -> Result<()> {
     v["default_brand"] = serde_json::json!(ws.config.default_brand);
     if !flow.is_chain() {
         // What the flow's agent can't do of what the flow asks.
-        v["warnings"] = serde_json::json!(crate::compose::flow_gaps(ws, flow));
+        // After its unknown-key warnings, if any.
+        let mut all: Vec<serde_json::Value> = v["warnings"].as_array().cloned().unwrap_or_default();
+        all.extend(
+            crate::compose::flow_gaps(ws, flow)
+                .into_iter()
+                .map(serde_json::Value::from),
+        );
+        v["warnings"] = serde_json::Value::Array(all);
     }
     println!("{}", serde_json::to_string_pretty(&v)?);
     Ok(())

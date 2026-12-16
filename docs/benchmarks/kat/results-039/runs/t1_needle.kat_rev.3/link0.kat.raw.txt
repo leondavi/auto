@@ -1,0 +1,25 @@
+{
+  "summary": "lib/parse.awk drops rows whose amount contains a thousands comma (e.g. \"1,204.50\"). The 9 such drops in the log sum to 19522.25, exactly the gap between the bank total and out/totals.txt. Fix by stripping commas from the amount before the numeric check.",
+  "claims": [
+    {"claim": "parse.awk validates amount with a regex that allows no thousands separators, and drops rows that fail it with only a WARN.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "strict numeric regex, no commas"}
+    ]},
+    {"claim": "The log records a 'not a number' drop for amount 1,204.50, one of 9 comma-formatted amounts dropped in the night.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another comma amount dropped"}
+    ]},
+    {"claim": "The pipeline pipes clean -> parse -> dedupe -> sum with no failure on drops; sum.awk just adds the surviving $3 values.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/sum.awk\" > \"$out/totals.txt\"", "shows": "dropped rows never reach the total"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The 29 bad-date, 7 empty-id and 374 duplicate drops are legitimate and not part of the gap.", "test": "The 9 comma amounts sum to exactly 19522.25 = the gap, so they are likely the whole discrepancy. Confirm with a fresh batch containing comma amounts, bad dates and duplicates."}
+  ],
+  "open_questions": ["Whether any comma-formatted amounts use a European style (1.204,50), which a simple comma strip would misread. The log shows only US style."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Add gsub(/,/, \"\", amount) (or a stricter thousands-grouping regex) before the amount check on line 14."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only summarised via awk (drop reasons); not read in full. The batch files are gone."}
+  ]
+}

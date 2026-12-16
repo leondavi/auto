@@ -1,0 +1,30 @@
+{
+  "summary": "Points totals are correct (Ana Lima 105, Bo 69, Dee 69, Eli 38, Carla 57, Femi 31). The ordering is wrong because lib/rank.sh runs a plain `sort -k2,2nr -k1,1` on tab-separated lines, and sort's default field splitting breaks names containing spaces, so the points key for 'Ana Lima' becomes the word 'Lima' (numeric 0). The fix belongs in lib/rank.sh.",
+  "claims": [
+    {"claim": "rank.sh sorts with default whitespace field splitting, not tab-separated fields", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort call with no -t separator"}
+    ]},
+    {"claim": "load.sh emits name and points separated by a tab, and names can contain spaces", "evidence": [
+      {"path": "lib/load.sh", "exact": "\\1$tab\\2/", "shows": "tab used as separator between name and points"},
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "multi-word player name"}
+    ]},
+    {"claim": "Merge totals are correct: Ana Lima has 40+35+30=105 across the three game files", "evidence": [
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "one of Ana's three game scores"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "third game score"}
+    ]},
+    {"claim": "Repro output lists Ana Lima 4th despite 105 points, with Bo and Dee (69) ahead of her", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro runs the full pipeline including rank.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "With whitespace splitting, field 2 of 'Ana Lima<TAB>105' is 'Lima' (numeric key 0), so Ana sorts with zero-point players; Carla de Souza ('de') and Femi Okafor ('Okafor') also get key 0, and the observed order Bo, Dee, Eli, Ana, Carla, Femi fits this exactly.", "test": "Change rank.sh to `sort -t \"$(printf '\\t')\" -k2,2nr -k1,1` (or equivalent tab-separator) and rerun `sh repro.sh`; expect Ana Lima 1st (105), then Bo and Dee (69, alphabetical), Eli 38, Carla 57 should be 4th... i.e. Ana, Bo, Dee, Carla, Eli, Femi."},
+    {"claim": "Tie-break on name (-k1,1) also suffers from space splitting, but with a tab separator it sorts on the full name.", "test": "Same check as above; confirm Bo before Dee on the tie."}
+  ],
+  "open_questions": [
+    "Expected order after the fix is derived by hand from the totals; it has not been run, since shell pipelines are not permitted here."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "Sort needs an explicit tab field separator (-t) so multi-word names stay one field."}
+  ],
+  "not_examined": []
+}

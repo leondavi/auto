@@ -19,6 +19,27 @@ pub fn unshareable(dir: &Path) -> Option<&'static str> {
     }
 }
 
+/// Why a work folder is never one: the filesystem root, the home folder
+/// or above it, or a folder of credentials. Unlike a folder auto shares,
+/// a top-level folder is fine (`/app`, `/workspace` in a container,
+/// `D:\\project`): it is where the work is, not a path that went wrong.
+pub fn unsafe_workdir(dir: &Path) -> Option<&'static str> {
+    use std::path::Component;
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let real = canon(dir);
+    let root = |p: &Path| !p.components().any(|c| matches!(c, Component::Normal(_)));
+    if root(dir)
+        || root(&real)
+        || crate::config::user_dir().is_some_and(|home| canon(&home).starts_with(&real))
+    {
+        Some("it is the filesystem root, or your home folder or above it")
+    } else if holds_secrets(dir) {
+        Some("it holds credentials (such as ~/.ssh, ~/.aws or ~/.gnupg)")
+    } else {
+        None
+    }
+}
+
 /// Credential stores in the home folder. None of them, and no folder that
 /// contains one (`~/.config` holds `~/.config/gcloud`), is ever shared.
 const SECRET_DIRS: &[&str] = &[

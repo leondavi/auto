@@ -105,7 +105,13 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         );
     }
 
-    let args = options(record, overrides);
+    let added_note = overrides.note.clone();
+    let mut args = options(record, overrides);
+    // The chain's own `--note` was for link 1: a resume that starts later
+    // gives that link only the note added for the resume.
+    if index > 0 {
+        args.note = add_note(None, added_note.as_deref());
+    }
     // What the first link to run receives: what link 1 received (or, when
     // the chain was stopped before that was recorded, its `--path` as
     // given), else what the link before it handed over.

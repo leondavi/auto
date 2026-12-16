@@ -1,0 +1,223 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261216-195612-9120000-6f1f",
+  "chain_id": "20261216-195612-9120000-6f1f",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 32086,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 99511,
+      "output_tokens": 5548,
+      "cost_usd": 0.036226419999999995,
+      "cache_read_tokens": 83559,
+      "cache_write_tokens": 15936
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work",
+          "size": 10,
+          "hash": "58b71f7784cb4039"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261216-195612-9130001-6f1f",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/history/20261216-195612-9120000-6f1f.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/history/20261216-195612-9120000-6f1f.handover/0/kat.raw.txt",
+        "bytes": 4149,
+        "max_bytes": 12288,
+        "claims": 5,
+        "hypotheses": 2
+      },
+      "duration_ms": 25513,
+      "usage": {
+        "input_tokens": 66797,
+        "output_tokens": 4937,
+        "cost_usd": 0.00510672,
+        "cache_read_tokens": 56422,
+        "cache_write_tokens": 10365
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261216-195612-9130001-6f1f",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 25264,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 66797,
+            "output_tokens": 4937,
+            "cost_usd": 0.00510672,
+            "cache_read_tokens": 56422,
+            "cache_write_tokens": 10365
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 25263,
+            "usage": {
+              "input_tokens": 66797,
+              "output_tokens": 4937,
+              "cost_usd": 0.00510672,
+              "cache_read_tokens": 56422,
+              "cache_write_tokens": 10365
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 25260,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 25236,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 66797,
+                      "output_tokens": 4937,
+                      "cost_usd": 0.00510672,
+                      "cache_read_tokens": 56422,
+                      "cache_write_tokens": 10365
+                    },
+                    "output": "The leaderboard bug is in `lib/rank.sh`: its `sort` splits fields on whitespace, so multi-word names like \"Ana Lima\" are sorted by their second word.\n\n**What I checked**\n\n- The pipeline is `bin/leaderboard.sh` → `lib/load.sh` → `lib/merge.sh` → `lib/rank.sh` → `lib/format.sh`.\n- `load.sh` correctly turns `Name: points` into `name<TAB>points`, keeping spaces in names.\n- `merge.sh` sums totals per player correctly.\n- I recomputed the totals from `results/*.txt`: Ana 105, Bo 69, Dee 69, Carla 57, Eli 38, Femi 31. These match the sums and the expected order.\n- The actual output is Bo 69, Dee 69, Eli 38, Ana 105, Carla 57, Femi 31. The problem is the sort.\n- `rank.sh` runs `sort -k2,2nr -k1,1` with no `-t` separator. Sort then uses whitespace-separated fields, so for \"Ana Lima<TAB>105\" the key 2 is \"Lima\", for \"Carla de Souza\" it is \"de\", and for \"Femi Okafor\" it is \"Okafor\". None of these is numeric, so they compare as 0. Those players fall below Eli (38). Their ties are broken by the first word of the name, which explains why Ana, Carla, Femi come out in that order.\n\nI did not run a separate test of the sort, and I did not change any file.\n\n```kat\n{\n  \"summary\": \"The totals in merge are correct; the wrong order comes from lib/rank.sh, where sort uses default whitespace field splitting. Names with spaces put a non-numeric word in the points key, so Ana Lima (105), Carla (57) and Femi (31) sort as if they had 0 points.\",\n  \"claims\": [\n    {\"claim\": \"Ana Lima's total is 105 across the three games, which is the correct top score.\", \"evidence\": [\n      {\"path\": \"results/chess.txt\", \"exact\": \"Ana Lima: 40\", \"shows\": \"chess points for Ana\"},\n      {\"path\": \"results/go.txt\", \"exact\": \"Ana Lima: 35\", \"shows\": \"go points for Ana\"},\n      {\"path\": \"results/shogi.txt\", \"exact\": \"Ana Lima: 30\", \"shows\": \"shogi points for Ana; 40+35+30=105\"}\n    ]},\n    {\"claim\": \"rank.sh sorts with `sort -k2,2nr -k1,1` and no -t separator, so fields are split on whitespace, not on the tab.\", \"evidence\": [\n      {\"path\": \"lib/rank.sh\", \"exact\": \"sort -k2,2nr -k1,1\", \"shows\": \"the sort key has no field separator\"}\n    ]},\n    {\"claim\": \"load.sh emits names with their spaces intact, separated from points by a tab, so the names are not split earlier in the pipeline.\", \"evidence\": [\n      {\"path\": \"lib/load.sh\", \"exact\": \"s/^[[:space:]]*\\\\(.*[^[:space:]]\\\\)[[:space:]]*:[[:space:]]*\\\\([0-9][0-9]*\\\\)$/\\\\1$tab\\\\2/\", \"shows\": \"name group captures the full name, then a tab before the points\"}\n    ]},\n    {\"claim\": \"merge.sh adds points per player name correctly with the tab-separated input.\", \"evidence\": [\n      {\"path\": \"lib/merge.sh\", \"exact\": \"NF == 2 && $2 ~ /^[0-9]+$/ { pts[$1] += $2; next }\", \"shows\": \"totals are summed per full name\"}\n    ]},\n    {\"claim\": \"rank.sh's own comment says the order should be most points first, ties alphabetical, which is the intended behaviour.\", \"evidence\": [\n      {\"path\": \"lib/rank.sh\", \"exact\": \"Order players by points, most first; ties keep alphabetical order.\", \"shows\": \"intended ordering\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Fix belongs in lib/rank.sh: use a tab separator, e.g. `sort -t \\\"$(printf '\\\\t')\\\" -k2,2nr -k1,1` (or -t with a literal tab), so the key is the points field and the name is the whole first field.\", \"test\": \"Pipe `printf 'Ana Lima\\\\t105\\\\nEli\\\\t38\\\\n'` through lib/rank.sh and confirm Ana Lima comes first; then run sh repro.sh and check the order is Ana 105, Bo 69, Dee 69, Carla 57, Eli 38, Femi 31.\"},\n    {\"claim\": \"Tie order for Bo and Dee (both 69) depends on sorting the full name; with the current bug the tie-break uses only the first word, which would also be wrong for names sharing a first word.\", \"test\": \"After the fix, confirm Bo precedes Dee and that the tie-break uses the whole name field.\"}\n  ],\n  \"open_questions\": [\n    \"Whether the repo has other tests or expected-output files for the leaderboard; none were found in the file list (only results/*.txt and repro.sh).\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"lib/rank.sh\", \"why\": \"the sort key is parsed with default whitespace splitting, which causes the wrong order\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"results/*.txt header lines\", \"reason\": \"only grepped for player names; the comment and blank-line handling in load.sh was read but the raw files were not read in full\"}\n  ]\n}\n```",
+                    "session": "fdf35ca4-c455-4f8a-9d8a-750271699da8",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work && claude --resume fdf35ca4-c455-4f8a-9d8a-750271699da8"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-195612-9130001-6f1f"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work",
+          "size": 10,
+          "hash": "8831aef5830ea314"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-195638-4550002-6f1f",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+      ],
+      "duration_ms": 6529,
+      "usage": {
+        "input_tokens": 32714,
+        "output_tokens": 611,
+        "cost_usd": 0.031119699999999997,
+        "cache_read_tokens": 27137,
+        "cache_write_tokens": 5571
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261216-195638-4550002-6f1f",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 6378,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 32714,
+            "output_tokens": 611,
+            "cost_usd": 0.031119699999999997,
+            "cache_read_tokens": 27137,
+            "cache_write_tokens": 5571
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 6378,
+            "usage": {
+              "input_tokens": 32714,
+              "output_tokens": 611,
+              "cost_usd": 0.031119699999999997,
+              "cache_read_tokens": 27137,
+              "cache_write_tokens": 5571
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 6376,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 6376,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 32714,
+                      "output_tokens": 611,
+                      "cost_usd": 0.031119699999999997,
+                      "cache_read_tokens": 27137,
+                      "cache_write_tokens": 5571
+                    },
+                    "output": "I changed `lib/rank.sh`. The sort now uses `-t \"$(printf '\\t')\"`.\n\n**Why this was the cause:** the input is tab-separated, but `sort` split fields on whitespace. For names with spaces (Ana Lima, Carla de Souza, Femi Okafor), the \"points\" key became part of the name, so they ranked as if they had 0 points.\n\n`sh repro.sh` now shows Ana Lima first with 105, then Bo and Dee at 69, Carla de Souza at 57, Eli at 38 and Femi Okafor at 31.",
+                    "session": "be1a0f1e-26f3-42d4-9460-c208f211fbc1",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t2_unnamed.kat.2/work && claude --resume be1a0f1e-26f3-42d4-9460-c208f211fbc1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-195638-4550002-6f1f"
+      }
+    }
+  ]
+}

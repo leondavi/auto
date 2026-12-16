@@ -1,0 +1,223 @@
+{
+  "kind": "chain",
+  "chain": "chain_auto",
+  "tags": [
+    "ctx-bench"
+  ],
+  "id": "20261216-195609-0360000-6c21",
+  "chain_id": "20261216-195609-0360000-6c21",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 56737,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "refused": 1,
+    "refused_units": 1,
+    "usage": {
+      "input_tokens": 156133,
+      "output_tokens": 5698,
+      "cost_usd": 0.2658578,
+      "cache_read_tokens": 140649,
+      "cache_write_tokens": 15458
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_prose",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work",
+          "size": 6,
+          "hash": "d18307062872970d"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-195609-0370001-6c21",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+      ],
+      "duration_ms": 36537,
+      "usage": {
+        "input_tokens": 84106,
+        "output_tokens": 3763,
+        "cost_usd": 0.16316119999999998,
+        "cache_read_tokens": 74986,
+        "cache_write_tokens": 9106
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_prose",
+        "id": "20261216-195609-0370001-6c21",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 36387,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 84106,
+            "output_tokens": 3763,
+            "cost_usd": 0.16316119999999998,
+            "cache_read_tokens": 74986,
+            "cache_write_tokens": 9106
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 36387,
+            "usage": {
+              "input_tokens": 84106,
+              "output_tokens": 3763,
+              "cost_usd": 0.16316119999999998,
+              "cache_read_tokens": 74986,
+              "cache_write_tokens": 9106
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 36386,
+                "steps": [
+                  {
+                    "label": "investigate + write_findings",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 36333,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 84106,
+                      "output_tokens": 3763,
+                      "cost_usd": 0.16316119999999998,
+                      "cache_read_tokens": 74986,
+                      "cache_write_tokens": 9106
+                    },
+                    "output": "The rate limit isn't too strict. The likely cause is how client ids are turned into limiter \"buckets\": different clients that share a name prefix end up sharing one limit of 10 requests a minute. I haven't proven it yet, because I couldn't replay the log through the limiter.\n\n- **The bug:** `lib/clientid.sh:6` cuts the client id at the first dash (`${id%%-*}`). So `customer-prod` and `customer-test` both become `customer`, and `zeta-prod` and `zeta-staging` both become `zeta`. The comment above it says only a release suffix added by some SDKs should be removed, but the code removes any part after a dash. That fits the customer's report that both environments were cut off at once.\n- **Log evidence:** every 429 in `logs/gateway.log` went to one of those four clients: customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63. All other clients got none.\n- **The limiter itself:** `LIMIT=10` in `lib/limiter.sh` matches the plan, and its window logic looks correct. It should stay as it is.\n- **Where the fix goes:** `lib/clientid.sh`. It should keep lowercasing ids and remove only a genuine release suffix, so real client names stay separate.\n\n**Open questions:**\n- **The log doesn't fully fit:** some single clients go over 10 requests in a minute in the log (partner42 and customer-test up to 16) without getting a 429. The gateway that wrote this morning's log may not behave exactly like the code in this repo, so a replay may not match the log line for line.\n- **What counts as a \"release suffix\" isn't documented.** The comment's own example merges `mobile-ios` into `mobile`, so it's unclear whether `mobile-ios` and `mobile-android` are meant to be one client.\n\nTo confirm, the next agent should save the log's requests to a file and run them through `sh bin/serve.sh` before and after the fix. I couldn't do that because I wasn't allowed to create any file except `findings.md`.\n\nAll of this, with exact line quotes, is in `findings.md`.",
+                    "session": "4d31011c-4d11-4fa6-af2e-2222ca5be4ee",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work && claude --resume 4d31011c-4d11-4fa6-af2e-2222ca5be4ee"
+                  }
+                ],
+                "check": {
+                  "command": "test -s findings.md",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": ""
+                }
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-195609-0370001-6c21"
+      }
+    },
+    {
+      "flow": "fix_notes",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work",
+          "size": 6,
+          "hash": "e49fb290bef9f2f1"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-195645-5810002-6c21",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+      ],
+      "duration_ms": 20179,
+      "usage": {
+        "input_tokens": 72027,
+        "output_tokens": 1935,
+        "cost_usd": 0.1026966,
+        "cache_read_tokens": 65663,
+        "cache_write_tokens": 6352
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix_notes",
+        "id": "20261216-195645-5810002-6c21",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 20049,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "refused": 1,
+          "refused_units": 1,
+          "usage": {
+            "input_tokens": 72027,
+            "output_tokens": 1935,
+            "cost_usd": 0.1026966,
+            "cache_read_tokens": 65663,
+            "cache_write_tokens": 6352
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 20048,
+            "usage": {
+              "input_tokens": 72027,
+              "output_tokens": 1935,
+              "cost_usd": 0.1026966,
+              "cache_read_tokens": 65663,
+              "cache_write_tokens": 6352
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 20033,
+                "steps": [
+                  {
+                    "label": "read_findings + fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 20023,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 72027,
+                      "output_tokens": 1935,
+                      "cost_usd": 0.1026966,
+                      "cache_read_tokens": 65663,
+                      "cache_write_tokens": 6352
+                    },
+                    "output": "I changed **`lib/clientid.sh`**. The limiter itself is fine: `LIMIT=10` per 60 s in `lib/limiter.sh` matches the plan, and I left it alone.\n\nThe cause was `bucket_of`, which cut every client id at the first dash. So `customer-prod` and `customer-test` (and `zeta-prod` and `zeta-staging`) were counted in one bucket with a single 10/minute limit, which is why both environments were cut off together. Those four are the only clients with 429s in the log.\n\nNow `bucket_of` lowercases the id and strips only a trailing version suffix like `-v2` or `-1.4.0`, so each client gets its own limit of 10. One side effect: `mobile-ios` and `mobile-android` now have separate buckets too (neither got any 429s before).\n\nI couldn't test it: I wasn't allowed to write a replay file for `bin/serve.sh` or run the edited function on its own.",
+                    "session": "3b4060a4-b964-4690-bae1-8e914dc56623",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/ctx/t5_throttle.auto.1/work && claude --resume 3b4060a4-b964-4690-bae1-8e914dc56623",
+                    "denied": [
+                      "Bash(sh -c 'cat lib/clientid.sh lib/limiter.sh bin/serve.sh README.md')"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-195645-5810002-6c21"
+      }
+    }
+  ]
+}

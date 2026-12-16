@@ -1,0 +1,38 @@
+{
+  "summary": "The 2026-11-30 total is short by 19522.25, which equals the sum of nine rows that lib/parse.awk rejected because their amounts contain a thousands separator. The fix belongs in the amount validation in lib/parse.awk; the batch files are gone, so the dropped rows cannot be re-read.",
+  "claims": [
+    {"claim": "parse.awk validates amounts with a regex that allows digits and an optional decimal point only, so comma-grouped amounts are rejected", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount regex has no comma allowance"}
+    ]},
+    {"claim": "The log records nine parse drops for amounts with commas; their amounts sum to 19522.25, equal to the reported gap (1482913.27 - 1463391.02)", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "rejected amount 1,204.50"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=104 dropped: amount \"5,000.00\" is not a number", "shows": "rejected amount 5,000.00"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=80 dropped: amount \"3,999.99\" is not a number", "shows": "rejected amount 3,999.99"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=78 dropped: amount \"2,017.48\" is not a number", "shows": "rejected amount 2,017.48"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=55 dropped: amount \"1,333.33\" is not a number", "shows": "rejected amount 1,333.33"}
+    ]},
+    {"claim": "The run log keeps parse and dedupe warnings, and the stderr of the parse and dedupe stages is appended there; the run is not failed by these warnings", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "  | awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "parse stderr goes to the log, pipeline continues"}
+    ]},
+    {"claim": "Dedupe drops rows by transaction id alone, and the README says ids are unique across batches and that duplicates are mirror re-sends", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "  if (seen[id]++) {", "shows": "dedupe keyed on id only"},
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: accept comma-grouped amounts in parse.awk by stripping commas from amount before the regex check (and add a test with a thousands-separated amount); this would make future totals match the bank", "test": "Run bin/ingest.sh on a sample batch containing '1,204.50' and confirm the total includes it; confirm the existing rejected-amount warnings no longer appear"},
+    {"claim": "The nine comma rows are the only missing value; the 29 'bad date' and 'empty id' drops could also carry amounts that are not in the log", "test": "The exact match with 19522.25 suggests not, but the batches are deleted; compare against the bank's row list for 2026-11-30 if available"}
+  ],
+  "open_questions": [
+    "The log does not record transaction ids for parse drops (only row numbers within a batch), so the nine rows cannot be matched to bank entries from the log alone",
+    "The 374 duplicate-id drops were not checked; if the bank ever reuses an id for a different transaction, dedupe would under-count too",
+    "Fixing the code does not restore the 2026-11-30 total; the nine rows must be recovered from the bank statement or the source"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount validation on line 14 rejects comma-grouped amounts; this is the fix point"},
+    {"path": "lib/dedupe.awk", "why": "secondary: confirm duplicate-id logic if the bank reuses ids"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; searched by pattern rather than read whole, so the count of nine comma-amount drops and their sum rest on those searches"}
+  ]
+}

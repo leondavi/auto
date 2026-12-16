@@ -21,9 +21,9 @@ An agent can reach:
 - the folders of the files you point it at (`--path`);
 - the folders the flow lists in `dirs`, or that you add with `--dir`.
 
-auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh` and `~/.aws`, even if a flow asks for one. That includes the work folder: a flow whose `workdir` is one of them, or one run from your home folder without a `workdir`, stops before anything starts. `cd` into a project folder first.
+auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh` and `~/.aws`, even if a flow asks for one. The work folder is never the filesystem root, your home folder (or above it) or a credentials folder: a flow whose `workdir` is one of them, or one run from your home folder without a `workdir`, stops before anything starts. `cd` into a project folder first. (A top-level work folder such as `/app` in a container is fine.)
 
-**Skill folders are read-only.** A skill's folder (its instructions and helper files) may be read but not changed: Claude Code is refused file edits there, and Codex gets no write access to it. Gemini and Copilot are told.
+**Skill folders are read-only.** A skill's folder (its instructions and helper files) may be read but not changed: Claude Code is refused file edits there, and Codex gets no write access to it. Gemini and Copilot are told. A skill's folder isn't checked after the step: its own scripts may write caches there. A skill the work folder is in, or one inside the work folder, is left as part of the project.
 
 **Read-only folders.** `{"path": "../data", "read_only": true}` in `dirs` (or `--read-dir ../data`) gives a folder the agent may read but not change. Claude Code blocks file edits there, and Codex's sandbox keeps it read-only. Gemini and Copilot have no such setting: the agent is told, auto warns, and auto checks the folder after each step. If the agent changed anything there, the step fails, with no retry (see [flow format](../technical/flow-format.md)).
 

@@ -157,6 +157,9 @@ pub struct Plan {
     /// Read-only folders the agent's CLI keeps from file edits, but not
     /// from the shell commands the flow allows (Claude Code).
     pub commands_unchecked: bool,
+    /// Skill folders, given read-only as far as the CLI allows (an edit
+    /// deny rule, no writable folder flag), but never checked after a step.
+    pub skill_dirs: Vec<PathBuf>,
     /// The flow takes live notes (`auto note`); `false` when it sets
     /// `"live_notes": false`.
     pub live_notes: bool,
@@ -180,9 +183,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         );
     }
     // The agent reaches everything in its work folder (and may change it
-    // under `edits`): never the filesystem root, a top-level folder, the
-    // home folder or a credentials folder, as for any folder auto shares.
-    if let Some(why) = unshareable(&workdir) {
+    // under `edits`): never the filesystem root, the home folder (or above)
+    // or a credentials folder. A top-level folder is fine here (`/app` in a
+    // container): unlike a shared folder, it is where the work is.
+    if let Some(why) = crate::access::unsafe_workdir(&workdir) {
         bail!(
             "won't run the agent in {}: {why}, and the agent could reach everything in it — \
              cd into a project folder first, or set the flow's \"workdir\" to one",
@@ -534,7 +538,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     let capped = opts.max_cost.or(flow.max_cost).is_some();
     let Gaps {
         read_only: read_only_gaps,
-        mut unenforced,
+        unenforced,
         commands_unchecked,
         other: gaps,
     } = capability_gaps(adapter.as_deref(), &brand, &base, &workdir, writes, capped);
@@ -558,22 +562,22 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // allows (Claude Code: an edit deny rule; Codex reads any folder, so it
     // gets no writable `--add-dir`). The preamble tells the agent too, so
     // no warning: these are auto's own folders, not ones the user named.
+    // Not checked after the step: a skill's own scripts may write caches
+    // there, and that is no reason to fail the agent's work.
+    let mut skill_dirs: Vec<PathBuf> = Vec::new();
     for dir in skills.iter().filter_map(|s| s.dir.clone()) {
-        // A skill inside the work folder is part of the project the agent
-        // works on (a repository that carries its own skills): left as is.
+        // A skill inside the work folder, or one the work folder is inside
+        // (working on the skill itself), is part of the project the agent
+        // works on: left as is.
         if base.read_only_dirs.contains(&dir)
             || dir.starts_with(&workdir)
+            || workdir.starts_with(&dir)
             || adapter.as_ref().is_some_and(|a| !a.can_share(&dir))
         {
             continue;
         }
         base.read_only_dirs.push(dir.clone());
-        let gap = adapter.as_ref().map_or(Some(()), |a| {
-            a.read_only_gap(&dir, &base, &workdir).map(drop)
-        });
-        if gap.is_some() {
-            unenforced.push(dir);
-        }
+        skill_dirs.push(dir);
     }
     let large = large_files(&workdir, &targets);
     let extras = Extras {
@@ -656,6 +660,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         create_dirs,
         unenforced,
         commands_unchecked,
+        skill_dirs,
         live_notes: flow.live_notes != Some(false),
     })
 }
@@ -770,13 +775,21 @@ pub fn needs_target(body: &str) -> bool {
 /// the check or a variable default (one `given` doesn't replace) uses
 /// `{{path}}` or `{{files}}`, which would be empty without one.
 pub fn uses_targets(flow: &Flow, prompts: &[(String, String)], given: &[(String, String)]) -> bool {
+    // Not the check: `pytest {{files}}` with no files runs the whole suite,
+    // as it always did. A variable counts where these use it.
+    let used = |name: &str| {
+        let ph = format!("{{{{{name}}}}}");
+        prompts.iter().any(|(_, body)| body.contains(&ph))
+            || flow.outputs.iter().any(|o| o.contains(&ph))
+            || flow.dirs.iter().any(|d| d.path.contains(&ph))
+    };
     prompts.iter().any(|(_, body)| needs_target(body))
         || flow.outputs.iter().any(|o| needs_target(o))
         || flow.dirs.iter().any(|d| needs_target(&d.path))
-        || flow.check.as_deref().is_some_and(needs_target)
         || flow.vars.iter().any(|v| {
             !given.iter().any(|(k, _)| *k == v.name)
                 && v.default.as_deref().is_some_and(needs_target)
+                && used(&v.name)
         })
 }
 

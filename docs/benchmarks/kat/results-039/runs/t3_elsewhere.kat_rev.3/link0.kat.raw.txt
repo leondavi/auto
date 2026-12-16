@@ -1,0 +1,30 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY to ISO with day and month swapped (d[1] as month, d[2] as day). This produces invalid dates for days over 12 and silently wrong months for days of 12 or less. The fix is a one-line change in the printf.",
+  "claims": [
+    {"claim": "import.sh formats the output as year, d[1] as month, d[2] as day, which swaps day and month for the DD/MM/YYYY export.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "first field used as month, second as day"}
+    ]},
+    {"claim": "import.sh's own header comment says the export is DD/MM/YYYY.", "evidence": [
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input order"}
+    ]},
+    {"claim": "The CSV has day-first dates, including days over 12.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "15 is the day, 12 the month"}
+    ]},
+    {"claim": "The log shows the resulting month-out-of-range errors for the swapped dates.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "day 15 treated as month"}
+    ]},
+    {"claim": "schedule.sh just validates each date and prints it, so it is not the cause.", "evidence": [
+      {"path": "lib/schedule.sh", "exact": "if valid_iso \"$date\"; then", "shows": "invalid dates are only skipped"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "2/12, 4/12 and 9/12 are emitted as 2026-02-12, 2026-04-12 and 2026-09-12 (wrong months, valid dates), which explains the 'don't look right' output.", "test": "sh bin/remind.sh imports/team-december.csv and inspect the REMIND lines"}
+  ],
+  "open_questions": ["Whether other callers or imports rely on the current d[1]/d[2] order. Only imports/team-december.csv exists in the repo."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: change the printf argument order to d[3], d[2], d[1]"}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "only read the 'invalid' matches, not the full log"}
+  ]
+}

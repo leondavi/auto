@@ -151,6 +151,13 @@ impl Seal {
         changed(&self.files, &stat_walk(&self.dir, self.limit).0)
     }
 
+    /// Take the folder as it is now, as the state to compare with next.
+    pub fn retake(&mut self) {
+        let (files, capped) = stat_walk(&self.dir, self.limit);
+        self.files = files;
+        self.capped = capped;
+    }
+
     /// The most files compared (all of them unless [`Seal::capped`]).
     pub fn limit(&self) -> usize {
         self.limit
@@ -160,6 +167,16 @@ impl Seal {
 /// Every file under `dir` (symlinks not followed) with a hash of its size
 /// and modification time, in path order, at most `limit` of them; and
 /// whether there were more.
+/// Folders a read-only check leaves out: git's own, and caches written by
+/// running code or tests there (Python's bytecode, test and lint caches).
+const UNSEALED: &[&str] = &[
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+];
+
 fn stat_walk(dir: &Path, limit: usize) -> (Vec<(PathBuf, u64)>, bool) {
     let mut files = Vec::new();
     let mut capped = false;
@@ -178,7 +195,9 @@ fn stat_walk(dir: &Path, limit: usize) -> (Vec<(PathBuf, u64)>, bool) {
             if let Ok(rd) = std::fs::read_dir(&p) {
                 let mut children: Vec<PathBuf> = rd
                     .flatten()
-                    .filter(|e| e.file_name() != ".git")
+                    // `.git` (git status rewrites its index) and caches
+                    // that running code or tests writes as a side effect.
+                    .filter(|e| !UNSEALED.iter().any(|n| e.file_name() == *n))
                     .map(|e| e.path())
                     .collect();
                 // Popped in path order, so the files kept under the limit

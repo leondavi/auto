@@ -165,7 +165,17 @@ fn unfinished(r: &&RunRecord) -> bool {
 pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<&'r RunRecord> {
     let Some(q) = query else {
         let here = std::env::current_dir().context("reading current directory")?;
-        let inside = |r: &&RunRecord| !r.cwd.is_empty() && Path::new(&r.cwd).starts_with(&here);
+        // From the home folder (or above), "inside" is every project: only
+        // a run started right here counts then.
+        let broad = crate::access::too_broad(&here);
+        let inside = |r: &&RunRecord| {
+            !r.cwd.is_empty()
+                && if broad {
+                    Path::new(&r.cwd) == here
+                } else {
+                    Path::new(&r.cwd).starts_with(&here)
+                }
+        };
         if let Some(r) = records.iter().filter(unfinished).find(inside) {
             return Ok(r);
         }

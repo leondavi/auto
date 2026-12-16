@@ -1,0 +1,35 @@
+{
+  "summary": "The totals in merge are correct; the wrong order comes from lib/rank.sh, where sort uses default whitespace field splitting. Names with spaces put a non-numeric word in the points key, so Ana Lima (105), Carla (57) and Femi (31) sort as if they had 0 points.",
+  "claims": [
+    {"claim": "Ana Lima's total is 105 across the three games, which is the correct top score.", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess points for Ana"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go points for Ana"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi points for Ana; 40+35+30=105"}
+    ]},
+    {"claim": "rank.sh sorts with `sort -k2,2nr -k1,1` and no -t separator, so fields are split on whitespace, not on the tab.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "the sort key has no field separator"}
+    ]},
+    {"claim": "load.sh emits names with their spaces intact, separated from points by a tab, so the names are not split earlier in the pipeline.", "evidence": [
+      {"path": "lib/load.sh", "exact": "s/^[[:space:]]*\\(.*[^[:space:]]\\)[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\)$/\\1$tab\\2/", "shows": "name group captures the full name, then a tab before the points"}
+    ]},
+    {"claim": "merge.sh adds points per player name correctly with the tab-separated input.", "evidence": [
+      {"path": "lib/merge.sh", "exact": "NF == 2 && $2 ~ /^[0-9]+$/ { pts[$1] += $2; next }", "shows": "totals are summed per full name"}
+    ]},
+    {"claim": "rank.sh's own comment says the order should be most points first, ties alphabetical, which is the intended behaviour.", "evidence": [
+      {"path": "lib/rank.sh", "exact": "Order players by points, most first; ties keep alphabetical order.", "shows": "intended ordering"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix belongs in lib/rank.sh: use a tab separator, e.g. `sort -t \"$(printf '\\t')\" -k2,2nr -k1,1` (or -t with a literal tab), so the key is the points field and the name is the whole first field.", "test": "Pipe `printf 'Ana Lima\\t105\\nEli\\t38\\n'` through lib/rank.sh and confirm Ana Lima comes first; then run sh repro.sh and check the order is Ana 105, Bo 69, Dee 69, Carla 57, Eli 38, Femi 31."},
+    {"claim": "Tie order for Bo and Dee (both 69) depends on sorting the full name; with the current bug the tie-break uses only the first word, which would also be wrong for names sharing a first word.", "test": "After the fix, confirm Bo precedes Dee and that the tie-break uses the whole name field."}
+  ],
+  "open_questions": [
+    "Whether the repo has other tests or expected-output files for the leaderboard; none were found in the file list (only results/*.txt and repro.sh)."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "the sort key is parsed with default whitespace splitting, which causes the wrong order"}
+  ],
+  "not_examined": [
+    {"path": "results/*.txt header lines", "reason": "only grepped for player names; the comment and blank-line handling in load.sh was read but the raw files were not read in full"}
+  ]
+}

@@ -517,8 +517,6 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             }
             sealed.push(seal);
         }
-        let seals: Vec<&crate::tree::Seal> =
-            sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
         // A streamed run shows the plan's warnings in its header; a captured
         // one (or a fallback agent) must still say which read-only folders
         // aren't enforced, and what else this agent can't do of the run.
@@ -591,6 +589,8 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 Some((c, r)) => (Some(c), r),
                 None => (None, false),
             };
+            let seals: Vec<&crate::tree::Seal> =
+                sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
@@ -630,6 +630,11 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             if sealed_broken || ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
                 let last = attempts.last().map(|a| a.brand.clone());
                 return finish(ctx, targets, last, attempts, started, &label);
+            }
+            // The folders passed; what the check wrote there since (a test
+            // run's caches) is not the next attempt's doing.
+            for s in sealed.iter_mut().filter(|s| guarded.contains(&s.dir)) {
+                s.retake();
             }
             if attempt <= ctx.retries {
                 let delay = ctx.retry_delay * 2u32.saturating_pow(attempt - 1);
@@ -1588,7 +1593,9 @@ pub fn folders_line(plan: &Plan) -> Option<String> {
             .read_only_dirs
             .iter()
             .map(|d| {
-                let how = if plan.unenforced.contains(d) {
+                let how = if plan.skill_dirs.contains(d) {
+                    "a skill's folder; the agent is told not to change it".to_string()
+                } else if plan.unenforced.contains(d) {
                     format!(
                         "not enforced by {}; auto checks it after the step",
                         plan.brand

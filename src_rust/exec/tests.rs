@@ -918,6 +918,53 @@ fn read_only_run_after(
     (run(&ws, &cat, &flow, &base, &x).unwrap(), root)
 }
 
+#[test]
+fn a_writable_folder_inside_a_read_only_one_may_be_written() {
+    let (ws, root) = fixture(
+        "ro-nested",
+        "cat > /dev/null; echo r > ../ref/out/report.md; echo done",
+    );
+    fs::create_dir_all(root.join("ref/out")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true},{"path":"../ref/out"}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("r").unwrap(), &base, &retrying()).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+}
+
+#[test]
+fn what_a_check_writes_in_a_read_only_folder_isnt_blamed_on_the_retry() {
+    // The check writes a log into the read-only folder and fails once; the
+    // retry's agent changes nothing there and must pass.
+    let (ws, root) = fixture(
+        "ro-check",
+        "cat > /dev/null; if [ -e tried ]; then touch flag; fi; touch tried; echo ok",
+    );
+    fs::create_dir_all(root.join("ref")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}],"check":"date >> ../ref/check.log; test -e flag"}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, cat.flow("r").unwrap(), &base, &retrying()).unwrap();
+    assert!(r.ok, "{:?}", r.failure_summary());
+    assert_eq!(r.units[0].attempts.len(), 2);
+}
+
 fn retrying() -> ExecOptions {
     ExecOptions {
         retries: Some(2),
@@ -1754,7 +1801,6 @@ fn target_placeholders_outside_prompts_need_a_target() {
     for json in [
         r#"{"prompts":[{"inline":"hi"}],"outputs":["{{path}}.md"]}"#,
         r#"{"prompts":[{"inline":"hi"}],"outputs":["{{out}}"],"vars":{"out":{"default":"{{path}}.review.md"}}}"#,
-        r#"{"prompts":[{"inline":"hi"}],"check":"wc -l {{files}}"}"#,
     ] {
         let err = plan_of(&ws, &root, json, RunOptions::default()).unwrap_err();
         assert!(
@@ -1765,6 +1811,15 @@ fn target_placeholders_outside_prompts_need_a_target() {
             "{json}: {err:#}"
         );
     }
+    // A check alone needs none: `pytest {{files}}` with no files runs the
+    // whole suite.
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":[{"inline":"hi"}],"check":"wc -l {{files}}"}"#,
+        RunOptions::default(),
+    )
+    .unwrap();
     // A --var in place of the default needs none.
     let given = RunOptions {
         vars: vec![("out".into(), root.join("work/o.md").display().to_string())],
@@ -1806,11 +1861,19 @@ fn the_work_folder_is_never_the_root_or_the_home_folder() {
             "{err:#}"
         );
     }
-    // A folder of its own (here in the temp folder) is fine.
+    // A folder of its own (here in the temp folder) is fine, and so is a
+    // top-level one (`/app` in a container).
     plan_of(
         &ws,
         &root,
         r#"{"prompts":["p"],"workdir":"work"}"#,
+        on_a(&root),
+    )
+    .unwrap();
+    plan_of(
+        &ws,
+        &root,
+        r#"{"prompts":["p"],"workdir":"/usr"}"#,
         on_a(&root),
     )
     .unwrap();
