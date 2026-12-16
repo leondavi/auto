@@ -131,8 +131,9 @@ pub fn diff_stat(dir: &Path, sha: &str) -> String {
     git(dir, &["diff", "--stat", &format!("{sha}..HEAD")]).unwrap_or_default()
 }
 
-/// A fingerprint of the tree: HEAD plus the status listing. It changes
-/// whenever anything outside `.auto/` changes.
+/// A fingerprint of the tree: HEAD plus the status listing, the diff and
+/// the content of the files git has no diff for. It changes whenever
+/// anything outside `.auto/` changes.
 pub fn fingerprint(dir: &Path) -> String {
     fingerprint_without(dir, &[])
 }
@@ -148,17 +149,65 @@ pub fn fingerprint_without(dir: &Path, leave_out: &[String]) -> String {
         .map(|(c, p)| format!("{c} {p}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let mut diff_args = vec!["diff", "HEAD"];
-    if !pathspecs.is_empty() {
-        diff_args.push("--");
-        diff_args.extend(pathspecs.iter().map(String::as_str));
+    let head = head(dir);
+    let diff = match head {
+        Some(_) => {
+            let mut diff_args = vec!["diff", "HEAD"];
+            if !pathspecs.is_empty() {
+                diff_args.push("--");
+                diff_args.extend(pathspecs.iter().map(String::as_str));
+            }
+            git(dir, &diff_args).unwrap_or_default()
+        }
+        None => String::new(),
+    };
+    // An untracked file lists as `??` however often it is edited, and with
+    // no commit yet there is no diff at all: their content counts instead.
+    // (Only appended when there is some, so a fingerprint taken by an
+    // earlier version of a tree without such files still matches.)
+    let mut text = format!("{filtered}\n{diff}");
+    let contents = content_hashes(dir, &pathspecs, head.is_none());
+    if !contents.is_empty() {
+        text.push('\n');
+        text.push_str(&contents);
     }
-    let diff = git(dir, &diff_args).unwrap_or_default();
-    format!(
-        "{}:{}",
-        head(dir).unwrap_or_default(),
-        fnv(&format!("{filtered}\n{diff}"))
-    )
+    format!("{}:{}", head.unwrap_or_default(), fnv(&text))
+}
+
+/// Each untracked, not ignored file (and with `tracked`, each tracked one)
+/// outside `.auto/`, with a hash of its content (large files by size and
+/// time, as [`crate::tree`] does), one per line; at most
+/// [`crate::tree::LIMIT`] files.
+fn content_hashes(dir: &Path, pathspecs: &[String], tracked: bool) -> String {
+    let mut args = vec![
+        "-c",
+        "core.quotePath=false",
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+    ];
+    if tracked {
+        args.push("--cached");
+    }
+    if !pathspecs.is_empty() {
+        args.push("--");
+        args.extend(pathspecs.iter().map(String::as_str));
+    }
+    let Some(out) = git(dir, &args) else {
+        return String::new();
+    };
+    let mut paths: Vec<&str> = out
+        .split('\0')
+        .filter(|p| !p.is_empty() && !p.starts_with(".auto/"))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+        .into_iter()
+        .take(crate::tree::LIMIT)
+        .map(|p| format!("{p}\0{:016x}\n", crate::tree::hash_file(&dir.join(p))))
+        .collect()
 }
 
 /// Pathspecs for the whole tree but `leave_out` (taken literally, so no

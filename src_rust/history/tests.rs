@@ -33,6 +33,7 @@ fn unit(ok: bool, brand: &str, attempts: &[(&str, u32)]) -> UnitReport {
                 steps: vec![],
                 check: None,
                 rechecked: false,
+                read_only_changed: Vec::new(),
             })
             .collect(),
     }
@@ -94,6 +95,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
         }],
         check: None,
         rechecked: false,
+        read_only_changed: Vec::new(),
     };
     let claude = Usage {
         input_tokens: Some(300),

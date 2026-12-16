@@ -125,7 +125,7 @@ pub struct Plan {
     /// (never while planning, so `--dry-run` changes nothing).
     pub create_dirs: Vec<PathBuf>,
     /// Read-only folders the agent's CLI can't keep read-only: the agent
-    /// is only told not to change them.
+    /// is told not to change them, and auto checks them after each step.
     pub unenforced: Vec<PathBuf>,
     /// Read-only folders the agent's CLI keeps from file edits, but not
     /// from the shell commands the flow allows (Claude Code).
@@ -478,7 +478,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         };
         if let Some(why) = gap {
             warnings.push(format!(
-                "{} is meant to be read-only, but {why} — the agent is only told not to change it",
+                "{} is meant to be read-only, but {why} — auto checks it after each step and fails the step if it changed",
                 dir.display()
             ));
             unenforced.push(dir.clone());

@@ -81,6 +81,10 @@ pub struct Attempt {
     /// they are (the check, `outputs` and `must_edit`).
     #[serde(skip_serializing_if = "is_false")]
     pub rechecked: bool,
+    /// Files the attempt changed in read-only folders its agent's CLI
+    /// can't keep read-only (checked after the steps; at most 200).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_only_changed: Vec<String>,
 }
 
 /// What [`UnitReport::failure`] says when a failed unit's attempts hold no
@@ -618,6 +622,7 @@ mod tests {
             steps: vec![],
             check: None,
             rechecked: false,
+            read_only_changed: Vec::new(),
         }];
         u
     }

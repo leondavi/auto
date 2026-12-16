@@ -8,6 +8,9 @@
 //! out, so running `cargo build` or `git status` isn't an edit, and a test
 //! log a step wrote stays citable (KAT notes it instead). Elsewhere every
 //! file counts, except in `.git`, `node_modules` and `target`.
+//!
+//! A read-only folder the agent's CLI can't protect is different: every
+//! file in it counts, so it gets a [`Seal`] instead.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -106,6 +109,103 @@ pub fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
     out
 }
 
+/// What a read-only folder held before a step, for telling afterwards
+/// whether the step changed it when the agent's CLI can't keep it
+/// read-only. Every file counts, ignored by git or not (only `.git`
+/// itself is left out: `git status` rewrites its index), each recorded by
+/// size and modification time: nothing is read, so a large folder costs
+/// one walk.
+#[derive(Debug, Clone)]
+pub struct Seal {
+    pub dir: PathBuf,
+    files: Vec<(PathBuf, u64)>,
+    limit: usize,
+    /// The folder holds more files than the limit ([`LIMIT`]): only the
+    /// first ones, in path order, are compared.
+    pub capped: bool,
+}
+
+/// A [`Seal`] of each folder in `dirs`.
+pub fn seal(dirs: &[PathBuf]) -> Vec<Seal> {
+    seal_up_to(dirs, LIMIT)
+}
+
+/// [`seal`], comparing at most `limit` files per folder.
+pub(crate) fn seal_up_to(dirs: &[PathBuf], limit: usize) -> Vec<Seal> {
+    dirs.iter()
+        .map(|d| {
+            let (files, capped) = stat_walk(d, limit);
+            Seal {
+                dir: d.clone(),
+                files,
+                limit,
+                capped,
+            }
+        })
+        .collect()
+}
+
+impl Seal {
+    /// The files added, removed or written since the seal was taken.
+    pub fn changed(&self) -> Vec<PathBuf> {
+        changed(&self.files, &stat_walk(&self.dir, self.limit).0)
+    }
+
+    /// The most files compared (all of them unless [`Seal::capped`]).
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+}
+
+/// Every file under `dir` (symlinks not followed) with a hash of its size
+/// and modification time, in path order, at most `limit` of them; and
+/// whether there were more.
+fn stat_walk(dir: &Path, limit: usize) -> (Vec<(PathBuf, u64)>, bool) {
+    let mut files = Vec::new();
+    let mut capped = false;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        // The folder itself may be a link to one; nothing inside is followed.
+        let meta = if p == dir {
+            std::fs::metadata(&p)
+        } else {
+            std::fs::symlink_metadata(&p)
+        };
+        let Ok(meta) = meta else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                let mut children: Vec<PathBuf> = rd
+                    .flatten()
+                    .filter(|e| e.file_name() != ".git")
+                    .map(|e| e.path())
+                    .collect();
+                // Popped in path order, so the files kept under the limit
+                // are the same ones every time.
+                children.sort_by(|a, b| b.cmp(a));
+                stack.extend(children);
+            }
+            continue;
+        }
+        if files.len() == limit {
+            capped = true;
+            break;
+        }
+        let hash = if meta.file_type().is_symlink() {
+            let to = std::fs::read_link(&p).unwrap_or_default();
+            fnv(to.as_os_str().as_encoded_bytes())
+        } else if meta.is_file() {
+            stat_hash(&meta)
+        } else {
+            SPECIAL
+        };
+        files.push((p, hash));
+    }
+    files.sort();
+    (files, capped)
+}
+
 /// The files whose content differs between two fingerprints: changed,
 /// added or removed.
 pub fn changed(before: &[(PathBuf, u64)], after: &[(PathBuf, u64)]) -> Vec<PathBuf> {
@@ -129,27 +229,60 @@ pub fn changed(before: &[(PathBuf, u64)], after: &[(PathBuf, u64)]) -> Vec<PathB
 /// the largest file's size in memory. Any write changes the time.
 const CONTENT_LIMIT: u64 = 8 * 1024 * 1024;
 
+/// What a path that is neither a regular file nor a symlink hashes as
+/// (a FIFO, a device, a socket, a folder): never opened, since reading a
+/// FIFO or `/dev/zero` never ends.
+const SPECIAL: u64 = 1;
+
 /// FNV-1a over the file's bytes (stable across Rust versions), or over its
 /// size and modification time when it is large; a fixed value for a file
-/// that can't be read.
-fn hash_file(path: &Path) -> u64 {
-    let Ok(meta) = std::fs::metadata(path) else {
+/// that can't be read. A symlink hashes as where it points, plus its
+/// target's content when that is a regular file; anything else that isn't
+/// a regular file hashes as a fixed value, unread.
+pub(crate) fn hash_file(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return 0;
     };
-    if meta.len() > CONTENT_LIMIT {
-        let mtime = meta
-            .modified()
+    if meta.file_type().is_symlink() {
+        let mut key = b"link:".to_vec();
+        if let Ok(to) = std::fs::read_link(path) {
+            key.extend_from_slice(to.as_os_str().as_encoded_bytes());
+        }
+        if let Some(target) = std::fs::metadata(path)
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
-        let mut key = meta.len().to_le_bytes().to_vec();
-        key.extend_from_slice(&mtime.to_le_bytes());
+            .filter(std::fs::Metadata::is_file)
+        {
+            key.extend_from_slice(&content_hash(path, &target).to_le_bytes());
+        }
         return fnv(&key);
+    }
+    if !meta.is_file() {
+        return SPECIAL;
+    }
+    content_hash(path, &meta)
+}
+
+/// The hash of a regular file, by content or (large) by size and time.
+fn content_hash(path: &Path, meta: &std::fs::Metadata) -> u64 {
+    if meta.len() > CONTENT_LIMIT {
+        return stat_hash(meta);
     }
     match std::fs::read(path) {
         Ok(bytes) => fnv(&bytes),
         Err(_) => 0,
     }
+}
+
+/// A hash of a file's size and modification time: any write changes it.
+fn stat_hash(meta: &std::fs::Metadata) -> u64 {
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut key = meta.len().to_le_bytes().to_vec();
+    key.extend_from_slice(&mtime.to_le_bytes());
+    fnv(&key)
 }
 
 pub fn fnv(bytes: &[u8]) -> u64 {
@@ -231,6 +364,91 @@ mod tests {
         fs::write(dir.join("target/debug/app"), "rebuilt").unwrap();
         let after = fingerprint(std::slice::from_ref(&dir));
         assert_eq!(changed(&before, &after), vec![dir.join("src/main.rs")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A link to `/dev/zero` or a FIFO is never read: either would never
+    /// end (reported as length 0, so not caught by the size limit).
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_not_read() {
+        let dir = std::env::temp_dir().join(format!("auto-tree-special-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.md"), "a").unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero")).unwrap();
+        let made = Command::new("mkfifo")
+            .arg(dir.join("pipe"))
+            .status()
+            .is_ok_and(|s| s.success());
+        // On a thread, so a regression fails the test instead of hanging it.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dir.clone();
+        std::thread::spawn(move || {
+            let f = fingerprint(std::slice::from_ref(&d));
+            let s = seal(std::slice::from_ref(&d));
+            let stamp = crate::history::FileStamp::of(&d.join("zero"));
+            let pipe = crate::history::FileStamp::of(&d.join("pipe"));
+            let _ = tx.send((f, s[0].changed(), stamp, pipe));
+        });
+        let (f, changed_since, stamp, pipe) = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("fingerprinting a special file hung");
+        assert!(f.iter().any(|(p, _)| p.ends_with("zero")), "{f:?}");
+        if made {
+            assert!(f.iter().any(|(p, h)| p.ends_with("pipe") && *h == SPECIAL));
+        }
+        assert!(changed_since.is_empty());
+        assert!(stamp.is_none() && pipe.is_none());
+        // A link to a regular file still follows that file's content.
+        std::os::unix::fs::symlink(dir.join("a.md"), dir.join("to-a")).unwrap();
+        let before = hash_file(&dir.join("to-a"));
+        fs::write(dir.join("a.md"), "b").unwrap();
+        assert_ne!(before, hash_file(&dir.join("to-a")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seal_sees_every_file_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("auto-tree-seal-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("cache")).unwrap();
+        fs::write(dir.join("data.csv"), "1,2").unwrap();
+        fs::write(dir.join("cache/blob"), "x").unwrap();
+        fs::write(dir.join(".gitignore"), "cache/\n").unwrap();
+        git(&dir, &["init", "-q"]);
+        let sealed = seal(std::slice::from_ref(&dir));
+        assert!(!sealed[0].capped);
+        // `git status` may rewrite the index: not a change.
+        git(&dir, &["status"]);
+        assert!(sealed[0].changed().is_empty(), "{:?}", sealed[0].changed());
+        // A file git ignores is still part of a read-only folder.
+        fs::write(dir.join("cache/blob"), "xy").unwrap();
+        fs::write(dir.join("new.txt"), "n").unwrap();
+        assert_eq!(
+            sealed[0].changed(),
+            vec![dir.join("cache/blob"), dir.join("new.txt")]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seal_past_its_limit_compares_the_first_files_only() {
+        let dir = std::env::temp_dir().join(format!("auto-tree-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("b")).unwrap();
+        for f in ["a1", "a2", "b/c", "z"] {
+            fs::write(dir.join(f), "x").unwrap();
+        }
+        let sealed = seal_up_to(std::slice::from_ref(&dir), 3);
+        assert!(sealed[0].capped);
+        assert_eq!(sealed[0].limit(), 3);
+        // Past the limit: not compared.
+        fs::write(dir.join("z"), "changed").unwrap();
+        assert!(sealed[0].changed().is_empty());
+        // Within it: seen.
+        fs::write(dir.join("b/c"), "changed").unwrap();
+        assert_eq!(sealed[0].changed(), vec![dir.join("b/c")]);
         let _ = fs::remove_dir_all(&dir);
     }
 }
