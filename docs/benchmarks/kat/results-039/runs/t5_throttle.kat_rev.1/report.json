@@ -1,0 +1,230 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat_rev",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261216-200619-5810000-3639",
+  "chain_id": "20261216-200619-5810000-3639",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 68769,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "refused": 1,
+    "refused_units": 1,
+    "usage": {
+      "input_tokens": 188588,
+      "output_tokens": 10607,
+      "cost_usd": 0.08346646,
+      "cache_read_tokens": 164776,
+      "cache_write_tokens": 23786
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "sonnet",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work",
+          "size": 5,
+          "hash": "d94a11289f77753b"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261216-200619-5830001-3639",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/history/20261216-200619-5810000-3639.handover/0/kat.json",
+        "raw": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/history/20261216-200619-5810000-3639.handover/0/kat.raw.txt",
+        "bytes": 3890,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 2
+      },
+      "duration_ms": 27967,
+      "usage": {
+        "input_tokens": 65533,
+        "output_tokens": 3231,
+        "cost_usd": 0.075827,
+        "cache_read_tokens": 56050,
+        "cache_write_tokens": 9473
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261216-200619-5830001-3639",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 27824,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 65533,
+            "output_tokens": 3231,
+            "cost_usd": 0.075827,
+            "cache_read_tokens": 56050,
+            "cache_write_tokens": 9473
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 27823,
+            "usage": {
+              "input_tokens": 65533,
+              "output_tokens": 3231,
+              "cost_usd": 0.075827,
+              "cache_read_tokens": 56050,
+              "cache_write_tokens": 9473
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 27822,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 27803,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 65533,
+                      "output_tokens": 3231,
+                      "cost_usd": 0.075827,
+                      "cache_read_tokens": 56050,
+                      "cache_write_tokens": 9473
+                    },
+                    "output": "The limiter is not too strict. The bug is in how client ids become bucket names, in `lib/clientid.sh`.\n\n`bucket_of` lowercases the id and then runs `${id%%-*}`, which drops everything after the first dash. `customer-prod` and `customer-test` therefore both become the bucket `customer`, and they share one limit of 10 per minute. The same thing happens to `zeta-prod` and `zeta-staging`, which both become `zeta`, and the log shows 429s for both. `lib/limiter.sh` (LIMIT=10, 60 s fixed window) looks correct, so the limit should stay at 10.\n\nThe comment in `clientid.sh` says the dash-stripping exists for SDK release suffixes (\"mobile-ios\" -> \"mobile\"). The log shows `mobile-ios` and `mobile-android`, which may be two separate clients, not release suffixes of one. I didn't check whether any real release suffixes exist, or whether `mobile-*` ids should be merged.\n\nI didn't run `bin/serve.sh` to reproduce this, and I changed no files.\n\n**Where the fix belongs:** `bucket_of` in `lib/clientid.sh`. Keep the lowercasing. Stop collapsing at the first dash, so that distinct environments get distinct buckets. Then decide what to do with the release-suffix case, for example by stripping only a version-like suffix, or by not stripping at all if no such ids exist. To check the fix, replay a requests file with 10 requests each for `customer-prod` and `customer-test` in one minute. All 20 should return 200, and an 11th request from either id should return 429.\n\n```kat\n{\n  \"summary\": \"Limiter is correct (10/min); bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (also zeta-prod/zeta-staging) share one bucket 'customer' and exhaust the limit together.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of truncates the client id at the first dash, merging distinct clients that share a prefix.\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"everything after first dash dropped\"}\n    ]},\n    {\"claim\": \"The limiter itself enforces 10 per 60s per bucket, matching the plan; it is keyed on the bucket from bucket_of.\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\", \"shows\": \"limit matches plan\"},\n      {\"path\": \"bin/serve.sh\", \"exact\": \"bucket=$(bucket_of \\\"$client\\\")\", \"shows\": \"limiter keyed by bucket_of\"}\n    ]},\n    {\"claim\": \"Both customer environments and both zeta environments get 429s in the log.\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=customer-prod path=/v2/items status=429\", \"shows\": \"customer-prod throttled\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=customer-test path=/v2/items status=429\", \"shows\": \"customer-test throttled\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=zeta-staging path=/v2/orders status=429\", \"shows\": \"zeta-staging throttled too\"}\n    ]},\n    {\"claim\": \"The comment justifying the dash-stripping refers to SDK release suffixes, but the log shows mobile-ios and mobile-android, which may be separate clients.\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"some\\n# SDKs append a release suffix after a dash\", \"shows\": \"stated intent of the stripping\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"client=mobile-android\", \"shows\": \"dash ids in use\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Dash-stripping was introduced recently (Tuesday) and caused the regression; git history has only one commit, so this is unconfirmed.\", \"test\": \"Check git log; replay 11 requests across customer-prod and customer-test within 60s through sh bin/serve.sh and see the 11th get 429.\"},\n    {\"claim\": \"No real release-suffix ids exist, so the bucket could simply be the lowercased full id.\", \"test\": \"List distinct client= values in logs/gateway.log and look for version-like suffixes.\"}\n  ],\n  \"open_questions\": [\"Should mobile-ios and mobile-android share one bucket (intended suffix merge) or be separate?\"],\n  \"next_focus\": [\n    {\"path\": \"lib/clientid.sh\", \"why\": \"Fix bucket_of: keep lowercasing, stop collapsing at first dash.\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"logs/gateway.log\", \"reason\": \"large; only searched for 429 and client names, not the full list of distinct clients\"}\n  ]\n}\n```",
+                    "session": "d1fe2b7d-7fea-4d04-9e4f-08aed94a52ba",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work && claude --resume d1fe2b7d-7fea-4d04-9e4f-08aed94a52ba"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-200619-5830001-3639"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "haiku",
+      "inputs": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work",
+          "size": 5,
+          "hash": "dcc953294938d2e8"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261216-200647-5860002-3639",
+      "handover": [
+        "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+      ],
+      "duration_ms": 40753,
+      "usage": {
+        "input_tokens": 123055,
+        "output_tokens": 7376,
+        "cost_usd": 0.00763946,
+        "cache_read_tokens": 108726,
+        "cache_write_tokens": 14313
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261216-200647-5860002-3639",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 40617,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "refused": 1,
+          "refused_units": 1,
+          "usage": {
+            "input_tokens": 123055,
+            "output_tokens": 7376,
+            "cost_usd": 0.00763946,
+            "cache_read_tokens": 108726,
+            "cache_write_tokens": 14313
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 40616,
+            "usage": {
+              "input_tokens": 123055,
+              "output_tokens": 7376,
+              "cost_usd": 0.00763946,
+              "cache_read_tokens": 108726,
+              "cache_write_tokens": 14313
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 40615,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 40615,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 123055,
+                      "output_tokens": 7376,
+                      "cost_usd": 0.00763946,
+                      "cache_read_tokens": 108726,
+                      "cache_write_tokens": 14313
+                    },
+                    "output": "I changed `lib/clientid.sh`; the cause is `bucket_of`, which cut every client id at its first dash, so `customer-prod`, `customer-test`, `zeta-prod` and `zeta-staging` all shared the bucket `customer`/`zeta` and used up one 10/min limit together. The fix keeps the full id and only drops a trailing release-style segment (`-ios`, `-android`, `-v2`, `-2024`); the limiter in `lib/limiter.sh` is unchanged at 10/min. I could not run the replay test because writing a test file to `/tmp` was refused, so this is verified by reading only. One thing to confirm: `mobile-ios` and `mobile-android` are still merged into `mobile` per the comment's intent, but if they are separate clients they should be split.",
+                    "session": "c80ff6cb-0837-4b24-83a8-39395fd136f7",
+                    "resume": "cd /private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.1/work && claude --resume c80ff6cb-0837-4b24-83a8-39395fd136f7",
+                    "denied": [
+                      "Write(/tmp/throttle_test_reqs.txt)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261216-200647-5860002-3639"
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, merging distinct clients (customer-prod/customer-test, zeta-prod/zeta-staging) into one 10/min bucket. The limiter itself is correct; the fix belongs in clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the id at the first dash, so customer-prod and customer-test both map to 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after first dash"}
+    ]},
+    {"claim": "The limiter is a plain fixed window of 10 per bucket per 60s; it is not too strict relative to the plan.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"}
+    ]},
+    {"claim": "The server buckets by bucket_of(client), so the shared bucket is what gets throttled.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket derived from client id"}
+    ]},
+    {"claim": "The log shows 429s for both customer-test and customer-prod, and for both zeta-staging and zeta-prod.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Individually, customer-prod and customer-test stay under 10/min, and only their combined traffic exceeds the limit.", "test": "Use awk to count requests per client per 60s window in logs/gateway.log, before and after the first 429 at line 1528."},
+    {"claim": "Other clients with dashes, such as mobile-ios and mobile-android, are also merged, which may or may not be intended.", "test": "List the distinct client= values in the log and decide which suffixes are real release suffixes."}
+  ],
+  "open_questions": ["What rule defines a release suffix (for example, ios or android versus prod, test or staging)? It is not stated in the repo."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of so only genuine release suffixes are stripped, keeping lowercasing."},
+    {"path": "bin/serve.sh", "why": "Use it to replay requests and verify the fix."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "Only the first 15 lines and the first 8 429 lines were read; distinct client ids were not enumerated."}
+  ]
+}

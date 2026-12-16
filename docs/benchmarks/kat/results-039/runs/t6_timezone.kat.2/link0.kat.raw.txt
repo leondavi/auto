@@ -1,0 +1,44 @@
+{
+  "summary": "The report uses the UTC day as every store's window because day_window computes the store offset but never applies it. Sydney's total is therefore summed over the wrong 24 hours. The float rounding warnings are too small to explain the shortfall. The fix belongs in lib/window.sh, but I could not run the script to confirm the corrected total.",
+  "claims": [
+    {"claim": "day_window reads the store offset but never uses it; start is the raw UTC midnight and end is start plus 86400", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight plus one day; offset is not applied to start or end"}
+    ]},
+    {"claim": "The logged SYD window starts at UTC midnight of 2026-12-03 (1796256000), not at local midnight, even though tz_offset=39600 was logged", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "offset 39600 logged but start equals UTC midnight; correct local start would be 1796216400"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, so the behaviour contradicts the documented intent", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "documented intent that the window should follow the store's local day"}
+    ]},
+    {"claim": "The SYD total in the log is 141236.17 over 48 rows", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged SYD result for the run; I could not verify it against the data"}
+    ]},
+    {"claim": "Float drift warnings are around 0.001 per partial, which is too small to explain a large shortfall", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000717 in partial (rounded at end)", "shows": "rounding error is about a tenth of a cent per partial"}
+    ]},
+    {"claim": "sum_amounts adds floats in awk and rounds once with %.2f, and a TODO flags rounding as unchecked", "evidence": [
+      {"path": "lib/sum.sh", "exact": "TODO(finance): check rounding; awk adds floats and %.2f rounds once at the end.", "shows": "rounding concern is known but unverified; the fix would be integer-cent summing"}
+    ]},
+    {"claim": "The log's window line includes tz_offset, but the current report.sh window echo does not print it, so the log may come from a different script version", "evidence": [
+      {"path": "bin/report.sh", "exact": "echo \"window store=$store start=$start end=$end\" >&2", "shows": "current format has no tz_offset field"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing day_window to use start = day - offset, with end = start + 86400, makes SYD's 2026-12-03 window [1796216400, 1796302800) and corrects its total", "test": "Run sh bin/report.sh SYD 1796256000 before and after the change and compare the window and total; cross-check against the till figure"},
+    {"claim": "The shortfall comes from the window, not from rounding, because the UTC day misses the first 11 local hours of the store's day", "test": "Sum SYD rows in [1796216400, 1796302800) and in [1796256000, 1796342400) directly with awk and compare with the logged 141236.17"}
+  ],
+  "open_questions": [
+    "Do the SYD rows in data/sales.tsv fall in the logged window at all? The sampled timestamps (about 1796084774 to 1796189429) are before 1796256000, which conflicts with rows=48 being logged",
+    "Was the log produced by a different version of report.sh or window.sh (it prints tz_offset)?",
+    "What is the finance till figure for Sydney 2026-12-03, to confirm the corrected total?"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window computes offset but ignores it; start should be day minus offset"},
+    {"path": "bin/report.sh", "why": "passes the UTC midnight day through to day_window and sums rows in [start, end)"},
+    {"path": "data/sales.tsv", "why": "confirm which SYD timestamps exist for the window and whether the logged 48 rows match"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD, window, and drift lines were searched, not the full run"},
+    {"path": "data/sales.tsv", "reason": "only the first 60 SYD rows were displayed; full range not checked"}
+  ]
+}

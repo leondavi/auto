@@ -15,9 +15,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Most files looked at under one folder. A folder this large is noticed
-/// as changed or not, but files past the limit are not compared.
+/// Most files whose content is hashed under one folder. Files past it are
+/// compared by size and modification time instead (up to [`LISTED`]), so
+/// an edit there is still seen without reading them all.
 pub const LIMIT: usize = 20_000;
+/// Most files listed under one folder at all.
+const LISTED: usize = 200_000;
 
 /// Folders skipped outside git (inside git, `.gitignore` decides).
 const SKIP: [&str; 3] = [".git", "node_modules", "target"];
@@ -30,7 +33,7 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| walk(dir));
     out.sort();
-    out.truncate(LIMIT);
+    out.truncate(LISTED);
     out
 }
 
@@ -68,7 +71,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(p) = stack.pop() {
-        if files.len() >= LIMIT {
+        if files.len() >= LISTED {
             break;
         }
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
@@ -96,8 +99,15 @@ pub fn fingerprint(targets: &[PathBuf]) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
     for t in targets {
         if t.is_dir() {
-            out.extend(files(t).into_iter().map(|f| {
-                let h = hash_file(&f);
+            out.extend(files(t).into_iter().enumerate().map(|(i, f)| {
+                // Past the limit, by size and time: no file read, but an
+                // edit still shows (a false "no target file was changed"
+                // costs a paid retry).
+                let h = if i < LIMIT {
+                    hash_file(&f)
+                } else {
+                    std::fs::symlink_metadata(&f).map_or(MISSING_STAT, |m| stat_hash(&m))
+                };
                 (f, h)
             }));
         } else {
@@ -293,6 +303,9 @@ fn content_hash(path: &Path, meta: &std::fs::Metadata) -> u64 {
 }
 
 /// A hash of a file's size and modification time: any write changes it.
+/// [`stat_hash`] of a file that is gone.
+const MISSING_STAT: u64 = 0x9e37_79b9_7f4a_7c15;
+
 fn stat_hash(meta: &std::fs::Metadata) -> u64 {
     let mtime = meta
         .modified()
@@ -317,6 +330,24 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn an_edit_past_the_content_limit_is_still_seen() {
+        let dir = std::env::temp_dir().join(format!("auto-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..=LIMIT {
+            fs::write(dir.join(format!("f{i:05}.txt")), "x").unwrap();
+        }
+        let before = fingerprint(std::slice::from_ref(&dir));
+        assert_eq!(before.len(), LIMIT + 1);
+        // The last file in path order is past the limit.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(dir.join(format!("f{LIMIT:05}.txt")), "changed").unwrap();
+        let after = fingerprint(std::slice::from_ref(&dir));
+        assert_eq!(changed(&before, &after).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_large_file_is_fingerprinted_by_size_and_time() {

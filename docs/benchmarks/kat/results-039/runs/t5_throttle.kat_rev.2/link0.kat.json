@@ -1,0 +1,135 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3433,
+  "max_bytes": 12288,
+  "admitted_at": 1797451605543,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work"
+  ],
+  "git_head": "7fa5637df587",
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, merging distinct clients (customer-prod/customer-test, zeta-prod/zeta-staging) into one 10/min bucket. The limiter itself is correct; the fix belongs in clientid.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the id at the first dash, so customer-prod and customer-test both map to 'customer'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "strips everything after first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter is a plain fixed window of 10 per bucket per 60s; it is not too strict relative to the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The server buckets by bucket_of(client), so the shared bucket is what gets throttled.",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket derived from client id",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows 429s for both customer-test and customer-prod, and for both zeta-staging and zeta-prod.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/benchwork/kat/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Individually, customer-prod and customer-test stay under 10/min, and only their combined traffic exceeds the limit.",
+      "test": "Use awk to count requests per client per 60s window in logs/gateway.log, before and after the first 429 at line 1528."
+    },
+    {
+      "claim": "Other clients with dashes, such as mobile-ios and mobile-android, are also merged, which may or may not be intended.",
+      "test": "List the distinct client= values in the log and decide which suffixes are real release suffixes."
+    }
+  ],
+  "open_questions": [
+    "What rule defines a release suffix (for example, ios or android versus prod, test or staging)? It is not stated in the repo."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of so only genuine release suffixes are stripped, keeping lowercasing."
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "Use it to replay requests and verify the fix."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "Only the first 15 lines and the first 8 429 lines were read; distinct client ids were not enumerated."
+    }
+  ],
+  "notes": []
+}

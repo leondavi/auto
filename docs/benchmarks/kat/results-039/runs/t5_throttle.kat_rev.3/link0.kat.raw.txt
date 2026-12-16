@@ -1,0 +1,29 @@
+{
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one bucket and one 10/min budget. The limiter itself is correct; the fix belongs in clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so different environments of one customer collapse into the same bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after first dash"}
+    ]},
+    {"claim": "The limiter keys its counter on the bucket name and enforces LIMIT=10 per 60 s window, so merged ids share one counter.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state file per bucket"},
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"}
+    ]},
+    {"claim": "The log shows customer-prod and customer-test both getting 429s, and zeta-staging too.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "another affected pair"}
+    ]},
+    {"claim": "The comment says dash suffixes are meant for SDK release suffixes, but the code strips any suffix.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended scope is narrower than the code"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Replaying customer-prod and customer-test requests at 6 per minute each through bin/serve.sh will return 429s because they share a bucket; after the fix it should return all 200s, while 11 requests from a single id in one window still give a 429.", "test": "Build a requests file and run sh bin/serve.sh <file> before and after the fix."}
+  ],
+  "open_questions": ["Which suffixes should still merge? mobile-ios and mobile-android may be meant to merge per the comment, but no version-style suffix appears in the log."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Change bucket_of so environment suffixes stay distinct. Keep lowercasing."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for client ids and 429s. Per-minute counts were not recomputed."}
+  ]
+}

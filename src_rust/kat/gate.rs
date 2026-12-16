@@ -143,6 +143,13 @@ pub struct Gated {
 
 /// [`admit`], keeping the whole packet when it was trimmed.
 pub fn admit_whole(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
+    forget_loaded();
+    let result = admit_whole_inner(raw, ctx);
+    forget_loaded();
+    result
+}
+
+fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
     let refuse = |reason: String| Refused {
         reason,
         notes: vec![],
@@ -284,8 +291,8 @@ fn check(e: &Evidence, ctx: &GateCtx) -> Result<Checked, String> {
     if ctx.self_written.iter().any(|w| real.starts_with(w)) {
         return Err("it was written by this same step, so it can't support its own claim".into());
     }
-    let (bytes, cut_off) = quote::read_capped(&real)?;
-    let norm = quote::normalise(&String::from_utf8_lossy(&bytes));
+    let loaded = load(&real)?;
+    let (bytes, cut_off, norm) = (&loaded.bytes, loaded.cut_off, &loaded.text.norm);
     let mut checked = Checked {
         path: ctx.roots.show(&real),
         file: real.display().to_string(),
@@ -295,7 +302,7 @@ fn check(e: &Evidence, ctx: &GateCtx) -> Result<Checked, String> {
         absent: e.absent.clone(),
         shows: e.shows.clone(),
         size: bytes.len() as u64,
-        hash: crate::history::fnv_hex(&bytes),
+        hash: loaded.hash.clone(),
         changed_during_step: changed_since(&real, ctx.step_started),
         ..Checked::default()
     };
@@ -303,7 +310,7 @@ fn check(e: &Evidence, ctx: &GateCtx) -> Result<Checked, String> {
         if cut_off {
             return Err("the file is too large to show that something is absent".into());
         }
-        if let Some(f) = quote::find(&norm, text, None, None) {
+        if let Some(f) = loaded.text.find(text, None, None) {
             return Err(format!(
                 "it says this is absent, but it is there (line {})",
                 f.lines.0
@@ -311,13 +318,60 @@ fn check(e: &Evidence, ctx: &GateCtx) -> Result<Checked, String> {
         }
         return Ok(checked);
     }
-    let found = quote::find(&norm, q, e.prefix.as_deref(), e.suffix.as_deref())
-        .ok_or_else(|| "the quote is not in the file".to_string())?;
+    let found = loaded
+        .text
+        .find(q, e.prefix.as_deref(), e.suffix.as_deref())
+        .ok_or_else(|| {
+            if cut_off {
+                format!(
+                    "the quote is not in the first {} of the file (auto reads no further) — quote a line from early in it, or cite a smaller file",
+                    size(quote::MAX_READ as usize)
+                )
+            } else {
+                "the quote is not in the file".to_string()
+            }
+        })?;
     checked.lines = Some(found.lines);
     checked.matches = found.count;
     checked.context_held = (e.prefix.is_some() || e.suffix.is_some()) && !found.context_ignored;
-    checked.quoted = cut(&quote::lines(&norm, found.lines), 300);
+    checked.quoted = cut(&quote::lines(norm, found.lines), 300);
     Ok(checked)
+}
+
+/// A cited file as the gate reads it: once per gate run however many
+/// quotes cite it (a large log quoted 100 times was read 100 times).
+struct Loaded {
+    bytes: Vec<u8>,
+    cut_off: bool,
+    text: quote::Text,
+    hash: String,
+}
+
+thread_local! {
+    static LOADED: std::cell::RefCell<std::collections::HashMap<PathBuf, std::rc::Rc<Loaded>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn load(real: &Path) -> Result<std::rc::Rc<Loaded>, String> {
+    if let Some(l) = LOADED.with(|c| c.borrow().get(real).cloned()) {
+        return Ok(l);
+    }
+    let (bytes, cut_off) = quote::read_capped(real)?;
+    let text = quote::Text::new(quote::normalise(&String::from_utf8_lossy(&bytes)));
+    let hash = crate::history::fnv_hex(&bytes);
+    let l = std::rc::Rc::new(Loaded {
+        bytes,
+        cut_off,
+        text,
+        hash,
+    });
+    LOADED.with(|c| c.borrow_mut().insert(real.to_path_buf(), l.clone()));
+    Ok(l)
+}
+
+/// Forget the files read: each gate run reads them as they are now.
+fn forget_loaded() {
+    LOADED.with(|c| c.borrow_mut().clear());
 }
 
 fn changed_since(file: &Path, since: Option<SystemTime>) -> bool {

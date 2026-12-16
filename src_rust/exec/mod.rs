@@ -1332,18 +1332,46 @@ fn identity_env(brand: &str) -> Vec<(String, String)> {
     .collect()
 }
 
+/// The longest `AUTO_TARGETS` value (bytes); see [`env_for`].
+const TARGETS_ENV_MAX: usize = 64 * 1024;
+
 pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
         .iter()
         .map(|t| t.display().to_string())
         .collect();
+    let all = targets.join("\n");
+    // One environment string is capped (128 KiB on Linux): past that the
+    // agent couldn't even start. The whole list goes in a file named by
+    // AUTO_TARGETS_FILE, and AUTO_TARGETS keeps the targets that fit.
+    let mut file_env = None;
+    let listed = if all.len() > TARGETS_ENV_MAX {
+        let file = std::env::temp_dir().join(format!(
+            "auto-targets-{}.txt",
+            crate::history::fnv_hex(all.as_bytes())
+        ));
+        if std::fs::write(&file, &all).is_ok() {
+            file_env = Some(("AUTO_TARGETS_FILE".to_string(), file.display().to_string()));
+        }
+        let mut cut = 0;
+        for t in &targets {
+            if cut + t.len() + 1 > TARGETS_ENV_MAX {
+                break;
+            }
+            cut += t.len() + 1;
+        }
+        all[..cut.saturating_sub(1)].to_string()
+    } else {
+        all
+    };
     let mut env = vec![
         ("AUTO_FLOW".to_string(), plan.flow.clone()),
-        ("AUTO_TARGETS".to_string(), targets.join("\n")),
+        ("AUTO_TARGETS".to_string(), listed),
         ("AUTO_HOME".to_string(), plan.home.display().to_string()),
         child_depth(),
     ];
+    env.extend(file_env);
     if let Some(path) = path_with_auto() {
         env.push(("PATH".to_string(), path));
     }

@@ -743,12 +743,65 @@ pub fn resolve_targets(
                 format!("{base}{}{raw}", std::path::MAIN_SEPARATOR)
             };
             let mut matched = false;
-            for entry in glob::glob(&pattern).with_context(|| format!("bad glob '{raw}'"))? {
-                out.push(entry?);
-                matched = true;
+            let mut unreadable = 0;
+            let mut skipped = 0;
+            // `*` and `**` don't go into hidden folders (`.venv`, `.git`)
+            // or dependency and build folders unless the pattern names
+            // them: `--each '**/*.py'` must not start an agent per file
+            // of a virtual env.
+            let options = glob::MatchOptions {
+                require_literal_leading_dot: true,
+                ..glob::MatchOptions::new()
+            };
+            let named = |dir: &str| raw.contains(dir);
+            // Only the part the pattern matched counts: a project that
+            // itself lives in a folder named `target` is still searched.
+            let literal = {
+                let upto = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
+                let head = Path::new(&pattern[..upto]);
+                let head = if pattern[..upto].ends_with(std::path::MAIN_SEPARATOR) {
+                    head.to_path_buf()
+                } else {
+                    head.parent().map(Path::to_path_buf).unwrap_or_default()
+                };
+                head
+            };
+            for entry in
+                glob::glob_with(&pattern, options).with_context(|| format!("bad glob '{raw}'"))?
+            {
+                match entry {
+                    Ok(p) => {
+                        let rel = p.strip_prefix(&literal).unwrap_or(&p);
+                        let in_skipped = rel.components().any(|c| {
+                            let c = c.as_os_str().to_string_lossy();
+                            GLOB_SKIP.contains(&c.as_ref()) && !named(&c)
+                        });
+                        if in_skipped {
+                            skipped += 1;
+                        } else {
+                            out.push(p);
+                            matched = true;
+                        }
+                    }
+                    // A folder it can't read (a root-owned volume): its
+                    // files are left out, the rest of the run goes on.
+                    Err(_) => unreadable += 1,
+                }
+            }
+            if unreadable > 0 {
+                warnings.push(format!(
+                    "pattern '{raw}': {unreadable} folder(s) could not be read and were skipped"
+                ));
             }
             if !matched {
-                warnings.push(format!("pattern '{raw}' matched no files"));
+                warnings.push(if skipped > 0 {
+                    format!(
+                        "pattern '{raw}' matched only files in dependency or build folders ({}), which are skipped — name the folder in the pattern to include them",
+                        GLOB_SKIP.join(", ")
+                    )
+                } else {
+                    format!("pattern '{raw}' matched no files")
+                });
             }
         } else {
             if !full.exists() {
@@ -764,6 +817,10 @@ pub fn resolve_targets(
     out.retain(|p| seen.insert(p.clone()));
     Ok(out)
 }
+
+/// Dependency and build folders a target pattern never goes into unless it
+/// names them (hidden folders are left out by the glob itself).
+const GLOB_SKIP: &[&str] = &["node_modules", "target", "venv", "__pycache__"];
 
 /// Whether a prompt template refers to its targets.
 pub fn needs_target(body: &str) -> bool {
@@ -1887,6 +1944,40 @@ mod tests {
         }
         for v in ["dark", "v1.2", "3.14", "https://x.io/a", "two words.md", ""] {
             assert!(!looks_like_path(v), "{v}");
+        }
+    }
+
+    #[test]
+    fn globs_skip_hidden_and_dependency_folders_unless_named() {
+        let root = std::env::temp_dir().join(format!("auto-globskip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // The project itself lives in a folder named `target`.
+        let cwd = root.join("target/proj");
+        for d in ["src/.venv/lib", "src/node_modules/pkg", "src/app"] {
+            std::fs::create_dir_all(cwd.join(d)).unwrap();
+        }
+        for f in [
+            "src/.venv/lib/z.py",
+            "src/node_modules/pkg/q.py",
+            "src/app/a.py",
+        ] {
+            std::fs::write(cwd.join(f), "x").unwrap();
+        }
+        let mut w = Vec::new();
+        let got = resolve_targets(&cwd, &["src/**/*.py".into()], &mut w).unwrap();
+        assert_eq!(got, vec![cwd.join("src/app/a.py")], "{w:?}");
+        let got = resolve_targets(&cwd, &["src/node_modules/**/*.py".into()], &mut w).unwrap();
+        assert_eq!(got, vec![cwd.join("src/node_modules/pkg/q.py")]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = cwd.join("src/locked");
+            std::fs::create_dir_all(&locked).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let mut w = Vec::new();
+            let got = resolve_targets(&cwd, &["src/**/*.py".into()], &mut w);
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(got.unwrap(), vec![cwd.join("src/app/a.py")]);
         }
     }
 

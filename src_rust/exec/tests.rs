@@ -965,6 +965,30 @@ fn what_a_check_writes_in_a_read_only_folder_isnt_blamed_on_the_retry() {
     assert_eq!(r.units[0].attempts.len(), 2);
 }
 
+#[test]
+fn a_target_list_too_long_for_one_variable_goes_in_a_file() {
+    let (ws, root) = fixture("manytargets", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let long: Vec<String> = (0..3000)
+        .map(|i| {
+            root.join(format!("work/{i:04}-{}.md", "x".repeat(30)))
+                .display()
+                .to_string()
+        })
+        .collect();
+    let base = RunOptions {
+        paths: long.clone(),
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+    let env = env_for(&plan);
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let listed = get("AUTO_TARGETS").unwrap();
+    assert!(listed.len() <= 64 * 1024);
+    let file = get("AUTO_TARGETS_FILE").expect("the whole list in a file");
+    assert_eq!(fs::read_to_string(file).unwrap().lines().count(), 3000);
+}
+
 fn retrying() -> ExecOptions {
     ExecOptions {
         retries: Some(2),

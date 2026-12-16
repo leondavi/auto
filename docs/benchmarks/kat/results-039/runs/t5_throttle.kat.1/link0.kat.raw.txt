@@ -1,0 +1,40 @@
+{
+  "summary": "Client ids are reduced to a bucket by stripping everything after the first dash, so customer-prod and customer-test share one 10/min bucket and get throttled together. The limiter counts correctly; the bucket key is the bug, and the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so different environments of one client map to the same bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash is dropped"},
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intent: only release suffixes should be dropped"}
+    ]},
+    {"claim": "The gateway log shows the customer bucket counting requests from both customer-prod and customer-test", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "shared bucket already over limit"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled at count above 10"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled too, same bucket"}
+    ]},
+    {"claim": "The same collapse affects zeta-prod and zeta-staging, which share bucket zeta", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta bucket over limit"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-prod path=/v2/items status=429", "shows": "zeta-prod throttled from shared bucket"}
+    ]},
+    {"claim": "The limiter counts per bucket in a fixed 60s window with LIMIT=10 and does not itself merge clients", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"},
+      {"path": "lib/limiter.sh", "exact": "[ \"$count\" -le \"$LIMIT\" ]", "shows": "per-bucket count check"}
+    ]},
+    {"claim": "bin/serve.sh passes each request's client id through bucket_of before calling allow", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket key comes from clientid.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The dash rule was meant only for release/version suffixes (e.g. -ios, -1.2); the fix should strip only those, or stop stripping, keeping customer-prod and customer-test distinct", "test": "Check the intended id format in the client SDK docs or tests; then run sh bin/serve.sh on a file with customer-prod and customer-test requests and confirm each gets its own 10/min budget"},
+    {"claim": "Ops' 'limiter too strict' theory is wrong: with per-client buckets, the log's traffic per client would stay under 10/min", "test": "Count per-client requests per 60s window in logs/gateway.log for customer-prod and customer-test separately"}
+  ],
+  "open_questions": [
+    "Which id formats are real release suffixes that must still collapse (e.g. mobile-ios)? Not stated in the repo beyond the comment in clientid.sh",
+    "The 'since Tuesday' timing is not verified: the log only covers this morning"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is where the collapse happens; the fix belongs here"},
+    {"path": "lib/limiter.sh", "why": "confirm no change is needed; LIMIT must stay 10"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; searched by client, bucket and status only, not read in full"}
+  ]
+}
