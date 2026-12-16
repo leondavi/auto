@@ -1,6 +1,6 @@
 # Benchmarks
 
-auto's benchmarks are real agent runs on real tasks. A hidden check, which the agents never see, grades every run. Every run is kept, and bad results are reported next to good ones. All the numbers on this page were measured on **auto 0.3.9** with Claude Code 2.1.319.
+auto's benchmarks are real agent runs on real tasks. A hidden check, which the agents never see, grades every run. Every run is kept, and bad results are reported next to good ones. All the numbers on this page were measured on **auto 0.3.9** with Claude Code 2.1.319. Every way ran with the same narrow tools: read, edit and shell only (plus subagents for the subagent way; an investigator or reviewer that only reads gets read only), with no skills and no MCP servers loaded (`--tools`, `--strict-mcp-config`, `--disable-slash-commands`).
 
 | Benchmark | The question | Runs on 0.3.9 |
 |---|---|---|

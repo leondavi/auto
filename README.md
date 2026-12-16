@@ -116,11 +116,16 @@ Every command is in the [CLI reference](docs/technical/cli-reference.md), and ev
 
 ## Benchmarks
 
-Measured on 693 real agent runs, all on auto 0.3.9. A hidden check grades every run, and every run is published, good results and bad.
+Measured on 693 real agent runs, all on auto 0.3.9 with Claude Code 2.1.319. A hidden check grades every run, and every run is published, good results and bad. Every way ran with the same narrow tools: read, edit and shell only (plus subagents for the subagent way), with no skills and no MCP servers loaded, so one agent alone, subagents and auto are compared like for like.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-longjobs-dark.svg">
   <img src="assets/benchmark-longjobs-light.svg" alt="Main agent's peak context on a long job, mean of 10 runs. Ten bugs in ten modules: all in one agent 128.9k tokens, subagents 27.3k, auto 25.4k. Twelve contracts against a policy: all in one agent 129.3k, subagents 39.8k, auto 26.9k." width="820">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
+  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.105, subagent $0.229, auto chain $0.263, auto with KAT $0.215. Handing off findings: fixer alone $0.053, prose findings $0.059, subagent $0.057, KAT findings $0.047." width="820">
 </picture>
 
 | What we found | The numbers |
