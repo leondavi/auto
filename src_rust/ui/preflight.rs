@@ -60,7 +60,7 @@ pub fn check(
     agent(ws, flow, args)?;
     fallback(ws, args)?;
     match Chain::from_run(flow, &args.then) {
-        Some(chain) => chain_check(ws, cat, &chain, args).map(|()| Vec::new()),
+        Some(chain) => chain_check(ws, cat, &chain, args),
         None => {
             batch(cat, flow, args)?;
             // As `--dry-run` says them: the plan's warnings (with what the
@@ -157,13 +157,14 @@ fn batch(cat: &Catalog, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal> {
 }
 
 /// A chain: its own defaults, then every link composed against what it
-/// will receive, before any link runs.
+/// will receive, before any link runs. Its warnings, as `--dry-run` says
+/// them.
 fn chain_check(
     ws: &Workspace,
     cat: &Catalog,
     chain: &Chain,
     args: &FlowArgs,
-) -> Result<(), Refusal> {
+) -> Result<Vec<String>, Refusal> {
     if args.per_unit() {
         return Err(Refusal::new(CHAIN_EACH, FixAt::Targets));
     }

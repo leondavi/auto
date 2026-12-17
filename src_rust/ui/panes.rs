@@ -311,21 +311,38 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
     }
 
     access_section(&mut lines, &flow.dirs, &flow.allow_commands);
+    gaps_section(&mut lines, &compose::flow_gaps(&app.ws, flow));
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::accent()),
+        Span::styled(run_command(cat, flow), theme::info()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(" c ", theme::key()),
+        Span::styled(" c ", theme::keycap()),
         Span::styled(
             " start a chain with this flow: other flows run after it, on what it hands over",
             theme::muted(),
         ),
     ]));
     lines
+}
+
+/// What the flow's agent can't do of what the flow asks (as `auto show`
+/// and `--dry-run` say it), when there is anything.
+fn gaps_section(lines: &mut Vec<Line<'static>>, gaps: &[String]) {
+    if gaps.is_empty() {
+        return;
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(" ! Heads-up", theme::warn())));
+    for gap in gaps {
+        lines.push(Line::from(vec![
+            Span::styled("   · ", theme::warn()),
+            Span::styled(gap.clone(), theme::text()),
+        ]));
+    }
 }
 
 /// "Last run  failed · 2 of 5 ok · 3 h ago · R to continue" (from the
@@ -391,6 +408,13 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         }
         own.extend(l.vars.iter().map(|(k, v)| format!("{k}={v}")));
         own.extend(l.dirs.iter().map(|d| format!("folder {d}")));
+        if l.session == Some(crate::catalog::flow::LinkSession::Continue) && i > 0 {
+            own.push(format!("continues link {i}'s conversation"));
+        }
+        match l.kat.as_ref().or(target.and_then(|f| f.kat.as_ref())) {
+            Some(k) if k.enabled() => own.push("hands on checked findings".into()),
+            _ => {}
+        }
         if !own.is_empty() {
             lines.push(Line::from(Span::styled(
                 format!("       {}", own.join(" · ")),
@@ -425,7 +449,7 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::accent()),
+        Span::styled(run_command(cat, flow), theme::info()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -433,9 +457,9 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         theme::muted(),
     )));
     lines.push(Line::from(vec![
-        Span::styled(" c ", theme::key()),
+        Span::styled(" c ", theme::keycap()),
         Span::styled(
-            " edit this chain: add, remove or reorder links, set a link's agent or check",
+            " edit this chain: links, and each link's agent, check, conversation or findings",
             theme::muted(),
         ),
     ]));
@@ -1148,11 +1172,11 @@ fn about_panel(frame: &mut Frame, app: &mut App, area: Rect) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(" ─".repeat(18), theme::faint())));
     lines.push(Line::from(vec![
-        Span::styled(" s ", theme::key()),
+        Span::styled(" s ", theme::keycap()),
         Span::styled(" save to auto.config.json", theme::muted()),
     ]));
     lines.push(Line::from(vec![
-        Span::styled(" R ", theme::key()),
+        Span::styled(" R ", theme::keycap()),
         Span::styled(" reset everything to defaults", theme::muted()),
     ]));
     let scroll = app.preview_scroll;

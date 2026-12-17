@@ -258,10 +258,15 @@ pub fn preflight(
 /// What a new run of `chain` checks before any link runs (every link
 /// exists and composes against the input it will receive): nothing runs,
 /// nothing is written. The UI asks before it steps aside for the run.
-pub fn check_new_run(ws: &Workspace, cat: &Catalog, chain: &Chain, args: &FlowArgs) -> Result<()> {
+pub fn check_new_run(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: &Chain,
+    args: &FlowArgs,
+) -> Result<Vec<String>> {
     let flows = check::flows(cat, chain)?;
-    check::plan_ahead(ws, cat, chain, &flows, args, 0, &args.paths, false)?;
-    Ok(())
+    let ahead = check::plan_ahead(ws, cat, chain, &flows, args, 0, &args.paths, false)?;
+    Ok(ahead.warnings)
 }
 
 /// The end of a chain run.
