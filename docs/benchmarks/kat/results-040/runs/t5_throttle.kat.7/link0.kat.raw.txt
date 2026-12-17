@@ -1,0 +1,36 @@
+{
+  "summary": "Both customer-prod and customer-test are mapped to the same limiter bucket 'customer' because bucket_of strips everything after the first dash, so they share one 10/min budget and get 429s although each environment is within its own plan. The fix belongs in lib/clientid.sh; the limiter itself is correct.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging customer-prod and customer-test into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix removal at first dash maps all dashed ids to their prefix"}
+    ]},
+    {"claim": "The limiter counts a single bucket 'customer' that receives traffic from both environments and exceeds LIMIT=10", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "one bucket, count above limit, shared by both envs"},
+      {"path": "logs/gateway.log", "exact": "req=001511 client=customer-test path=/v2/items status=429", "shows": "customer-test rejected after the shared count is over 10"}
+    ]},
+    {"claim": "customer-prod is also rejected with 429 under the same shared bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "req=001520 client=customer-prod path=/v2/items status=429", "shows": "customer-prod 429 while the shared bucket count is 12"}
+    ]},
+    {"claim": "The limiter itself is a plain fixed window with LIMIT=10 per bucket, matching the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit is the plan's 10 per minute, so the limiter is not too strict"}
+    ]},
+    {"claim": "Other dashed client ids are also merged across suffixes (zeta-staging maps to zeta)", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-staging shares bucket zeta, count well above limit"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: key the bucket on the full lowercased client id (or strip only a known SDK release suffix such as -ios/-android) so customer-prod and customer-test get separate buckets", "test": "After the change, replay a requests file where customer-prod and customer-test each send 10 requests in one window: all 20 should return 200; an 11th request from one env should return 429 without affecting the other."},
+    {"claim": "The dash rule was introduced recently and is the Tuesday regression", "test": "Check git history for lib/clientid.sh (git log -p -- lib/clientid.sh); git history was not readable in this run, only one commit is visible in the status snapshot."}
+  ],
+  "open_questions": [
+    "Which client id formats need the dash-stripping for SDK release suffixes (e.g. mobile-ios)? The fix must keep that working while not merging environments.",
+    "Exact date the bucket_of rule changed; the 'since Tuesday' timing is not verified from history."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of line 6 strips the environment suffix; change the bucket key here"},
+    {"path": "bin/serve.sh", "why": "replay harness used to test the fix against a requests file"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for limiter/429/customer lines, not read whole"}
+  ]
+}

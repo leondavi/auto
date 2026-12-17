@@ -130,6 +130,7 @@ impl Brand for Gemini {
         Spec {
             args,
             stdin: Some(req.full_prompt()),
+            env: vec![],
         }
     }
 }

@@ -154,7 +154,53 @@ impl Brand for Claude {
         Spec {
             args,
             stdin: Some(stdin),
+            env: cache_ttl(ttl_chosen()),
         }
+    }
+}
+
+/// Claude Code's prompt-cache lifetime setting ("5m" or "1h").
+pub const CACHE_TTL: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+
+/// Whether the person already chose Claude Code's prompt-cache lifetime:
+/// the environment variable where auto runs, or `promptCacheTtl` (or that
+/// variable under `env`) in Claude Code's user settings or this folder's
+/// project settings. auto's own choice would override theirs.
+fn ttl_chosen() -> bool {
+    if std::env::var_os(CACHE_TTL).is_some() {
+        return true;
+    }
+    let user = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| crate::config::user_dir().map(|h| h.join(".claude")));
+    let project = std::path::Path::new(".claude");
+    user.iter()
+        .map(|d| d.join("settings.json"))
+        .chain([
+            project.join("settings.json"),
+            project.join("settings.local.json"),
+        ])
+        .any(|f| sets_ttl(&std::fs::read_to_string(f).unwrap_or_default()))
+}
+
+/// A Claude Code settings file that sets the prompt-cache lifetime.
+fn sets_ttl(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    v.get("promptCacheTtl").is_some() || v.pointer(&format!("/env/{CACHE_TTL}")).is_some()
+}
+
+/// The prompt cache auto asks for: 5 minutes. Without it, a Claude
+/// subscription caches for an hour, and an hour's cache writes cost 1.6
+/// times as much, while the calls of one step come seconds apart (the
+/// next step, or a retry, follows within minutes too). Left alone when
+/// the setting is already in auto's environment, so `1h` can be chosen.
+fn cache_ttl(already_set: bool) -> Vec<(String, String)> {
+    if already_set {
+        vec![]
+    } else {
+        vec![(CACHE_TTL.to_string(), "5m".to_string())]
     }
 }
 
@@ -214,6 +260,15 @@ fn permission_mode(autonomy: Autonomy) -> &'static str {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn asks_for_the_five_minute_cache_unless_the_user_chose() {
+        assert_eq!(
+            cache_ttl(false),
+            [(CACHE_TTL.to_string(), "5m".to_string())]
+        );
+        assert!(cache_ttl(true).is_empty());
+    }
 
     #[test]
     fn prompt_on_stdin_skills_from_file() {

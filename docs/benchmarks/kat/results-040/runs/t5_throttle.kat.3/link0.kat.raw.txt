@@ -1,0 +1,39 @@
+{
+  "summary": "Clients with different dash suffixes share one rate-limit bucket because bucket_of truncates ids at the first dash. customer-prod and customer-test are both counted as bucket 'customer' and throttled together. The fix belongs in lib/clientid.sh; limiter.sh's LIMIT=10 matches the plan.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at its first dash, so distinct clients with a dash share a bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after the first dash"}
+    ]},
+    {"claim": "The limiter debug log reports bucket=customer for the customer-test client, with count above the limit.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "customer-test 429 counted against shared 'customer' bucket"}
+    ]},
+    {"claim": "customer-prod and customer-test requests both arrive as separate client ids in the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200", "shows": "prod client id is customer-prod"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=200", "shows": "test client id is customer-test"}
+    ]},
+    {"claim": "The same truncation merges zeta-staging and zeta-prod into one 'zeta' bucket.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-staging 429 counted in shared 'zeta' bucket"}
+    ]},
+    {"claim": "The limiter's LIMIT and WINDOW match the plan of 10 requests per minute.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan; limiter itself is not the cause"}
+    ]},
+    {"claim": "The clientid.sh comment intends to merge SDK suffixes such as mobile-ios into mobile.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "stated intent of the truncation"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: make bucket_of use the full lowercased id, or strip only specific known SDK suffixes, so customer-prod and customer-test get separate buckets.", "test": "Replay a requests file with interleaved customer-prod and customer-test lines through bin/serve.sh; each should get 10 200s per minute."},
+    {"claim": "The 'since Tuesday' onset matches a change to bucket_of or the suffix rule.", "test": "Check git log -p on lib/clientid.sh for the commit that introduced the dash truncation."}
+  ],
+  "open_questions": [
+    "Whether any real SDK actually sends suffixed ids (e.g. mobile-ios) that need merging, which decides between full-id buckets and a specific suffix list.",
+    "Whether the 'since Tuesday' timing corresponds to a specific commit; this log only covers this morning."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of at line 6 is where the shared bucket is created"},
+    {"path": "bin/serve.sh", "why": "replay harness to test the fix against a requests file"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer, zeta, 429 and limiter lines, not read in full"}
+  ]
+}

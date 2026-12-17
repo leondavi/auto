@@ -1,17 +1,26 @@
 //! Frame layout: header, tab bar, body and status bar. Per-tab body content
-//! is drawn by [`super::panes`], modal dialogs by [`super::dialogs`].
-//! While drawing, clickable regions are recorded in `app.hits`.
+//! is drawn by [`super::panes`] (and [`super::runs`]), modal dialogs by
+//! [`super::dialogs`]. While drawing, clickable regions are recorded in
+//! `app.hits`.
+//!
+//! - **Header** (one row): the brand mark in the Aurora gradient, the
+//!   version, the default agent and autonomy, and the dashboard chip.
+//! - **Tabs**: number, name and count; the active one underlined in the
+//!   gradient. Counts are left out where they don't fit.
+//! - **Status bar**: the keys of the tab, as many as fit beside the
+//!   message on the right (a toast, or whether settings are saved).
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};
-use ratatui::text::{Line, Span, Text};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::app::{App, Mode, Tab, ToastKind};
 use super::mouse::key;
 use super::wizard::RunWizard;
-use super::{create, dialogs, note, panes, theme};
+use super::{create, dialogs, note, panes, runs, theme};
 
 /// Draw one full frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -19,8 +28,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(theme::base()), area);
 
-    let [header, tabs, body, status] = Layout::vertical([
-        Constraint::Length(3),
+    // A taller screen gets a row of air above the header.
+    let air = u16::from(area.height >= 32);
+    let [_, header, tabs, body, status] = Layout::vertical([
+        Constraint::Length(air),
+        Constraint::Length(1),
         Constraint::Length(2),
         Constraint::Min(5),
         Constraint::Length(1),
@@ -28,7 +40,6 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     .areas(area);
 
     draw_header(frame, app, header);
-    draw_dashboard_chip(frame, app, header);
     draw_tabs(frame, app, tabs);
     let body = body.inner(Margin {
         horizontal: 1,
@@ -36,6 +47,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     });
     match app.tab {
         Tab::Flows => panes::flows(frame, app, body),
+        Tab::Runs => runs::draw(frame, app, body),
         Tab::Create => create::draw(frame, app, body),
         Tab::Prompts => panes::prompts(frame, app, body),
         Tab::Skills => panes::skills(frame, app, body),
@@ -93,11 +105,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ("Resume", "Back"),
             );
         }
+        Mode::LiveNote(live) => runs::live_note(frame, &mut app.hits, live),
         Mode::ConfirmReset
         | Mode::ConfirmQuit
         | Mode::DashboardStart
         | Mode::DashboardRunning(_)
         | Mode::ConfirmExport(_)
+        | Mode::ConfirmTeach
+        | Mode::ConfirmHardNote(..)
         | Mode::AddFolders(..)
         | Mode::ConfirmCreateHome => {
             // `mode` is taken out of `app` while drawing: put it back to ask.
@@ -134,104 +149,82 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ("Create", "Use this folder"),
             );
         }
-        Mode::Help => dialogs::help(frame, &mut app.hits),
+        Mode::Help => dialogs::help(frame, &mut app.hits, &mut app.help_scroll),
     }
     app.mode = mode;
 }
 
-fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
-    let [left, right] =
-        Layout::horizontal([Constraint::Min(30), Constraint::Length(48)]).areas(area);
-    const SLOGAN: &str = "   Set the route once. auto drives the distance.";
-    let mut title = vec![
-        Span::styled("  ◆ ", theme::accent()),
-        Span::styled("a u t o", theme::accent()),
-        Span::styled(concat!(" v", env!("AUTO_VERSION")), theme::faint()),
-    ];
-    // The slogan only where it fits whole beside the status chip.
-    let used: usize = title.iter().map(|s| s.content.chars().count()).sum();
-    if used + SLOGAN.chars().count() <= left.width as usize {
-        title.push(Span::styled(SLOGAN, theme::muted()));
-    }
-    let logo = Text::from(vec![Line::from(""), Line::from(title)]);
-    frame.render_widget(Paragraph::new(logo), left);
+/// The version as people say it: "0.4.0" (without a build note).
+fn version() -> &'static str {
+    let v = env!("AUTO_VERSION");
+    v.split_whitespace().next().unwrap_or(v)
+}
 
-    let brand = &app.ws.config.default_brand;
+/// One row: the brand mark and version (and the slogan where it fits) on
+/// the left; the default agent and the dashboard chip on the right.
+fn draw_header(frame: &mut Frame, app: &mut App, area: Rect) {
+    if area.height == 0 {
+        return;
+    }
+    let chip = dashboard_chip(app);
+    let agent = agent_chip(app);
+    let chip_w: u16 = chip.iter().map(|s| s.content.chars().count() as u16).sum();
+    let agent_w: u16 = agent.iter().map(|s| s.content.chars().count() as u16).sum();
+
+    let mut left = vec![Span::raw("  ")];
+    left.extend(theme::gradient("◆ auto", Modifier::BOLD));
+    left.push(Span::styled(format!("  {}", version()), theme::faint()));
+    let used: u16 = left.iter().map(|s| s.content.chars().count() as u16).sum();
+    const SLOGAN: &str = "   Set the route once. auto drives the distance.";
+    let slogan_w = SLOGAN.chars().count() as u16;
+    if used + slogan_w + agent_w + chip_w + 4 <= area.width {
+        left.push(Span::styled(SLOGAN, theme::muted()));
+    }
+    frame.render_widget(Paragraph::new(Line::from(left)), area);
+
+    // Right to left: the dashboard chip, then the agent (where they fit).
+    let mut x = area.right();
+    if chip_w + used + 2 <= area.width {
+        x -= chip_w;
+        let rect = Rect::new(x, area.y, chip_w, 1);
+        frame.render_widget(Paragraph::new(Line::from(chip)), rect);
+        app.hits.dashboard_chip = Some(rect);
+    }
+    if x > area.x + used + agent_w {
+        x -= agent_w;
+        frame.render_widget(
+            Paragraph::new(Line::from(agent)),
+            Rect::new(x, area.y, agent_w, 1),
+        );
+    }
+}
+
+/// "● claude · edits  ": the default agent (green when installed, red when
+/// not, hollow while the scan runs) and the default autonomy.
+fn agent_chip(app: &App) -> Vec<Span<'static>> {
+    let brand = app.ws.config.default_brand.clone();
     let installed = app
         .scan
         .as_ref()
-        .and_then(|s| s.iter().find(|d| &d.id == brand))
+        .and_then(|s| s.iter().find(|d| d.id == brand))
         .map(|d| d.found());
     let (dot, dot_style) = match installed {
         Some(true) => ("●", theme::ok()),
         Some(false) => ("●", theme::bad()),
         None => ("○", theme::muted()),
     };
-    let chip = Text::from(vec![
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(dot, dot_style),
-            Span::styled(format!(" {brand}"), theme::accent_light()),
-            Span::styled("  ·  ", theme::faint()),
-            Span::styled(app.ws.config.autonomy.label(), theme::silver()),
-            Span::styled("  ·  ", theme::faint()),
-            Span::styled(
-                shorten(&app.ws.home.display().to_string(), 22),
-                theme::muted(),
-            ),
-            Span::raw("  "),
-        ]),
-    ])
-    .alignment(Alignment::Right);
-    frame.render_widget(Paragraph::new(chip), right);
+    vec![
+        Span::styled(dot, dot_style),
+        Span::styled(format!(" {brand}"), theme::accent_light()),
+        Span::styled(" · ", theme::faint()),
+        Span::styled(app.ws.config.autonomy.label(), theme::silver()),
+        Span::raw("   "),
+    ]
 }
 
-fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
-    let mut top = vec![Span::raw("  ")];
-    let mut bottom = vec![Span::raw("  ")];
-    let mut x = area.x + 2;
-    for (i, tab) in Tab::ALL.iter().enumerate() {
-        let count = match tab {
-            Tab::Flows => Some(app.catalog.flows.len()),
-            Tab::Prompts => Some(app.catalog.prompts.len()),
-            Tab::Skills => Some(app.catalog.skills.len()),
-            _ => None,
-        };
-        let label = match count {
-            Some(n) if area.width >= 80 => format!(" {} {} {n} ", i + 1, tab.title()),
-            Some(_) => format!(" {} {} ", i + 1, tab.title()),
-            None => format!(" {} {} ", i + 1, tab.title()),
-        };
-        let width = label.chars().count();
-        let active = *tab == app.tab;
-        let (text_style, rule, rule_style) = if active {
-            (theme::accent(), "━", theme::accent())
-        } else {
-            (theme::muted(), "─", theme::faint())
-        };
-        top.push(Span::styled(label, text_style));
-        bottom.push(Span::styled(rule.repeat(width), rule_style));
-        top.push(Span::raw(" "));
-        bottom.push(Span::styled("─", theme::faint()));
-
-        app.hits.tabs.push((
-            Rect::new(x, area.y, width as u16, area.height).intersection(area),
-            *tab,
-        ));
-        x += width as u16 + 1;
-    }
-    let used: usize = bottom.iter().map(|s| s.content.chars().count()).sum();
-    let fill = (area.width as usize).saturating_sub(used + 2);
-    bottom.push(Span::styled("─".repeat(fill), theme::faint()));
-    frame.render_widget(
-        Paragraph::new(vec![Line::from(top), Line::from(bottom)]),
-        area,
-    );
-}
-
-/// The header's dashboard chip (top right): is it live, and for how long?
-/// Clicking it is the same as pressing `w`.
-fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
+/// The dashboard chip: is it live, and for how long? Clicking it is the
+/// same as pressing `w`.
+fn dashboard_chip(app: &App) -> Vec<Span<'static>> {
     let local = crate::dashboard::local_url().is_some();
     let background = app
         .bg_dashboard
@@ -242,127 +235,257 @@ fn draw_dashboard_chip(frame: &mut Frame, app: &mut App, area: Rect) {
         (false, Some(info)) => (
             "●",
             theme::ok(),
-            format!(" dashboard live · {} left", info.remaining()),
+            format!(" dashboard · {} left", info.remaining()),
         ),
         _ => ("○", theme::muted(), " dashboard".to_string()),
     };
-    let spans = vec![
+    vec![
         Span::styled(dot, dot_style),
-        Span::styled(label, theme::accent_light()),
+        Span::styled(label, theme::muted()),
         Span::raw(" "),
-        Span::styled(" w ", theme::key()),
+        Span::styled(" w ", theme::keycap()),
         Span::raw("  "),
-    ];
-    let width: u16 = spans.iter().map(|s| s.content.chars().count() as u16).sum();
-    if area.height == 0 || width + 20 > area.width {
-        return;
-    }
-    let rect = Rect::new(area.right() - width, area.y, width, 1);
-    frame.render_widget(Paragraph::new(Line::from(spans)), rect);
-    app.hits.dashboard_chip = Some(rect);
+    ]
 }
 
-/// Status-bar hints per tab: (key cap, action, key replayed on click).
-/// `resumable`: the selected flow's last run can be continued (`R`).
-fn hints(tab: Tab, resumable: bool) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
+/// The tab bar: " 1 Flows 3 " for each tab, the active one bold in the
+/// accent with a gradient rule under it; counts only where all fit.
+fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
+    let counts: Vec<Option<usize>> = Tab::ALL
+        .iter()
+        .map(|tab| match tab {
+            Tab::Flows => Some(app.catalog.flows.len()),
+            Tab::Runs => Some(app.history.runs.len()),
+            Tab::Prompts => Some(app.catalog.prompts.len()),
+            Tab::Skills => Some(app.catalog.skills.len()),
+            _ => None,
+        })
+        .collect();
+    let label = |i: usize, with_count: bool| -> (String, String, String) {
+        let count = counts[i]
+            .filter(|_| with_count)
+            .map(|n| format!(" {n}"))
+            .unwrap_or_default();
+        (
+            format!(" {} ", i + 1),
+            Tab::ALL[i].title().to_string(),
+            format!("{count} "),
+        )
+    };
+    let width_of = |with_count: bool| -> usize {
+        (0..Tab::ALL.len())
+            .map(|i| {
+                let (a, b, c) = label(i, with_count);
+                a.chars().count() + b.chars().count() + c.chars().count() + 1
+            })
+            .sum::<usize>()
+            + 2
+    };
+    let with_count = width_of(true) <= area.width as usize;
+
+    let mut top = vec![Span::raw("  ")];
+    let mut bottom = vec![Span::styled("──", theme::rule())];
+    let mut x = area.x + 2;
+    for (i, tab) in Tab::ALL.iter().enumerate() {
+        let (num, name, count) = label(i, with_count);
+        let width = num.chars().count() + name.chars().count() + count.chars().count();
+        let active = *tab == app.tab;
+        if active {
+            top.push(Span::styled(num, theme::faint()));
+            top.push(Span::styled(name, theme::accent()));
+            top.push(Span::styled(count, theme::muted()));
+            bottom.extend(theme::gradient(&"━".repeat(width), Modifier::empty()));
+        } else {
+            top.push(Span::styled(num, theme::faint()));
+            top.push(Span::styled(name, theme::muted()));
+            top.push(Span::styled(count, theme::faint()));
+            bottom.push(Span::styled("─".repeat(width), theme::rule()));
+        }
+        top.push(Span::raw(" "));
+        bottom.push(Span::styled("─", theme::rule()));
+        app.hits.tabs.push((
+            Rect::new(x, area.y, width as u16, area.height).intersection(area),
+            *tab,
+        ));
+        x += width as u16 + 1;
+    }
+    let used: usize = bottom.iter().map(|s| s.content.chars().count()).sum();
+    let fill = (area.width as usize).saturating_sub(used + 2);
+    bottom.push(Span::styled("─".repeat(fill), theme::rule()));
+    frame.render_widget(
+        Paragraph::new(vec![Line::from(top), Line::from(bottom)]),
+        area,
+    );
+}
+
+/// What the selected thing allows, for the status bar's keys.
+#[derive(Debug, Clone, Copy, Default)]
+struct Can {
+    /// Flows / Runs: the selected run (or flow's last run) can be continued.
+    resume: bool,
+    /// Runs: the selected run is in progress (it takes notes).
+    note: bool,
+    /// Runs: the selected run saved a failed check's output.
+    log: bool,
+}
+
+/// Status-bar hints per tab, most useful first: (key cap, action, key
+/// replayed on click). `?` and `q` come last and stay when room is short.
+fn hints(tab: Tab, can: Can) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
     let k = |c: char| Some(key(KeyCode::Char(c)));
-    match tab {
-        Tab::Flows if resumable => vec![
-            ("enter", "run", Some(key(KeyCode::Enter))),
-            ("R", "continue last run", k('R')),
-            ("c", "chain", k('c')),
-            ("p", "preview", k('p')),
-            ("x", "export", k('x')),
-            ("e", "edit", k('e')),
-            ("?", "help", k('?')),
-            ("q", "quit", k('q')),
-        ],
-        Tab::Flows => vec![
-            ("enter", "run", Some(key(KeyCode::Enter))),
-            ("c", "chain", k('c')),
-            ("p", "preview", k('p')),
-            ("x", "export", k('x')),
-            ("w", "dashboard", k('w')),
-            ("e", "edit", k('e')),
-            ("tab", "next", Some(key(KeyCode::Tab))),
-            ("?", "help", k('?')),
-            ("q", "quit", k('q')),
-        ],
+    let enter = Some(key(KeyCode::Enter));
+    let mut out = match tab {
+        Tab::Flows => {
+            let mut v = vec![("enter", "run", enter)];
+            if can.resume {
+                v.push(("R", "continue last run", k('R')));
+            }
+            v.extend([
+                ("c", "chain", k('c')),
+                ("p", "prompt", k('p')),
+                ("x", "export", k('x')),
+                ("e", "edit", k('e')),
+                ("w", "dashboard", k('w')),
+            ]);
+            v
+        }
+        Tab::Runs => {
+            let mut v = Vec::new();
+            if can.resume {
+                v.push(("enter", "continue", enter));
+            }
+            if can.note {
+                v.push(("n", "note", k('n')));
+            }
+            if can.log {
+                v.push(("e", "check output", k('e')));
+            }
+            v.extend([("r", "refresh", k('r')), ("w", "dashboard", k('w'))]);
+            v
+        }
         Tab::Prompts | Tab::Skills => vec![
-            ("↑↓", "select", None),
-            ("pgdn", "scroll", Some(key(KeyCode::PageDown))),
             ("e", "edit", k('e')),
+            ("pgdn", "scroll", Some(key(KeyCode::PageDown))),
             ("w", "dashboard", k('w')),
-            ("tab", "next", Some(key(KeyCode::Tab))),
-            ("?", "help", k('?')),
-            ("q", "quit", k('q')),
         ],
         Tab::Brands => vec![
-            ("enter", "make default", Some(key(KeyCode::Enter))),
+            ("enter", "make default", enter),
+            ("t", "teach", k('t')),
             ("r", "rescan", k('r')),
             ("s", "save", k('s')),
-            ("w", "dashboard", k('w')),
-            ("tab", "next", Some(key(KeyCode::Tab))),
-            ("q", "quit", k('q')),
         ],
         Tab::Create => vec![
             ("⏎", "type / draft", None),
             ("tab", "next tab", Some(key(KeyCode::Tab))),
             ("esc", "stop typing", None),
-            ("w", "dashboard", k('w')),
-            ("?", "help", k('?')),
         ],
         Tab::Settings => vec![
-            ("enter", "edit", Some(key(KeyCode::Enter))),
+            ("enter", "edit", enter),
             ("space", "cycle", Some(key(KeyCode::Char(' ')))),
             ("d", "default", k('d')),
             ("s", "save", k('s')),
             ("R", "reset all", k('R')),
-            ("w", "dashboard", k('w')),
-            ("q", "quit", k('q')),
         ],
+    };
+    out.push(("?", "keys", k('?')));
+    if tab != Tab::Create {
+        out.push(("q", "quit", k('q')));
+    }
+    out
+}
+
+/// What the selected thing on the current tab allows.
+fn can(app: &App) -> Can {
+    match app.tab {
+        Tab::Flows => Can {
+            resume: app
+                .catalog
+                .flows
+                .get(app.selected())
+                .and_then(|f| app.history.latest(&f.name))
+                .is_some_and(|r| r.resumable()),
+            ..Can::default()
+        },
+        Tab::Runs => app.selected_run().map_or_else(Can::default, |r| Can {
+            resume: r.resumable(),
+            note: r.status == crate::history::Status::Running,
+            log: r.facts.check_log().is_some(),
+        }),
+        _ => Can::default(),
     }
 }
 
+/// Keep the head of a status message within `max` chars.
+fn fit_message(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{head}…")
+}
+
 fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
+    // The message on the right takes at most half the row.
+    let room = (area.width as usize / 2).max(20);
     let right = if let Some((msg, kind, _)) = &app.toast {
-        let style = match kind {
-            ToastKind::Info => theme::info(),
-            ToastKind::Success => theme::ok(),
-            ToastKind::Error => theme::bad(),
+        let (mark, style) = match kind {
+            ToastKind::Info => ("ℹ ", theme::info()),
+            ToastKind::Success => ("✓ ", theme::ok()),
+            ToastKind::Error => ("✗ ", theme::bad()),
         };
-        Line::from(Span::styled(format!("{msg} "), style))
+        Line::from(vec![
+            Span::styled(mark, style),
+            Span::styled(
+                format!("{} ", fit_message(msg, room.saturating_sub(3))),
+                style,
+            ),
+        ])
     } else if app.dirty() {
-        Line::from(Span::styled("● unsaved — press s ", theme::warn()))
+        Line::from(Span::styled("● unsaved · s saves ", theme::warn()))
     } else {
         Line::from(Span::styled("✓ saved ", theme::faint()))
     };
-    // Hints are clickable only where the right-hand message doesn't cover
-    // them, and not at all while a text box has the keyboard (a click would
-    // replay a key into the text).
-    let covered_from = area.right().saturating_sub(right.width() as u16);
+    let right_w = right.width() as u16;
+    // Hints are clickable only while no text box has the keyboard (a
+    // click would replay a key into the text).
     let clickable = !(app.tab == Tab::Create && app.create.typing());
+    let room = area.width.saturating_sub(right_w + 2);
+
+    let list = hints(app.tab, can(app));
+    let width_of = |(cap, what, _): &(&str, &str, Option<KeyEvent>)| {
+        (cap.chars().count() + what.chars().count() + 5) as u16
+    };
+    // As many as fit, most useful first; the last two (keys, quit) are
+    // kept whenever anything is shown.
+    let tail = list.len().saturating_sub(2);
+    let tail_w: u16 = list[tail..].iter().map(width_of).sum();
+    let mut shown: Vec<usize> = Vec::new();
+    let mut used = 1 + tail_w;
+    for (i, h) in list.iter().enumerate().take(tail) {
+        if used + width_of(h) > room {
+            break;
+        }
+        used += width_of(h);
+        shown.push(i);
+    }
+    if tail_w < room {
+        shown.extend(tail..list.len());
+    }
 
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
-    let resumable = app.tab == Tab::Flows
-        && app
-            .catalog
-            .flows
-            .get(app.selected())
-            .and_then(|f| app.history.latest(&f.name))
-            .is_some_and(|r| r.resumable());
-    for (cap, what, replay) in hints(app.tab, resumable) {
+    for i in shown {
+        let (cap, what, replay) = list[i];
         let cap = format!(" {cap} ");
         let what = format!(" {what}  ");
         let width = (cap.chars().count() + what.chars().count()) as u16;
-        if let (Some(k), true) = (replay, clickable && x + width <= covered_from) {
+        if let (Some(k), true) = (replay, clickable) {
             app.hits
                 .status
                 .push((Rect::new(x, area.y, width, 1).intersection(area), k));
         }
         x += width;
-        spans.push(Span::styled(cap, theme::key()));
+        spans.push(Span::styled(cap, theme::keycap()));
         spans.push(Span::styled(what, theme::muted()));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);

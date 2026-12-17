@@ -185,6 +185,16 @@ impl Printer {
         }
     }
 
+    /// The link's agent continues the previous link's conversation.
+    pub fn continued(&self, yes: bool) {
+        if yes && !self.quiet {
+            eprintln!(
+                "  {}",
+                term::muted("continues the previous link's conversation")
+            );
+        }
+    }
+
     pub fn link(&self, i: usize, flow: &Flow, input: &[PathBuf]) {
         if self.quiet {
             return;
@@ -413,6 +423,15 @@ pub fn dry_run(ws: &Workspace, chain: &Chain, ahead: &Ahead, from: usize) -> Res
             term::accent(&link.flow),
             term::muted(&format!("on {}{source} · {agent}", names(&plan.targets)))
         );
+        if ahead.continues[i] {
+            println!(
+                "     {}",
+                term::muted(&format!(
+                    "continues {}'s conversation",
+                    chain.links[i - 1].flow
+                ))
+            );
+        }
         if let Some(line) = exec::folders_line(plan) {
             println!("     {}", term::muted(&line));
         }

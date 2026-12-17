@@ -1,0 +1,38 @@
+{
+  "summary": "The Sydney total is computed over the UTC day, not Sydney's local day: day_window reads the store offset but never applies it. Rounding in sum.sh is not the cause. The fix belongs in lib/window.sh.",
+  "claims": [
+    {"claim": "day_window computes the store offset but never uses it; the window is always UTC midnight plus 86400", "evidence": [
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is read from stores.tsv"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is the UTC midnight plus one day; offset is not applied to start or end"}
+    ]},
+    {"claim": "The log shows the SYD window starts at UTC midnight while tz_offset is 39600", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start equals the UTC midnight; the offset is logged but not applied"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, which the code does not do", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "the documented behaviour that the window should follow"}
+    ]},
+    {"claim": "stores.tsv gives Sydney an offset of +39600 seconds", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset is +11h"}
+    ]},
+    {"claim": "Rounding is not the cause: float drift in the log is far below a cent, and sum.sh rounds once at the end", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000869 in partial (rounded at end)", "shows": "drift is about 0.0009, well under a cent"},
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "the sum is rounded to cents once, at the end"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The correct window is start = utc_midnight - offset and end = start + 86400, so Sydney's day is 1796216400 to 1796302800 for 2026-12-03", "test": "Apply the change in lib/window.sh, rerun bin/report.sh SYD 1796256000 and check the window line shows start=1796216400; compare the total with the till figure"},
+    {"claim": "The nightly run may pass a UTC-midnight epoch for the calendar date, which would make the local-midnight shift correct", "test": "Find where the nightly job calls bin/report.sh and confirm what epoch it passes for each store"}
+  ],
+  "open_questions": [
+    "Does the till's Sydney total for 2026-12-03 match the local-midnight window? I have no till data to check the size of the gap.",
+    "Does the nightly run pass the UTC midnight of the local date, or the UTC midnight of some other date?"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores offset; this is where the fix belongs"},
+    {"path": "bin/report.sh", "why": "calls day_window and passes start/end through; check it still fits after the change"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; I only read the SYD lines around 1212 and the nightly lines near 1208"},
+    {"path": "data/sales.tsv", "reason": "large; I only looked at a few rows and counted SYD rows"}
+  ]
+}

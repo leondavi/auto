@@ -115,6 +115,9 @@ pub struct RunMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autonomy: Option<String>,
     pub each: bool,
+    /// `--batch N`: each unit had up to N files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u32>,
     pub jobs: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retries: Option<u32>,
@@ -315,6 +318,12 @@ pub struct ChainLink {
     /// a resume still asks it for findings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kat: Option<crate::kat::KatSpec>,
+    /// The link's `"session"` option (from the chain definition).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::catalog::flow::LinkSession>,
+    /// The link's agent continued the previous link's conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continued: bool,
     /// The findings (KAT packet) this link handed to the next one: the
     /// gate's verdict and where the checked packet is saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1068,6 +1077,33 @@ pub struct Summary {
     /// counted once), and the units that had any.
     pub refused: usize,
     pub refused_units: usize,
+    /// Failed attempts by why they failed ([`failure_kind`]): what retries
+    /// and fallbacks were spent on. Left out when none failed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub failures: BTreeMap<String, usize>,
+}
+
+/// Why an attempt failed, as one short phrase the dashboard groups by:
+/// `cost cap`, `read-only folder`, `timed out`, `check failed`,
+/// `no change`, `agent missing`, else `agent error`. `error` is the
+/// attempt's error or, without one, its failed step's.
+pub fn failure_kind(error: Option<&str>, timed_out: bool, check_failed: bool) -> &'static str {
+    let e = error.unwrap_or("");
+    if e.contains("cost limit reached") {
+        "cost cap"
+    } else if e.starts_with("read-only folder changed") {
+        "read-only folder"
+    } else if timed_out || e.contains("timed out") {
+        "timed out"
+    } else if check_failed || e.starts_with("check failed") {
+        "check failed"
+    } else if e.contains("no target file was changed") {
+        "no change"
+    } else if e.contains("is not installed") {
+        "agent missing"
+    } else {
+        "agent error"
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -1091,8 +1127,22 @@ struct AttemptLite {
     duration_ms: u64,
     error: Option<String>,
     steps: Vec<StepLite>,
+    check: Option<CheckLite>,
     /// `auto resume --recheck`: files checked, no agent ran.
     rechecked: bool,
+}
+
+impl AttemptLite {
+    fn failure(&self) -> &'static str {
+        let step = self.steps.iter().find(|s| !s.ok && s.error.is_some());
+        failure_kind(
+            self.error
+                .as_deref()
+                .or(step.and_then(|s| s.error.as_deref())),
+            self.steps.iter().any(|s| s.timed_out),
+            self.check.as_ref().is_some_and(|c| !c.ok),
+        )
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -1100,6 +1150,15 @@ struct AttemptLite {
 struct StepLite {
     usage: Usage,
     denied: Vec<String>,
+    ok: bool,
+    timed_out: bool,
+    error: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CheckLite {
+    ok: bool,
 }
 
 fn summarize(mut record: RunRecord) -> Summary {
@@ -1121,6 +1180,7 @@ fn summarize(mut record: RunRecord) -> Summary {
     let (mut retries, mut fallbacks) = (0, 0);
     let (mut refused, mut refused_units) = (0, 0);
     let mut cost_limit: Option<String> = None;
+    let mut failures: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_brand: BTreeMap<String, BrandAgg> = BTreeMap::new();
     for v in std::mem::take(&mut record.units) {
         let Ok(u) = serde_json::from_value::<UnitLite>(v) else {
@@ -1165,6 +1225,9 @@ fn summarize(mut record: RunRecord) -> Summary {
             }
         }
         for a in u.attempts.into_iter().filter(|a| !a.rechecked) {
+            if !a.ok {
+                *failures.entry(a.failure().to_string()).or_default() += 1;
+            }
             if let Some(e) = a
                 .error
                 .as_deref()
@@ -1189,6 +1252,7 @@ fn summarize(mut record: RunRecord) -> Summary {
         cost_limit,
         refused,
         refused_units,
+        failures,
     }
 }
 

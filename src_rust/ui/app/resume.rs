@@ -35,7 +35,7 @@ const MAX_REASON: usize = 160;
 
 /// What the UI needs to know about one recorded run (a chain, or a flow
 /// run of its own), worked out once when history is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunSummary {
     pub id: String,
     pub flow: String,
@@ -67,6 +67,8 @@ pub struct RunSummary {
     pub sessions: Vec<String>,
     /// Chains: the link to resume was refused at its handover check.
     pub refused_handover: bool,
+    /// What it did and cost, for the Runs tab.
+    pub facts: super::runs::RunFacts,
 }
 
 impl RunSummary {
@@ -98,6 +100,7 @@ impl RunSummary {
             brand: r.meta.brand.clone(),
             sessions: Vec::new(),
             refused_handover: false,
+            facts: super::runs::RunFacts::of(r),
         };
         if chain {
             s.count_links(r);
@@ -255,7 +258,7 @@ pub struct RunHistory {
     /// Newest first.
     pub runs: Vec<RunSummary>,
     rx: Option<Receiver<Vec<RunSummary>>>,
-    loaded: Option<Instant>,
+    pub(super) loaded: Option<Instant>,
 }
 
 impl RunHistory {
@@ -271,9 +274,20 @@ impl RunHistory {
 
 /// Every resumable kind of run, summarised, newest first.
 fn read_history(home: &Path) -> Vec<RunSummary> {
+    let runs_dir = history::runs_dir(home);
     history::resumable_runs(home)
         .iter()
-        .map(RunSummary::of)
+        .map(|r| {
+            let mut s = RunSummary::of(r);
+            // A run in progress keeps its notes in their own file.
+            if s.status == Status::Running {
+                let notes = super::runs::live_notes(&runs_dir, &s.id);
+                if !notes.is_empty() {
+                    s.facts.notes = notes;
+                }
+            }
+            s
+        })
         .collect()
 }
 
@@ -434,7 +448,9 @@ impl App {
     }
 
     fn set_history(&mut self, runs: Vec<RunSummary>) {
+        let selected = self.selected_run().map(|r| r.id.clone());
         self.history.runs = runs;
+        self.reselect_run(selected);
         self.history.rx = None;
         self.history.loaded = Some(Instant::now());
         if let Some(l) = self.after_run.take() {
@@ -475,7 +491,7 @@ impl App {
 
     // ----- the dialog ------------------------------------------------------
 
-    fn open_offer(&mut self, run: RunSummary) {
+    pub(super) fn open_offer(&mut self, run: RunSummary) {
         let offer = ResumeOffer::new(run, &self.catalog, &self.ws.config);
         self.mode = Mode::ResumeRun(Box::new(offer));
     }

@@ -65,7 +65,52 @@ pub struct CheckReport {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    /// The end of the output (all of it when short).
     pub output: String,
+    /// The whole output's size, when `output` is only its end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<OutputSize>,
+    /// The first line reporting a failure before the end `output` shows
+    /// (`line N: …`), when the output is longer than that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_failure: Option<String>,
+    /// A failed check's whole output, saved in the work folder for the
+    /// retry (and the person) to search, when `output` is only its end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+    /// The whole output, until it is saved (never recorded).
+    #[serde(skip)]
+    pub full: Option<String>,
+}
+
+/// How long a check's output was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputSize {
+    pub bytes: u64,
+    pub lines: usize,
+}
+
+impl OutputSize {
+    /// "84 KB in 2,100 lines".
+    pub fn text(&self) -> String {
+        let b = self.bytes;
+        let size = if b < 1024 {
+            format!("{b} bytes")
+        } else if b < 1024 * 1024 {
+            format!("{} KB", b.div_ceil(1024))
+        } else {
+            format!("{:.1} MB", b as f64 / (1024.0 * 1024.0))
+        };
+        let digits = self.lines.to_string();
+        let mut lines = String::new();
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                lines.push(',');
+            }
+            lines.push(c);
+        }
+        format!("{size} in {lines} lines")
+    }
 }
 
 /// One try of the whole flow with one brand.
@@ -564,7 +609,7 @@ pub fn cost(u: &Usage) -> String {
     u.cost_usd.map_or("—".into(), |c| format!("${c:.4}"))
 }
 
-fn usage_text(u: &Usage) -> String {
+pub fn usage_text(u: &Usage) -> String {
     let mut parts = Vec::new();
     if u.input_tokens.is_some() || u.output_tokens.is_some() {
         parts.push(format!("{} tokens", tokens(u)));

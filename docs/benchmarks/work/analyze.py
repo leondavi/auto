@@ -219,13 +219,26 @@ def main():
         L.append("| Task | Arm | Runs | Quality (each run) | Full marks | Cost per run | Wall |")
         L.append("|---|---|---|---|---|---|---|")
         for t in TASKS:
-            for a in ARMS:
+            for a in ARMS + ["auto_batch"]:
                 rs = sorted([r for r in rows if r["task"] == t and r["arm"] == a], key=lambda r: r["rep"])
                 if not rs: continue
                 each = " ".join(f"{r['score']}/{r['score_max']}" for r in rs)
                 L.append(f"| {t} | {a} | {len(rs)} | {pct(mean([r['quality'] for r in rs]))} ({each}) | {sum(r['ok'] for r in rs)}/{len(rs)} | "
                          f"{usd(mean([r['cost'] for r in rs]))} | {mean([r['wall'] for r in rs]):.0f} s |")
         L.append("")
+
+        if any(r["arm"] == "auto_batch" for r in rows):
+            L.append("## Batches: ten files per agent (--batch 10), a1_configs\n")
+            L.append("auto_batch gives each agent ten of the 40 files instead of one (`--each`, arm auto). "
+                     "Differences are arm A minus arm B on a1_configs; p: permutation test, 95% CI: bootstrap.\n")
+            L.append("| Comparison | Quality difference | Cost difference | 95% CI (cost) | p (cost) |")
+            L.append("|---|---|---|---|---|")
+            for a, b in [("auto_batch", "auto"), ("auto_batch", "single"), ("auto_batch", "auto_check")]:
+                dq = strat_diff(rows, ["a1_configs"], a, b, "quality")
+                dc, p = permutation_p(rows, ["a1_configs"], a, b, "cost")
+                lo, hi = bootstrap_ci(rows, ["a1_configs"], a, b, "cost")
+                L.append(f"| {a} vs {b} | {sgn(dq * 100, lambda x: f'{x:.1f}')} pp | {sgn(dc, lambda x: f'${x:.3f}')} | {lo:.3f} to {hi:.3f} | {p:.3f} |")
+            L.append("")
 
         L.append("## Hypotheses (pre-registered in README.md)\n")
         L.append("Differences are arm A minus arm B, in percentage points of quality (or dollars of cost), averaged over the tasks of a group so each task weighs the same. "

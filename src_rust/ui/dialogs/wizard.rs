@@ -16,7 +16,7 @@ use crate::ui::mouse::{ctrl, key, Hits};
 use crate::ui::preflight::{FixAt, Refusal};
 use crate::ui::wizard::{
     about_of, buttons, choice_text, command_line, label_of, review_facts, step_rows, summary,
-    value_of, Button, Ctx, Field, Row, RunWizard, Step, Target, Tone,
+    value_of, Button, Ctx, Field, Row, RunWizard, Step, Target, Tone, MORE,
 };
 use crate::ui::{note, theme, wrap};
 
@@ -68,7 +68,7 @@ pub fn wizard(frame: &mut Frame, hits: &mut Hits, view: &WizardView, w: &mut Run
         Step::What if w.browsing => browser_list(frame, hits, body, &mut w.browser, true),
         Step::What => what_body(frame, hits, body, view, w),
         Step::Settings => settings_body(frame, hits, body, view, w),
-        Step::Review => review_body(frame, body, view, w),
+        Step::Review => review_body(frame, hits, body, view, w),
     }
     frame.render_widget(Paragraph::new(message), msg);
     button_row(frame, hits, row, view, w);
@@ -256,6 +256,19 @@ fn draw_items(
         }
         y += h;
     }
+    // Rows above or below the screen: say so, at the edge they are past.
+    let below = heights[first..].iter().sum::<u16>() > area.height;
+    let mark = match (first > 0, below) {
+        (_, true) => " ↓ more ",
+        (true, false) => " ↑ more ",
+        _ => return landed,
+    };
+    let w = mark.chars().count() as u16;
+    if area.width > w && area.height > 0 {
+        let row = if below { area.bottom() - 1 } else { area.y };
+        let at = Rect::new(area.right() - w, row, w, 1);
+        frame.render_widget(Paragraph::new(mark).style(theme::keycap()), at);
+    }
     landed
 }
 
@@ -272,7 +285,7 @@ fn what_body(frame: &mut Frame, hits: &mut Hits, area: Rect, view: &WizardView, 
             Row::Each => {
                 items.push(Item::gap());
                 items.push(Item {
-                    lines: vec![each_line(view.choices)],
+                    lines: vec![each_line(view.choices, view.ctx)],
                     row: Some(i),
                 });
             }
@@ -308,12 +321,18 @@ fn choice_lines(target: Target, view: &WizardView, w: &RunWizard) -> Vec<Line<'s
     ]
 }
 
-/// "⇄ One run for all the files · enter: one run per file".
-fn each_line(choices: &RunChoices) -> Line<'static> {
-    let (now, other) = if choices.each {
-        ("One run per file", "one run for all the files")
-    } else {
-        ("One run for all the files", "one run per file")
+/// "⇄ One run for all the files · enter: one run per file", and so on
+/// round to a few files per agent (when the flow can take them).
+fn each_line(choices: &RunChoices, ctx: &Ctx) -> Line<'static> {
+    let batches = ctx.can_batch && !ctx.is_chain();
+    let (now, other) = match (choices.each, choices.batch) {
+        (false, _) => ("One run for all the files".to_string(), "one run per file"),
+        (true, None) if batches => (
+            "One run per file".to_string(),
+            "a few files per agent (cheaper)",
+        ),
+        (true, None) => ("One run per file".to_string(), "one run for all"),
+        (true, Some(n)) => (format!("Up to {n} files per agent"), "one run for all"),
     };
     Line::from(vec![
         Span::styled("  ⇄ ", theme::accent()),
@@ -343,19 +362,30 @@ fn settings_body(frame: &mut Frame, hits: &mut Hits, area: Rect, view: &WizardVi
     let mut items = Vec::new();
     let has_vars = fields.iter().any(|(_, f)| matches!(f, Field::Var(_)));
     if has_vars {
-        items.push(section("Variables  (* required)"));
+        items.push(section("Variables", "* required", area.width));
     }
-    let mut options = false;
+    let mut heading = None;
     for (i, field) in fields {
-        if !matches!(field, Field::Var(_)) && !options {
-            if has_vars {
+        let group = match field {
+            Field::Var(_) => None,
+            f if MORE.contains(f) => Some("More options"),
+            _ => Some("Run options"),
+        };
+        if group.is_some() && group != heading {
+            if has_vars || heading.is_some() {
                 items.push(Item::gap());
             }
-            items.push(section("Run options"));
-            options = true;
+            items.push(section(group.unwrap_or_default(), "", area.width));
+            heading = group;
         }
         items.push(Item {
             lines: vec![field_line(field, view, w, label_w, value_w, area.width)],
+            row: Some(i),
+        });
+    }
+    if let Some(i) = rows.iter().position(|r| *r == Row::More) {
+        items.push(Item {
+            lines: vec![more_line(view.choices)],
             row: Some(i),
         });
     }
@@ -369,14 +399,43 @@ fn settings_body(frame: &mut Frame, hits: &mut Hits, area: Rect, view: &WizardVi
     }
 }
 
-fn section(title: &str) -> Item {
+/// A group's heading: its name, a short note, and a rule to the edge.
+fn section(title: &str, note: &str, width: u16) -> Item {
+    let note = if note.is_empty() {
+        String::new()
+    } else {
+        format!("  {note}")
+    };
+    let used = title.chars().count() + note.chars().count() + 3;
+    let rule = "─".repeat((width as usize).saturating_sub(used + 1));
     Item {
-        lines: vec![Line::from(Span::styled(
-            format!(" {title}"),
-            theme::muted(),
-        ))],
+        lines: vec![Line::from(vec![
+            Span::styled(format!(" {title}"), theme::violet()),
+            Span::styled(note, theme::faint()),
+            Span::styled(format!("  {rule}"), theme::rule()),
+        ])],
         row: None,
     }
+}
+
+/// "▸ More options  retries · fallback · timeout · check · folders".
+fn more_line(choices: &RunChoices) -> Line<'static> {
+    let (mark, what) = if choices.more {
+        ("▾", "Fewer options")
+    } else {
+        ("▸", "More options")
+    };
+    let mut spans = vec![
+        Span::styled(format!("  {mark} "), theme::accent()),
+        Span::styled(what, theme::accent_light()),
+    ];
+    if !choices.more {
+        spans.push(Span::styled(
+            "   retries · fallback · timeout · check · folders",
+            theme::faint(),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// "  out *      report.md          where to write".
@@ -449,7 +508,13 @@ fn fit(s: &str, max: usize) -> String {
 // ----- review --------------------------------------------------------------------------
 
 /// Step 3: what will happen, the warnings, and the command line.
-fn review_body(frame: &mut Frame, area: Rect, view: &WizardView, w: &RunWizard) {
+fn review_body(
+    frame: &mut Frame,
+    hits: &mut Hits,
+    area: Rect,
+    view: &WizardView,
+    w: &mut RunWizard,
+) {
     let width = area.width;
     let mut lines: Vec<Line<'static>> = Vec::new();
     for (label, value, tone) in review_facts(view.ctx, view.choices, &w.browser) {
@@ -459,22 +524,43 @@ fn review_body(frame: &mut Frame, area: Rect, view: &WizardView, w: &RunWizard) 
         ]);
         lines.extend(wrap::hanging(&line, width));
     }
-    for warning in view.warnings() {
-        let line = Line::from(vec![
-            Span::styled(format!("  {:<10}", "Warning"), theme::warn()),
-            Span::styled(warning.clone(), theme::warn()),
-        ]);
-        lines.extend(wrap::hanging(&line, width));
-    }
     let targets = w.targets(view.ctx, view.choices);
     let args = view.choices.args(&targets, false);
     let command = Line::from(vec![
         Span::styled(format!("  {:<10}", "Command"), theme::muted()),
-        Span::styled(command_line(view.ctx, &args), theme::accent()),
+        Span::styled(command_line(view.ctx, &args), theme::info()),
     ]);
     lines.push(Line::from(""));
     lines.extend(wrap::hanging(&command, width));
-    frame.render_widget(Paragraph::new(lines), area);
+    let warnings = view.warnings();
+    if !warnings.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("  ! ", theme::warn()),
+            Span::styled(
+                format!("Worth a look ({})", warnings.len()),
+                theme::warn().add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        for warning in warnings {
+            let line = Line::from(vec![
+                Span::styled("    · ", theme::warn()),
+                Span::styled(warning.clone(), theme::text()),
+            ]);
+            lines.extend(wrap::hanging(&line, width));
+        }
+    }
+    // Scrolled (↑↓, the wheel) when longer than the screen.
+    let max = (lines.len() as u16).saturating_sub(area.height);
+    w.review_scroll = w.review_scroll.min(max);
+    frame.render_widget(Paragraph::new(lines).scroll((w.review_scroll, 0)), area);
+    hits.browser = Some(area);
+    if w.review_scroll < max && area.height > 1 {
+        let more = format!(" ↓ {} more · ↑↓ scroll ", max - w.review_scroll);
+        let wide = (more.chars().count() as u16).min(area.width);
+        let at = Rect::new(area.right() - wide, area.bottom() - 1, wide, 1);
+        frame.render_widget(Paragraph::new(more).style(theme::keycap()), at);
+    }
 }
 
 // ----- message and buttons -------------------------------------------------------------
@@ -548,7 +634,7 @@ fn hint(w: &RunWizard) -> &'static str {
         }
         Step::What => "↑↓ move · enter choose · → next · esc cancel · ctrl+r run now",
         Step::Settings => "↑↓ move · enter change · → next · ← back · ctrl+r run now",
-        Step::Review => "←→ choose a button · enter press · esc back",
+        Step::Review => "↑↓ scroll · ←→ choose a button · enter press · esc back",
     }
 }
 

@@ -43,6 +43,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         kat_findings: None,
         chain_tools: None,
         max_cost: args.max_cost,
+        continues: None,
     }
 }
 
@@ -63,7 +64,8 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy.map(|a| a.label().to_string()),
-        each: args.each,
+        each: args.per_unit(),
+        batch: args.batch,
         jobs,
         retries: args.retries,
         fallback: args.fallback.clone(),
@@ -107,7 +109,8 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         ..FlowArgs::default()
     };
     let x = ExecOptions {
-        each: args.each,
+        each: args.per_unit(),
+        batch: args.batch.map_or(1, |n| n as usize),
         jobs,
         retries: args.retries,
         fallback: args.fallback,
@@ -372,8 +375,7 @@ pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool)
 
 /// `auto teach`: install the flow-authoring skill into the agents.
 pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
-    let (description, body) = authoring::teach_skill(ws);
-    let written = export::install_skill(ws, authoring::SKILL_NAME, &description, &body, &opts)?;
+    let written = install_teach_skill(ws, &opts)?;
     export::print(&written, false);
     println!(
         "\n  {} Now ask your agent, for example: {}",
@@ -381,6 +383,13 @@ pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
         term::accent("\"make an auto flow that turns meeting notes into action items\"")
     );
     Ok(())
+}
+
+/// Install the "auto-flows" skill into the agents `opts` names (what
+/// `auto teach` writes; the UI's Brands tab, `t`, too).
+pub fn install_teach_skill(ws: &Workspace, opts: &ExportOptions) -> Result<Vec<export::Written>> {
+    let (description, body) = authoring::teach_skill(ws);
+    export::install_skill(ws, authoring::SKILL_NAME, &description, &body, opts)
 }
 
 /// `auto new <name> [--to <dir>]`.

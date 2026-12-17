@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3784,
+  "max_bytes": 12288,
+  "admitted_at": 1797473408680,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work"
+  ],
+  "git_head": "88ec6c6b5c7b",
+  "summary": "The 429s come from lib/clientid.sh: bucket_of strips everything after the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min quota. The limiter (LIMIT=10) matches the plan and should stay as is; the fix belongs in bucket_of.",
+  "claims": [
+    {
+      "claim": "bucket_of removes everything from the first dash onward, merging distinct client ids into one bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work/lib/clientid.sh",
+          "exact": "${id%%-*}",
+          "shows": "the suffix strip that maps customer-prod and customer-test to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter allows 10 requests per bucket per 60 s, which matches the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit is 10 per bucket, so the limiter is not too strict",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The gateway log shows customer-prod and customer-test as separate client ids, and customer-test gets a 429.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "shows": "customer-prod is a distinct client id",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 2,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429 latency_ms=43",
+          "shows": "customer-test was throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The README says lib/clientid.sh turns the client id into the limiter's bucket name.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.4/work/README.md",
+          "exact": "turns the client id a request carries into the limiter's bucket name",
+          "shows": "documents the mapping as the bucket source",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "- `lib/clientid.sh`: turns the client id a request carries into the limiter's bucket name.",
+          "size": 348,
+          "hash": "f9801c4397e7563a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing bucket_of to keep customer-prod and customer-test distinct (stripping only known SDK suffixes) will stop the cross-environment 429s without changing LIMIT.",
+      "test": "Replay interleaved customer-prod and customer-test lines through bin/serve.sh: under current code the combined count exceeds 10 in one window; after the fix each id gets its own 10."
+    },
+    {
+      "claim": "The production gateway may use a different bucketing path than lib/clientid.sh.",
+      "test": "Search the live gateway code for where the client id becomes a bucket key and confirm it calls bucket_of."
+    }
+  ],
+  "open_questions": [
+    "Did customer-prod also get 429s, and does the combined per-minute count exceed 10? I did not count log requests per minute.",
+    "Which SDK suffixes must still be stripped? The comment in clientid.sh says the suffix is a release tag after a dash (e.g. mobile-ios), but no list of allowed suffixes exists in the repo."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the cause; fix it here"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replay harness to reproduce and verify the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for customer-prod/customer-test and 429 lines, not counted per minute"
+    }
+  ],
+  "notes": []
+}

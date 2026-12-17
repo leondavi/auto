@@ -3,9 +3,10 @@
 // Compare runs also show a side-by-side table.
 
 import {
-  h, pill, badge, progress, since, code, copyButton, fmtDuration, fmtTokens, fmtCost, fmtAbs,
-  plural, basename, tagChips, copy,
+  h, pill, badge, progress, since, code, copyButton, cmdLine, fmtDuration, fmtTokens, fmtCost, fmtCache, fmtAbs,
+  plural, basename, tagChips, copy, money, hbars, compact,
 } from "./ui.js";
+import { icon } from "./icons.js";
 import {
   chainView, chainRail, chainState, resumeCommand, flowResumeCommand, runLink, capGauge, capCallout, liveNotes,
 } from "./views-chain.js";
@@ -39,6 +40,7 @@ export function rerunCommand(run, opts = {}) {
   if (m.model) parts.push("--model", q(m.model));
   if (m.autonomy) parts.push("--autonomy", m.autonomy);
   if (m.each) parts.push("--each");
+  if (m.batch) parts.push("--batch", String(m.batch));
   if (m.jobs > 1) parts.push("-j", String(m.jobs));
   if (m.retries != null) parts.push("--retries", String(m.retries));
   if (m.fallback && m.fallback.length) parts.push("--fallback", m.fallback.join(","));
@@ -93,7 +95,7 @@ function resumePanel(run) {
   ].filter(Boolean);
   return h("div", { class: "resume flow-resume", role: "region", "aria-label": "Continue this run" },
     h("p", {}, h("strong", {}, "Continue this run"), h("span", { class: "muted" }, ` — ${what}`)),
-    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, cmd), copyButton(cmd, "Copy")),
+    cmdLine(cmd),
     h("ul", { class: "resume-variants" }, variants.map(([flag, why]) => {
       const full = `${cmd} ${flag}`;
       const note = flag.startsWith("--note");
@@ -134,7 +136,7 @@ export function runView(ctx, run) {
   }
   if (run.missing) {
     return h("div", { class: "card empty" },
-      h("div", { class: "empty-mark", "aria-hidden": "true" }, h("img", { src: "/assets/logo.svg", alt: "" })),
+      h("div", { class: "empty-mark", "aria-hidden": "true" }, icon("search", { size: 30 })),
       h("h2", {}, "This run isn't in history"),
       h("p", {}, "auto keeps the newest 500 runs. It may have been pruned, or the link is wrong."),
       h("a", { class: "btn", href: "#/runs" }, "Back to runs"));
@@ -164,15 +166,16 @@ export function runView(ctx, run) {
         h("h1", {}, run.flow || "—", pill(status, true), run.kind === "compare" ? badge("compare", "info") : null),
         run.description ? h("p", { class: "desc" }, run.description) : null,
         tagChips(run.tags, { large: true })),
-      h("div", { class: "chips" },
-        h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-run-${run.id}.json` }, "Download JSON"),
+      h("div", { class: "chips hero-actions" },
+        h("a", { class: "btn", href: `#/compare?a=${encodeURIComponent(run.id)}`, title: "Compare with another run (x)" }, icon("compare", { size: 15 }), "Compare"),
+        h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-run-${run.id}.json` }, icon("download", { size: 15 }), "JSON"),
         copyButton(run.id, "Copy id"))),
     status === "running" ? h("div", { class: "hero-progress" }, progress(run, true)) : null,
     h("div", { class: "facts" },
       fact("Started", h("span", { title: fmtAbs(run.started_at) }, since(run.started_at))),
       fact(status === "running" ? "Running for" : "Duration", status === "running" ? since(run.started_at, "elapsed") : fmtDuration(duration)),
-      fact("Agent", run.brand || meta.brand
-        || ((run.compare && run.compare.entries) || []).map((e) => e.brand).join(" vs ") || "—"),
+      fact("Agent", [run.brand || meta.brand
+        || ((run.compare && run.compare.entries) || []).map((e) => e.brand).join(" vs ") || "—", meta.model ? h("span", { class: "fact-sub" }, meta.model) : null]),
       fact("Source", badge(run.source || "cli")),
       fact("Units", `${run.units_ok || 0} ok / ${run.units_total || run.units_done || 0}`),
       // A link's cap is its chain's (shared by every link): shown there.
@@ -180,7 +183,7 @@ export function runView(ctx, run) {
       fact("Folder", run.cwd ? h("span", { class: "chips" }, h("span", { class: "mono", title: run.cwd }, shortPath(run.cwd)), copyButton(run.cwd, "Copy")) : "—"),
       run.home ? fact("auto home", h("span", { class: "mono", title: run.home }, shortPath(run.home))) : null),
     chipsFromMeta(meta),
-    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerun), copyButton(rerun, "Copy")),
+    cmdLine(rerun),
     resumeLinks(ctx, run),
     run.error ? errorAlert(run, units) : null,
     capCallout(run, rerunCommand(run, { split: true }), run.parent ? ctx.data.runs.find((r) => r.id === run.parent) : null),
@@ -189,12 +192,16 @@ export function runView(ctx, run) {
     resumePanel(run));
 
   // Tokens and cost: the record's own totals, which leave kept units out.
+  const why = retryReasons(worked);
+  const refused = worked.reduce((n, u) => n + new Set((u.attempts || []).flatMap((a) => (a.steps || []).flatMap((st) => st.denied || []))).size, 0);
+  const cache = fmtCache(run.usage);
   const totals = h("div", { class: "totals" },
-    total("Units ok", `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`),
+    total("Units ok", `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`, meta.batch > 1 ? `batches of up to ${meta.batch} files` : null),
     kept ? total("Kept from earlier", String(kept)) : null,
-    total("Retries", String(retries)),
-    total("Fallbacks", String(fallbacks)),
-    total("Tokens in / out", fmtTokens(run.usage)),
+    total("Retries", String(retries), why || (retries ? null : "none needed")),
+    total("Fallbacks", String(fallbacks), retryReasons(worked, true)),
+    refused ? total("Refused calls", String(refused), "need an approval · allow_commands", "warn") : null,
+    total("Tokens in / out", fmtTokens(run.usage), cache),
     total("Cost", fmtCost(run.usage)),
     total("Avg per unit", ran.length ? fmtDuration(ran.reduce((n, u) => n + (u.duration_ms || 0), 0) / ran.length) : "—"));
 
@@ -208,6 +215,7 @@ export function runView(ctx, run) {
     : tab === "timeline" ? timeline(run, now)
     : h("div", {},
       run.kind === "compare" && run.compare ? compareTable(run.compare) : null,
+      costByAgent(worked),
       (run.current || []).map((c) => liveUnit(c)),
       units.length || (run.current || []).length ? units.map((u, i) => unitCard(ctx, run, u, i))
         : run.kind === "compare" && run.compare ? null
@@ -262,7 +270,7 @@ function chainContext(ctx, run) {
         h("span", { class: "label" }, `Link ${(run.link || 0) + 1}${n ? ` of ${n}` : ""} of a chain`),
         h("a", { href: `#/runs/${run.parent}` }, h("strong", {}, chain ? chain.flow : "Open the chain"), " →")),
       chain ? h("span", { class: "chips" }, chainRail(chain), h("span", { class: "muted" }, chainState(chain))) : null),
-    resume ? h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, resume), copyButton(resume, "Copy")) : null);
+    resume ? cmdLine(resume) : null);
 }
 
 /** Last three segments of a path ("…/docs/site/work"); the full path is in the title. */
@@ -275,13 +283,40 @@ function fact(label, value) {
   return h("div", { class: "fact" }, h("span", { class: "label" }, label), h("div", { class: "v" }, value));
 }
 
-function total(label, value) {
-  return h("div", {}, h("div", { class: "label" }, label), h("div", { class: "v" }, value));
+function total(label, value, sub, tone) {
+  return h("div", { class: tone ? `is-${tone}` : null }, h("div", { class: "label" }, label), h("div", { class: "v" }, value), sub ? h("div", { class: "sub" }, sub) : null);
+}
+
+/** "2 after a failed check, 1 timed out": why the retries happened (each
+ *  failed attempt that another attempt followed). */
+function retryReasons(units, fallback = false) {
+  const n = new Map();
+  for (const u of units) {
+    const as = u.attempts || [];
+    as.forEach((a, i) => { if (!a.ok && !a.rechecked && i + 1 < as.length && (as[i + 1].brand !== a.brand) === fallback) n.set(a.failure || "failed", (n.get(a.failure || "failed") || 0) + 1); });
+  }
+  const why = [...n.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(" · ");
+  return why ? `after ${why}` : null;
+}
+
+/** Cost per agent across the attempts, when more than one agent spent. */
+function costByAgent(units) {
+  const by = new Map();
+  for (const u of units) for (const a of u.attempts || []) {
+    for (const st of a.steps || []) if (st.usage && st.usage.cost_usd != null) by.set(a.brand, (by.get(a.brand) || 0) + st.usage.cost_usd);
+  }
+  if (by.size < 2) return null;
+  const total = [...by.values()].reduce((x, y) => x + y, 0);
+  return h("section", { class: "section card side-card" },
+    h("div", { class: "section-head" }, h("div", {}, h("h2", {}, icon("agents", { size: 17, class: "ic-lead" }), "Cost by agent"),
+      h("p", { class: "section-sub" }, "each agent's own attempts, retries and fallbacks included"))),
+    hbars([...by.entries()].sort((a, b) => b[1] - a[1]).map(([b, v]) => ({ label: b, value: v, text: `${money(v)} · ${Math.round((100 * v) / (total || 1))}%` }))));
 }
 
 function chipsFromMeta(m) {
   const chips = [];
-  if (m.each) chips.push(badge("one run per file"));
+  if (m.each && m.batch > 1) chips.push(badge(`batches of ${m.batch} files`, "accent", "--batch: each agent got up to this many files"));
+  else if (m.each) chips.push(badge("one run per file"));
   if (m.jobs > 1) chips.push(badge(`${m.jobs} in parallel`));
   if (m.retries != null) chips.push(badge(`retries ${m.retries}`));
   if (m.fallback && m.fallback.length) chips.push(badge(`fallback → ${m.fallback.join(" → ")}`, "warn"));
@@ -302,12 +337,17 @@ function liveUnit(c) {
 
 function unitCard(ctx, run, u, i) {
   const key = `${run.id}:${u.index ?? i}`;
-  const open = ctx.state.expanded.has(key) || (!u.ok && !ctx.state.collapsed.has(key));
+  // Failed units open by default, and so do retried ones in a short run:
+  // what went wrong, and why it was tried again, is the interesting part.
+  const tried = (u.attempts || []).length > 1 && (run.units || []).length <= 10;
+  const open = ctx.state.expanded.has(key) || ((!u.ok || tried) && !ctx.state.collapsed.has(key));
   const details = h("details", { class: `card unit${u.reused ? " is-kept" : ""}`, open: open || null });
   details.addEventListener("toggle", () => {
     if (details.open) { ctx.state.expanded.add(key); ctx.state.collapsed.delete(key); } else { ctx.state.expanded.delete(key); ctx.state.collapsed.add(key); }
   });
-  const label = (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow;
+  const batch = (run.meta || {}).batch > 1 && (u.targets || []).length > 1;
+  const label = batch ? `Batch ${(u.index ?? i) + 1} · ${plural(u.targets.length, "file")}`
+    : (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow;
   const first = u.attempts && u.attempts[0];
   const rescued = u.ok && first && u.brand !== first.brand;
   const rechecked = (u.attempts || []).some((a) => a.rechecked);
@@ -317,6 +357,7 @@ function unitCard(ctx, run, u, i) {
     h("summary", {},
       pill(u.ok ? "done" : "error"),
       h("div", { class: "u-title" }, h("strong", { title: (u.targets || []).join("\n") }, label),
+        batch ? h("span", { class: "u-files mono" }, u.targets.map(basename).join(", ")) : null,
         h("span", { class: "chips" },
           u.reused ? badge(`kept from ${from}`, "kept", "It succeeded in the run this one resumed: not run (or paid for) again") : null,
           rechecked ? badge("rechecked, no agent", "info", "auto resume --recheck: its files were checked as they were, no agent ran") : null,
@@ -324,20 +365,29 @@ function unitCard(ctx, run, u, i) {
           (u.attempts || []).length > 1 ? badge(plural(u.attempts.length, "attempt")) : null)),
       u.reused ? h("div", { class: "u-meta" }, h("span", { title: `${fmtDuration(u.duration_ms)} · ${fmtCost(u.usage)} in ${from}` }, "counted in the earlier run"))
         : h("div", { class: "u-meta" }, h("span", {}, fmtDuration(u.duration_ms)), h("span", {}, fmtTokens(u.usage)), h("span", {}, fmtCost(u.usage)))),
-    h("div", { class: "unit-body" }, (u.attempts || []).length ? u.attempts.map((a, j) => attempt(a, run, `${key}:${j}`))
+    h("div", { class: "unit-body" }, (u.attempts || []).length ? u.attempts.map((a, j) => attempt(a, run, `${key}:${j}`, u.attempts[j - 1]))
       : h("p", { class: "faint" }, "No attempts recorded.")));
   return details;
 }
 
-function attempt(a, run, key) {
+function attempt(a, run, key, prev) {
+  // Why this try happened: the one before it failed (a retry of the same
+  // agent, or a fallback agent taking over).
+  const after = prev && !prev.ok ? (prev.failure || "a failure") : null;
   const kind = a.rechecked ? badge("rechecked, no agent", "info", "auto resume --recheck: the files were checked as they were")
-    : a.attempt > 1 ? badge(`retry ${a.attempt - 1}`, "warn") : null;
+    : a.attempt > 1 ? badge(`retry ${a.attempt - 1}${after ? ` · after ${after}` : ""}`, "warn")
+      : prev && prev.brand !== a.brand ? badge(`fallback${after ? ` · after ${after}` : ""}`, "warn", `${a.brand} took over from ${prev.brand}`) : null;
   return h("div", { class: `attempt ${a.ok ? "ok" : "fail"}` },
     h("div", { class: "attempt-head" },
       a.rechecked ? h("strong", {}, "recheck") : [h("strong", {}, a.brand), badge(`attempt ${a.attempt}`)], kind,
-      a.ok ? badge("ok", "ok") : badge("failed", "err"),
+      a.ok ? badge("ok", "ok") : badge(a.failure ? `failed · ${a.failure}` : "failed", "err"),
       h("span", { class: "muted num" }, fmtDuration(a.duration_ms))),
     a.error ? code(a.error, { error: true, wrap: true, key: `${key}:err` }) : null,
+    (a.read_only_changed || []).length ? h("div", { class: "alert warn ro-changed" }, icon("lock", { size: 16 }),
+      h("div", { class: "alert-body" }, h("strong", {}, `Changed ${plural(a.read_only_changed.length, "file")} in a read-only folder`),
+        h("span", { class: "muted" }, " — not retried, and no fallback agent ran"),
+        h("ul", { class: "mono ro-list" }, a.read_only_changed.slice(0, 12).map((f) => h("li", {}, f)),
+          a.read_only_changed.length > 12 ? h("li", { class: "faint" }, `and ${a.read_only_changed.length - 12} more`) : null))) : null,
     (a.steps || []).map((s, k) => h("div", { class: "step" },
       h("div", { class: "step-head" },
         h("strong", {}, s.label), s.stopped_for_note ? badge("stopped for a note", "info", "auto note --hard stopped the agent here; the step went on with the note")
@@ -346,15 +396,35 @@ function attempt(a, run, key) {
         s.denied && s.denied.length ? badge(`refused ${s.denied.length}`, "warn", `Refused for want of an approval:\n${s.denied.join("\n")}`) : null,
         s.exit_code != null ? h("span", {}, `exit ${s.exit_code}`) : null,
         h("span", {}, fmtDuration(s.duration_ms)), s.usage ? h("span", {}, `${fmtTokens(s.usage)} · ${fmtCost(s.usage)}`) : null,
+        s.usage && fmtCache(s.usage) ? h("span", { class: "cache-chip", title: `Prompt cache: ${compact(s.usage.cache_read_tokens || 0)} read, ${compact(s.usage.cache_write_tokens || 0)} written` }, icon("cache", { size: 12 }), fmtCache(s.usage)) : null,
+        s.session_cost_usd != null ? h("span", { class: "faint", title: "The agent reported the whole conversation's cost; only what this step added is counted" }, `conversation total ${fmtCost({ cost_usd: s.session_cost_usd })}`) : null,
+        s.model ? h("span", { class: "faint" }, s.model) : null,
+        s.stopped_for_cost ? badge("stopped at the cost cap", "warn") : null,
         s.resume ? conversation(s) : null),
       s.output != null ? [code(s.output, { wrap: true, key: `${key}:${k}:out` }), s.output_truncated ? h("p", { class: "muted" }, "Output truncated — download the JSON for all of it.") : null]
         : h("p", { class: "faint" }, run.source === "ui" || run.units_total === 1
           ? "Output streamed to the terminal (this run predates output capture)." : "No output captured."),
       s.error ? code(s.error, { error: true, wrap: true, key: `${key}:${k}:err` }) : null)),
-    a.check ? h("div", { class: "step" },
-      h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, a.check.command),
-        a.check.ok ? badge("passed", "ok") : badge("failed", "err"), a.check.exit_code != null ? h("span", {}, `exit ${a.check.exit_code}`) : null),
-      a.check.output ? code(a.check.output, { error: !a.check.ok, wrap: true, key: `${key}:check` }) : null) : null);
+    a.check ? checkBlock(a.check, key) : null);
+}
+
+/** A check's result. A long failing output keeps only its end: its size,
+ *  the first line that reported a failure, and where the whole log is. */
+function checkBlock(c, key) {
+  const size = c.size ? `${sizeText(c.size.bytes)} in ${c.size.lines.toLocaleString()} lines` : null;
+  return h("div", { class: "step" },
+    h("div", { class: "step-head" }, h("strong", {}, "check"), h("code", {}, c.command),
+      c.ok ? badge("passed", "ok") : badge("failed", "err"), c.exit_code != null ? h("span", {}, `exit ${c.exit_code}`) : null,
+      size ? h("span", { title: "The whole output's size; the end of it is shown below" }, size) : null),
+    c.first_failure ? h("div", { class: "first-failure" }, h("span", { class: "label" }, "First failure"), h("code", {}, c.first_failure)) : null,
+    c.output ? code(c.output, { error: !c.ok, wrap: true, key: `${key}:check` }) : null,
+    c.log ? h("div", { class: "check-log" }, icon("file", { size: 14 }), h("span", { class: "muted" }, size ? "Only the end is kept here. The whole output:" : "The whole output:"),
+      h("code", { title: c.log }, c.log), copyButton(c.log, "Copy path"),
+      h("span", { class: "faint" }, "the retry was told all three")) : null);
+}
+
+function sizeText(b) {
+  return b < 1024 ? `${b} bytes` : b < 1024 * 1024 ? `${Math.ceil(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 }
 
 /** The agent conversation a step ran in, and the command that reopens it. */
@@ -422,7 +492,7 @@ function timeline(run, now) {
 
 function compareTable(cmp) {
   const rows = (cmp.entries || []).map((e) => h("tr", {},
-    h("td", {}, h("strong", {}, e.brand), cmp.best === e.brand ? [" ", badge("★ best", "accent")] : null),
+    h("td", {}, h("strong", {}, e.brand), cmp.best === e.brand ? [" ", badge("◆ best", "accent")] : null),
     h("td", {}, pill(e.ok ? "done" : "error")),
     h("td", { class: "num" }, e.score != null ? `${e.score}/10` : "—"),
     h("td", { class: "num" }, fmtDuration(e.duration_ms)),

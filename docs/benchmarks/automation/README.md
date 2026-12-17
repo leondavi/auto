@@ -4,8 +4,6 @@
 
 Work you automate is work you run again and again, and some runs break: a batch hits its spending cap, a chain's last step can't reach a service. This benchmark breaks two realistic automated jobs on purpose, for reasons no agent causes or can fix, and measures each way of recovering from the same broken state: what it costs, how long it takes, how many agents and turns it needs, and whether the result passes a hidden check the agents never see.
 
-**Status: pilot only.** One run per task and arm, to prove the harness end to end ([results-pilot/](results-pilot/)). The full run ([plan.txt](plan.txt), 10 reps) has not been made, and nothing below the pilot table is a finding.
-
 ## The two tasks
 
 | Task | The job | How it breaks | Hidden check |
@@ -42,9 +40,7 @@ Every arm of a rep starts from a copy of the same broken state, in the same fold
 
 **Everything else is the same in every arm:** the model (Claude Haiku at `--effort low`, auto-compaction at 100k, [auto.config.json](auto.config.json)), the tools (`read`, `edit`, `shell`), the allowed commands, the staging folder (read-only) and the task text. Every arm is started by auto (`--json`), so every agent is measured the same way; the session arms use none of auto's checks, retries, chains or KAT findings (auto runs `claude -p` once, with the same headless instructions every arm gets).
 
-**Why Haiku at low effort:** as in the work benchmark, these are routine jobs a cheap model is a realistic choice for, and recovery cost is what is measured, so the cheapest model that does the work keeps a full run to a few dollars. Neither task needs more: every pilot recovery got full marks at this setting (below).
-
-One pilot run was corrected after the fact: `c1_chain.resume.1` started before the harness recorded which links a resume reused, so its `meta.json` said none; that field was re-derived from the run's own `report.json` (links 1 and 2: `"reused": true`, no cost).
+**Why Haiku at low effort:** as in the work benchmark, these are routine jobs a cheap model is a realistic choice for, and recovery cost is what is measured, so the cheapest model that does the work keeps a full run to a few dollars. Neither task needs more: every recovery got full marks at this setting (below).
 
 ### One thing `auto resume` asks for on `c1_chain`
 
@@ -63,55 +59,30 @@ Per recovery, from auto's report and from each agent's Claude Code transcript ([
 
 The break's own cost and time are listed apart: every arm pays it once, before recovering.
 
-## Results (auto 0.3.9, 2026-12-16)
+## Results
 
-The full plan: 10 breaks and 40 recoveries per task, Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results-039/summary.md](results-039/summary.md).
+10 breaks per task and 4 recoveries from each: 20 breaks and 80 recoveries, on auto 0.4.0 and Claude Code 2.1.319, every agent Haiku 5.5 at low effort. Every table and run: [results-040/summary.md](results-040/summary.md).
 
 | Task | Recovery | All pass | Cost | Wall | Agents | Turns |
 |---|---|---|---|---|---|---|
-| Batch of 12 files, stopped by a cost cap | `auto resume` | 10/10 | $0.006 | **10 s** | 3.4 | 11.3 |
-| | Run the batch again with auto | 10/10 | $0.018 | 27 s | 12 | 40.6 |
-| | A plain session redoes it | 10/10 | $0.008 | 34 s | 1 | 5.3 |
-| | A plain session told what failed | 10/10 | $0.003 | 15 s | 1 | 4.7 |
-| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.004** | **15 s** | 1 | 5.2 |
-| | Restart the chain | 10/10 | $0.019 | 82 s | 3.1 | 18.9 |
-| | A plain session redoes it | 10/10 | $0.009 | 35 s | 1 | 10.4 |
-| | A plain session told what failed | 10/10 | $0.005 | 20 s | 1 | 7.0 |
+| Batch of 12 files, stopped by its cost cap | `auto resume` | 10/10 | $0.003 | **9 s** | 2 | 6.7 |
+| | Run the batch again with auto | 10/10 | $0.017 | 29 s | 12 | 40 |
+| | A plain session redoes it | 10/10 | $0.007 | 33 s | 1 | 5.2 |
+| | A plain session told what failed | 10/10 | **$0.002** | 13 s | 1 | 3.9 |
+| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.003** | 18 s | 1 | 5.3 |
+| | Restart the chain | 10/10 | $0.016 | 84 s | 3.2 | 18.4 |
+| | A plain session redoes it | 10/10 | $0.007 | 39 s | 1 | 10.5 |
+| | A plain session told what failed | 10/10 | **$0.003** | **17 s** | 1 | 6.1 |
 
-- **`auto resume` costs a third to a fifth of starting over** and is the fastest way back to all-pass. On the batch it kept 8 or 9 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
-- **Cheaper and faster than an agent redoing the work** on both tasks. A plain session told exactly what failed is as cheap or a little cheaper, but someone has to tell it, and what it is told is what auto's report says.
-- Every chain resume needed `--as-is` (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on.
-- One break was made twice: rep 10's first chain break stopped at link 1, where the investigator ended with `AUTO_FAILED` because staging was down, instead of reaching link 3. As the procedure below says, the rep was broken again and its four recoveries run on the new break.
+- **Every recovery passed, 80 of 80.** Nothing the agents did was wrong, so every way could finish the job.
+- **`auto resume` costs about a fifth of starting over with auto.** On the batch it kept 9 to 11 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
+- **It is cheaper than an agent redoing the work**, on both tasks, and the fastest way back on the batch. A plain session told exactly what failed is as cheap or a touch cheaper, but someone has to tell it, and what it's told is what auto's report says.
+- **Every chain resume needed `--as-is`** (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on.
+- **One break was made twice.** Rep 11's first chain break failed at the wrong link, not the last one. As the procedure below says, it was set aside and the rep was broken again; its four recoveries ran on the new break.
 
-## Pilot results
+## How the runs were scheduled
 
-One break per task and one recovery per arm, on 2026-12-15: auto 0.3.7-dev (18715d2), Claude Code 2.1.319, every agent Claude Haiku at `--effort low`. $0.099 for the 10 runs (two earlier calibration runs of the harness, not kept, cost $0.047). Every table and run: [results-pilot/summary.md](results-pilot/summary.md).
-
-**The breaks.** `b1_batch` stopped with 9 of 12 files done (the hidden check on the broken state: 9/12), $0.017 and 19 s. `c1_chain` broke at link 3 with links 1 and 2 done and the fix already right (12/13: everything but the report, whose first line was `Verdict: BLOCKED`), $0.019 and 83 s.
-
-| Task | Arm | Hidden check | Cost | Wall | Agents | Turns |
-|---|---|---|---|---|---|---|
-| `b1_batch` | `resume` | 12/12 | $0.006 | 13 s | 3 | 12 |
-| | `rerun` | 12/12 | $0.018 | 25 s | 12 | 40 |
-| | `session` | 12/12 | $0.008 | 33 s | 1 | 6 |
-| | `session_told` | 12/12 | $0.003 | 12 s | 1 | 5 |
-| `c1_chain` | `resume` | 13/13 | $0.003 | 13 s | 1 | 5 |
-| | `rerun` | 13/13 | $0.014 | 69 s | 3 | 15 |
-| | `session` | 13/13 | $0.006 | 18 s | 1 | 7 |
-| | `session_told` | 13/13 | $0.005 | 16 s | 1 | 6 |
-
-**What the pilot shows about the harness:** both failures reproduce without touching the agent, every arm reaches the end, and `auto resume` does what it says. On `b1_batch` it kept the 9 finished files and ran only the 3 left, each told it had been stopped by the cost limit. On `c1_chain` it reused links 1 and 2 (not run, not paid for) and gave link 3 the fixer's KAT findings again, every quote marked `fresh`. It needed `--as-is` there, as described above.
-
-**What it can't show yet:** one run per arm is not a result. With that caveat, the directions the full run will test: resuming cost a third of starting over with auto on both tasks, and a told plain session was as cheap or cheaper (on `b1_batch`, one session converting 3 files cost less than 3 agents converting one each, because each agent pays for its own start). On jobs this small, the plain session that starts over costs less than auto starting over too, as in the [work benchmark](../work/README.md). Two details for the full run to watch: the batch break ended with 7 files done in calibration and 9 in the pilot (each file costs a different amount), so the work left to recover varies by rep, the same for every arm of a rep; and the cap was overshot ($0.017 spent against $0.012), because four files were already running when it was reached, as documented for `--jobs`.
-
-## The full run
-
-[plan.txt](plan.txt): reps 2 to 11, every task and arm, each rep's arms in a shuffled order (80 recoveries and 20 breaks). From the pilot, a rep of both tasks costs about $0.10 and takes about 5 minutes of agent time one arm after another, so the full run should cost about $1 (budget $2 for the spread and the retried breaks) and take 30 to 45 minutes with two reps at a time. A rep whose break doesn't leave the intended failure (every batch file done under the cap, or the chain breaking before link 3) is skipped with the reason in `results/not-run.txt`; delete its folder under `$AUTO_BENCH_WORK` and run its lines again.
-
-```bash
-sh docs/benchmarks/automation/run.sh docs/benchmarks/automation/plan.txt 2
-sh docs/benchmarks/automation/summarize.sh                      # results/summary.md
-```
+The run repeated last round's run list, [plan.txt](plan.txt): reps 2 to 11, every task and arm, each rep's arms in a shuffled order, two reps at a time. A rep whose break doesn't leave the intended failure (every batch file done under the cap, or the chain breaking before link 3) is set aside with the reason, its folder under `$AUTO_BENCH_WORK` deleted, and its lines run again.
 
 ## What this benchmark can't tell
 

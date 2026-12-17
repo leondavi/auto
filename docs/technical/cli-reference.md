@@ -55,6 +55,7 @@ When auto won't find the new flow from the current home, it says how it will:
 | `-n, --note <TEXT>` | Extra instruction appended to the prompt. |
 | `--dry-run` | Print the exact prompt and command, and the folders the agent may use; run nothing. For a chain, every link's folders and command, then the first link's prompt. With `--json`, the same as data: every step's whole `prompt` and `system` text, the command (`program`, `args`), `checks` with placeholders filled in, and for a chain every link (`kind: dry_run_chain`, `links[]`, each with its `kat` budget and `handover_check`). |
 | `--each` | One run per target instead of one for all. |
+| `--batch <N>` | Like `--each`, but each run gets up to N targets: fewer agents, each started once. The flow's prompt, outputs and check must use `{{files}}`, not `{{path}}` (auto refuses otherwise). |
 | `-j, --jobs <N>` | Parallel runs (with `--each`). |
 | `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). |
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |

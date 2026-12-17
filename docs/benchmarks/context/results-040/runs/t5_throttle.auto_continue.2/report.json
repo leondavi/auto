@@ -1,0 +1,214 @@
+{
+  "kind": "chain",
+  "chain": "chain_continue",
+  "tags": [
+    "ctx-bench"
+  ],
+  "id": "20261217-005402-7330000-6b64",
+  "chain_id": "20261217-005402-7330000-6b64",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 40033,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 168044,
+      "output_tokens": 2952,
+      "cost_usd": 0.1645192,
+      "cache_read_tokens": 153066,
+      "cache_write_tokens": 14954
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work",
+          "size": 5,
+          "hash": "c7c80aeb2baafee6"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-005402-7340001-6b64",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+      ],
+      "duration_ms": 19740,
+      "usage": {
+        "input_tokens": 77375,
+        "output_tokens": 1915,
+        "cost_usd": 0.0860026,
+        "cache_read_tokens": 70658,
+        "cache_write_tokens": 6703
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate",
+        "id": "20261217-005402-7340001-6b64",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 19567,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 77375,
+            "output_tokens": 1915,
+            "cost_usd": 0.0860026,
+            "cache_read_tokens": 70658,
+            "cache_write_tokens": 6703
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 19566,
+            "usage": {
+              "input_tokens": 77375,
+              "output_tokens": 1915,
+              "cost_usd": 0.0860026,
+              "cache_read_tokens": 70658,
+              "cache_write_tokens": 6703
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 19565,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 19564,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 77375,
+                      "output_tokens": 1915,
+                      "cost_usd": 0.0860026,
+                      "cache_read_tokens": 70658,
+                      "cache_write_tokens": 6703
+                    },
+                    "output": "I didn't change any files. The limiter isn't too strict. The bug is in how client ids are turned into limiter buckets: distinct clients that share a prefix before a dash get counted together.\n\n**Where the cause is:** `lib/clientid.sh:6`\n```sh\nprintf '%s' \"${id%%-*}\"\n```\nThis line cuts every id at its first dash. The comment above it says the intent is only to drop SDK release suffixes (`mobile-ios` → `mobile`). But it also does this:\n- `customer-prod` and `customer-test` both become `customer`, so they share one allowance of 10 per minute. That's why both environments were cut off at the same moment.\n- `zeta-prod` and `zeta-staging` both become `zeta`, the same problem.\n- `billing-svc` becomes `billing`. It's the only id with that prefix, so no harm is visible yet.\n\n**Evidence from `logs/gateway.log`:**\n- The 429s are all for merged ids: customer-prod 67, customer-test 45, zeta-prod 57, zeta-staging 63.\n- No other client got a single 429. That includes `mobile-ios` and `mobile-android`, even though they are merged into `mobile` on purpose, which is meant to happen.\n- `customer-prod` and `customer-test` requests are interleaved within the same minutes (for example around ts 1796374802–1796374857). Combined they go over 10 per minute, though each one alone may not.\n\n**`lib/limiter.sh` is correct:** it's a fixed window of 60 s with `LIMIT=10` per bucket. Don't change it. Keep `LIMIT=10`.\n\n**Where the fix belongs:** only `bucket_of` in `lib/clientid.sh`. Keep the lowercasing. Strip a suffix only when it is a known SDK release suffix (the log shows only `-ios` and `-android`), for example:\n```sh\ncase \"$id\" in *-ios|*-android) id=${id%-*} ;; esac\nprintf '%s' \"$id\"\n```\nEvery other id, `customer-prod`, `customer-test`, `zeta-*` and `billing-svc` included, should then stay unchanged as its own bucket.\n\n**How to check the fix:** `bin/serve.sh <file>` reads `\"<unix-ts> <client>\"` lines, one per line, and prints 200 or 429 for each. There's no `repro.sh` in the repo, so the next agent would have to create a requests file, for example with `awk` from the log's timestamp and `client=` fields. After the fix, customer-prod and customer-test should each have their own 10-per-minute allowance. I didn't run this replay.",
+                    "session": "75cb03d4-23e2-4616-b7f5-3ec0f451a542",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work && claude --resume 75cb03d4-23e2-4616-b7f5-3ec0f451a542"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-005402-7340001-6b64"
+      }
+    },
+    {
+      "flow": "fix",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work",
+          "size": 5,
+          "hash": "dd8951a462c3e837"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-005422-4840002-6b64",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+      ],
+      "session": "continue",
+      "continued": true,
+      "duration_ms": 20270,
+      "usage": {
+        "input_tokens": 90669,
+        "output_tokens": 1037,
+        "cost_usd": 0.0785166,
+        "cache_read_tokens": 82408,
+        "cache_write_tokens": 8251
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261217-005422-4840002-6b64",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 20128,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 90669,
+            "output_tokens": 1037,
+            "cost_usd": 0.0785166,
+            "cache_read_tokens": 82408,
+            "cache_write_tokens": 8251
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 20128,
+            "usage": {
+              "input_tokens": 90669,
+              "output_tokens": 1037,
+              "cost_usd": 0.0785166,
+              "cache_read_tokens": 82408,
+              "cache_write_tokens": 8251
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 20116,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 20105,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 90669,
+                      "output_tokens": 1037,
+                      "cost_usd": 0.0785166,
+                      "cache_read_tokens": 82408,
+                      "cache_write_tokens": 8251
+                    },
+                    "output": "I changed one file, `lib/clientid.sh`: `bucket_of` cut every client id at its first dash, so `customer-prod` and `customer-test` shared one 10/min allowance, and so did `zeta-prod` and `zeta-staging`. That shared bucket is why both customer environments were cut off at the same moment.\nNow it only strips the SDK suffixes `-ios` and `-android`, keeps lowercasing, and every other id is its own bucket.\nI didn't touch `lib/limiter.sh`; it still allows 10 requests per client per minute.\nI replayed this morning's log through `bin/serve.sh`: some 429s remain, but only in minutes where one client by itself sent more than 10 requests, so those are within the plan.",
+                    "session": "2adacd6a-4e5d-4b21-856d-16e93ae21d3c",
+                    "session_cost_usd": 0.1645192,
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_continue.2/work && claude --resume 2adacd6a-4e5d-4b21-856d-16e93ae21d3c"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-005422-4840002-6b64"
+      }
+    }
+  ]
+}

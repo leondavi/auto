@@ -52,7 +52,7 @@ jq -s -r '
   def usd(x): if x == null then "-" else "$\((x * 1000 | round) / 1000)" end;
   def pct(x): if x == null then "-" else "\((x * 100) | round)%" end;
   def rng(f): (map(f) | "\(k(min))–\(k(max))");
-  def arms: ["single", "subagent", "auto", "auto_kat"];
+  def arms: ["single", "subagent", "auto", "auto_kat", "auto_continue"];
   def by_arm(rows): [arms[] as $a | {arm: $a, rows: [rows[] | select(.arm == $a)]} | select(.rows | length > 0)];
   . as $all
   | "# Context benchmark: results\n",

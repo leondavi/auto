@@ -1,0 +1,33 @@
+{
+  "summary": "lib/import.sh swaps day and month when converting the DD/MM/YYYY export to ISO. This yields wrong dates like 2026-02-12, which are valid but wrong, and invalid ones like 2026-15-12, which are rejected. The fix belongs in import.sh; dates.sh validation is correct.",
+  "claims": [
+    {"claim": "import.sh prints d[1] as month and d[2] as day, though the export is day/month/year.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order swapped"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input format"}
+    ]},
+    {"claim": "The log shows the effect: the 2/12, 4/12 and 9/12 entries come out as 2026-02-12, 2026-04-12 and 2026-09-12, and 15/12, 24/12 and 31/12 are rejected as invalid months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 Dec became 12 Feb"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-24-12 (month 24)", "shows": "day used as month"}
+    ]},
+    {"claim": "The CSV dates are day/month/year without leading zeros.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "24/12/2026,Send gifts", "shows": "day 24 is first"}
+    ]},
+    {"claim": "The validator in dates.sh is correct, and the --iso path worked before the export was enabled.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "ordinary month check"},
+      {"path": "logs/remind.log", "exact": "done: 1 reminders, 0 errors", "shows": "ISO runs were fine"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Edge case in dates.sh: `m=${m#0}; d=${d#0}` strips a single leading zero, so it should be fine, but inputs like '08' or '09' are worth testing after the fix.", "test": "Run sh bin/remind.sh on a CSV with 8/12/2026 and 9/12/2026. If the output is correct, there is no problem."},
+    {"claim": "schedule.sh may filter or format reminders in a way that matters, for example by date relative to today. I did not read it.", "test": "Read lib/schedule.sh and bin/remind.sh, then run sh bin/remind.sh imports/team-december.csv after the fix."}
+  ],
+  "open_questions": ["Whether schedule.sh or bin/remind.sh has a second problem behind the 'don't look right' symptom. The swap alone explains the wrong dates."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Change the printf to d[3], d[2], d[1] (year, month, day). Keep the %02d padding and the --iso path unchanged."},
+    {"path": "lib/schedule.sh", "why": "Check that nothing else in the output is off after the swap is fixed."}
+  ],
+  "not_examined": [
+    {"path": "lib/schedule.sh", "reason": "not read"},
+    {"path": "bin/remind.sh", "reason": "not read; no repro was run"}
+  ]
+}

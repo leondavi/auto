@@ -1,0 +1,37 @@
+{
+  "summary": "The ledger total is short by exactly the amounts of nine rows that parse.awk rejected for thousands separators (e.g. \"1,204.50\"). Fix is in lib/parse.awk; the batch files are gone so the fix is unverified against data.",
+  "claims": [
+    {"claim": "The run's final total is 1463391.02 over 48266 records, and the run exited 0.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "total written by sum step"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "rows read vs accepted"}
+    ]},
+    {"claim": "parse.awk rejects any amount that is not plain digits with an optional decimal, so comma-formatted amounts are dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount regex has no comma allowance"}
+    ]},
+    {"claim": "The log shows nine parse drops for comma-formatted amounts.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "first rejected amount"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "another rejected amount"}
+    ]},
+    {"claim": "The nine rejected amounts (1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48) sum to 19522.25, which equals the bank total minus the run total (1482913.27 − 1463391.02).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,017.48\" is not a number", "shows": "ninth rejected amount"}
+    ]},
+    {"claim": "The README says the bank mirror re-sends rows and that duplicates are dropped by transaction id.", "evidence": [
+      {"path": "README.md", "exact": "duplicates (the bank's", "shows": "README describes intended dedupe"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Dedupe by id also drops some genuine transactions whose ids collide, adding to the gap.", "test": "Log dedupe drops with amounts, or check whether the 9-row sum alone explains the full 19522.25 gap (it does arithmetically)."},
+    {"claim": "Fix: strip commas from amount in parse.awk before the regex check, then rerun against a retained batch set and compare to the bank total.", "test": "Add a fixture batch with '1,204.50' and confirm sum includes it."}
+  ],
+  "open_questions": [
+    "Dedupe drops log only the id, not the amount, so they cannot be checked against the gap directly.",
+    "Batch files are deleted after each run, so the fix cannot be tested on the original data."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount validation at line 14 rejects comma-formatted numbers"},
+    {"path": "lib/sum.awk", "why": "confirm it receives the parsed amount in field 3 (it does, but verify after fix)"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; searched by pattern rather than read in full. Cache-stale and upload 503 errors appear but were not analysed; they don't touch the total."}
+  ]
+}

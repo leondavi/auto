@@ -64,6 +64,8 @@ In the chain builder:
 | `b` / `m` | The link's agent / model |
 | `c` | The link's check: a command that must pass before the next link starts |
 | `v` | Variables for this link only, e.g. `out=final.md` |
+| `s` | Continue the previous link's conversation (`"session": "continue"`), or start a new one again |
+| `f` | The link's findings for the next link (`"kat"`): the flow's own setting, on, or off |
 | `ctrl+s` | Save: a name, a description, then the exact file to approve |
 | `ctrl+r` | Run now, without saving (like `--then`) |
 
@@ -71,7 +73,7 @@ While you build, each link says what it gets from the one before ("gets link 1's
 
 Saving writes `<name>.json` to your flows folder only after you approve the file it shows. Editing a chain changes only its `description` and `chain`, and keeps everything else in the file as it is (`files`, `vars`, `dirs`, `max_cost`, …).
 
-**Run now** opens the normal Run wizard for the first link, with the whole chain shown in its title, its step bar and its review: pick what it works on, fill in the variables (every link's), and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list.
+**Run now** opens the normal Run wizard for the first link, with the whole chain shown in its title, its step bar and its review: pick what it works on, fill in the variables (every link's), and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list. The Review step lists what the chain's check before a run warns about, as `--dry-run` does: a link that can't continue the conversation it asks for, two links writing the same file, and so on.
 
 ## What gets handed over
 
@@ -134,6 +136,31 @@ The packet is saved in the run history (`<chain id>.handover/<link>/kat.json`), 
 | KAT findings | What one link learned, next to its files | Every quote, in its file, at handover and again on delivery |
 
 KAT never proves a claim: a quote can be real and still not support what the agent concluded. It doesn't watch running jobs either. How it works, and why it is shaped after a motor protein: [KAT architecture](../architecture/kat.md).
+
+## Continuing the conversation
+
+Each link normally starts a new agent: a clean context, which is why a long chain keeps every agent focused. For a short follow-up, that fresh start is the expensive part: the second agent loads its tools and reads the same code again. `"session": "continue"` lets a link's agent continue the previous link's conversation instead, so it already has what the first agent read:
+
+```json
+{
+  "chain": [
+    "investigate",
+    { "flow": "fix", "session": "continue" }
+  ]
+}
+```
+
+The fix link's prompt starts with "Your previous task in this conversation is finished and was checked. Here is a new one", then its own prompt. With Claude Code the link continues a copy of the conversation (`--fork-session`), so the earlier link's own conversation stays as it was; Gemini CLI, Copilot CLI and Codex continue it in place. The handover is checked between the links as always: the files, the link's `check`, and KAT findings if the earlier link makes them.
+
+It continues only when it can do so cheaply, and otherwise the link starts a new conversation and auto says why (before the run in `--dry-run` and the chain's checks, or when the link starts):
+
+- **The same agent and model.** A provider's prompt cache is per model, so a link on another model would pay for the whole conversation again.
+- **The same tools.** Links that differ only by `edit` share their tools in a chain already (an investigator that may not edit still loads the edit tools, every edit refused), so an investigate-then-fix pair qualifies. Other differences don't.
+- **A conversation to continue.** The previous link ran in this run and its agent's CLI finished its turn. A resumed chain that starts at this link starts a new conversation.
+
+The link keeps the earlier conversation's skills as its system text (so the cache still matches) and gets its own skills, if they differ, at the top of its prompt. Its cost is only what it added: the report charges the earlier link's share once. If the link's agent can't continue after all (a fallback agent takes over, or a retry starts a new conversation), that attempt gets the link's own prompt and skills, as if the option weren't set.
+
+**When to use it:** a short follow-up to work the previous agent just did (investigate then fix, draft then revise). **Leave it off** for a long chain or one with many parts: a fresh context per link is what keeps each agent focused and stops one from running out of room.
 
 ## Resuming a broken chain
 

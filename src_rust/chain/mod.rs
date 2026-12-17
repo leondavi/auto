@@ -32,6 +32,7 @@ pub mod preview;
 pub mod resume;
 #[cfg(all(test, unix))]
 mod tests;
+mod thread;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -257,10 +258,15 @@ pub fn preflight(
 /// What a new run of `chain` checks before any link runs (every link
 /// exists and composes against the input it will receive): nothing runs,
 /// nothing is written. The UI asks before it steps aside for the run.
-pub fn check_new_run(ws: &Workspace, cat: &Catalog, chain: &Chain, args: &FlowArgs) -> Result<()> {
+pub fn check_new_run(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: &Chain,
+    args: &FlowArgs,
+) -> Result<Vec<String>> {
     let flows = check::flows(cat, chain)?;
-    check::plan_ahead(ws, cat, chain, &flows, args, 0, &args.paths, false)?;
-    Ok(())
+    let ahead = check::plan_ahead(ws, cat, chain, &flows, args, 0, &args.paths, false)?;
+    Ok(ahead.warnings)
 }
 
 /// The end of a chain run.
@@ -289,8 +295,8 @@ pub fn execute(
     origin: Origin,
     start: Start,
 ) -> Result<Outcome> {
-    if args.each {
-        bail!("--each isn't supported for chains yet — run the chain once per file instead");
+    if args.per_unit() {
+        bail!("--each and --batch aren't supported for chains yet — run the chain once per file instead");
     }
     let flows = check::flows(cat, chain)?;
     let first_input: Vec<String> = match &start.input {
@@ -356,6 +362,7 @@ pub fn execute(
                     dirs: spec.dirs.clone(),
                     check: spec.check.clone(),
                     kat: spec.kat.clone(),
+                    session: spec.session,
                     status: "pending".into(),
                     ..ChainLink::default()
                 },
@@ -410,6 +417,7 @@ pub fn execute(
     // KAT, hand over hand: the last accepted packet stays held while the
     // next link prepares its own (a resume picks up the held one).
     let mut held = findings::resumed(&mut links, start.index, &ws.home, chain_id.as_deref());
+    let mut thread: Option<thread::Thread> = None;
     for i in start.index..links.len() {
         let flow = flows[i];
         let spec = &chain.links[i];
@@ -444,6 +452,9 @@ pub fn execute(
             index: i,
             last: i + 1 == links.len(),
             kat_budget: findings::budget(chain, &flows, i),
+            continues: spec.session == Some(crate::catalog::flow::LinkSession::Continue),
+            thread: thread.as_ref(),
+            foreseen: !(ahead.continues[i] || (i == start.index && i > 0)),
         };
         let recheck = start.recheck && i == start.index;
         let outcome = if recheck {
@@ -458,6 +469,12 @@ pub fn execute(
             .map(|p| p.display().to_string())
             .collect();
         links[i].changed = outcome.changed;
+        links[i].continued = outcome.continued;
+        // The conversation the next link may continue.
+        thread = match (&outcome.plan, &outcome.report) {
+            (Some(plan), Some(report)) => thread::of(plan, report),
+            _ => None,
+        };
         links[i].untouched = outcome.touched == Some(false);
         held.ran(i, outcome.touched);
         links[i].duration_ms = link_started.elapsed().as_millis() as u64;
@@ -735,6 +752,7 @@ fn link_options(
         kat_findings: None,
         chain_tools: None,
         max_cost: args.max_cost,
+        continues: None,
     }
 }
 
@@ -753,6 +771,12 @@ struct LinkRun<'a> {
     last: bool,
     /// KAT: this link hands findings on, with this byte budget.
     kat_budget: Option<usize>,
+    /// The link asks to continue the previous link's conversation
+    /// (`"session": "continue"`), and that conversation, if it left one.
+    continues: bool,
+    thread: Option<&'a thread::Thread>,
+    /// The checks before the chain started already said why it can't.
+    foreseen: bool,
 }
 
 /// What running one link produced.
@@ -773,6 +797,8 @@ pub(crate) struct LinkOutcome {
     error: Option<String>,
     /// Re-verified without running (`auto resume --recheck`).
     rechecked: bool,
+    /// Its agent continued the previous link's conversation.
+    continued: bool,
 }
 
 impl LinkRun<'_> {
@@ -788,19 +814,51 @@ impl LinkRun<'_> {
                 changed_files: vec![],
                 error: Some(format!("{e:#}")),
                 rechecked: false,
+                continued: false,
             })
         })
     }
 
     /// Run one link as an ordinary, recorded flow run.
     fn run(&self, flow: &Flow, base: &RunOptions, out: &output::Printer) -> LinkOutcome {
-        let plan = match self.compose(flow, base) {
+        let mut plan = match self.compose(flow, base) {
             Ok(plan) => plan,
             Err(failed) => return *failed,
         };
-        out.link(self.index, flow, &plan.targets);
         let args = self.args;
+        // `"session": "continue"`: into the previous link's conversation,
+        // when it left one this link can use; else a new one, said why.
+        let mut conversation = None;
+        let continuing;
+        let base = match self.continue_into(&plan) {
+            Ok(Some(t)) => {
+                continuing = RunOptions {
+                    continues: Some(t.shape.system.clone()),
+                    ..base.clone()
+                };
+                plan = match self.compose(flow, &continuing) {
+                    Ok(plan) => plan,
+                    Err(failed) => return *failed,
+                };
+                conversation = Some(((t.brand.clone(), t.id.clone()), t.cost));
+                &continuing
+            }
+            Ok(None) => base,
+            Err(why) => {
+                if !args.json && !self.foreseen {
+                    crate::term::warn(&format!(
+                        "link {} starts a new conversation instead of continuing the previous link's: {why}",
+                        self.index + 1
+                    ));
+                }
+                base
+            }
+        };
+        let continued = conversation.is_some();
+        out.link(self.index, flow, &plan.targets);
+        out.continued(continued);
         let x = ExecOptions {
+            conversation,
             jobs: 1,
             retries: args.retries,
             fallback: args.fallback.clone(),
@@ -900,6 +958,7 @@ impl LinkRun<'_> {
                     changed_files: changed_files.clone(),
                     error: None,
                     rechecked: false,
+                    continued,
                 }
             }
             Err(e) => {
@@ -916,8 +975,31 @@ impl LinkRun<'_> {
                     changed_files: changed_files.clone(),
                     error: Some(format!("{e:#}")),
                     rechecked: false,
+                    continued,
                 }
             }
+        }
+    }
+
+    /// The conversation this link continues: `Ok(None)` when it doesn't
+    /// ask to, `Err` when it asks but can't.
+    fn continue_into(&self, plan: &Plan) -> Result<Option<&thread::Thread>, String> {
+        if !self.continues {
+            return Ok(None);
+        }
+        let t = self.thread.ok_or_else(|| {
+            if self.index == 0 {
+                "it is the first link".to_string()
+            } else {
+                "the previous link left no conversation to continue (it didn't run in this run, \
+                 or its agent's CLI didn't finish its turn)"
+                    .to_string()
+            }
+        })?;
+        let next = thread::Shape::first(plan).ok_or_else(|| "it has no step".to_string())?;
+        match thread::gap(self.ws, &t.shape, &next) {
+            Some(why) => Err(why),
+            None => Ok(Some(t)),
         }
     }
 
@@ -935,6 +1017,7 @@ impl LinkRun<'_> {
                 changed_files: vec![],
                 error: None,
                 rechecked: true,
+                continued: false,
             },
             Err(failed) => *failed,
         }
@@ -1066,6 +1149,7 @@ fn run_meta(args: &FlowArgs, paths: &[String], vars: &[(String, String)]) -> Run
         model: args.model.clone(),
         autonomy: args.autonomy.map(|a| a.label().to_string()),
         each: false,
+        batch: None,
         jobs: 1,
         retries: args.retries,
         fallback: args.fallback.clone(),

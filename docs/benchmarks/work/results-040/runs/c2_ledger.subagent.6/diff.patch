@@ -1,0 +1,138 @@
+diff --git a/ledgerkit/__pycache__/__init__.cpython-314.pyc b/ledgerkit/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..5782f30
+Binary files /dev/null and b/ledgerkit/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/__main__.cpython-314.pyc b/ledgerkit/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..f76cbcb
+Binary files /dev/null and b/ledgerkit/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/amounts.cpython-314.pyc b/ledgerkit/__pycache__/amounts.cpython-314.pyc
+new file mode 100644
+index 0000000..db3f024
+Binary files /dev/null and b/ledgerkit/__pycache__/amounts.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/dates.cpython-314.pyc b/ledgerkit/__pycache__/dates.cpython-314.pyc
+new file mode 100644
+index 0000000..5255d21
+Binary files /dev/null and b/ledgerkit/__pycache__/dates.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/merge.cpython-314.pyc b/ledgerkit/__pycache__/merge.cpython-314.pyc
+new file mode 100644
+index 0000000..67cac19
+Binary files /dev/null and b/ledgerkit/__pycache__/merge.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/parse.cpython-314.pyc b/ledgerkit/__pycache__/parse.cpython-314.pyc
+new file mode 100644
+index 0000000..37b33d5
+Binary files /dev/null and b/ledgerkit/__pycache__/parse.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/summary.cpython-314.pyc b/ledgerkit/__pycache__/summary.cpython-314.pyc
+new file mode 100644
+index 0000000..36afce2
+Binary files /dev/null and b/ledgerkit/__pycache__/summary.cpython-314.pyc differ
+diff --git a/ledgerkit/amounts.py b/ledgerkit/amounts.py
+index f4ea9c9..69a3753 100644
+--- a/ledgerkit/amounts.py
++++ b/ledgerkit/amounts.py
+@@ -3,12 +3,22 @@ from decimal import Decimal, InvalidOperation
+ 
+ 
+ def parse_amount(text):
+-    """'1234.50', '-12.00', '1.234,50' (European) -> Decimal."""
++    """'1234.50', '-12.00', '1,234.50', '1.234,50' (European), '(35.00)' (negative) -> Decimal."""
+     s = text.strip().replace(" ", "")
+-    if "," in s:
++    negative = False
++    if s.startswith("(") and s.endswith(")"):
++        # accounting style: parentheses mean money going out
++        negative = True
++        s = s[1:-1]
++    last_dot, last_comma = s.rfind("."), s.rfind(",")
++    if last_comma > last_dot:
+         # European style: '.' groups thousands, ',' is the decimal mark
+         s = s.replace(".", "").replace(",", ".")
++    elif last_dot > last_comma >= 0:
++        # English style: ',' groups thousands, '.' is the decimal mark
++        s = s.replace(",", "")
+     try:
+-        return Decimal(s)
++        value = Decimal(s)
+     except InvalidOperation:
+         raise ValueError(f"bad amount: {text!r}")
++    return -value if negative else value
+diff --git a/ledgerkit/merge.py b/ledgerkit/merge.py
+index e55f929..2df6f78 100644
+--- a/ledgerkit/merge.py
++++ b/ledgerkit/merge.py
+@@ -2,16 +2,23 @@
+ 
+ 
+ def key(t):
+-    return (t.source, t.date, t.amount, t.description, t.account)
++    # The file name is deliberately not part of the key: "x.csv" and "x (1).csv" are the same download.
++    return (t.account, t.date, t.amount, t.description, t.ref)
+ 
+ 
+ def merge(statements):
+-    seen, out = set(), []
++    """Keep each transaction once. Identical rows within one statement are real repeats,
++    so a row seen n times in one statement is kept n times, and a re-download of the same
++    statement adds nothing beyond that count."""
++    best = {}  # key -> most copies seen in any one statement so far
++    out = []
+     for stmt in statements:
++        here = {}  # key -> copies seen in this statement so far
+         for t in stmt:
+             k = key(t)
+-            if k in seen:
+-                continue
+-            seen.add(k)
+-            out.append(t)
++            here[k] = here.get(k, 0) + 1
++            if here[k] > best.get(k, 0):
++                out.append(t)
++        for k, n in here.items():
++            best[k] = max(best.get(k, 0), n)
+     return sorted(out, key=lambda t: (t.date, t.account, t.description))
+diff --git a/ledgerkit/parse.py b/ledgerkit/parse.py
+index 57e4476..ef6cb8f 100644
+--- a/ledgerkit/parse.py
++++ b/ledgerkit/parse.py
+@@ -30,12 +30,12 @@ def read_statement(path, bank):
+         rows = list(csv.DictReader(f))
+     if not rows:
+         return []
+-    order = detect_order([r[cols["date"]] for r in rows])
++    order = cfg.get("date_order") or detect_order([r[cols["date"]] for r in rows])
+     out = []
+-    for r in rows:
++    for line_no, r in enumerate(rows, start=2):  # line 1 is the header
+         d = parse_date(r[cols["date"]], order)
+         if d is None:
+-            continue
++            raise ValueError(f"{path}: row {line_no}: bad date {r[cols['date']]!r} (expected {order})")
+         ref = r.get(cols["ref"]) if "ref" in cols else None
+         out.append(Transaction(d, r[cols["description"]].strip(), parse_amount(r[cols["amount"]]), bank,
+                                (ref or "").strip() or None, os.path.basename(path)))
+diff --git a/ledgerkit/summary.py b/ledgerkit/summary.py
+index e8697cc..9679b87 100644
+--- a/ledgerkit/summary.py
++++ b/ledgerkit/summary.py
+@@ -14,4 +14,16 @@ def monthly(transactions):
+         else:
+             b["out"] += -t.amount
+         b["count"] += 1
+-    return OrderedDict(sorted(m.items()))
++    if not m:
++        return OrderedDict()
++    # Finance wants every month from the first to the last, including empty ones.
++    year, month = (int(x) for x in min(m).split("-"))
++    last_year, last_month = (int(x) for x in max(m).split("-"))
++    out = OrderedDict()
++    while (year, month) <= (last_year, last_month):
++        k = f"{year:04d}-{month:02d}"
++        out[k] = m.get(k, {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
++        month += 1
++        if month > 12:
++            year, month = year + 1, 1
++    return out
+diff --git a/tests/__pycache__/test_ledgerkit.cpython-314.pyc b/tests/__pycache__/test_ledgerkit.cpython-314.pyc
+new file mode 100644
+index 0000000..86344ee
+Binary files /dev/null and b/tests/__pycache__/test_ledgerkit.cpython-314.pyc differ

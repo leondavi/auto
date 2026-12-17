@@ -42,7 +42,7 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
     let overrides = o.overrides;
     // Options that would change *what* is resumed aren't taken.
     if !overrides.paths.is_empty()
-        || overrides.each
+        || overrides.per_unit()
         || overrides.jobs.is_some_and(|j| j > 1)
         || !overrides.then.is_empty()
     {
@@ -202,6 +202,7 @@ fn spec_of(l: &ChainLink) -> LinkSpec {
         model: l.model.clone(),
         dirs: l.dirs.clone(),
         kat: l.kat.clone(),
+        session: l.session,
     }
 }
 

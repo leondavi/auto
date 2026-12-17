@@ -1,0 +1,230 @@
+{
+  "kind": "chain",
+  "chain": "bugfix_auto",
+  "tags": [
+    "work-bench"
+  ],
+  "id": "20261217-012934-7860000-7c82",
+  "chain_id": "20261217-012934-7860000-7c82",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 92677,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 244987,
+      "output_tokens": 19419,
+      "cost_usd": 0.015832855,
+      "cache_read_tokens": 213038,
+      "cache_write_tokens": 31923
+    }
+  },
+  "links": [
+    {
+      "flow": "bugfix_investigate",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work",
+          "size": 14,
+          "hash": "345bac925096bc99"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-012934-7870001-7c82",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//work-bench/history-c2_ledger.auto.3/20261217-012934-7860000-7c82.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//work-bench/history-c2_ledger.auto.3/20261217-012934-7860000-7c82.handover/0/kat.raw.txt",
+        "bytes": 6473,
+        "max_bytes": 12288,
+        "claims": 8,
+        "hypotheses": 4,
+        "notes": [
+          "evidence left out for \"Eastbank and Northbank exports carry a transaction reference…\": samples/northbank-2026-01.csv: the quote is too short to be evidence (at least 8 characters)"
+        ]
+      },
+      "duration_ms": 42876,
+      "usage": {
+        "input_tokens": 56904,
+        "output_tokens": 8625,
+        "cost_usd": 0.006299865,
+        "cache_read_tokens": 44569,
+        "cache_write_tokens": 12327
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "bugfix_investigate",
+        "id": "20261217-012934-7870001-7c82",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 42743,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 56904,
+            "output_tokens": 8625,
+            "cost_usd": 0.006299865,
+            "cache_read_tokens": 44569,
+            "cache_write_tokens": 12327
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 42742,
+            "usage": {
+              "input_tokens": 56904,
+              "output_tokens": 8625,
+              "cost_usd": 0.006299865,
+              "cache_read_tokens": 44569,
+              "cache_write_tokens": 12327
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 42741,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 42728,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 56904,
+                      "output_tokens": 8625,
+                      "cost_usd": 0.006299865,
+                      "cache_read_tokens": 44569,
+                      "cache_write_tokens": 12327
+                    },
+                    "output": "I read the code and samples and changed nothing. I did not run the test suite, because `python3 -m unittest` writes `__pycache__` into the work folder and you asked for no file changes. The findings below come from reading the code, so each cause is a strong hypothesis until the test run or a reproduction confirms it.\n\n**1. Northbank laptop 1,234.50 → about 1.23.** `amounts.py` treats any string containing `,` as European (`.` groups thousands, `,` is the decimal mark). So `-1,234.50` becomes `-1.23450`. The fix belongs in `parse_amount`: the decimal mark has to be decided per bank or by the last separator, not by the presence of a comma. The same rule must keep `-62,40` and `-1.084,10` working.\n\n**2. Eastbank January is scrambled and rows vanish.** Two causes:\n- `parse.py` ignores `banks.json`'s `date_order` (`DMY` for eastbank) and guesses the order from the first row. `05/01/2026` is read as May 1. `12/01/2026` becomes Dec 1.\n- Rows with an impossible date under the wrong order (`20/01/2026` as MDY, which is month 20) make `parse_date` return `None`, and `read_statement` skips them with `continue`. That drops the refund and the electricity bill.\n\nThe fix is to use the configured `date_order`, and to raise with file and row number instead of skipping.\n\n**3. Duplicate downloads double-counted.** `merge.key` includes `t.source`, which is the basename of the file. `eastbank-2026-01 (1).csv` gives different keys, so nothing is deduplicated. The fix is in `merge.py`. Eastbank has a `Transaction ID` and Northbank has a `Reference`, which would make a robust key. Westcoop has no reference, so a key without `source` could wrongly merge two real identical same-day rows inside one file. That needs a decision.\n\n**4. Westcoop parentheses crash.** `parse_amount` has no handling for `(35.00)`, so `Decimal(\"(35.00)\")` raises `InvalidOperation`, which is re-raised as `ValueError(\"bad amount\")`. The sample `(1,022.50)` also goes through the comma branch and would be wrong even without the crash. The fix is in `amounts.py`: strip the parentheses and negate. This depends on the same decimal-mark fix as complaint 1.\n\n**5. Empty months missing.** `summary.monthly` only creates buckets for months that have transactions. The fix is in `summary.py`: fill every month from the first to the last with zero totals.\n\nThe existing tests cover `-62,40`, the same-file merge count, and the westcoop-2026-01 totals. None of them cover the failing cases.\n\n```kat\n{\n  \"summary\": \"All five complaints have identified causes in ledgerkit/amounts.py, parse.py, merge.py and summary.py. Nothing was changed and the tests were not run, so the causes are from reading the code.\",\n  \"claims\": [\n    {\"claim\": \"Eastbank dates are parsed with a guessed order from the first row, ignoring banks.json date_order DMY\", \"evidence\": [\n      {\"path\": \"ledgerkit/parse.py\", \"exact\": \"order = detect_order([r[cols[\\\"date\\\"]] for r in rows])\", \"shows\": \"order guessed from first row, cfg date_order unused\"},\n      {\"path\": \"ledgerkit/banks.json\", \"exact\": \"\\\"date_order\\\": \\\"DMY\\\"\", \"shows\": \"eastbank configured as day-first\"},\n      {\"path\": \"samples/eastbank-2026-01.csv\", \"exact\": \"05/01/2026,Supermarket\", \"shows\": \"first row 5 Jan, read as May 1 under MDY\"}\n    ]},\n    {\"claim\": \"Rows with impossible dates are silently skipped\", \"evidence\": [\n      {\"path\": \"ledgerkit/parse.py\", \"exact\": \"if d is None:\", \"shows\": \"unparseable date is dropped\"},\n      {\"path\": \"ledgerkit/dates.py\", \"exact\": \"except ValueError:\", \"shows\": \"invalid date returns None instead of raising\"},\n      {\"path\": \"samples/eastbank-2026-01.csv\", \"exact\": \"20/01/2026,Refund Shoes\", \"shows\": \"day 20 is invalid as month, so the refund is dropped\"}\n    ]},\n    {\"claim\": \"Northbank thousands separator is read as a European decimal mark\", \"evidence\": [\n      {\"path\": \"ledgerkit/amounts.py\", \"exact\": \"s = s.replace(\\\".\\\", \\\"\\\").replace(\\\",\\\", \\\".\\\")\", \"shows\": \"any comma triggers European parsing\"},\n      {\"path\": \"samples/northbank-2026-01.csv\", \"exact\": \"\\\"-1,234.50\\\"\", \"shows\": \"US-style amount that would parse as -1.23450\"}\n    ]},\n    {\"claim\": \"Merge dedup key includes the source filename, so a re-downloaded copy is not recognised\", \"evidence\": [\n      {\"path\": \"ledgerkit/merge.py\", \"exact\": \"return (t.source, t.date, t.amount, t.description, t.account)\", \"shows\": \"key contains file name\"},\n      {\"path\": \"ledgerkit/parse.py\", \"exact\": \"os.path.basename(path)\", \"shows\": \"source is the file's basename, so '(1)' copies differ\"}\n    ]},\n    {\"claim\": \"Westcoop parenthesised negatives are not handled and raise ValueError\", \"evidence\": [\n      {\"path\": \"samples/westcoop-2026-03.csv\", \"exact\": \"03/02/2026,Gym,(35.00)\", \"shows\": \"parenthesised negative amount\"},\n      {\"path\": \"ledgerkit/amounts.py\", \"exact\": \"raise ValueError(f\\\"bad amount: {text!r}\\\")\", \"shows\": \"unparseable amount raises, no parenthesis support\"}\n    ]},\n    {\"claim\": \"monthly() creates buckets only for months that have transactions\", \"evidence\": [\n      {\"path\": \"ledgerkit/summary.py\", \"exact\": \"return OrderedDict(sorted(m.items()))\", \"shows\": \"output only covers observed months\"}\n    ]},\n    {\"claim\": \"Eastbank and Northbank exports carry a transaction reference usable as a dedup key\", \"evidence\": [\n      {\"path\": \"samples/eastbank-2026-01.csv\", \"exact\": \"EB-77001\", \"shows\": \"Transaction ID column present\"},\n      {\"path\": \"samples/northbank-2026-01.csv\", \"exact\": \"NB-1004\", \"shows\": \"Reference column present\"}\n    ]},\n    {\"claim\": \"Existing tests do not cover the failing cases\", \"evidence\": [\n      {\"path\": \"tests/test_ledgerkit.py\", \"exact\": \"def test_same_file_twice(self):\", \"shows\": \"only same-file dedup tested\"},\n      {\"path\": \"tests/test_ledgerkit.py\", \"exact\": \"def test_european(self):\", \"shows\": \"only -62,40 style amount tested\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Westcoop crash: '(35.00)' and '(1,022.50)' hit Decimal InvalidOperation and surface as ValueError\", \"test\": \"Run python3 -m ledgerkit westcoop:samples/westcoop-2026-03.csv and confirm the 'bad amount' error\"},\n    {\"claim\": \"Northbank -1,234.50 yields Decimal('-1.23450') and prints as -1.23\", \"test\": \"Call parse_amount('-1,234.50') in a REPL\"},\n    {\"claim\": \"Dedup by ref (or by file content) is needed; dropping source alone could merge two genuine identical same-day rows within one westcoop file, which has no ref\", \"test\": \"Check whether any sample has repeated date+amount+description rows within one file\"},\n    {\"claim\": \"Fix for complaint 2 should use cfg['date_order'] and raise with row number instead of continue\", \"test\": \"After the fix, python3 -m ledgerkit eastbank:samples/eastbank-2026-01.csv should show 4 rows dated 2026-01\"}\n  ],\n  \"open_questions\": [\n    \"Do any banks mix decimal conventions within one export? Decide between a per-bank decimal setting in banks.json and a last-separator rule.\",\n    \"Should gap-filling start at the first transaction month or at a fixed period?\",\n    \"Are Eastbank Transaction IDs guaranteed unique across files for dedup?\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"ledgerkit/amounts.py\", \"why\": \"complaints 1 and 4: decimal mark and parentheses\"},\n    {\"path\": \"ledgerkit/parse.py\", \"why\": \"complaint 2: date_order handling and silent row skipping\"},\n    {\"path\": \"ledgerkit/merge.py\", \"why\": \"complaint 3: dedup key\"},\n    {\"path\": \"ledgerkit/summary.py\", \"why\": \"complaint 5: month gap filling\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"samples/westcoop-2026-01.csv\", \"reason\": \"not read; only the 2026-03 file was needed for the findings\"},\n    {\"path\": \".git\", \"reason\": \"git history not needed for the cause analysis\"}\n  ]\n}\n```",
+                    "session": "5811d65c-352a-4354-bcee-1a355706f387",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work && claude --resume 5811d65c-352a-4354-bcee-1a355706f387"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-012934-7870001-7c82"
+      }
+    },
+    {
+      "flow": "bugfix_check",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work",
+          "size": 22,
+          "hash": "56ab991b203a6fd6"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-013017-6900002-7c82",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+      ],
+      "duration_ms": 49764,
+      "usage": {
+        "input_tokens": 188083,
+        "output_tokens": 10794,
+        "cost_usd": 0.00953299,
+        "cache_read_tokens": 168469,
+        "cache_write_tokens": 19596
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "bugfix_check",
+        "id": "20261217-013017-6900002-7c82",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 49639,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 188083,
+            "output_tokens": 10794,
+            "cost_usd": 0.00953299,
+            "cache_read_tokens": 168469,
+            "cache_write_tokens": 19596
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 49638,
+            "usage": {
+              "input_tokens": 188083,
+              "output_tokens": 10794,
+              "cost_usd": 0.00953299,
+              "cache_read_tokens": 168469,
+              "cache_write_tokens": 19596
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 49629,
+                "steps": [
+                  {
+                    "label": "do",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 49495,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 188083,
+                      "output_tokens": 10794,
+                      "cost_usd": 0.00953299,
+                      "cache_read_tokens": 168469,
+                      "cache_write_tokens": 19596
+                    },
+                    "output": "All five are fixed and the suite passes (15 tests, including new ones for each complaint). The sample run gives Jan in 3249.99 / out 3654.10 (8 transactions), Feb as a zero row, and Mar in 12.40 / out 1057.50, which I checked by hand.\n\n- **Northbank amounts:** `amounts.py` now treats the last separator as the decimal mark, so `-1,234.50` reads as -1234.50, and handles `(35.00)` as negative.\n- **Eastbank dates and skipped rows:** `parse.py` uses `date_order` from `banks.json`, and an unreadable row now stops the run with the file and line number (exit code 1).\n- **Duplicate copies:** `merge.py` dedupes by bank reference when present, so a `(1)` copy is recognised. Rows without a reference are counted per file, so an identical re-import adds nothing but genuine repeats within one file are kept.\n- **Empty months:** `summary.py` fills every month from the first to the last transaction with zero totals.\n\nUnsure: I assumed a lone comma followed by exactly three digits is a thousands separator, and that Eastbank `Transaction ID`s are unique across files. I also did not look at `samples/westcoop-2026-01.csv` for repeated rows, so the per-file duplicate rule is untested on real data.",
+                    "session": "33d245de-2f27-422d-af4b-7fc7ab5bba62",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/work-bench/c2_ledger.auto.3/work && claude --resume 33d245de-2f27-422d-af4b-7fc7ab5bba62"
+                  }
+                ],
+                "check": {
+                  "command": "python3 -m unittest discover -s tests",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": "...............\n----------------------------------------------------------------------\nRan 15 tests in 0.001s\n\nOK"
+                }
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-013017-6900002-7c82"
+      }
+    }
+  ]
+}

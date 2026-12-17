@@ -1,0 +1,121 @@
+diff --git a/ledgerkit/__pycache__/__init__.cpython-314.pyc b/ledgerkit/__pycache__/__init__.cpython-314.pyc
+new file mode 100644
+index 0000000..7678229
+Binary files /dev/null and b/ledgerkit/__pycache__/__init__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/__main__.cpython-314.pyc b/ledgerkit/__pycache__/__main__.cpython-314.pyc
+new file mode 100644
+index 0000000..d6af1f4
+Binary files /dev/null and b/ledgerkit/__pycache__/__main__.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/amounts.cpython-314.pyc b/ledgerkit/__pycache__/amounts.cpython-314.pyc
+new file mode 100644
+index 0000000..ee9dd22
+Binary files /dev/null and b/ledgerkit/__pycache__/amounts.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/dates.cpython-314.pyc b/ledgerkit/__pycache__/dates.cpython-314.pyc
+new file mode 100644
+index 0000000..4913226
+Binary files /dev/null and b/ledgerkit/__pycache__/dates.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/merge.cpython-314.pyc b/ledgerkit/__pycache__/merge.cpython-314.pyc
+new file mode 100644
+index 0000000..76cb653
+Binary files /dev/null and b/ledgerkit/__pycache__/merge.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/parse.cpython-314.pyc b/ledgerkit/__pycache__/parse.cpython-314.pyc
+new file mode 100644
+index 0000000..a126c85
+Binary files /dev/null and b/ledgerkit/__pycache__/parse.cpython-314.pyc differ
+diff --git a/ledgerkit/__pycache__/summary.cpython-314.pyc b/ledgerkit/__pycache__/summary.cpython-314.pyc
+new file mode 100644
+index 0000000..0dbb735
+Binary files /dev/null and b/ledgerkit/__pycache__/summary.cpython-314.pyc differ
+diff --git a/ledgerkit/amounts.py b/ledgerkit/amounts.py
+index f4ea9c9..94b3d1a 100644
+--- a/ledgerkit/amounts.py
++++ b/ledgerkit/amounts.py
+@@ -3,12 +3,24 @@ from decimal import Decimal, InvalidOperation
+ 
+ 
+ def parse_amount(text):
+-    """'1234.50', '-12.00', '1.234,50' (European) -> Decimal."""
++    """'1234.50', '-12.00', '1,234.50', '1.234,50' (European), '(35.00)' (negative) -> Decimal."""
+     s = text.strip().replace(" ", "")
+-    if "," in s:
+-        # European style: '.' groups thousands, ',' is the decimal mark
+-        s = s.replace(".", "").replace(",", ".")
++    negative = False
++    if s.startswith("(") and s.endswith(")"):
++        # accounting style: parentheses mean money going out
++        negative = True
++        s = s[1:-1]
++    if "," in s and "." in s:
++        # the last separator is the decimal mark; the other one groups thousands
++        if s.rfind(",") > s.rfind("."):
++            s = s.replace(".", "").replace(",", ".")
++        else:
++            s = s.replace(",", "")
++    elif "," in s:
++        # only a comma: European decimal mark
++        s = s.replace(",", ".")
+     try:
+-        return Decimal(s)
++        value = Decimal(s)
+     except InvalidOperation:
+         raise ValueError(f"bad amount: {text!r}")
++    return -value if negative else value
+diff --git a/ledgerkit/merge.py b/ledgerkit/merge.py
+index e55f929..9d5e8f7 100644
+--- a/ledgerkit/merge.py
++++ b/ledgerkit/merge.py
+@@ -2,7 +2,11 @@
+ 
+ 
+ def key(t):
+-    return (t.source, t.date, t.amount, t.description, t.account)
++    # The same bank transaction can appear in two downloads with different file names,
++    # so the file name is not part of the key. Use the bank's reference when there is one.
++    if t.ref:
++        return ("ref", t.account, t.ref)
++    return (t.date, t.amount, t.description, t.account)
+ 
+ 
+ def merge(statements):
+diff --git a/ledgerkit/parse.py b/ledgerkit/parse.py
+index 57e4476..41c5586 100644
+--- a/ledgerkit/parse.py
++++ b/ledgerkit/parse.py
+@@ -30,12 +30,12 @@ def read_statement(path, bank):
+         rows = list(csv.DictReader(f))
+     if not rows:
+         return []
+-    order = detect_order([r[cols["date"]] for r in rows])
++    order = cfg["date_order"]
+     out = []
+-    for r in rows:
++    for n, r in enumerate(rows, start=2):  # line 1 is the header
+         d = parse_date(r[cols["date"]], order)
+         if d is None:
+-            continue
++            raise ValueError(f"{path}, row {n}: bad date {r[cols['date']]!r} for {order}")
+         ref = r.get(cols["ref"]) if "ref" in cols else None
+         out.append(Transaction(d, r[cols["description"]].strip(), parse_amount(r[cols["amount"]]), bank,
+                                (ref or "").strip() or None, os.path.basename(path)))
+diff --git a/ledgerkit/summary.py b/ledgerkit/summary.py
+index e8697cc..a868fa1 100644
+--- a/ledgerkit/summary.py
++++ b/ledgerkit/summary.py
+@@ -14,4 +14,13 @@ def monthly(transactions):
+         else:
+             b["out"] += -t.amount
+         b["count"] += 1
++    if m:
++        # fill months with no transactions between the first and last month
++        y, mo = (int(x) for x in min(m).split("-"))
++        last = max(m)
++        while f"{y:04d}-{mo:02d}" <= last:
++            m.setdefault(f"{y:04d}-{mo:02d}", {"in": Decimal("0"), "out": Decimal("0"), "count": 0})
++            mo += 1
++            if mo > 12:
++                y, mo = y + 1, 1
+     return OrderedDict(sorted(m.items()))
+diff --git a/tests/__pycache__/test_ledgerkit.cpython-314.pyc b/tests/__pycache__/test_ledgerkit.cpython-314.pyc
+new file mode 100644
+index 0000000..800039f
+Binary files /dev/null and b/tests/__pycache__/test_ledgerkit.cpython-314.pyc differ

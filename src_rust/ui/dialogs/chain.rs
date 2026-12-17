@@ -10,8 +10,10 @@ use ratatui::widgets::{List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::{buttons, confirm, frame_dialog, input_with, Button};
+use crate::catalog::flow::LinkSession;
 use crate::catalog::{Catalog, LinkSpec};
 use crate::chain::preview::{Gets, LinkPreview, PICKED};
+use crate::kat::KatSpec;
 use crate::ui::chain_builder::{vars_text, ChainBuilder, LinkField, Picker, Review, Step};
 use crate::ui::mouse::{ctrl, key, Hits};
 use crate::ui::render::{record_rows, shorten};
@@ -146,10 +148,8 @@ fn builder(
     }
     frame.render_widget(Paragraph::new(notes), notes_area);
     frame.render_widget(
-        Paragraph::new(
-            " a add · enter change flow · d remove · K/J move · b agent · m model · c check · v vars",
-        )
-        .style(theme::faint()),
+        Paragraph::new(fit(keys_hint(details.is_some()), hint.width as usize))
+            .style(theme::faint()),
         hint,
     );
     let actions: Vec<Button> = if row.width >= 56 {
@@ -166,6 +166,16 @@ fn builder(
         ]
     };
     buttons(frame, hits, row, &actions);
+}
+
+/// The builder's keys; with the options panel showing, its option keys are
+/// listed there.
+fn keys_hint(panel: bool) -> &'static str {
+    if panel {
+        " a add · enter change flow · d remove · K/J move · ctrl+s save · ctrl+r run"
+    } else {
+        " a add · d remove · K/J move · b m c v s f: the link's agent, model, check, vars, session, findings"
+    }
 }
 
 /// Up to three lines under the links: what stops the chain, warnings,
@@ -318,6 +328,14 @@ fn options_summary(link: &LinkSpec) -> String {
     if !link.dirs.is_empty() {
         parts.push(format!("{} folders", link.dirs.len()));
     }
+    if link.session == Some(LinkSession::Continue) {
+        parts.push("continues".to_string());
+    }
+    match &link.kat {
+        Some(k) if k.enabled() => parts.push("findings".to_string()),
+        Some(_) => parts.push("no findings".to_string()),
+        None => {}
+    }
     parts.join(" · ")
 }
 
@@ -443,6 +461,14 @@ fn link_details(
         if vars.is_empty() { "none" } else { &vars },
         "v",
     );
+    option(&mut lines, "session", &session_text(i, link), "s");
+    let flow_kat = flow.and_then(|f| f.kat.as_ref());
+    option(
+        &mut lines,
+        "findings",
+        &findings_text(link, flow_kat, last),
+        "f",
+    );
     if let Some(v) = view {
         lines.push(Line::from(""));
         lines.push(Line::styled(
@@ -468,10 +494,40 @@ fn link_details(
 /// One option row: name, value, key.
 fn option(lines: &mut Vec<Line<'static>>, name: &str, value: &str, k: &str) {
     lines.push(Line::from(vec![
-        Span::styled(format!(" {k} "), theme::key()),
-        Span::styled(format!(" {name:<7} "), theme::muted()),
+        Span::styled(format!(" {k} "), theme::keycap()),
+        Span::styled(format!(" {name:<8} "), theme::muted()),
         Span::styled(value.to_string(), theme::accent_light()),
     ]));
+}
+
+/// Which conversation link `i`'s agent works in.
+fn session_text(i: usize, link: &LinkSpec) -> String {
+    match link.session {
+        _ if i == 0 => "a new one (first link)".to_string(),
+        Some(LinkSession::Continue) => format!("continues link {i}'s conversation"),
+        _ => "a new conversation".to_string(),
+    }
+}
+
+/// Whether the link hands the next one checked findings (KAT): its own
+/// setting, else its flow's.
+fn findings_text(link: &LinkSpec, flow: Option<&KatSpec>, last: bool) -> String {
+    let (spec, whose) = match (&link.kat, flow) {
+        (Some(k), _) => (Some(k), ""),
+        (None, Some(k)) => (Some(k), " (the flow's)"),
+        (None, None) => (None, ""),
+    };
+    match spec {
+        Some(k) if k.enabled() && last => {
+            format!("on{whose} · the last link: no link reads them")
+        }
+        Some(k) if k.enabled() => format!(
+            "on{whose} · up to {} KB, every quote checked",
+            k.max_bytes() / 1024
+        ),
+        Some(_) => format!("off{whose}"),
+        None => "off".to_string(),
+    }
 }
 
 /// What link `i` hands on, or leaves behind when it's the last.

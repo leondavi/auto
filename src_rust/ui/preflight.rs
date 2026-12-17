@@ -58,11 +58,19 @@ pub fn check(
 ) -> Result<Vec<String>, Refusal> {
     variables(cat, flow, args)?;
     agent(ws, flow, args)?;
+    fallback(ws, args)?;
     match Chain::from_run(flow, &args.then) {
-        Some(chain) => chain_check(ws, cat, &chain, args).map(|()| Vec::new()),
-        None => compose::plan(ws, cat, flow, &crate::actions::run_options(args))
-            .map(|plan| plan.warnings)
-            .map_err(|e| worded(&e)),
+        Some(chain) => chain_check(ws, cat, &chain, args),
+        None => {
+            batch(cat, flow, args)?;
+            // As `--dry-run` says them: the plan's warnings (with what the
+            // agent can't do of what the run asks), then the fallbacks'.
+            let base = crate::actions::run_options(args);
+            let mut plan = compose::plan(ws, cat, flow, &base).map_err(|e| worded(&e))?;
+            let fallbacks = crate::exec::fallback_gaps(ws, cat, flow, &base, &args.fallback);
+            plan.warnings.extend(fallbacks);
+            Ok(plan.warnings)
+        }
     }
 }
 
@@ -122,15 +130,42 @@ fn agent(ws: &Workspace, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal> {
     ))
 }
 
+/// The agents to fall back to must be ones auto knows (as a run checks).
+fn fallback(ws: &Workspace, args: &FlowArgs) -> Result<(), Refusal> {
+    for b in &args.fallback {
+        if let Err(e) = crate::commands::check_brand(ws, Some(b)) {
+            return Err(Refusal::new(
+                format!("fallback: {e:#} — fix it in Settings › More options"),
+                FixAt::Settings,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Several files per agent (`--batch`) needs prompts that name them all
+/// (`{{files}}`), as the run itself checks.
+fn batch(cat: &Catalog, flow: &Flow, args: &FlowArgs) -> Result<(), Refusal> {
+    if args.batch.is_none_or(|n| n < 2) {
+        return Ok(());
+    }
+    match crate::exec::batch_refusal(cat, flow) {
+        Ok(Some(why)) => Err(Refusal::new(why, FixAt::Targets)),
+        Ok(None) => Ok(()),
+        Err(e) => Err(worded(&e)),
+    }
+}
+
 /// A chain: its own defaults, then every link composed against what it
-/// will receive, before any link runs.
+/// will receive, before any link runs. Its warnings, as `--dry-run` says
+/// them.
 fn chain_check(
     ws: &Workspace,
     cat: &Catalog,
     chain: &Chain,
     args: &FlowArgs,
-) -> Result<(), Refusal> {
-    if args.each {
+) -> Result<Vec<String>, Refusal> {
+    if args.per_unit() {
         return Err(Refusal::new(CHAIN_EACH, FixAt::Targets));
     }
     let mut args = args.clone();

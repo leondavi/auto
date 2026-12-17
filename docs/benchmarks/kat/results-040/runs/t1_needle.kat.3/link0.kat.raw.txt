@@ -1,0 +1,34 @@
+{
+  "summary": "The 2026-11-30 total is short because lib/parse.awk drops every amount written with a thousands separator (e.g. 1,204.50). Nine such rows were dropped and they sum to 19522.25, exactly the gap to the bank figure. The fix belongs in lib/parse.awk; it has not been changed.",
+  "claims": [
+    {"claim": "The parse stage rejects any amount that contains a comma, because its validation regex allows only digits and an optional decimal part.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "amount check has no comma allowance"}
+    ]},
+    {"claim": "Nine rows with comma-formatted amounts were dropped during the 2026-11-30 run.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "first dropped comma amount"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "another dropped comma amount"}
+    ]},
+    {"claim": "The run's final sum reports total=1463391.02 over 48266 records, which is the figure that was reported as too low.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "run total that is short of the bank figure"}
+    ]},
+    {"claim": "Duplicate transaction ids are dropped by the dedupe stage with a WARN line each.", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "seen[id]++", "shows": "dedupe key is the transaction id"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-109215 dropped: duplicate id", "shows": "example duplicate drop"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The nine dropped comma amounts (1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48) sum to 19522.25, which equals the bank gap 1482913.27 − 1463391.02, so this is the whole cause.", "test": "Sum the nine amounts from the log WARN lines and compare with 19522.25; after the fix, re-run on a sample batch containing comma amounts and check that the total rises by exactly the comma-amount values."},
+    {"claim": "Stripping commas in parse.awk (e.g. gsub(/,/, \"\", amount) before the regex) would fix future runs without changing other behaviour.", "test": "Feed a small CSV with amounts like 1,204.50 and 12.00 through clean.awk and parse.awk, confirm both are accepted and summed correctly, and confirm plain amounts are unchanged."}
+  ],
+  "open_questions": [
+    "The batch files are deleted, so the rows cannot be re-ingested to confirm the fix on the real night.",
+    "Whether comma could ever be a decimal separator in some bank feed; the log only shows comma-as-thousands with dot decimals."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "the amount validation regex on line 14 rejects comma-formatted amounts; the fix belongs here"},
+    {"path": "lib/clean.awk", "why": "alternative place to normalise amounts, if the team prefers cleaning before validation"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "read by sampling with grep across all 2770 lines; the full per-batch detail was not read line by line"}
+  ]
+}

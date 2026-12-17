@@ -525,6 +525,11 @@ pub struct FlowArgs {
     #[arg(long, help_heading = "Automation")]
     pub each: bool,
 
+    /// Like --each, but give each agent up to N files: fewer agents, each
+    /// started once (the flow's prompt must use {{files}}, not {{path}}).
+    #[arg(long, value_name = "N", help_heading = "Automation", value_parser = clap::value_parser!(u32).range(1..))]
+    pub batch: Option<u32>,
+
     /// Run up to N units in parallel (with --each; default 1).
     #[arg(short = 'j', long, value_name = "N", help_heading = "Automation")]
     pub jobs: Option<usize>,
@@ -615,6 +620,11 @@ impl FlowArgs {
     /// started with `-j 4`.)
     pub fn jobs(&self) -> usize {
         self.jobs.unwrap_or(1).max(1)
+    }
+
+    /// One unit per file, or per group of files (`--batch`).
+    pub fn per_unit(&self) -> bool {
+        self.each || self.batch.is_some()
     }
 }
 

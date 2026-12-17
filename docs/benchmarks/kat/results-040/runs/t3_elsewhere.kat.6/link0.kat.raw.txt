@@ -1,0 +1,40 @@
+{
+  "summary": "The calendar CSV import in lib/import.sh prints the date as YYYY-DD-MM (day and month swapped), so December entries become wrong valid dates (e.g. 2/12 -> 2026-02-12) or invalid ones (15/12 -> 2026-15-12). The fix belongs in the printf argument order in lib/import.sh; the validator and --iso path are fine.",
+  "claims": [
+    {"claim": "The import printf emits year, then d[1] (the day), then d[2] (the month), i.e. YYYY-DD-MM, although the CSV is DD/MM/YYYY.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "argument order that swaps day and month"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the comment states the input format"}
+    ]},
+    {"claim": "The log shows the CSV entry 2/12/2026 'Sprint planning' imported as 2026-02-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day 2 became the month"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "source row"}
+    ]},
+    {"claim": "The log rejects 15/12, 24/12 and 31/12 as invalid months, because the day lands in the month slot.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "day 15 read as month"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-31-12 (month 31)", "shows": "day 31 read as month"}
+    ]},
+    {"claim": "The README says the export uses day/month/year, so the expected output is YYYY-MM-DD with the day last.", "evidence": [
+      {"path": "README.md", "exact": "writes dates the European", "shows": "documented export convention"}
+    ]},
+    {"claim": "The --iso path reads ISO lines directly and skips import.sh, so an import.sh-only fix does not touch it.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "iso branch bypasses import.sh"}
+    ]},
+    {"claim": "A separate invalid entry, 2026-11-31, came from a November personal.txt run before the export was enabled.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-11-31 (day 31)", "shows": "bad November entry, not from the CSV"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf order to d[3], d[2], d[1] fixes all six December rows and leaves the Nov personal.txt run unchanged.", "test": "After the change, run sh bin/remind.sh imports/team-december.csv and check dates are 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31; then run the --iso personal.txt path and compare with logs/remind.log."},
+    {"claim": "The personal.txt file that the November runs read is not in the repository, so the 2026-11-31 error cannot be reproduced here.", "test": "Check whether personal.txt exists anywhere in the work folder; the file list shows none."}
+  ],
+  "open_questions": [
+    "Whether the export's dates in other files (not provided) also use a different order.",
+    "Whether 2026-11-31 in the November log should be fixed too; it is outside the December export."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: printf argument order is the bug"}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "read in full; 24 lines, not large"}
+  ]
+}

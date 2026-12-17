@@ -1,0 +1,37 @@
+{
+  "summary": "Customer-prod and customer-test share one limiter bucket because bucket_of in lib/clientid.sh strips everything after the first dash, so both count against the same 10/min limit. The limiter itself (LIMIT=10, 60 s window) matches the plan; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates client ids at the first dash, so customer-prod and customer-test both map to the same bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after the first dash"}
+    ]},
+    {"claim": "The log shows customer-test 429s counted in bucket=customer, the same bucket used for customer-prod requests.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=customer window=29939605 count=13 limit=10", "shows": "customer bucket over limit (count 13 vs 10)"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "absent": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "placeholder"}
+    ]},
+    {"claim": "The limiter itself is set to the plan limit of 10 requests per 60-second window.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches the plan"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60-second window"}
+    ]},
+    {"claim": "The zeta-* ids collapse the same way, so zeta-staging also shares a bucket with other zeta clients.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-staging counted under bucket zeta"}
+    ]},
+    {"claim": "The clientid.sh comment says the intent is only to drop a release suffix, not to merge distinct environments.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended behaviour is suffix removal only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so distinct ids (customer-prod, customer-test) get separate buckets will clear the spurious 429s without changing LIMIT.", "test": "Replay a request file with interleaved customer-prod and customer-test lines through bin/serve.sh after the fix; expect 200s up to 10 per id per minute."},
+    {"claim": "The release-suffix case (mobile-ios -> mobile) must still map to one bucket after the fix.", "test": "Replay mobile-ios and mobile lines and check they share one bucket."}
+  ],
+  "open_questions": [
+    "Why did this start on Tuesday? The repo has one commit, so the change that introduced the truncation is not visible here.",
+    "The full count of 429 lines across the log was not measured."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of truncates ids at the first dash; the fix goes here"},
+    {"path": "bin/serve.sh", "why": "calls bucket_of for each request; use it to replay a test file"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer, zeta and 429 lines"}
+  ]
+}

@@ -56,12 +56,16 @@ git -C "$w" -c user.email=bench@example.com -c user.name=bench commit -q -m "tas
 case "$arm" in
   single|subagent|auto|inline) flow="${kind}_$arm" ;;
   auto_check) flow="${kind}_check" ;;
+  # Ten files per agent (--batch 10), four agents at a time.
+  auto_batch) flow="${kind}_batched" ;;
   *) echo "unknown arm $arm" >&2; exit 2 ;;
 esac
 # The batch task's auto arm is one run per file, four at a time; every other
 # run works on the whole folder.
 if [ "$kind:$arm" = "batch:auto" ]; then
   set -- --path 'configs/*.ini' --each --jobs 4
+elif [ "$kind:$arm" = "batch:auto_batch" ]; then
+  set -- --path 'configs/*.ini' --batch 10 --jobs 4
 else
   set -- --path .
 fi
@@ -106,6 +110,7 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
   case "$arm:$link" in
     auto:0) case "$kind" in batch) role=unit ;; triage|rollout|bugs|contracts) role=main ;; *) role=first ;; esac ;;
     auto:*) role=second ;;
+    auto_batch:*) role=unit ;;
     subagent:*) role=main ;;
     *) role=solo ;;
   esac

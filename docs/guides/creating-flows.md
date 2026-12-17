@@ -45,7 +45,7 @@ Teach your agents how auto flows work, once:
 auto teach --user
 ```
 
-This installs an `auto-flows` skill into Claude Code, Copilot, Gemini and Codex. Afterwards, in your usual agent session, just ask:
+This installs an `auto-flows` skill into Claude Code, Copilot, Gemini and Codex (in `auto ui`: `t` on the Brands tab). Afterwards, in your usual agent session, just ask:
 
 > make an auto flow that writes release notes from the commits since the last tag
 

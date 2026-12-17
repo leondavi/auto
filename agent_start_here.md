@@ -45,6 +45,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a value for a `{{name}}` in the prompt | `--var name=value` (required vars are listed by `auto show --json`) |
 | one run per file | `--each` |
 | several at once | `--jobs 4` (`-j 4`, with `--each`) |
+| several files per agent | `--batch 10` (like `--each`; the prompt must use `{{files}}`) |
 | a specific agent or model | `--brand claude` · `--model opus` |
 | resilience | `--retries 1 --fallback codex,gemini` |
 | a hard time limit per agent step | `--timeout 600` |
@@ -126,7 +127,7 @@ Before you script around auto or ask for a new feature, map the need onto these 
 | **a skill folder** | A home for shared helper scripts, reachable as `{{skill_dir:<skill>}}` in prompts and in checks. |
 | **run history** (`--tag`, the `<id>.json` files) | A record of every run you can read later, e.g. to count results per tag. |
 
-**Split only when it pays.** In auto's [benchmarks](docs/benchmarks/README.md), one agent alone was the cheapest way to do a job one agent can do: every split adds turns and cost. Split when the steps need different models, tools or permissions, when a person approves between them, when the evidence is expensive to find (KAT findings cut what the next agent read by nearly half), or when the work crosses sessions, agents or hours. For many files, `--each` gives each one a fresh, small context.
+**Split only when it pays.** In auto's [benchmarks](docs/benchmarks/README.md), one agent alone was the cheapest way to do a job one agent can do: every split adds turns and cost. Split when the steps need different models, tools or permissions, when a person approves between them, when the evidence is expensive to find (KAT findings cut what the next agent read by about a third), or when the work crosses sessions, agents or hours. For many files, `--each` gives each one a fresh, small context, and `--batch N` gives each agent a few files when they are small. For a short follow-up in a chain (investigate then fix), `"session": "continue"` on the second link continues the first link's conversation instead of paying for a new agent.
 
 Recipes, all built from those parts:
 

@@ -1,0 +1,131 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3390,
+  "max_bytes": 12288,
+  "admitted_at": 1797468617586,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work"
+  ],
+  "git_head": "ac8d9b33602d",
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, so distinct clients such as customer-prod and customer-test share one bucket 'customer' and share the 10/min limit. The limiter itself is correct.",
+  "claims": [
+    {
+      "claim": "bucket_of drops everything after the first dash, merging distinct ids like customer-prod and customer-test.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "greedy suffix strip at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says only release suffixes should be stripped (e.g. mobile-ios), while environment names are distinct clients.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/clientid.sh",
+          "exact": "SDKs append a release suffix after a dash",
+          "shows": "intended purpose",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter is a per-bucket fixed window with LIMIT=10, which matches the plan.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit already equals the plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows 429s for both customer-test and customer-prod, and also for zeta-staging and zeta-prod, so other clients with env suffixes are affected too.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.2/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta also affected",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The correct fix keeps case-insensitivity but strips only real release suffixes, or stops stripping at all. The rule for what counts as a release suffix is unknown.",
+      "test": "Check the git history and the log for client ids that carry release suffixes (e.g. mobile-ios). Then replay with sh bin/serve.sh on a requests file with 11 requests each from customer-prod and customer-test in one minute. Each should get 10 200s, then 429s."
+    }
+  ],
+  "open_questions": [
+    "Which suffixes are release suffixes (mobile-ios -> mobile) versus environment names? The code gives no list."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of so that distinct clients are not merged; keep lowercase normalization."
+    },
+    {
+      "path": "logs/gateway.log",
+      "why": "List the distinct client ids to decide the suffix rule."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "not read; presumably just calls bucket_of and allow"
+    }
+  ],
+  "notes": []
+}

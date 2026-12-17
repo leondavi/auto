@@ -1,0 +1,28 @@
+{
+  "summary": "Points totals from merge are correct. The bug is in lib/rank.sh: sort splits on blanks, not tabs, so names with spaces get a wrong numeric sort key and sink to the bottom. Fix belongs in rank.sh by setting a tab field separator.",
+  "claims": [
+    {"claim": "rank.sh sorts with default blank field splitting, although input is tab-separated", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort key with no -t separator"}
+    ]},
+    {"claim": "load.sh emits name and points separated by a tab, so names with spaces are not split by the tab", "evidence": [
+      {"path": "lib/load.sh", "exact": "\\1$tab\\2", "shows": "tab used as the output separator"}
+    ]},
+    {"claim": "Per-game files contain multi-word names like Ana Lima, Carla de Souza, Femi Okafor", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "multi-word player name"}
+    ]},
+    {"claim": "Merged totals are correct: Ana Lima has 30+35+40=105 across the three files", "evidence": [
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "first of Ana's three scores"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "second of Ana's three scores"}
+    ]},
+    {"claim": "Repro output ranks Ana Lima 4th at 105 points and Femi Okafor 6th", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro runs the full pipeline on results/"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Sorting by field 2 with blank splitting yields key 'Lima' / 'de' / 'Okafor' for multi-word names, numeric value 0, so those players sink to the bottom", "test": "Run printf 'Ana Lima\\t105\\nBo\\t69\\n' | sort -k2,2nr -k1,1 and compare with the same input under sort -t tab"},
+    {"claim": "Fix: sort -t \"$(printf '\\t')\" -k2,2nr -k1,1 in lib/rank.sh should give Ana 105, Bo 69, Dee 69, Carla 57, Eli 38, Femi 31", "test": "Apply the change in a copy and run sh repro.sh"}
+  ],
+  "open_questions": ["Not run: the fixed sort command was not executed, so the proposed fix is untested"],
+  "next_focus": [{"path": "lib/rank.sh", "why": "line 3 sort command is the cause"}],
+  "not_examined": []
+}

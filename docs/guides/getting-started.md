@@ -34,23 +34,24 @@ Or build from source with [Rust](https://rustup.rs): `cargo install --git https:
 auto ui
 ```
 
-The first time, auto offers to create a folder for your flows, with three starter flows to try: `~/.auto` on macOS and Linux, a folder you choose on Windows (or you can keep using the repository folder). The UI has six tabs — click them or press `1`–`6`:
+The first time, auto offers to create a folder for your flows, with three starter flows to try: `~/.auto` on macOS and Linux, a folder you choose on Windows (or you can keep using the repository folder). The UI has seven tabs — click them or press `1`–`7`:
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow and press `enter` to run it, step by step (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went; if it failed, press `R` to continue it (see below). |
+| **Flows** | Pick a flow and press `enter` to run it, step by step (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went (if it failed, press `R` to continue it, see below) and anything its agent can't do of what the flow asks. |
+| **Runs** | Every run, newest first, from the UI, a terminal or CI. See what each one did and cost, continue one that failed, or add a note to one in progress (see below). |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
-| **Brands** | See which agent CLIs you have and pick your default. |
+| **Brands** | See which agent CLIs you have and pick your default. Press `t` to teach your agents to write auto flows (the same as `auto teach`). |
 | **Settings** | Choose folders, defaults, and anything else. |
 
-Everything works with the mouse as well as the keyboard. Press `?` for all keys.
+Everything works with the mouse as well as the keyboard, and on a terminal as small as 80×24. The status bar shows the keys of the tab you're on; press `?` for all of them.
 
 **Running a flow.** `enter` on a flow opens the Run wizard: three steps, shown at the top as **1 What to work on › 2 Settings › 3 Review**. `→` or `enter` on **Next** goes forward, `←` or `esc` goes back, and nothing you chose is lost on the way. You can also click a step you have already reached.
 
-1. **What to work on.** Pick **This folder** (the folder you opened the UI in, also `.`), or **Choose files or folders…**, which opens a file browser: `space` marks a file or folder, `enter` opens a folder, typing filters, and `esc` brings you back with your marks kept. A flow that needs no files offers **No files**, and a flow with its own `files` offers **The flow's own files**. The line at the top always says what the run will work on. With several files you can also switch to **one run per file**.
-2. **Settings.** One field per variable the flow (or chain) needs, with its description and its default; required ones are marked `*`. Then the note for the agent (added to every prompt, like `--note`), the agent, the autonomy, parallel runs (with one run per file), a cost cap and tags. Defaults are shown as they are, so change only what you need: `↑`/`↓` move, `enter` edits or switches a value.
-3. **Review.** What will happen: the flow (or the chain and its links), what it works on, the agent and model, the autonomy, the folders it may use (read-only ones marked), its outputs and checks, your note, any warnings, and the same run as a command line. Press **▶ Run**, or **Dry run** to see what would be sent without running anything.
+1. **What to work on.** Pick **This folder** (the folder you opened the UI in, also `.`), or **Choose files or folders…**, which opens a file browser: `space` marks a file or folder, `enter` opens a folder, typing filters, and `esc` brings you back with your marks kept. A flow that needs no files offers **No files**, and a flow with its own `files` offers **The flow's own files**. The line at the top always says what the run will work on. With several files, `enter` on the line below the choices switches between **one run for all the files**, **one run per file** (`--each`) and, when the flow's prompt names its files with `{{files}}`, **a few files per agent** (`--batch`): fewer agents, each started once, which costs less for many small files.
+2. **Settings.** One field per variable the flow (or chain) needs, with its description and its default; required ones are marked `*`. Then the note for the agent (added to every prompt, like `--note`), the agent and its model, the autonomy, parallel runs and files per agent (when the work is split), a cost cap and tags. **More options** opens the rest: retries, fallback agents, a timeout per step, an extra check that must pass afterwards, and extra folders the agent may use or only read (`--dir`, `--read-dir`). Defaults are shown as they are, so change only what you need: `↑`/`↓` move, `enter` edits or switches a value.
+3. **Review.** What will happen: the flow (or the chain and its links), what it works on, the agent and model, the autonomy, the limits (cost cap, retries, fallbacks, timeout), the folders it may use (read-only ones marked), its outputs and checks, your note, and the same run as a command line. Under **Worth a look** come the warnings `--dry-run` would give, such as what the agent can't do of what the run asks. `↑`/`↓` scroll a long review. Press **▶ Run**, or **Dry run** to see what would be sent without running anything.
 
 If a step is missing something, **Next** stays dimmed and the wizard says what and how to fix it (for example "this flow needs something to work on: pick This folder or choose files", or "out is required"). `ctrl+r` runs and `ctrl+d` dry-runs from any step when nothing is missing; otherwise they take you to the step that needs attention. The UI stays open until the run can start. After a dry run, `enter` on the same flow opens the wizard with everything you chose.
 
@@ -59,6 +60,8 @@ The note box wraps and shows every line: `enter` keeps the note, `esc` goes back
 The UI steps aside while the flow runs, so its output streams to your terminal. It starts with a line saying what runs on what. When the run finishes, press `enter` to go back to the UI or `q` to quit.
 
 If that run failed or was interrupted, the UI offers to continue it (the same as `auto resume`). Whatever worked is kept, and the rest runs again, told why it stopped. Press `enter` (or `r`) to resume, or `n` to write a note for the agent first. Press `k` to recheck files you fixed by hand without running an agent (when the flow has a `check`, `outputs` or `must_edit`). Press `c` to reopen the agent's own conversation (Claude, Gemini, Copilot or Codex), or `esc` to leave it. `R` on the Flows tab brings the offer back later.
+
+**The Runs tab** lists every run, newest first: ✓ succeeded, ✗ failed, ◐ interrupted, ● running, with what each cost. Select one to see what it did: the files (or a chain's links) and how each went, why a failed one failed, and for a failed check its first failing line and where its whole output was saved (`e` opens it). It also shows tool calls the agent was refused (allow them with the flow's `allow_commands`), and the cost, marked *partial* when an agent reports none (a `+` after the cost in the list). Press `enter` on a run that failed to continue it, as above. On a run in progress, press `n` to write it a [live note](live-notes.md): `tab` switches between soft (after the agent's next tool call), now (its next tool call is refused, with your note as the reason) and hard (auto stops the agent and continues its conversation with your note; it asks first, with what that costs). `r` reads the history again; it is read again by itself while a run is going.
 
 ## 3. Run your first flow
 

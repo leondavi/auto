@@ -108,6 +108,7 @@ impl Brand for Codex {
         Spec {
             args,
             stdin: Some(req.full_prompt()),
+            env: vec![],
         }
     }
 }

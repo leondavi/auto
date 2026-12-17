@@ -72,6 +72,8 @@ case "$arm" in
   subagent) flow=fix_subagent ;;
   auto)     flow=chain_auto ;;
   auto_kat) flow=chain_kat ;;
+  # investigate -> fix, the fixer continuing the investigator's conversation.
+  auto_continue) flow=chain_continue ;;
   # Retries: one complaint reported, the task's full check as the flow's
   # acceptance check; a retry resumes the conversation, or starts fresh.
   retry_resume) flow=fix_gated ;;
@@ -128,6 +130,17 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
     subagent:*) role=main ;;
     *) role=solo ;;
   esac
+  # A link that continued the previous one's conversation is a fork: its
+  # transcript repeats every earlier message (same uuid). Only its own count.
+  own=$tr
+  if [ "$arm" = auto_continue ] && [ -s "$out/.seen" ]; then
+    jq -c --rawfile seen "$out/.seen" \
+      '([$seen | split("\n")[] | select(. != "") | {(.): true}] | add) as $s | select($s[.uuid // ""] | not)' \
+      "$tr" > "$out/.own.$link.jsonl"
+    own="$out/.own.$link.jsonl"
+  fi
+  jq -r '.uuid // empty' "$tr" >> "$out/.seen"
+  tr=$own
   cp "$tr" "$out/link$link.a$attempt.transcript.jsonl"
   sh "$bench/measure.sh" "$tr" "$rel" \
     | jq -c --arg role "$role" --argjson link "$link" --argjson attempt "$attempt" --arg session "$session" \
@@ -142,6 +155,8 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
           '{role: "sub", link: $link, attempt: $attempt, session: $name} + $asked + .' >> "$out/agents.jsonl"
   done
 done
+
+rm -f "$out/.seen" "$out"/.own.*.jsonl
 
 jq -n --arg task "$task" --arg arm "$arm" --argjson rep "$rep" --arg flow "$flow" \
   --argjson wall "$((ended - started))" --argjson exit "$code" \

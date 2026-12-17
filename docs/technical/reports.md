@@ -50,6 +50,7 @@
 - A step a hard note stopped has `"stopped_for_note": true` and no `error`: the step went on with the note (the next step in the list), and it isn't a failed attempt.
 - A step Claude Code stopped at the run's cost cap has `"stopped_for_cost": true`. While the run has money left (or the cap was raised), the next step in the list continues the same conversation and the attempt goes on, up to three times in one step; if not, if the conversation can't be continued, or if it stops a fourth time, the run stops and the attempt fails with "cost limit reached".
 - An attempt that changed a read-only folder its agent's CLI can't keep read-only has **read_only_changed**: the changed files (at most 200), and an error starting `read-only folder changed:`. It is not retried and no fallback agent runs (see [Read-only folders](flow-format.md)). Absent otherwise.
+- A failed **check** whose output was longer than the 2,000 characters kept has **size** (`{bytes, lines}`), **first_failure** (`line N: …`, the first line reporting a failure before the end kept, when there is one) and **log** (where its whole output is saved, `.auto-logs/` in the work folder). A retry is told all three.
 - A report made by `auto resume` has **resumed_from** (the run it continued). Units kept from that run have `"reused": true` and don't count toward `totals.usage`; an attempt that only checked files fixed by hand (`--recheck`) has `"rechecked": true` and no steps.
 
 `auto compare --json` returns `{ flow, dir, judge, best, entries: [{ brand, ok, duration_ms, usage, files_changed, lines_added, lines_removed, check_ok, score, reason, error, output, dir }] }`.
@@ -71,7 +72,10 @@ live_notes      notes added while it ran (as in a flow report)
 links[]         per link: flow, status (ok · failed · broken · skipped · reused),
                 inputs, handover (files passed on), problems, check, check_ok,
                 changed, duration_ms, usage, run_id, kat, findings,
-                and `report` (its flow report, with the link's run id as `id`)
+                session ("continue" when the chain asks for it), continued
+                (true when its agent did continue the previous link's
+                conversation), and `report` (its flow report, with the
+                link's run id as `id`)
 ```
 
 ### Findings (KAT)

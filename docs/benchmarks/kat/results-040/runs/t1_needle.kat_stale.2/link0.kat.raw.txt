@@ -1,0 +1,38 @@
+{
+  "summary": "The 2026-11-30 total is low by exactly the nine comma-formatted amounts (19522.25) that parse.awk rejected as non-numeric. The fix belongs in lib/parse.awk, which needs to strip thousands separators before its numeric check.",
+  "claims": [
+    {"claim": "The first run's sum step reported total 1463391.02 over 48266 records", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "the low total being reported"}
+    ]},
+    {"claim": "parse.awk drops amounts containing a comma as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "valid amount rejected for thousands separator"}
+    ]},
+    {"claim": "parse.awk only trims whitespace from amount and has no comma removal before the numeric regex", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \t]+|[ \t]+$/, \"\", amount)", "shows": "only whitespace is stripped from amount"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric check rejects commas"}
+    ]},
+    {"claim": "The nine comma-formatted amounts dropped in the first run sum to 19522.25, which equals the gap between the bank total and the logged total", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "prefix": "row=104 dropped: ", "shows": "one of the nine dropped rows"}
+    ]},
+    {"claim": "The rerun dropped the same kind of rows and still reported no change", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rerun   done: totals unchanged", "shows": "rerun did not correct the total"}
+    ]},
+    {"claim": "The dedupe step and the README's uniqueness rule are not implicated", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "ids are expected to be unique, so dedupe drops are intended"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Adding a comma-stripping step to parse.awk before the numeric check will make the nine rows pass and bring the total to about 1482913.27", "test": "Re-run the ingest on a batch containing a comma amount such as 1,204.50 and check that it is accepted; compare the new total with the bank figure if batch files are available"},
+    {"claim": "The 36 rows dropped for empty id, empty payee or bad date are not transactions the bank counts", "test": "Check whether those rows are headers, footers or blank-field rows in the raw batches, if they can be recovered"}
+  ],
+  "open_questions": [
+    "Whether the bank's 1482913.27 includes any of the 36 non-comma drops",
+    "Whether the 374 dedupe drops are all true mirror re-sends (cannot check without batch files)"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 8 trims whitespace from amount but does not strip commas; line 17 then rejects them. Strip commas before the regex check."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "The 36 empty-id, empty-payee and bad-date drops were only counted, not traced to their raw rows"}
+  ]
+}

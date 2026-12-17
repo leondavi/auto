@@ -75,7 +75,7 @@ pub fn run_stoppable(
 ) -> Result<ProcessResult> {
     let mut cmd = Command::new(executable);
     cmd.args(&inv.args).current_dir(workdir);
-    for (k, v) in env {
+    for (k, v) in inv.env.iter().chain(env) {
         cmd.env(k, v);
     }
     cmd.stdin(if inv.stdin.is_some() {
@@ -467,6 +467,7 @@ mod tests {
             program: "cat".into(),
             args: vec![],
             stdin: Some("hello\nworld".into()),
+            env: vec![],
         };
         let r = run(
             Path::new("/bin/cat"),
@@ -491,6 +492,7 @@ mod tests {
             program: "cat".into(),
             args: vec![],
             stdin: Some("live and kept".into()),
+            env: vec![],
         };
         let r = run(
             Path::new("/bin/cat"),
@@ -511,6 +513,7 @@ mod tests {
             program: "sh".into(),
             args: vec!["-c".into(), "sleep 20; echo late".into()],
             stdin: None,
+            env: vec![],
         };
         let started = Instant::now();
         let asked = Instant::now();

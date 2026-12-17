@@ -25,7 +25,7 @@ export function median(values) {
 }
 
 export function sumUsage(items) {
-  const out = { input_tokens: null, output_tokens: null, cost_usd: null };
+  const out = { input_tokens: null, output_tokens: null, cost_usd: null, cache_read_tokens: null, cache_write_tokens: null };
   for (const u of items) {
     if (!u) continue;
     for (const k of Object.keys(out)) if (u[k] != null) out[k] = (out[k] || 0) + u[k];
@@ -125,7 +125,60 @@ export function lastDays(now, n = 14) {
     out.push({
       start: start.getTime(), end: next.getTime(),
       label: start.toLocaleDateString(), short: start.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+      key: dayKey(start.getTime()),
     });
   }
   return out;
+}
+
+/** A local calendar day as "YYYY-MM-DD" (the Runs list's `day` filter). */
+export function dayKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** [start, end) of a "YYYY-MM-DD" local day, or null. */
+export function dayRange(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || "");
+  if (!m) return null;
+  const start = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  return [start.getTime(), end.getTime()];
+}
+
+// ---------- why attempts failed ----------
+
+/** Failed attempts by why, across `runs` (flow runs only: a chain's own
+ *  record carries no units), most common first: [[kind, n], …]. */
+export function failureTally(runs) {
+  const n = new Map();
+  for (const r of runs) {
+    if (isChain(r)) continue;
+    for (const [k, v] of Object.entries(r.failures || {})) n.set(k, (n.get(k) || 0) + v);
+  }
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/** The Runs list's "issue" filter: [label, test on a run summary]. */
+export const ISSUES = {
+  retried: ["Retried", (r) => r.retries > 0],
+  fallback: ["Fallback agent", (r) => r.fallbacks > 0],
+  refused: ["Refused calls", (r) => r.refused > 0],
+  capped: ["Cost cap", (r) => !!costLimitMessage(r)],
+  "check failed": ["Check failed", (r) => !!(r.failures || {})["check failed"]],
+  "timed out": ["Timed out", (r) => !!(r.failures || {})["timed out"]],
+  "no change": ["Changed nothing", (r) => !!(r.failures || {})["no change"]],
+  "read-only folder": ["Read-only folder changed", (r) => !!(r.failures || {})["read-only folder"]],
+  "agent error": ["Agent error", (r) => !!(r.failures || {})["agent error"]],
+};
+
+/** A chain's traits for badges: links on KAT, links that continued the
+ *  previous link's conversation, findings refused. */
+export function chainTraits(run) {
+  const links = run.chain || [];
+  return {
+    kat: links.some((l) => l.findings || (l.kat != null && l.kat !== false)),
+    continued: links.filter((l) => l.continued).length,
+    refused: links.some((l) => l.findings && l.findings.verdict === "refused"),
+  };
 }

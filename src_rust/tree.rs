@@ -23,7 +23,7 @@ pub const LIMIT: usize = 20_000;
 const LISTED: usize = 200_000;
 
 /// Folders skipped outside git (inside git, `.gitignore` decides).
-const SKIP: [&str; 3] = [".git", "node_modules", "target"];
+const SKIP: [&str; 4] = [".git", "node_modules", "target", crate::exec::LOG_DIR];
 
 /// The content files under `dir` (see the module docs), sorted.
 pub fn files(dir: &Path) -> Vec<PathBuf> {
@@ -181,6 +181,7 @@ impl Seal {
 /// running code or tests there (Python's bytecode, test and lint caches).
 const UNSEALED: &[&str] = &[
     ".git",
+    crate::exec::LOG_DIR,
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",

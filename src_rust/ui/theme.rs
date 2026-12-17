@@ -1,22 +1,31 @@
-//! Visual theme of the UI: graphite surfaces with blue-violet accents,
-//! matching the logo. All colours and reusable styles live here so the
-//! layout code never hard-codes a colour.
+//! Visual theme of the UI: the "Aurora" palette, blue `#60A5FA` to violet
+//! `#A78BFA` on midnight `#0A0C14`, matching the logo. Notes and other
+//! information are cyan, so they never read as the accent; ok, error and
+//! warning keep their own colours. All colours and reusable styles live
+//! here so the layout code never hard-codes a colour.
 
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders};
 
-pub const BG: Color = Color::Rgb(11, 13, 22);
-pub const PANEL: Color = Color::Rgb(18, 22, 38);
-pub const BORDER: Color = Color::Rgb(46, 54, 86);
+/// Midnight: the page.
+pub const BG: Color = Color::Rgb(10, 12, 20);
+/// Panels and dialogs, a step up from the page.
+pub const PANEL: Color = Color::Rgb(16, 20, 34);
+pub const BORDER: Color = Color::Rgb(40, 47, 76);
 pub const BORDER_FOCUS: Color = Color::Rgb(129, 140, 248);
+/// Aurora blue.
 pub const ACCENT: Color = Color::Rgb(96, 165, 250);
 pub const ACCENT_LIGHT: Color = Color::Rgb(191, 219, 254);
+/// Aurora violet.
 pub const VIOLET: Color = Color::Rgb(167, 139, 250);
 pub const SILVER: Color = Color::Rgb(212, 218, 234);
 pub const TEXT: Color = Color::Rgb(200, 205, 224);
 pub const MUTED: Color = Color::Rgb(124, 132, 160);
 pub const FAINT: Color = Color::Rgb(72, 80, 110);
-pub const SELECT_BG: Color = Color::Rgb(32, 40, 74);
+pub const SELECT_BG: Color = Color::Rgb(30, 38, 70);
+/// Key caps in the status bar and hints.
+pub const CAP_BG: Color = Color::Rgb(28, 34, 60);
 pub const GREEN: Color = Color::Rgb(126, 214, 160);
 pub const RED: Color = Color::Rgb(240, 120, 120);
 pub const AMBER: Color = Color::Rgb(240, 190, 100);
@@ -49,6 +58,17 @@ pub fn accent() -> Style {
 
 pub fn accent_light() -> Style {
     Style::new().fg(ACCENT_LIGHT)
+}
+
+/// Group headings: the second brand colour, so they don't compete with
+/// what is selected.
+pub fn violet() -> Style {
+    Style::new().fg(VIOLET).add_modifier(Modifier::BOLD)
+}
+
+/// Thin rules that separate groups.
+pub fn rule() -> Style {
+    Style::new().fg(BORDER)
 }
 
 pub fn ok() -> Style {
@@ -91,25 +111,39 @@ pub fn feature_panel(title: &str) -> Block<'static> {
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
         .border_style(Style::new().fg(ACCENT))
-        .style(Style::new().bg(Color::Rgb(20, 24, 46)))
+        .style(Style::new().bg(Color::Rgb(18, 22, 42)))
         .title(format!(" ◆ {title} "))
         .title_style(accent())
 }
 
-/// Key caps in the status bar, e.g. ` enter `.
+/// The primary button, e.g. ` ▶ Run `: the accent filled in.
 pub fn key() -> Style {
     Style::new().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD)
+}
+
+/// A key cap in the status bar or a hint, e.g. ` enter `: quieter than a
+/// button, so a row of them reads as a legend.
+pub fn keycap() -> Style {
+    Style::new()
+        .fg(ACCENT_LIGHT)
+        .bg(CAP_BG)
+        .add_modifier(Modifier::BOLD)
 }
 
 /// A rounded panel; `focused` panels get an accent border.
 pub fn panel(title: &str, focused: bool) -> Block<'static> {
     let border = if focused { BORDER_FOCUS } else { BORDER };
+    let title = if title.is_empty() {
+        String::new()
+    } else {
+        format!(" {title} ")
+    };
     Block::new()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(border))
         .style(Style::new().bg(PANEL))
-        .title(format!(" {title} "))
+        .title(title)
         .title_style(if focused { accent() } else { silver() })
 }
 
@@ -122,4 +156,41 @@ pub fn dialog(title: &str) -> Block<'static> {
         .style(Style::new().bg(PANEL))
         .title(format!(" {title} "))
         .title_style(accent())
+}
+
+/// The colour `t` of the way from `a` to `b` (0.0 to 1.0).
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
+        return a;
+    };
+    let t = t.clamp(0.0, 1.0);
+    let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color::Rgb(ch(ar, br), ch(ag, bg), ch(ab, bb))
+}
+
+/// `text` painted blue to violet, one colour per character (the brand
+/// gradient), with `modifier` (e.g. bold).
+pub fn gradient(text: &str, modifier: Modifier) -> Vec<Span<'static>> {
+    let n = text.chars().count().max(2) - 1;
+    text.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let fg = mix(ACCENT, VIOLET, i as f32 / n as f32);
+            Span::styled(c.to_string(), Style::new().fg(fg).add_modifier(modifier))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gradient_runs_from_blue_to_violet() {
+        let spans = gradient("auto", Modifier::BOLD);
+        assert_eq!(spans.len(), 4);
+        assert_eq!(spans[0].style.fg, Some(ACCENT));
+        assert_eq!(spans[3].style.fg, Some(VIOLET));
+        assert_eq!(mix(ACCENT, VIOLET, 0.5), Color::Rgb(132, 152, 250));
+    }
 }

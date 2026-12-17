@@ -535,3 +535,152 @@ fn handed_over_paths_with_glob_characters_are_taken_literally() {
         "drafted\nedited\n"
     );
 }
+
+/// A home whose "claude" is a stand-in script that logs each call's
+/// arguments and prompt and answers like Claude Code's JSON output.
+#[cfg(unix)]
+fn claude_fixture(name: &str, chain: &str) -> (Workspace, PathBuf) {
+    let (mut ws, root) = fixture(name);
+    let script = root.join("claude.sh");
+    fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> "{r}/calls.log"
+n=$(wc -l < "{r}/calls.log" | tr -d ' ')
+cat > "{r}/prompt-$n"
+echo "${{CLAUDE_CODE_PROMPT_CACHE_TTL:-unset}}" > "{r}/ttl-$n"
+[ "$n" = 2 ] && [ -f "{r}/fail2" ] && exit 1
+id=""; prev=""
+for a in "$@"; do [ "$prev" = "--session-id" ] && id="$a"; prev="$a"; done
+printf '{{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s","total_cost_usd":0.01}}\n' "$id"
+"#,
+            r = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    ws.config.brands.insert(
+        "claude".into(),
+        crate::config::BrandSettings {
+            binary: Some(script.display().to_string()),
+            ..Default::default()
+        },
+    );
+    ws.config.default_brand = "claude".into();
+    fs::write(
+        root.join("flows/look.json"),
+        r#"{"prompts":["p"],"tools":["read"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/fix.json"),
+        r#"{"prompts":["p"],"tools":["read","edit"]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("flows/pair.json"), chain).unwrap();
+    (ws, root)
+}
+
+#[cfg(unix)]
+fn run_pair(ws: &Workspace, root: &std::path::Path) -> Outcome {
+    let cat = Catalog::load(ws);
+    let chain = Chain::from_run(cat.flow("pair").unwrap(), &[]).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/notes.md").display().to_string()],
+        json: true,
+        ..FlowArgs::default()
+    };
+    execute(ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_continue_link_goes_on_in_the_previous_link_s_conversation() {
+    let (ws, root) = claude_fixture(
+        "continue",
+        r#"{"chain":["look",{"flow":"fix","session":"continue"}]}"#,
+    );
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    // Link 1 starts a conversation with an id auto chose...
+    let words: Vec<&str> = calls[0].split(' ').collect();
+    let at = words.iter().position(|w| *w == "--session-id").unwrap();
+    let first = words[at + 1];
+    // ...and link 2 forks it, with the same tools (only "edit" differs).
+    assert!(
+        calls[1].contains(&format!("--resume {first} --fork-session --session-id")),
+        "{}",
+        calls[1]
+    );
+    let tools = |c: &str| {
+        c.split("--tools ")
+            .nth(1)
+            .map(|t| t.split(' ').next().unwrap().to_string())
+    };
+    assert_eq!(tools(calls[0]), tools(calls[1]));
+    // Its prompt says a new task starts in the same conversation.
+    let prompt = fs::read_to_string(root.join("prompt-2")).unwrap();
+    assert!(prompt.starts_with(crate::compose::CONTINUED), "{prompt}");
+    // Every Claude step asks for the 5-minute cache, unless the person chose.
+    if std::env::var_os("CLAUDE_CODE_PROMPT_CACHE_TTL").is_none() {
+        for n in 1..=2 {
+            let ttl = fs::read_to_string(root.join(format!("ttl-{n}"))).unwrap();
+            assert_eq!(ttl.trim(), "5m");
+        }
+    }
+    // The chain's record says so.
+    let record = history::get(&ws.home, out.id.as_deref().unwrap()).unwrap();
+    assert!(!record.chain[0].continued && record.chain[1].continued);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_continue_link_on_another_model_starts_a_new_conversation() {
+    let (ws, root) = claude_fixture(
+        "continue-model",
+        r#"{"chain":["look",{"flow":"fix","session":"continue","model":"haiku"}]}"#,
+    );
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let second = calls.lines().nth(1).unwrap();
+    assert!(!second.contains("--resume"), "{second}");
+    let prompt = fs::read_to_string(root.join("prompt-2")).unwrap();
+    assert!(!prompt.starts_with(crate::compose::CONTINUED));
+    let record = history::get(&ws.home, out.id.as_deref().unwrap()).unwrap();
+    assert!(!record.chain[1].continued);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_continue_link_s_fresh_retry_gets_its_own_prompt() {
+    let (ws, root) = claude_fixture(
+        "continue-retry",
+        r#"{"chain":["look",{"flow":"fix_again","session":"continue"}]}"#,
+    );
+    fs::write(
+        root.join("flows/fix_again.json"),
+        r#"{"prompts":["p"],"tools":["read","edit"],"retries":1}"#,
+    )
+    .unwrap();
+    // Link 2's first attempt (the continued one) crashes: its retry starts
+    // a new conversation, so it must not be told it already has the work.
+    fs::write(root.join("fail2"), "").unwrap();
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[1].contains("--resume") && !calls[2].contains("--resume"));
+    assert!(fs::read_to_string(root.join("prompt-2"))
+        .unwrap()
+        .starts_with(crate::compose::CONTINUED));
+    assert!(!fs::read_to_string(root.join("prompt-3"))
+        .unwrap()
+        .starts_with(crate::compose::CONTINUED));
+}

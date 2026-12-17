@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::process;
-use super::report::CheckReport;
+use super::report::{CheckReport, OutputSize};
 use crate::compose::Plan;
 
 /// The line an agent ends its reply with to fail a step on purpose.
@@ -201,11 +201,36 @@ pub fn attempt_feedback(a: &super::report::Attempt) -> String {
         let exit = c
             .exit_code
             .map_or(String::new(), |x| format!(" (exit {x})"));
-        text.push_str(&format!(
-            "The check `{}` failed{exit}. Its output:\n\n```\n{}\n```",
-            c.command,
-            process::tail(&c.output, 2000)
-        ));
+        match &c.size {
+            // Too long to show whole: its size, where all of it is, the
+            // first failure the end doesn't show, then the end.
+            Some(size) => {
+                text.push_str(&format!(
+                    "The check `{}` failed{exit}. Its output is {}, too long to show here whole.",
+                    c.command,
+                    size.text()
+                ));
+                if let Some(log) = &c.log {
+                    text.push_str(&format!(
+                        " All of it is in `{log}`: search it, or read the part you need, rather than reading it all."
+                    ));
+                }
+                if let Some(first) = &c.first_failure {
+                    text.push_str(&format!(
+                        " The first line that reports a failure is {first}"
+                    ));
+                }
+                text.push_str(&format!(
+                    "\n\nThe end of its output:\n\n```\n{}\n```",
+                    process::tail(&c.output, SHOWN)
+                ));
+            }
+            None => text.push_str(&format!(
+                "The check `{}` failed{exit}. Its output:\n\n```\n{}\n```",
+                c.command,
+                process::tail(&c.output, SHOWN)
+            )),
+        }
     } else if let Some(e) = &a.error {
         text.push_str(&format!("Reason: {e}"));
     } else if let Some(e) = a
@@ -410,9 +435,24 @@ pub(super) fn run_check(
     let cmd = &render_shell(cmd, plan);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => {
-            // As much as a retry is told (`attempt_feedback`): a compiler
-            // error or a reviewer's list of gaps rarely fits in less.
-            let mut output = process::tail(&format!("{}{}", r.stdout, r.stderr), 2000);
+            // As much as a retry is shown inline (`attempt_feedback`): a
+            // compiler error or a reviewer's list of gaps rarely fits in
+            // less. Longer output is kept whole, to save for the retry.
+            let all = format!("{}{}", r.stdout, r.stderr);
+            let mut output = process::tail(&all, SHOWN);
+            let (size, first_failure, full) = if all.trim().chars().count() > SHOWN {
+                let trimmed = all.trim();
+                (
+                    Some(OutputSize {
+                        bytes: trimmed.len() as u64,
+                        lines: trimmed.lines().count(),
+                    }),
+                    first_failure(trimmed, SHOWN),
+                    Some(all),
+                )
+            } else {
+                (None, None, None)
+            };
             // A killed check's output just stops: its last line must say why.
             if r.timed_out {
                 let limit = timeout.map_or(String::new(), |t| format!(" after {}s", t.as_secs()));
@@ -425,6 +465,10 @@ pub(super) fn run_check(
                 ok: r.success,
                 exit_code: r.exit_code,
                 output,
+                size,
+                first_failure,
+                log: None,
+                full,
             }
         }
         Err(e) => CheckReport {
@@ -432,8 +476,118 @@ pub(super) fn run_check(
             ok: false,
             exit_code: None,
             output: format!("{e:#}"),
+            ..CheckReport::default()
         },
     }
+}
+
+/// How much of a check's output a retry is shown inline (its end).
+const SHOWN: usize = 2000;
+
+/// The folder in a work folder where a failed check's whole output is
+/// saved for the retry, when it is longer than a retry is shown. It holds
+/// a `.gitignore` of `*`, so git (and with it `must_edit`, a chain's
+/// handover and KAT) never counts it as the agent's work.
+pub const LOG_DIR: &str = ".auto-logs";
+
+/// Words that mark a line reporting a failure, in most test runners,
+/// compilers and linters (lower case).
+const FAILURE_WORDS: [&str; 7] = [
+    "error",
+    "fail",
+    "panicked",
+    "assert",
+    "exception",
+    "traceback",
+    "fatal",
+];
+
+/// The first line reporting a failure before the last `shown` characters
+/// (which the retry sees anyway): `line N: …`. A summary saying nothing
+/// failed ("0 failed", "no errors") doesn't count.
+fn first_failure(text: &str, shown: usize) -> Option<String> {
+    let cut = text.len().saturating_sub(
+        text.char_indices()
+            .rev()
+            .nth(shown.saturating_sub(1))
+            .map_or(0, |(i, _)| text.len() - i),
+    );
+    let mut at = 0;
+    for (n, line) in text.lines().enumerate() {
+        if at >= cut {
+            return None;
+        }
+        at += line.len() + 1;
+        let low = line.to_lowercase();
+        let quiet = [
+            "0 failed",
+            "0 errors",
+            "failed: 0",
+            "errors: 0",
+            "no errors",
+            "0 error",
+        ]
+        .iter()
+        .any(|w| low.contains(w));
+        if !quiet && FAILURE_WORDS.iter().any(|w| low.contains(w)) {
+            let line: String = line.trim().chars().take(300).collect();
+            return Some(format!("line {}: {line}", n + 1));
+        }
+    }
+    None
+}
+
+/// Save a failed check's whole output for the retry: `.auto-logs/<flow>-<unit>.log`
+/// in the work folder. Returns the path, or `None` when it can't be saved.
+pub(super) fn save_log(plan: &Plan, unit: usize, full: &str) -> Option<String> {
+    let dir = plan.workdir.join(LOG_DIR);
+    std::fs::create_dir_all(&dir).ok()?;
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(&ignore, GITIGNORE).ok()?;
+    }
+    let path = dir.join(log_name(plan, unit));
+    std::fs::write(&path, full).ok()?;
+    Some(path.display().to_string())
+}
+
+/// The unit's saved check output, once its agent has had it: removed
+/// before the next check runs. The folder goes too when nothing else is
+/// in it, never with another unit's log inside (`remove_dir` refuses a
+/// folder that isn't empty, and the `.gitignore` is put back then).
+pub(super) fn forget_log(plan: &Plan, unit: usize) {
+    let dir = plan.workdir.join(LOG_DIR);
+    if std::fs::remove_file(dir.join(log_name(plan, unit))).is_err() {
+        return;
+    }
+    let only_ignore = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().all(|e| e.file_name() == ".gitignore"))
+        .unwrap_or(false);
+    if only_ignore {
+        let ignore = dir.join(".gitignore");
+        let _ = std::fs::remove_file(&ignore);
+        if std::fs::remove_dir(&dir).is_err() {
+            let _ = std::fs::write(&ignore, GITIGNORE);
+        }
+    }
+}
+
+/// What the log folder's `.gitignore` says: ignore everything in it.
+const GITIGNORE: &str = "# auto: check output kept for retries\n*\n";
+
+fn log_name(plan: &Plan, unit: usize) -> String {
+    let flow: String = plan
+        .flow
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{flow}-{}.log", unit + 1)
 }
 
 /// Words agent CLIs use when the account (not the task) is out of usage:

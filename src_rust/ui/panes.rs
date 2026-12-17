@@ -7,7 +7,7 @@ use std::path::Path;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
 use super::app::{ago, run_vars, App};
@@ -26,7 +26,7 @@ use crate::settings::{self, Kind, DIRS_GROUP};
 const ITEM_HEIGHT: u16 = 3;
 
 /// Split the body into list (left) and detail (right) areas.
-fn split(area: Rect, left_pct: u16) -> [Rect; 2] {
+pub(super) fn split(area: Rect, left_pct: u16) -> [Rect; 2] {
     Layout::horizontal([Constraint::Percentage(left_pct), Constraint::Min(20)])
         .spacing(1)
         .areas(area)
@@ -45,27 +45,24 @@ fn item<'a>(name: &str, desc: &str, width: u16) -> ListItem<'a> {
     ]))
 }
 
-/// Render the active tab's list into `area` and record its rows.
-fn render_list(
+/// Render the active tab's list into `area` and record its rows; `empty`
+/// is shown when there are none.
+pub(super) fn render_list(
     frame: &mut Frame,
     app: &mut App,
     area: Rect,
     title: &str,
     items: Vec<ListItem<'static>>,
+    empty: Vec<Line<'static>>,
 ) {
     app.hits.list = Some(area);
     if items.is_empty() {
-        let empty = Paragraph::new(vec![
-            Line::from(""),
-            Line::from(Span::styled("  Nothing here yet.", theme::muted())),
-            Line::from(Span::styled(
-                "  Run `auto init` for starters, or add folders in Settings.",
-                theme::faint(),
-            )),
-        ])
-        .wrap(Wrap { trim: false })
-        .block(theme::panel(title, true));
-        frame.render_widget(empty, area);
+        let width = area.width.saturating_sub(2);
+        let lines: Vec<Line<'static>> = empty
+            .iter()
+            .flat_map(|l| super::wrap::hanging(l, width))
+            .collect();
+        frame.render_widget(Paragraph::new(lines).block(theme::panel(title, true)), area);
         return;
     }
     let count = items.len();
@@ -79,8 +76,24 @@ fn render_list(
     record_rows(&mut app.hits.items, area, offset, &rows);
 }
 
-/// A scrollable text panel on the right.
-fn render_detail(
+/// An empty list's message: what is missing, then how to get some.
+pub(super) fn empty_state(what: &str, how: &[&str]) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("  ◇ ", theme::violet()),
+            Span::styled(what.to_string(), theme::accent_light()),
+        ]),
+        Line::from(""),
+    ];
+    for h in how {
+        lines.push(Line::styled(format!("    {h}"), theme::muted()));
+    }
+    lines
+}
+
+/// A scrollable text panel on the right; says when there is more below.
+pub(super) fn render_detail(
     frame: &mut Frame,
     app: &mut App,
     area: Rect,
@@ -95,10 +108,25 @@ fn render_detail(
         .iter()
         .flat_map(|l| super::wrap::hanging(l, width))
         .collect();
+    let height = area.height.saturating_sub(2);
+    let max = (lines.len() as u16).saturating_sub(height);
+    app.preview_scroll = app.preview_scroll.min(max);
+    let scroll = app.preview_scroll;
     let para = Paragraph::new(lines)
         .block(theme::panel(title, false))
-        .scroll((app.preview_scroll, 0));
+        .scroll((scroll, 0));
     frame.render_widget(para, area);
+    // On the bottom border: more below (pgdn), or scrolled (pgup).
+    let mark = match (scroll < max, scroll > 0) {
+        (true, _) => " ↓ pgdn ",
+        (false, true) => " ↑ pgup ",
+        _ => return,
+    };
+    let w = mark.chars().count() as u16;
+    if area.width > w + 4 && area.height > 2 {
+        let at = Rect::new(area.right() - w - 2, area.bottom() - 1, w, 1);
+        frame.render_widget(Paragraph::new(mark).style(theme::muted()), at);
+    }
 }
 
 // ----- Flows -----------------------------------------------------------------
@@ -117,7 +145,15 @@ pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
             .iter()
             .map(|i| broken_item(&stem(&i.path), left.width)),
     );
-    render_list(frame, app, left, "Flows", items);
+    let empty = empty_state(
+        "No flows yet",
+        &[
+            "Describe one on the Create tab and your agent drafts it,",
+            "or run `auto init` for three starter flows.",
+            "Flows in other folders: Settings › Directories.",
+        ],
+    );
+    render_list(frame, app, left, "Flows", items, empty);
 
     if let Some(issue) = app.selected_broken_flow().cloned() {
         let lines = broken_lines(&issue);
@@ -221,6 +257,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         }
     }
 
+    lines.push(Line::from(""));
     section(&mut lines, "Skills");
     if flow.skills.is_empty() {
         lines.push(Line::from(Span::styled("   none", theme::faint())));
@@ -235,6 +272,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         );
     }
 
+    lines.push(Line::from(""));
     section(&mut lines, "Run");
     let brand = flow
         .brand
@@ -311,21 +349,38 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
     }
 
     access_section(&mut lines, &flow.dirs, &flow.allow_commands);
+    gaps_section(&mut lines, &compose::flow_gaps(&app.ws, flow));
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::accent()),
+        Span::styled(run_command(cat, flow), theme::info()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(" c ", theme::key()),
+        Span::styled(" c ", theme::keycap()),
         Span::styled(
             " start a chain with this flow: other flows run after it, on what it hands over",
             theme::muted(),
         ),
     ]));
     lines
+}
+
+/// What the flow's agent can't do of what the flow asks (as `auto show`
+/// and `--dry-run` say it), when there is anything.
+fn gaps_section(lines: &mut Vec<Line<'static>>, gaps: &[String]) {
+    if gaps.is_empty() {
+        return;
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(" ! Heads-up", theme::warn())));
+    for gap in gaps {
+        lines.push(Line::from(vec![
+            Span::styled("   · ", theme::warn()),
+            Span::styled(gap.clone(), theme::text()),
+        ]));
+    }
 }
 
 /// "Last run  failed · 2 of 5 ok · 3 h ago · R to continue" (from the
@@ -391,6 +446,13 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         }
         own.extend(l.vars.iter().map(|(k, v)| format!("{k}={v}")));
         own.extend(l.dirs.iter().map(|d| format!("folder {d}")));
+        if l.session == Some(crate::catalog::flow::LinkSession::Continue) && i > 0 {
+            own.push(format!("continues link {i}'s conversation"));
+        }
+        match l.kat.as_ref().or(target.and_then(|f| f.kat.as_ref())) {
+            Some(k) if k.enabled() => own.push("hands on checked findings".into()),
+            _ => {}
+        }
         if !own.is_empty() {
             lines.push(Line::from(Span::styled(
                 format!("       {}", own.join(" · ")),
@@ -425,7 +487,7 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(" Command  ", theme::muted()),
-        Span::styled(run_command(cat, flow), theme::accent()),
+        Span::styled(run_command(cat, flow), theme::info()),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -433,9 +495,9 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
         theme::muted(),
     )));
     lines.push(Line::from(vec![
-        Span::styled(" c ", theme::key()),
+        Span::styled(" c ", theme::keycap()),
         Span::styled(
-            " edit this chain: add, remove or reorder links, set a link's agent or check",
+            " edit this chain: links, and each link's agent, check, conversation or findings",
             theme::muted(),
         ),
     ]));
@@ -660,7 +722,14 @@ pub fn prompts(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|p| item(&p.name, &p.description, left.width))
         .collect();
-    render_list(frame, app, left, "Prompts", items);
+    let empty = empty_state(
+        "No prompts yet",
+        &[
+            "A prompt is what a flow asks the agent to do.",
+            "The Create tab drafts them with a flow; `auto new <name>` writes one to fill in.",
+        ],
+    );
+    render_list(frame, app, left, "Prompts", items, empty);
     if let Some(p) = app.catalog.prompts.get(app.selected()).cloned() {
         let used_by = users(app, |f| {
             f.prompts
@@ -680,7 +749,14 @@ pub fn skills(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|s| item(&s.name, &s.description, left.width))
         .collect();
-    render_list(frame, app, left, "Skills", items);
+    let empty = empty_state(
+        "No skills yet",
+        &[
+            "A skill is know-how a flow gives the agent: a style guide, a checklist.",
+            "The Create tab drafts them with a flow.",
+        ],
+    );
+    render_list(frame, app, left, "Skills", items, empty);
     if let Some(s) = app.catalog.skills.get(app.selected()).cloned() {
         let used_by = users(app, |f| f.skills.contains(&s.name));
         let lines = document_lines(&s.path.display().to_string(), &used_by, &s.body);
@@ -716,7 +792,7 @@ fn document_lines(path: &str, used_by: &[String], body: &str) -> Vec<Line<'stati
                 theme::accent_light(),
             ),
         ]),
-        Line::from(Span::styled(" ─".repeat(30), theme::faint())),
+        Line::from(""),
     ];
     lines.extend(markdown_lines(body));
     lines
@@ -754,13 +830,19 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
     let default = app.ws.config.default_brand.clone();
 
     let Some(scan) = app.scan.clone() else {
-        let dots = ".".repeat(1 + (app.scan_started.elapsed().as_millis() / 300 % 3) as usize);
+        const FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
+        let spin = FRAMES[(app.scan_started.elapsed().as_millis() / 150 % 4) as usize];
         let msg = Paragraph::new(vec![
             Line::from(""),
-            Line::from(Span::styled(
-                format!("  Scanning for agent CLIs{dots}"),
-                theme::accent_light(),
-            )),
+            Line::from(vec![
+                Span::styled(format!("  {spin} "), theme::accent()),
+                Span::styled("Looking for agent CLIs…", theme::accent_light()),
+            ]),
+            Line::from(""),
+            Line::styled(
+                "    Claude Code, Copilot, Gemini, Codex and your own.",
+                theme::muted(),
+            ),
         ])
         .block(theme::panel("Brands", true));
         frame.render_widget(msg, left);
@@ -811,7 +893,8 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
     } else {
         "Brands"
     };
-    render_list(frame, app, left, title, items);
+    let empty = empty_state("No agent CLIs known", &["Press r to look again."]);
+    render_list(frame, app, left, title, items, empty);
 
     let mut lines = Vec::new();
     if let Some(d) = scan.get(app.selected()) {
@@ -883,13 +966,17 @@ fn brand_help() -> Vec<Line<'static>> {
     vec![
         Line::from(""),
         Line::from(Span::styled(
-            " Any agent CLI works: add it under",
+            " Any agent CLI works: add it under \"custom_brands\" in auto.config.json.",
             theme::muted(),
         )),
-        Line::from(Span::styled(
-            " \"custom_brands\" in auto.config.json.",
-            theme::muted(),
-        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" t ", theme::keycap()),
+            Span::styled(
+                " teach your agents to write auto flows (the auto-flows skill)",
+                theme::muted(),
+            ),
+        ]),
     ]
 }
 
@@ -1007,20 +1094,33 @@ fn directories_panel(
     let mut spans = vec![
         Span::styled("  enter", theme::accent()),
         Span::styled(
-            " or click to manage folders — add · remove · reorder",
+            " manages the folders: add · remove · reorder",
             theme::muted(),
         ),
     ];
-    // In a repository's home, say whether ~/.auto is searched too.
+    // In a repository's home, say whether ~/.auto is searched too (where
+    // it fits).
     if crate::config::user_home().is_some_and(|u| u != app.ws.home) {
         let (state, style) = if app.ws.config.include_user_home {
             ("+ ~/.auto is searched too", theme::ok())
         } else {
             ("~/.auto is not searched", theme::warn())
         };
-        spans.push(Span::styled("   ·   ", theme::faint()));
-        spans.push(Span::styled(state, style));
-        spans.push(Span::styled(" (General › Include ~/.auto)", theme::faint()));
+        let more = [
+            Span::styled("   ·   ", theme::faint()),
+            Span::styled(state, style),
+            Span::styled(" (General › Include ~/.auto)", theme::faint()),
+        ];
+        let used: usize = spans
+            .iter()
+            .chain(&more)
+            .map(|s| s.content.chars().count())
+            .sum();
+        if used <= hint.width as usize {
+            spans.extend(more);
+        } else if used - more[2].content.chars().count() <= hint.width as usize {
+            spans.extend(more.into_iter().take(2));
+        }
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), hint);
 }
@@ -1146,13 +1246,12 @@ fn about_panel(frame: &mut Frame, app: &mut App, area: Rect) {
         lines.push(Line::from(Span::styled(how, theme::muted())));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(" ─".repeat(18), theme::faint())));
     lines.push(Line::from(vec![
-        Span::styled(" s ", theme::key()),
+        Span::styled(" s ", theme::keycap()),
         Span::styled(" save to auto.config.json", theme::muted()),
     ]));
     lines.push(Line::from(vec![
-        Span::styled(" R ", theme::key()),
+        Span::styled(" R ", theme::keycap()),
         Span::styled(" reset everything to defaults", theme::muted()),
     ]));
     let scroll = app.preview_scroll;
@@ -1182,10 +1281,11 @@ fn display_value(config: &Config, key: &str, value: &str, kind: &Kind) -> String
 
 // ----- small helpers ---------------------------------------------------------
 
-fn section(lines: &mut Vec<Line<'static>>, title: &str) {
+/// A group's heading in a details pane.
+pub(super) fn section(lines: &mut Vec<Line<'static>>, title: &str) {
     lines.push(Line::from(Span::styled(
         format!(" {title}"),
-        theme::accent(),
+        theme::violet(),
     )));
 }
 
@@ -1202,7 +1302,7 @@ fn bullet(lines: &mut Vec<Line<'static>>, name: &str, desc: &str, ok: bool) {
     ]));
 }
 
-fn kv(lines: &mut Vec<Line<'static>>, key: &str, value: &str) {
+pub(super) fn kv(lines: &mut Vec<Line<'static>>, key: &str, value: &str) {
     lines.push(Line::from(vec![
         Span::styled(format!("   {key:<10}"), theme::muted()),
         Span::styled(value.to_string(), theme::text()),
@@ -1228,7 +1328,7 @@ fn block(lines: &mut Vec<Line<'static>>, title: &str, body: &str) {
     lines.push(Line::from(Span::styled(" └─", edge)));
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(super) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {

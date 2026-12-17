@@ -1,0 +1,30 @@
+{
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod and customer-test share the 'customer' bucket and exhaust one 10/min limit. The limiter itself is correct and should stay at 10.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging customer-prod and customer-test into bucket 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncation at first dash"}
+    ]},
+    {"claim": "serve.sh keys the limiter on bucket_of's output, not the full client id.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket used for limiting"}
+    ]},
+    {"claim": "The limiter is a fixed 60s window with LIMIT=10, matching the plan, so it is not too strict.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals plan"}
+    ]},
+    {"claim": "The log shows 429s for both customer-prod and customer-test, and for zeta-staging.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "prod throttled"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "another dashed id throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Other dashed ids (e.g. zeta-staging vs zeta-*) are also merged, and the 429s start once the combined count exceeds 10 per minute.", "test": "Use awk to count requests per minute per prefix and per full id in logs/gateway.log, and compare with where the 429s begin."},
+    {"claim": "Only genuine SDK release suffixes such as 'ios' should be stripped; the repo doesn't say which these are.", "test": "List the distinct client ids in the log and decide which suffixes are SDK suffixes."}
+  ],
+  "open_questions": ["Which dash suffixes are real SDK release suffixes that must still collapse (mobile-ios -> mobile)?"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of so distinct clients stay separate while SDK suffixes still collapse; keep lowercasing."},
+    {"path": "logs/gateway.log", "why": "List the distinct client ids to choose the suffix rule; verify with a repro via sh bin/serve.sh."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "Only searched the first few matches; not read in full or counted per client."}
+  ]
+}

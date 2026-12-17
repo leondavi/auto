@@ -167,7 +167,7 @@ fn refuse(record: &RunRecord, o: &ResumeOptions) -> Result<()> {
         bail!("--from and --as-is are for chains; run {id} is a flow run");
     }
     let x = &o.overrides;
-    if !x.paths.is_empty() || x.each || !x.then.is_empty() {
+    if !x.paths.is_empty() || x.per_unit() || !x.then.is_empty() {
         bail!("auto resume continues the recorded run: --path, --each and --then can't be changed (run the flow again instead)");
     }
     Ok(())
@@ -291,6 +291,7 @@ fn run_options(args: &FlowArgs) -> RunOptions {
         kat_findings: None,
         chain_tools: None,
         max_cost: args.max_cost,
+        continues: None,
     }
 }
 

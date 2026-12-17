@@ -59,6 +59,11 @@ pub struct RunOptions {
     /// own `max_cost` counts too). Only for warnings: an agent that reports
     /// no cost can't be counted. The cap itself is `ExecOptions::budget`.
     pub max_cost: Option<f64>,
+    /// A chain link that continues the previous link's conversation: its
+    /// first step keeps that conversation's system text (`Some(None)`:
+    /// it had none), so the agent's prompt cache still matches, and gets
+    /// this flow's own skills in its prompt instead.
+    pub continues: Option<Option<String>>,
 }
 
 /// A variable value given from outside a flow that is filled in like the
@@ -598,7 +603,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         let extras = if last { &extras } else { &earlier };
         finish_prompt(&render(body, &vars), &targets, extras)
     };
-    let steps = match flow.mode {
+    let mut steps = match flow.mode {
         Mode::Combined => {
             let text = if prompts.len() == 1 {
                 render_one(&prompts[0].1, true)
@@ -643,6 +648,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             .collect(),
     };
 
+    if let (Some(inherited), Some(first)) = (&opts.continues, steps.first_mut()) {
+        continue_in(&mut first.request, inherited.clone());
+    }
+
     Ok(Plan {
         flow: flow.name.clone(),
         brand,
@@ -664,6 +673,22 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         live_notes: flow.live_notes != Some(false),
     })
 }
+
+/// How a step that continues an earlier conversation starts: with that
+/// conversation's system text (`inherited`), its own skills (when they
+/// differ) at the top of its prompt, and a line saying a new task begins.
+fn continue_in(req: &mut AgentRequest, inherited: Option<String>) {
+    let own = std::mem::replace(&mut req.system, inherited);
+    let skills = own
+        .filter(|text| !text.trim().is_empty() && Some(text) != req.system.as_ref())
+        .map(|text| format!("{}\n\n---\n\n", text.trim_end()))
+        .unwrap_or_default();
+    req.prompt = format!("{CONTINUED}{skills}{}", req.prompt);
+}
+
+/// The start of a prompt that continues the previous link's conversation.
+pub const CONTINUED: &str = "# Next task\n\nYour previous task in this conversation is finished and was checked. \
+     Here is a new one. Use what you already read and learned above, and re-read a file only if it may have changed since.\n\n";
 
 /// Read-only folders that contradict the flow stop the run before anything
 /// is paid for: the work folder, a declared output or a target the flow
@@ -826,6 +851,35 @@ const GLOB_SKIP: &[&str] = &["node_modules", "target", "venv", "__pycache__"];
 pub fn needs_target(body: &str) -> bool {
     let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     compact.contains("{{path}}") || compact.contains("{{files}}")
+}
+
+/// Whether `text` names a single target (`{{path}}`).
+pub fn needs_one_target(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("{{path}}")
+}
+
+/// Where `flow` names a single target (`{{path}}`, the first one): a
+/// prompt, an output, a folder, the check or a variable default it uses.
+/// `None` when it names none (it uses `{{files}}`, or no target at all).
+pub fn names_one_target(flow: &Flow, prompts: &[(String, String)]) -> Option<String> {
+    let one = needs_one_target;
+    if let Some((name, _)) = prompts.iter().find(|(_, body)| one(body)) {
+        return Some(format!("the prompt {name}"));
+    }
+    if flow.outputs.iter().any(|o| one(o)) {
+        return Some("an output".into());
+    }
+    if flow.dirs.iter().any(|d| one(&d.path)) {
+        return Some("a folder".into());
+    }
+    if flow.check.as_deref().is_some_and(one) {
+        return Some("the check".into());
+    }
+    flow.vars
+        .iter()
+        .find(|v| v.default.as_deref().is_some_and(one))
+        .map(|v| format!("the default of variable {}", v.name))
 }
 
 /// Whether a run of `flow` needs a target: a prompt, an output, a folder,
@@ -1778,6 +1832,32 @@ pub fn parse_var(raw: &str) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_continued_step_keeps_the_conversation_s_system_text() {
+        let req = |system: Option<&str>| AgentRequest {
+            system: system.map(String::from),
+            prompt: "Fix it".into(),
+            ..AgentRequest::default()
+        };
+        // Its own skills differ: they move to the top of its prompt.
+        let mut r = req(Some("fix skills"));
+        continue_in(&mut r, Some("look skills".into()));
+        assert_eq!(r.system.as_deref(), Some("look skills"));
+        assert!(r.prompt.starts_with(CONTINUED));
+        assert!(r.prompt.ends_with("fix skills\n\n---\n\nFix it"));
+        // The same skills, or none: only the new-task line.
+        for own in [Some("look skills"), None] {
+            let mut r = req(own);
+            continue_in(&mut r, Some("look skills".into()));
+            assert_eq!(r.prompt, format!("{CONTINUED}Fix it"));
+        }
+        // A conversation without system text keeps having none.
+        let mut r = req(Some("fix skills"));
+        continue_in(&mut r, None);
+        assert_eq!(r.system, None);
+        assert!(r.prompt.contains("fix skills"));
+    }
     use crate::catalog::flow::VarDecl;
 
     #[test]

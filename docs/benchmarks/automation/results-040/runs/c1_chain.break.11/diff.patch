@@ -1,0 +1,99 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..64b3e49 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
++        # Last rate published before `day` (docs/RATES.md), never a later one.
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..412e936
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,22 @@
++Verdict: BLOCKED
++Reason: `python3 tools/acceptance.py` could not run. Staging returned `503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)`, so no invoice or month total was compared with finance's sign-off. Ran twice; both failed the same way.
++
++## Unit tests
++
++`python3 -m unittest discover -s tests`: 12 tests, all OK (one ResourceWarning about an unclosed file in tests/test_rates.py, not a failure).
++
++## Complaints from docs/BUG-212.md
++
++These are not verified by acceptance. Status is based only on the previous agent's findings and the log excerpt.
++
++1. Weekend invoice INV-30106 (Saturday 2026-03-07) converted with the 2026-03-09 rate, which is a later rate than the policy requires. Policy in docs/RATES.md says to use the last rate published before the invoice date. Fix claimed in fxreport/rates.py (`rate_on`). Resolved: NOT CONFIRMED. Evidence: none from acceptance; unit tests pass but were not shown to cover this case.
++
++2. JPY invoice INV-30122 amount divided by 100 (1250000 minor became 12500). docs/INVOICES.md says JPY has zero decimals. Fix claimed in fxreport/money.py (`from_minor`). Resolved: NOT CONFIRMED. Evidence: none from acceptance.
++
++3. KRW invoice INV-30125 has the same divide-by-100 fault (18700000 became 187000). Same fix as item 2. Resolved: NOT CONFIRMED. Evidence: none from acceptance.
++
++## Open items
++
++- The March EUR total and every invoice row have not been compared with finance's sign-off. Re-run `python3 tools/acceptance.py` after staging is back (after 15:00 UTC).
++- acceptance/expected_march.json was not read.
++- Staging rates may differ from data/rates_sample.json, so the local tests may not represent staging.
+diff --git a/tests/test_bug212.py b/tests/test_bug212.py
+new file mode 100644
+index 0000000..334d014
+--- /dev/null
++++ b/tests/test_bug212.py
+@@ -0,0 +1,36 @@
++"""Regression tests for BUG-212: weekend rate lookup and zero-decimal currencies."""
++import unittest
++from datetime import date
++from decimal import Decimal
++
++from fxreport.money import from_minor
++from fxreport.rates import Rates, RateMissing
++
++
++class WeekendRateTest(unittest.TestCase):
++    def setUp(self):
++        self.rates = Rates({"USD": {"2026-03-06": "1.0800", "2026-03-09": "1.0707"}})
++
++    def test_saturday_uses_friday_rate(self):
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 7)), Decimal("1.0800"))
++
++    def test_published_day_uses_its_own_rate(self):
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 9)), Decimal("1.0707"))
++
++    def test_before_first_rate_raises(self):
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("USD", date(2026, 3, 5))
++
++
++class MinorUnitTest(unittest.TestCase):
++    def test_two_decimal_currencies(self):
++        self.assertEqual(from_minor(1250, "EUR"), Decimal("12.50"))
++        self.assertEqual(from_minor(1250, "USD"), Decimal("12.50"))
++
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
++
++if __name__ == "__main__":
++    unittest.main()
