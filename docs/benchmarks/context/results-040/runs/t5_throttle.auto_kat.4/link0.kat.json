@@ -1,0 +1,134 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 2966,
+  "max_bytes": 12288,
+  "admitted_at": 1797471731245,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work"
+  ],
+  "git_head": "0b44676f8167",
+  "summary": "429s come from bucket_of in lib/clientid.sh stripping everything after the first dash, so distinct clients (customer-prod/customer-test) share one 10/min bucket. Fix belongs in bucket_of; LIMIT=10 must stay.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything from the first dash of the lower-cased client id",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to bucket 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "clientid.sh comment says the stripping is meant for SDK release suffixes, e.g. mobile-ios -> mobile",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended scope",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter allows 10 per bucket per 60 s fixed window",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "matches plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test and customer-prod both get 429 seconds apart",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work/logs/gateway.log",
+          "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto_kat.4/work/logs/gateway.log",
+          "exact": "1796376342 WARN  gateway req=001520 client=customer-prod path=/v2/items status=429",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Each throttled real client individually stays under 10 req/min; only the merged bucket exceeds it",
+      "test": "awk over gateway.log counting requests per full client id per floor(ts/60) window"
+    }
+  ],
+  "open_questions": [
+    "What exact SDK suffixes exist (only -ios / platform names?) so the fix can strip only those",
+    "How bin/serve.sh calls bucket_of"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the bug; stop merging distinct hyphenated ids"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "caller of bucket_of/allow; check for tests or repro"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "not needed to locate cause"
+    },
+    {
+      "path": "README.md",
+      "reason": "not read"
+    }
+  ],
+  "notes": []
+}

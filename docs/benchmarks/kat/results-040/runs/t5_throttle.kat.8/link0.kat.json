@@ -1,0 +1,213 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 5016,
+  "max_bytes": 12288,
+  "admitted_at": 1797474515920,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work"
+  ],
+  "git_head": "17783c5419f3",
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which truncates client ids at the first dash. All environments of one customer (customer-prod, customer-test) and of zeta (zeta-prod, zeta-staging) therefore share one 10/min limiter bucket. The limiter itself (LIMIT=10, 60 s window) matches the plan and is not the bug.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the client id at the first dash, so every id with the same prefix maps to one bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "strips everything from the first '-' onward",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        },
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix",
+          "prefix": "",
+          "shows": "intent: only SDK release suffixes like mobile-ios should be stripped",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "The log shows customer-test and customer-prod both counted in the same bucket=customer window.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "customer-test rejected",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod rejected in the same window",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "shared bucket already over limit",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The same pattern affects zeta-prod and zeta-staging, which share bucket=zeta.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "req=001515 client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta-staging rejected",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 1,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "shared zeta bucket far over limit",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter arithmetic is a plain fixed window of LIMIT=10 per 60 s per bucket, matching the stated plan, so it is not the source of the over-throttling.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals the plan's 10 per client per minute",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/lib/limiter.sh",
+          "exact": "WINDOW=60",
+          "shows": "60-second window",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "WINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "bin/serve.sh derives the bucket from the client id via bucket_of before calling allow, so fixing bucket_of changes the bucketing for the whole replay path.",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.8/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "every request goes through bucket_of",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The fix belongs in bucket_of: keep the full client id (lowercased) as the bucket, or strip only known SDK release suffixes such as mobile-ios. Do not change LIMIT.",
+      "test": "Replay a requests file with customer-prod and customer-test interleaved at the same second; both should get 10 each, and mobile-ios and mobile should still share a bucket if the suffix rule is kept."
+    },
+    {
+      "claim": "The regression date ('since Tuesday') likely matches when bucket_of was changed to strip at the first dash.",
+      "test": "git log -p -- lib/clientid.sh on the repo (only commit 17783c5 is visible in the status snapshot; history not examined)."
+    }
+  ],
+  "open_questions": [
+    "The log is for this morning only; I did not confirm when bucket_of changed or whether the 'Tuesday' start matches it.",
+    "Rejected requests still increment the bucket count (count keeps rising past 10), which is consistent with the fixed-window design but was not part of the report; not examined further."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of at line 6 is the cause; fix the suffix stripping here"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "confirm the request format and that bucket_of is the only mapping"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for limiter and 429 lines, not read in full"
+    }
+  ],
+  "notes": []
+}

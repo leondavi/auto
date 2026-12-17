@@ -1,0 +1,112 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3286,
+  "max_bytes": 12288,
+  "admitted_at": 1797468076138,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work"
+  ],
+  "git_head": "79f99397aa13",
+  "summary": "The 19522.25 shortfall equals the sum of the nine rows lib/parse.awk dropped because their amounts had thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk, which should strip commas before validating the amount.",
+  "claims": [
+    {
+      "claim": "parse.awk accepts only plain digits with an optional decimal part, with no thousands separators, and drops every other amount.",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "strict numeric regex rejects commas",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records comma-formatted amounts being dropped as not a number (nine such rows; the first and last are quoted).",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "first comma amount dropped",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"2,017.48\" is not a number",
+          "shows": "last of the nine",
+          "lines": [
+            1786,
+            1786
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:46:45Z WARN parse row=78 dropped: amount \"2,017.48\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "The ingest pipeline sends parse.awk output on to dedupe and sum, so a row dropped in parse never reaches the total.",
+      "evidence": [
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t1_needle.kat_rev.2/work/bin/ingest.sh",
+          "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "shows": "parse feeds the later stages",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "A comma in these amounts is always a thousands separator, not a decimal comma, so stripping commas is safe.",
+      "test": "Check the bank/batch format spec. All nine logged values have the form N,NNN.NN, which fits thousands separators."
+    },
+    {
+      "claim": "The 'bad date \"\"' and 'empty id' drops may be a separate data problem, possibly rows with a different column layout, but they are not needed to explain the gap.",
+      "test": "Review these drops against real batch data if any is available; none is in the repo."
+    }
+  ],
+  "open_questions": [
+    "Are the 'bad date \"\"' and 'empty id' drops legitimate, or do they hide other lost money? The nine comma rows already account for the whole 19522.25 gap."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "Strip commas from amount (after the trim on line 5, before the regex on line 14) so the cleaned value is validated and printed."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "Only searched the drop WARN lines. The 374 duplicate-id drops were counted but not reviewed."
+    }
+  ],
+  "notes": []
+}

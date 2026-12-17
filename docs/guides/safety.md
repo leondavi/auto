@@ -47,7 +47,7 @@ auto never gives an agent the filesystem root, a top-level folder, your home fol
 
 A review needs `["read"]`, and a flow that edits files `["read", "edit"]`. Add `shell` only when the prompt or `allow_commands` runs commands.
 
-Narrow tools are also cheaper: every tool's description is in the agent's context on every turn. With Claude Code, `["read", "edit"]` starts each turn at about 9k tokens instead of 22k. In both benchmarks, narrowing the flows cut the cost per run by 21–49% ([benchmarks](../benchmarks/README.md)).
+Narrow tools are also cheaper: every tool's description is in the agent's context on every turn. With Claude Code, `["read", "edit"]` starts each turn at about 9k tokens instead of 22k.
 
 - **Without `tools`**, the agent loads everything it has: every tool, installed skill and MCP server. `auto show <flow>` then says *tools: all*.
 - **auto warns** when the list leaves out something the flow needs: `shell` when `allow_commands` is set, or `edit` when the flow writes `outputs` or uses `must_edit`.

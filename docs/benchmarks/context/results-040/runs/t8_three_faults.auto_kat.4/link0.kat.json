@@ -1,0 +1,167 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3152,
+  "max_bytes": 12288,
+  "admitted_at": 1797471894609,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work"
+  ],
+  "git_head": "b99c51f70c74",
+  "summary": "Three independent causes in lib/dedupe.awk (key on customer/day/dollars instead of order_id), config/discounts.csv + lib/price.awk (case mismatch 'Umbrella'), lib/validate.sh (rejects negative refund amounts). Queue timeout is not the cause.",
+  "claims": [
+    {
+      "claim": "dedupe.awk keys on customer, day and whole-dollar amount, not order id",
+      "evidence": [
+        {
+          "path": "lib/dedupe.awk",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/lib/dedupe.awk",
+          "exact": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "shows": "distinct orders with same dollars collapse",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "size": 404,
+          "hash": "39365f2e8f759108"
+        },
+        {
+          "path": "logs/billing.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-75728 as resubmission of ORD-75166",
+          "shows": "different order ids deduped",
+          "lines": [
+            402,
+            402
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:03:20Z billing INFO dedupe: dropped ORD-75728 as resubmission of ORD-75166",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    },
+    {
+      "claim": "Real resubmissions keep the same order id",
+      "evidence": [
+        {
+          "path": "logs/billing.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-75004 as resubmission of ORD-75004",
+          "shows": "keying on $1 suffices",
+          "lines": [
+            54,
+            54
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:00:52Z billing INFO dedupe: dropped ORD-75004 as resubmission of ORD-75004",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    },
+    {
+      "claim": "Discount config lists 'Umbrella' capitalized; orders use 'umbrella' and got no discount",
+      "evidence": [
+        {
+          "path": "config/discounts.csv",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/config/discounts.csv",
+          "exact": "Umbrella,15",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "Umbrella,15",
+          "size": 73,
+          "hash": "b1fc6a05aa12de5a"
+        },
+        {
+          "path": "logs/billing.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/logs/billing.log",
+          "exact": "customer=umbrella orders=40 discount=none",
+          "lines": [
+            802,
+            802
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:06:18Z billing DEBUG price customer=umbrella orders=40 discount=none",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    },
+    {
+      "claim": "validate.sh rejects negative amounts (refunds)",
+      "evidence": [
+        {
+          "path": "lib/validate.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/lib/validate.sh",
+          "exact": "$4 !~ /^[0-9]+$/",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "$4 !~ /^[0-9]+$/ { print \"validate: line \" NR \": bad amount \" $4 > \"/dev/stderr\"; next }",
+          "size": 590,
+          "hash": "d84e5e19bc4f7499"
+        },
+        {
+          "path": "logs/billing.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8_three_faults.auto_kat.4/work/logs/billing.log",
+          "exact": "validate: line 96: bad amount -1300",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:00:01Z billing WARN validate: line 96: bad amount -1300",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "After allowing negatives, invoice.awk formatting int(c/100) and c%100 may print negative totals wrongly (e.g. -0.-50)",
+      "test": "feed a customer whose net total is negative or has a refund through bin/nightly.sh"
+    }
+  ],
+  "open_questions": [
+    "Whether price.awk should lowercase names (robust) or just fix the CSV"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/dedupe.awk",
+      "why": "key on $1"
+    },
+    {
+      "path": "lib/validate.sh",
+      "why": "allow ^-?[0-9]+$"
+    },
+    {
+      "path": "lib/price.awk",
+      "why": "case-insensitive customer match / fix discounts.csv"
+    },
+    {
+      "path": "lib/invoice.awk",
+      "why": "negative cents formatting"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/worker.log",
+      "reason": "timeouts not causal; not needed"
+    },
+    {
+      "path": "logs/sync.log",
+      "reason": "not needed"
+    }
+  ],
+  "notes": []
+}

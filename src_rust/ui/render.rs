@@ -154,7 +154,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.mode = mode;
 }
 
-/// The version as people say it: "0.3.9" (without a build note).
+/// The version as people say it: "0.4.0" (without a build note).
 fn version() -> &'static str {
     let v = env!("AUTO_VERSION");
     v.split_whitespace().next().unwrap_or(v)

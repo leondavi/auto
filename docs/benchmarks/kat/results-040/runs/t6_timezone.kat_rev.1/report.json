@@ -1,0 +1,223 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat_rev",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261217-005243-6820000-4e97",
+  "chain_id": "20261217-005243-6820000-4e97",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 33710,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 113506,
+      "output_tokens": 4102,
+      "cost_usd": 0.053276500000000004,
+      "cache_read_tokens": 97024,
+      "cache_write_tokens": 16464
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work",
+          "size": 7,
+          "hash": "66404b9f402c93d1"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-005243-6860001-4e97",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-005243-6820000-4e97.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-005243-6820000-4e97.handover/0/kat.raw.txt",
+        "bytes": 3151,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 1
+      },
+      "duration_ms": 20823,
+      "usage": {
+        "input_tokens": 48529,
+        "output_tokens": 2668,
+        "cost_usd": 0.0509449,
+        "cache_read_tokens": 40439,
+        "cache_write_tokens": 8082
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261217-005243-6860001-4e97",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 20650,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 48529,
+            "output_tokens": 2668,
+            "cost_usd": 0.0509449,
+            "cache_read_tokens": 40439,
+            "cache_write_tokens": 8082
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 20649,
+            "usage": {
+              "input_tokens": 48529,
+              "output_tokens": 2668,
+              "cost_usd": 0.0509449,
+              "cache_read_tokens": 40439,
+              "cache_write_tokens": 8082
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 20648,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 20612,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 48529,
+                      "output_tokens": 2668,
+                      "cost_usd": 0.0509449,
+                      "cache_read_tokens": 40439,
+                      "cache_write_tokens": 8082
+                    },
+                    "output": "The cause is the day window, not rounding. `day_window` in `lib/window.sh` reads each store's UTC offset and then ignores it. Every store's \"day\" is the UTC day, so Sydney's day is shifted by 11 hours and sales from the wrong hours are counted.\n\nI didn't run the report, so the fix itself is untested. I also didn't compare against Sydney's till totals, which aren't in the repo.\n\nThe rounding suspicion looks like a distraction. The log shows only a 0.000869 float drift, which can't explain a gap of this size. The `sum_amounts` TODO in `lib/sum.sh` is a separate, minor concern.\n\n**Where the fix belongs:** in `day_window`, subtract the offset from both ends of the window, so `start=$2-offset` and `end=$2+86400-offset`. That gives a store's local midnight, since the offset is seconds east of UTC. For NYC the offset is negative, so its window moves later. LON is unaffected because its offset is 0.\n\n**Check after the fix:** the Sydney window for 2026-12-03 should come out as 1796256000−39600=1796216400 to 1796302800. Compare the new SYD total against the till figure.\n\n```kat\n{\n  \"summary\": \"Day windows ignore the store's UTC offset: day_window computes the offset and then uses the plain UTC day. Sydney (+11h) therefore gets the wrong 24 hours. Rounding is not the cause. The fix belongs in lib/window.sh.\",\n  \"claims\": [\n    {\"claim\": \"day_window looks up the store's offset but start/end are computed from the UTC midnight only, so the offset is never applied.\", \"evidence\": [\n      {\"path\": \"lib/window.sh\", \"exact\": \"  end=$(( $2 + 86400 ))\", \"prefix\": \"start=$2\\n\", \"shows\": \"window = UTC day, offset unused\"}\n    ]},\n    {\"claim\": \"The log shows the SYD run used the plain UTC-day window even though tz_offset=39600 was known.\", \"evidence\": [\n      {\"path\": \"logs/report.log\", \"exact\": \"window store=SYD start=1796256000 end=1796342400 tz_offset=39600\", \"shows\": \"window is exactly UTC midnight to midnight\"}\n    ]},\n    {\"claim\": \"stores.tsv gives SYD +39600s, LON 0, NYC -18000s; the README says a store's day runs local midnight to local midnight.\", \"evidence\": [\n      {\"path\": \"data/stores.tsv\", \"exact\": \"SYD\\t39600\", \"shows\": \"Sydney offset +11h\"},\n      {\"path\": \"README.md\", \"exact\": \"A store's day runs from its local midnight to the next one\", \"shows\": \"intended semantics\"}\n    ]},\n    {\"claim\": \"Rounding is only a minor effect; the log reports tiny float drift.\", \"evidence\": [\n      {\"path\": \"logs/report.log\", \"exact\": \"float drift 0.000869 in partial (rounded at end)\", \"shows\": \"drift far too small to explain the gap\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Correct window is start=day-offset, end=day+86400-offset (offset is seconds east of UTC); this should fix SYD and NYC and leave LON unchanged.\", \"test\": \"Run `sh bin/report.sh SYD 1796256000` after the fix and compare with the till total; check the stderr window reads 1796216400..1796302800.\"}\n  ],\n  \"open_questions\": [\"Till total for SYD 2026-12-03 is not in the repo, so the corrected number can't be verified here.\"],\n  \"next_focus\": [\n    {\"path\": \"lib/window.sh\", \"why\": \"apply $offset to start and end in day_window\"},\n    {\"path\": \"lib/sum.sh\", \"why\": \"optional: float rounding TODO, not the cause\"}\n  ],\n  \"not_examined\": [{\"path\": \"logs/report.log\", \"reason\": \"139 KB; only lines around the SYD run were read\"}]\n}\n```",
+                    "session": "af7a37eb-2531-4d2d-8c50-1eff8add8a1b",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work && claude --resume af7a37eb-2531-4d2d-8c50-1eff8add8a1b"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-005243-6860001-4e97"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work",
+          "size": 7,
+          "hash": "258b1f5b123b918f"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-005304-5430002-4e97",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+      ],
+      "duration_ms": 12838,
+      "usage": {
+        "input_tokens": 64977,
+        "output_tokens": 1434,
+        "cost_usd": 0.0023316,
+        "cache_read_tokens": 56585,
+        "cache_write_tokens": 8382
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261217-005304-5430002-4e97",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 12680,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 64977,
+            "output_tokens": 1434,
+            "cost_usd": 0.0023316,
+            "cache_read_tokens": 56585,
+            "cache_write_tokens": 8382
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 12680,
+            "usage": {
+              "input_tokens": 64977,
+              "output_tokens": 1434,
+              "cost_usd": 0.0023316,
+              "cache_read_tokens": 56585,
+              "cache_write_tokens": 8382
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 12679,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 12678,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 64977,
+                      "output_tokens": 1434,
+                      "cost_usd": 0.0023316,
+                      "cache_read_tokens": 56585,
+                      "cache_write_tokens": 8382
+                    },
+                    "output": "The window now reads 1796216400..1796302800, which is Sydney local midnight to midnight.\n\n- **Changed:** `lib/window.sh`. `day_window` looped up the store's UTC offset but never used it, so every store got the plain UTC day. Sydney (+39600s) was therefore summing the wrong 24 hours.\n- **Fix:** `start = utc_midnight - offset` and `end = utc_midnight + 86400 - offset`, matching the README's \"local midnight to next local midnight\" rule. LON (offset 0) is unchanged.\n- **Verified:** `sh bin/report.sh SYD 1796256000` now gives `SYD 2192.90` with the corrected window. I did not check that against the till total, since it isn't in the repo. I did not run the NYC case or the full report.",
+                    "session": "0a7512be-5b14-4038-a9e5-bd7ee40236ba",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t6_timezone.kat_rev.1/work && claude --resume 0a7512be-5b14-4038-a9e5-bd7ee40236ba"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-005304-5430002-4e97"
+      }
+    }
+  ]
+}

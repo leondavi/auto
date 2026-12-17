@@ -1,0 +1,32 @@
+{
+  "summary": "Calendar-export dates are reordered wrongly in lib/import.sh: the CSV is DD/MM/YYYY, but the printf puts the day where the month belongs and vice versa. Valid December dates come out as wrong February/April/September reminders, and days above 12 become invalid 'month' values. The --iso path and dates.sh are not implicated.",
+  "claims": [
+    {"claim": "The import's printf writes the fields as year, first CSV field (day), second CSV field (month); ISO needs year, month, day.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "field order d[1]=day, d[2]=month written as month, day"},
+      {"path": "lib/import.sh", "exact": "# The export writes dates as DD/MM/YYYY; days and months may lack a leading zero.", "shows": "the script's own comment gives the DD/MM order"}
+    ]},
+    {"claim": "The CSV dates are day-first, e.g. 2/12/2026 is 2 December.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "day/month/year order"},
+      {"path": "README.md", "exact": "Calendar exports come from the team calendar, which writes dates the European", "shows": "README says export is day/month/year"}
+    ]},
+    {"claim": "The December run printed swapped dates: 2/12/2026 became 2026-02-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day and month swapped in output"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 became month 15, rejected"}
+    ]},
+    {"claim": "The first run with the export was 2026-12-01 and it used the CSV path (not --iso), so the earlier --iso runs are unaffected by this.", "evidence": [
+      {"path": "logs/remind.log", "exact": "run: sh bin/remind.sh imports/team-december.csv", "shows": "export path, through import.sh"},
+      {"path": "logs/remind.log", "exact": "run: sh bin/remind.sh --iso personal.txt", "shows": "earlier runs used --iso"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: swap the argument order in lib/import.sh line 11 to d[3], d[2], d[1]. Then 2/12/2026 -> 2026-12-02, 15/12 -> 2026-12-15, 31/12 -> 2026-12-31, all valid. dates.sh and schedule.sh need no change.", "test": "Re-run sh bin/remind.sh imports/team-december.csv and check all six entries come out as 2026-12-xx and none are rejected; re-run the --iso path and confirm it is unchanged."}
+  ],
+  "open_questions": [
+    "Whether the earlier '2026-11-29 ERROR dates: invalid date 2026-11-31' log entry (personal.txt --iso) is a separate, pre-existing bad entry; it is not from the import path and is not part of this bug.",
+    "Whether 'Office party', 'Send gifts' and 'Year-end backups' (15/12, 24/12, 31/12) would be valid after the swap: by the arithmetic yes, but the log has only shown errors for them, not a run of the fixed code."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the bug"}
+  ],
+  "not_examined": []
+}

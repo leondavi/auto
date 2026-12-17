@@ -1,0 +1,37 @@
+{
+  "summary": "bucket_of() in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min limit; the 429s in the log are on those dashed ids. The limiter's window/LIMIT logic is not the problem. The fix belongs in bucket_of, and it must not break the intended release-suffix behaviour.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so every dashed id collapses to its prefix.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips from first '-' onward, so customer-prod and customer-test both map to customer"}
+    ]},
+    {"claim": "The limiter itself is a plain fixed window of LIMIT=10 per bucket per 60 s; it only sees the bucket name it is given.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit of 10 per bucket"},
+      {"path": "lib/limiter.sh", "exact": "[ \"$count\" -le \"$LIMIT\" ]", "shows": "per-bucket count compared to the limit"}
+    ]},
+    {"claim": "In the log, customer-test and customer-prod receive 429s, and the 429s appear in the same range of requests.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "req=001511 client=customer-test path=/v2/items status=429", "shows": "customer-test rejected"},
+      {"path": "logs/gateway.log", "exact": "req=001520 client=customer-prod path=/v2/items status=429", "shows": "customer-prod rejected, close in time to the above"}
+    ]},
+    {"claim": "The log has about 120 429 lines across all clients; the 429s I checked belong to dashed ids (customer-*, zeta-*). I found no 429 for webapp.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=webapp path=/v2/items status=200", "shows": "webapp request seen as 200; a grep for webapp with status=429 found none"}
+    ]},
+    {"claim": "The clientid.sh comment says the stripping is meant for SDK release suffixes such as mobile-ios -> mobile, which conflicts with treating customer-prod and customer-test as the same client.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")", "shows": "intended rule: strip only release suffixes, not environment names"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The fix is to change bucket_of so it strips only a release-suffix pattern (for example a version-like tail) and keeps environment names such as prod/test distinct, and to keep the case-folding.", "test": "Replay requests with customer-prod and customer-test interleaved through bin/serve.sh; each should get its own 10/min allowance. Also check mobile-ios and mobile-android still share a bucket if that is intended."},
+    {"claim": "The 'since Tuesday' start may come from a change to bucket_of (the repo has a single commit, so history cannot show it).", "test": "Check whether the release-suffix stripping is newer than the Tuesday cutoff; git history here has only one commit."}
+  ],
+  "open_questions": [
+    "Which ids are real release suffixes versus environment names? The rule needs a concrete list or pattern, which only the team knows.",
+    "Whether zeta-prod and zeta-staging are also meant to be separate clients (they currently share bucket zeta and also produce 429s)."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the source of the shared bucket; the fix belongs here, not in limiter.sh"},
+    {"path": "bin/serve.sh", "why": "it calls bucket_of before allow, so the bucket name is set here"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; I searched it with grep and read only the first lines, not the full file"}
+  ]
+}

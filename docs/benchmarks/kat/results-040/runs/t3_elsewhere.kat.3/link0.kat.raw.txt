@@ -1,0 +1,36 @@
+{
+  "summary": "Calendar exports are converted to ISO with day and month swapped in lib/import.sh line 11 (it prints year-day-month). Days 1-12 yield wrong valid dates; days 13-31 yield invalid months and are rejected. The validator and scheduler are fine.",
+  "claims": [
+    {"claim": "import.sh emits the date fields in the wrong order: year, day, month, where the input is day/month/year", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "format args are d[3], d[1], d[2] (year, day, month)"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the comment says the input order is day, month, year"}
+    ]},
+    {"claim": "The run log shows day 2 of December became 2026-02-12 and day 15 became the invalid 2026-15-12", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12/2026 was read as February 12"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12/2026 gave month 15 and was rejected"}
+    ]},
+    {"claim": "The source CSV has the day-first dates that trigger the swap", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "the input is day/month/year"}
+    ]},
+    {"claim": "The validator reports invalid months it receives and does not itself swap fields", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "validator rejects month above 12 as given"}
+    ]},
+    {"claim": "Personal reminders on the --iso path were working before the export was enabled", "evidence": [
+      {"path": "logs/remind.log", "exact": "2026-11-27T07:00:01Z done: 2 reminders, 0 errors", "shows": "the --iso path ran with zero errors before 2026-12-01"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf arguments to d[3], d[2], d[1] fixes all December entries without affecting --iso runs", "test": "Run sh bin/remind.sh imports/team-december.csv and confirm 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 with no errors; rerun sh bin/remind.sh --iso on a personal file and compare with logs/remind.log"},
+    {"claim": "Possible second issue: the awk split on ',' drops commas inside the text field, and a line with fewer fields is silently skipped", "test": "Add a CSV row whose text contains a comma and check the output text"}
+  ],
+  "open_questions": [
+    "Whether the second agent should also make the awk tolerant of quoted CSV fields; the current export sample has none"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the root cause"},
+    {"path": "logs/remind.log", "why": "confirms the wrong dates and the rejected ones after 2026-12-01"}
+  ],
+  "not_examined": [
+    {"path": "lib/schedule.sh", "reason": "read, but only checked for pass-through; behaviour is consistent with the log"}
+  ]
+}

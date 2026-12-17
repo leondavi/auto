@@ -1,0 +1,135 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3376,
+  "max_bytes": 12288,
+  "admitted_at": 1797468638656,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work"
+  ],
+  "git_head": "19d38e41bd5d",
+  "summary": "bucket_of in lib/clientid.sh truncates client ids at the first dash, so customer-prod and customer-test share the 'customer' bucket and exhaust one 10/min limit. The limiter itself is correct and should stay at 10.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging customer-prod and customer-test into bucket 'customer'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "truncation at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh keys the limiter on bucket_of's output, not the full client id.",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket used for limiting",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter is a fixed 60s window with LIMIT=10, matching the plan, so it is not too strict.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows 429s for both customer-prod and customer-test, and for zeta-staging.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "another dashed id throttled",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Other dashed ids (e.g. zeta-staging vs zeta-*) are also merged, and the 429s start once the combined count exceeds 10 per minute.",
+      "test": "Use awk to count requests per minute per prefix and per full id in logs/gateway.log, and compare with where the 429s begin."
+    },
+    {
+      "claim": "Only genuine SDK release suffixes such as 'ios' should be stripped; the repo doesn't say which these are.",
+      "test": "List the distinct client ids in the log and decide which suffixes are SDK suffixes."
+    }
+  ],
+  "open_questions": [
+    "Which dash suffixes are real SDK release suffixes that must still collapse (mobile-ios -> mobile)?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of so distinct clients stay separate while SDK suffixes still collapse; keep lowercasing."
+    },
+    {
+      "path": "logs/gateway.log",
+      "why": "List the distinct client ids to choose the suffix rule; verify with a repro via sh bin/serve.sh."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "Only searched the first few matches; not read in full or counted per client."
+    }
+  ],
+  "notes": []
+}

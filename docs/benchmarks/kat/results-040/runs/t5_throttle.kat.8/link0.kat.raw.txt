@@ -1,0 +1,40 @@
+{
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which truncates client ids at the first dash. All environments of one customer (customer-prod, customer-test) and of zeta (zeta-prod, zeta-staging) therefore share one 10/min limiter bucket. The limiter itself (LIMIT=10, 60 s window) matches the plan and is not the bug.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so every id with the same prefix maps to one bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything from the first '-' onward"},
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix", "prefix": "", "shows": "intent: only SDK release suffixes like mobile-ios should be stripped"}
+    ]},
+    {"claim": "The log shows customer-test and customer-prod both counted in the same bucket=customer window.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "req=001511 client=customer-test path=/v2/items status=429", "shows": "customer-test rejected"},
+      {"path": "logs/gateway.log", "exact": "req=001520 client=customer-prod path=/v2/items status=429", "shows": "customer-prod rejected in the same window"},
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "shared bucket already over limit"}
+    ]},
+    {"claim": "The same pattern affects zeta-prod and zeta-staging, which share bucket=zeta.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "req=001515 client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging rejected"},
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "shared zeta bucket far over limit"}
+    ]},
+    {"claim": "The limiter arithmetic is a plain fixed window of LIMIT=10 per 60 s per bucket, matching the stated plan, so it is not the source of the over-throttling.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals the plan's 10 per client per minute"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60-second window"}
+    ]},
+    {"claim": "bin/serve.sh derives the bucket from the client id via bucket_of before calling allow, so fixing bucket_of changes the bucketing for the whole replay path.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "every request goes through bucket_of"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The fix belongs in bucket_of: keep the full client id (lowercased) as the bucket, or strip only known SDK release suffixes such as mobile-ios. Do not change LIMIT.", "test": "Replay a requests file with customer-prod and customer-test interleaved at the same second; both should get 10 each, and mobile-ios and mobile should still share a bucket if the suffix rule is kept."},
+    {"claim": "The regression date ('since Tuesday') likely matches when bucket_of was changed to strip at the first dash.", "test": "git log -p -- lib/clientid.sh on the repo (only commit 17783c5 is visible in the status snapshot; history not examined)."}
+  ],
+  "open_questions": [
+    "The log is for this morning only; I did not confirm when bucket_of changed or whether the 'Tuesday' start matches it.",
+    "Rejected requests still increment the bucket count (count keeps rising past 10), which is consistent with the fixed-window design but was not part of the report; not examined further."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of at line 6 is the cause; fix the suffix stripping here"},
+    {"path": "bin/serve.sh", "why": "confirm the request format and that bucket_of is the only mapping"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for limiter and 429 lines, not read in full"}
+  ]
+}

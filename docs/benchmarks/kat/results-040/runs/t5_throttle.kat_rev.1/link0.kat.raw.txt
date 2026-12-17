@@ -1,0 +1,29 @@
+{
+  "summary": "Rate limiter is correct (10/min); the bug is bucket_of in lib/clientid.sh, which truncates client ids at the first dash, merging customer-prod/customer-test (and zeta-prod/zeta-staging) into one bucket that gets a shared 10/min budget.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so any 'name-env' ids collapse to 'name'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "truncation at first dash"}
+    ]},
+    {"claim": "The limiter's limit is 10 per bucket per 60s, matching the plan, so it is not too strict.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals plan"}
+    ]},
+    {"claim": "serve.sh buckets each request via bucket_of before calling allow, so merged ids share one counter.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucketing path"}
+    ]},
+    {"claim": "The log has customer-test being throttled with 429 (and customer-prod, zeta-*), per the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "mobile-android/mobile-ios also share the 'mobile' bucket but are not throttled because their combined per-minute rate stays at or below 10.", "test": "Count requests per minute for client=mobile-* in logs/gateway.log with awk."},
+    {"claim": "Fix: strip only real release suffixes (e.g. version-like) rather than everything after the first dash, keeping lowercase normalisation.", "test": "Write a requests file with 10 customer-prod and 10 customer-test requests in one minute; run sh bin/serve.sh; expect all 200, and an 11th for one client gives 429."}
+  ],
+  "open_questions": ["Which dash suffixes are release suffixes versus distinct clients; the repo and log do not define this, so the fix needs an explicit rule."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of so distinct environments get separate buckets."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched and aggregated per client, not read fully"}
+  ]
+}

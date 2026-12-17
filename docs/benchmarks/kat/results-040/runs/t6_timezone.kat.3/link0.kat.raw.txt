@@ -1,0 +1,33 @@
+{
+  "summary": "day_window in lib/window.sh reads each store's UTC offset but never applies it, so Sydney's day window is UTC midnight to UTC midnight instead of local midnight, shifted 11 hours late. Rounding is not the cause. The log's total does not match the sales data, which is unresolved.",
+  "claims": [
+    {"claim": "The window start is set to the raw UTC midnight epoch, and the offset is read but unused.", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the UTC midnight, offset ignored"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is also UTC-based"}
+    ]},
+    {"claim": "The run logged the Sydney offset but used UTC midnight as the window start.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "offset 39600 printed, start equals UTC midnight"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, which the code does not do.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended behaviour"}
+    ]},
+    {"claim": "The logged Sydney total of 141236.17 over 48 rows does not match sales.tsv: the offset-corrected window sums to 2192.90 and the UTC window to 2106.81, both over 48 rows.", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged total"}
+    ]},
+    {"claim": "Rounding is unlikely to be the cause: the sum drift warning is tiny.", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift is negligible"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix day_window to compute start = day - offset and end = start + 86400 (SYD: 1796216400 to 1796302800 for 2026-12-03).", "test": "Run sh bin/report.sh SYD 1796256000 after the fix and check the window line shows start=1796216400 end=1796302800."},
+    {"claim": "The log's total came from a different sales snapshot or unit, so it cannot be checked against the current data.", "test": "Find which sales.tsv produced the log run, or check whether amounts are in cents."}
+  ],
+  "open_questions": ["Why the logged total of 141236.17 for 48 rows does not match sales.tsv", "Whether the finance team's till figure matches the corrected window"],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; apply it to start and end"},
+    {"path": "data/sales.tsv", "why": "compare against the till figure and check the logged total"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD window and total lines and the sum warning were searched"}
+  ]
+}

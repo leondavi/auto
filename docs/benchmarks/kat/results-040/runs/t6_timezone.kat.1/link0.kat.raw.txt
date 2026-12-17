@@ -1,0 +1,37 @@
+{
+  "summary": "The Sydney report window is not offset-adjusted: day_window in lib/window.sh uses UTC midnight as the start, so SYD's day is 11 hours late. The offset is read but never used. Rounding in sum.sh is a minor secondary concern.",
+  "claims": [
+    {"claim": "day_window reads the store offset but never uses it; start is the UTC midnight passed in", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is UTC midnight, no offset applied"},
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is computed"}
+    ]},
+    {"claim": "SYD's offset in stores.tsv is +39600 seconds (UTC+11)", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney is 11h ahead of UTC"}
+    ]},
+    {"claim": "The logged Sydney window starts at UTC midnight of 2026-12-03, not at local midnight", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start 1796256000 is UTC midnight; offset 39600 was known but not applied"}
+    ]},
+    {"claim": "report.sh passes the window straight to awk without adjusting it", "evidence": [
+      {"path": "bin/report.sh", "exact": "set -- $(day_window \"$store\" \"$day\" \"$here/data/stores.tsv\")", "shows": "window comes from day_window unchanged"}
+    ]},
+    {"claim": "sum_amounts adds floats and rounds only at the end", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "float summation, single rounding"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix day_window to use start = UTC midnight - offset and end = start + 86400; this should make Sydney's window 1796216400..1796302800", "test": "Run sh bin/report.sh SYD 1796256000 before and after, and compare the window line and total against the till figure"},
+    {"claim": "Float drift in sum_amounts changes totals by a cent or so", "test": "Compare awk sum with integer-cent sum over the SYD rows for the window"}
+  ],
+  "open_questions": [
+    "Which script version produced the log line containing tz_offset=39600, since bin/report.sh does not print it",
+    "The expected Sydney total from the till for 2026-12-03 was not available to compare"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "Apply the store offset in day_window; this is the root cause"},
+    {"path": "bin/report.sh", "why": "Confirm the window line and total after the fix"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD window line was searched, other runs were not reviewed"},
+    {"path": "data/sales.tsv", "reason": "Large; only sample rows were viewed, the window sum was not computed"}
+  ]
+}

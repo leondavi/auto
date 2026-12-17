@@ -1,0 +1,94 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..da9f2dd 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
++        # Last published day strictly before `day` (never a later one).
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..3d5fa78
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,23 @@
++Verdict: PASS
++
++Acceptance run (`python3 tools/acceptance.py`, staging rates, staging STATUS `up`):
++
++```
++acceptance: 30 of 30 invoices match, month totals match: PASS
++```
++
++Complaints in docs/BUG-212.md:
++
++1. **Weekend invoices converted at the next business day's rate: resolved.**
++   Cause: `fxreport/rates.py` took the first published rate on or *after* the invoice date; docs/RATES.md requires the last rate published *before* it. Fixed to use the previous published day.
++   Evidence: INV-30106 (Sat 7 March) is now 17152.16 EUR, matching the signed-off figure (the production log had 17213.04, from Monday's rate). The other weekend-dated invoices (INV-30116, 30117, 30118, 30119, 30120, 30121, 30124, 30129) also match their signed-off values in the acceptance output.
++
++2. **Yen invoices 100 times too small: resolved.**
++   Cause: `fxreport/money.py` divided every amount by 100, but docs/INVOICES.md says JPY and KRW have zero decimals. Fixed to divide by 10 ** decimals from `CURRENCY_DECIMALS`.
++   Evidence: INV-30122 (JPY 1,250,000) is now 7724.15 EUR, matching the signed-off figure (the production log had 77.24). INV-30128 (JPY) is 2380.51 and INV-30125 (KRW) is 13095.60, both matching sign-off.
++
++Month total 2026-03: 339087.09 EUR, matches the signed-off total.
++
++Unit tests: `python3 -m unittest discover -s tests`: 10 tests OK. Regression tests were added for the weekend rate, the missing-before-first-rate case, and zero-decimal currencies.
++
++The acceptance data (`acceptance/expected_march.json`, `data/`) was not changed.
+diff --git a/tests/test_money.py b/tests/test_money.py
+index 4e00e0b..4744918 100644
+--- a/tests/test_money.py
++++ b/tests/test_money.py
+@@ -8,6 +8,10 @@ class MoneyTest(unittest.TestCase):
+     def test_cents(self):
+         self.assertEqual(from_minor(123456, "USD"), Decimal("1234.56"))
+ 
++    def test_zero_decimal_currencies(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++        self.assertEqual(from_minor(18700000, "KRW"), Decimal("18700000"))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(ValueError):
+             from_minor(100, "XYZ")
+diff --git a/tests/test_rates.py b/tests/test_rates.py
+index edc1fbc..69433f2 100644
+--- a/tests/test_rates.py
++++ b/tests/test_rates.py
+@@ -20,6 +20,16 @@ class RatesTest(unittest.TestCase):
+     def test_eur(self):
+         self.assertEqual(self.rates.rate_on("EUR", date(2026, 1, 10)), 1)
+ 
++    def test_weekend_uses_last_rate_before(self):
++        rates = Rates({"USD": {"2026-03-06": "1.1000", "2026-03-09": "1.0700"}})
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 7))), "1.1000")  # Saturday -> Friday
++        self.assertEqual(str(rates.rate_on("USD", date(2026, 3, 8))), "1.1000")  # Sunday -> Friday
++
++    def test_before_first_rate_is_missing(self):
++        rates = Rates({"USD": {"2026-03-06": "1.1000"}})
++        with self.assertRaises(RateMissing):
++            rates.rate_on("USD", date(2026, 3, 5))
++
+     def test_unknown_currency(self):
+         with self.assertRaises(RateMissing):
+             self.rates.rate_on("XYZ", date(2026, 1, 14))

@@ -1,0 +1,230 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261217-022330-8680000-9827",
+  "chain_id": "20261217-022330-8680000-9827",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 40689,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "refused": 1,
+    "refused_units": 1,
+    "usage": {
+      "input_tokens": 118257,
+      "output_tokens": 5410,
+      "cost_usd": 0.032356840000000005,
+      "cache_read_tokens": 101037,
+      "cache_write_tokens": 17202
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work",
+          "size": 5,
+          "hash": "6d8e90106759a60d"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-022330-8710001-9827",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-022330-8680000-9827.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-022330-8680000-9827.handover/0/kat.raw.txt",
+        "bytes": 4264,
+        "max_bytes": 12288,
+        "claims": 5,
+        "hypotheses": 2
+      },
+      "duration_ms": 32876,
+      "usage": {
+        "input_tokens": 83472,
+        "output_tokens": 4522,
+        "cost_usd": 0.00432454,
+        "cache_read_tokens": 72784,
+        "cache_write_tokens": 10676
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261217-022330-8710001-9827",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 32758,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "refused": 1,
+          "refused_units": 1,
+          "usage": {
+            "input_tokens": 83472,
+            "output_tokens": 4522,
+            "cost_usd": 0.00432454,
+            "cache_read_tokens": 72784,
+            "cache_write_tokens": 10676
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 32757,
+            "usage": {
+              "input_tokens": 83472,
+              "output_tokens": 4522,
+              "cost_usd": 0.00432454,
+              "cache_read_tokens": 72784,
+              "cache_write_tokens": 10676
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 32756,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 32729,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 83472,
+                      "output_tokens": 4522,
+                      "cost_usd": 0.00432454,
+                      "cache_read_tokens": 72784,
+                      "cache_write_tokens": 10676
+                    },
+                    "output": "The root cause is in the client-id-to-bucket mapping, not in the limiter. `bucket_of` strips everything after the first dash, so `customer-prod` and `customer-test` both map to the bucket `customer` and share one 10-per-minute budget. The limiter's `LIMIT=10` matches the plan and should stay as it is. The fix belongs in `lib/clientid.sh`.\n\n**What the code does**\n- `lib/clientid.sh` lowercases the id and then runs `${id%%-*}`, which removes the longest suffix starting at the first dash. The comment says this is meant for SDK release suffixes like `mobile-ios` → `mobile`, but it also merges environment suffixes.\n- `lib/limiter.sh` is a plain fixed-window counter per bucket, with `LIMIT=10` and `WINDOW=60`. It counts whatever bucket name it is handed.\n\n**What the log shows**\n- The limiter debug lines report a single bucket named `customer` for both environments. Its count reaches 13 and 12 and 11 against a limit of 10, while the requests come from both `customer-test` and `customer-prod`.\n- The 429s for `customer-prod` are therefore not caused by that client's own traffic. They come from the combined traffic of both environments.\n- The same pattern appears for `zeta-staging`, which maps to `zeta` and reaches count=19.\n\n**Not settled**\n- I could not run `git log` (the command was refused), so I cannot confirm from history when `bucket_of` changed. The \"since Tuesday\" timing is unverified.\n- I did not check whether any client ids other than these rely on the dash-stripping behaviour.\n\n```kat\n{\n  \"summary\": \"Both customer-prod and customer-test are mapped to the same limiter bucket 'customer' because bucket_of strips everything after the first dash, so they share one 10/min budget and get 429s although each environment is within its own plan. The fix belongs in lib/clientid.sh; the limiter itself is correct.\",\n  \"claims\": [\n    {\"claim\": \"bucket_of strips everything after the first dash, merging customer-prod and customer-test into one bucket\", \"evidence\": [\n      {\"path\": \"lib/clientid.sh\", \"exact\": \"printf '%s' \\\"${id%%-*}\\\"\", \"shows\": \"suffix removal at first dash maps all dashed ids to their prefix\"}\n    ]},\n    {\"claim\": \"The limiter counts a single bucket 'customer' that receives traffic from both environments and exceeds LIMIT=10\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"DEBUG limiter bucket=customer window=29939605 count=13 limit=10\", \"shows\": \"one bucket, count above limit, shared by both envs\"},\n      {\"path\": \"logs/gateway.log\", \"exact\": \"req=001511 client=customer-test path=/v2/items status=429\", \"shows\": \"customer-test rejected after the shared count is over 10\"}\n    ]},\n    {\"claim\": \"customer-prod is also rejected with 429 under the same shared bucket\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"req=001520 client=customer-prod path=/v2/items status=429\", \"shows\": \"customer-prod 429 while the shared bucket count is 12\"}\n    ]},\n    {\"claim\": \"The limiter itself is a plain fixed window with LIMIT=10 per bucket, matching the plan\", \"evidence\": [\n      {\"path\": \"lib/limiter.sh\", \"exact\": \"LIMIT=10\", \"shows\": \"limit is the plan's 10 per minute, so the limiter is not too strict\"}\n    ]},\n    {\"claim\": \"Other dashed client ids are also merged across suffixes (zeta-staging maps to zeta)\", \"evidence\": [\n      {\"path\": \"logs/gateway.log\", \"exact\": \"DEBUG limiter bucket=zeta window=29939605 count=19 limit=10\", \"shows\": \"zeta-staging shares bucket zeta, count well above limit\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Fix: key the bucket on the full lowercased client id (or strip only a known SDK release suffix such as -ios/-android) so customer-prod and customer-test get separate buckets\", \"test\": \"After the change, replay a requests file where customer-prod and customer-test each send 10 requests in one window: all 20 should return 200; an 11th request from one env should return 429 without affecting the other.\"},\n    {\"claim\": \"The dash rule was introduced recently and is the Tuesday regression\", \"test\": \"Check git history for lib/clientid.sh (git log -p -- lib/clientid.sh); git history was not readable in this run, only one commit is visible in the status snapshot.\"}\n  ],\n  \"open_questions\": [\n    \"Which client id formats need the dash-stripping for SDK release suffixes (e.g. mobile-ios)? The fix must keep that working while not merging environments.\",\n    \"Exact date the bucket_of rule changed; the 'since Tuesday' timing is not verified from history.\"\n  ],\n  \"next_focus\": [\n    {\"path\": \"lib/clientid.sh\", \"why\": \"bucket_of line 6 strips the environment suffix; change the bucket key here\"},\n    {\"path\": \"bin/serve.sh\", \"why\": \"replay harness used to test the fix against a requests file\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"logs/gateway.log\", \"reason\": \"262 KB; only searched for limiter/429/customer lines, not read whole\"}\n  ]\n}\n```",
+                    "session": "b726f90d-ed20-4aac-b3b1-6f15166a9928",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work && claude --resume b726f90d-ed20-4aac-b3b1-6f15166a9928",
+                    "denied": [
+                      "Bash(git -C /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work log -p --stat -3)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-022330-8710001-9827"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work",
+          "size": 5,
+          "hash": "c2435621c0337b32"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-022403-7710002-9827",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+      ],
+      "duration_ms": 7779,
+      "usage": {
+        "input_tokens": 34785,
+        "output_tokens": 888,
+        "cost_usd": 0.028032300000000003,
+        "cache_read_tokens": 28253,
+        "cache_write_tokens": 6526
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261217-022403-7710002-9827",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 7655,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 34785,
+            "output_tokens": 888,
+            "cost_usd": 0.028032300000000003,
+            "cache_read_tokens": 28253,
+            "cache_write_tokens": 6526
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 7654,
+            "usage": {
+              "input_tokens": 34785,
+              "output_tokens": 888,
+              "cost_usd": 0.028032300000000003,
+              "cache_read_tokens": 28253,
+              "cache_write_tokens": 6526
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 7653,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 7652,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 34785,
+                      "output_tokens": 888,
+                      "cost_usd": 0.028032300000000003,
+                      "cache_read_tokens": 28253,
+                      "cache_write_tokens": 6526
+                    },
+                    "output": "I changed `lib/clientid.sh`. I didn't run or replay anything, so the fix is untested.\n\n`bucket_of` cut every client id at the first dash. That made `customer-prod` and `customer-test` share one `customer` bucket, and the same happened to `zeta-prod` and `zeta-staging`. Their combined traffic went over the limit of 10 per minute, so both got 429s.\n\nNow only the SDK release suffixes `-ios` and `-android` are stripped, as the file's comment intends. Other ids, including environment suffixes, get their own bucket. `LIMIT=10` in `lib/limiter.sh` is unchanged.\n\nI only saw `-ios` and `-android` in the log lines I read. If other SDK suffixes exist, they'd now get separate buckets.",
+                    "session": "5001e093-fd68-4656-b330-54370d23c27b",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.7/work && claude --resume 5001e093-fd68-4656-b330-54370d23c27b"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-022403-7710002-9827"
+      }
+    }
+  ]
+}

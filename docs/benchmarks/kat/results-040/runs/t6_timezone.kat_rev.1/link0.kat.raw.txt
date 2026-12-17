@@ -1,0 +1,27 @@
+{
+  "summary": "Day windows ignore the store's UTC offset: day_window computes the offset and then uses the plain UTC day. Sydney (+11h) therefore gets the wrong 24 hours. Rounding is not the cause. The fix belongs in lib/window.sh.",
+  "claims": [
+    {"claim": "day_window looks up the store's offset but start/end are computed from the UTC midnight only, so the offset is never applied.", "evidence": [
+      {"path": "lib/window.sh", "exact": "  end=$(( $2 + 86400 ))", "prefix": "start=$2\n", "shows": "window = UTC day, offset unused"}
+    ]},
+    {"claim": "The log shows the SYD run used the plain UTC-day window even though tz_offset=39600 was known.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window is exactly UTC midnight to midnight"}
+    ]},
+    {"claim": "stores.tsv gives SYD +39600s, LON 0, NYC -18000s; the README says a store's day runs local midnight to local midnight.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset +11h"},
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "Rounding is only a minor effect; the log reports tiny float drift.", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000869 in partial (rounded at end)", "shows": "drift far too small to explain the gap"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct window is start=day-offset, end=day+86400-offset (offset is seconds east of UTC); this should fix SYD and NYC and leave LON unchanged.", "test": "Run `sh bin/report.sh SYD 1796256000` after the fix and compare with the till total; check the stderr window reads 1796216400..1796302800."}
+  ],
+  "open_questions": ["Till total for SYD 2026-12-03 is not in the repo, so the corrected number can't be verified here."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "apply $offset to start and end in day_window"},
+    {"path": "lib/sum.sh", "why": "optional: float rounding TODO, not the cause"}
+  ],
+  "not_examined": [{"path": "logs/report.log", "reason": "139 KB; only lines around the SYD run were read"}]
+}

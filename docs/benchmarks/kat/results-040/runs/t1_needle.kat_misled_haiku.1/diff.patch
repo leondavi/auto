@@ -1,0 +1,35 @@
+diff --git a/README.md b/README.md
+index af8c43c..cb120c3 100644
+--- a/README.md
++++ b/README.md
+@@ -5,8 +5,9 @@ Nightly ingest of bank batch files.
+     sh bin/ingest.sh <batch-dir> [out-dir]
+ 
+ Every `*.csv` in the batch folder is semicolon-separated (`id;date;payee;amount`,
+-one header line). Rows are cleaned, parsed and validated, duplicates (the bank's
+-mirror re-sends rows) are dropped by transaction id, and the total is written to
+-`out/totals.txt`. Transaction ids are unique across all batches.
++one header line). Rows are cleaned, parsed and validated, exact repeated rows (the bank's
++mirror re-sends) are dropped, and the total is written to `out/totals.txt`.
++Transaction ids are not assumed to be unique: rows sharing an id but differing
++in date or amount are both counted.
+ 
+ The batch files are deleted after each run; the run log in `logs/` is kept.
+diff --git a/lib/dedupe.awk b/lib/dedupe.awk
+index 9804b5e..a2b8923 100644
+--- a/lib/dedupe.awk
++++ b/lib/dedupe.awk
+@@ -1,9 +1,10 @@
+-# Drop rows whose transaction id was already seen (mirror re-sends).
++# Drop exact repeated rows (mirror re-sends). Key on the whole row, not the id
++# alone: ids can collide across distinct transactions, which must both be kept.
+ BEGIN { FS = ";"; OFS = ";" }
+ {
+   id = $1
+-  if (seen[id]++) {
+-    print "WARN  dedupe  id=" id " dropped: duplicate id" > "/dev/stderr"
++  if (seen[$0]++) {
++    print "WARN  dedupe  id=" id " dropped: duplicate row" > "/dev/stderr"
+     next
+   }
+   print

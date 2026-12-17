@@ -1,0 +1,227 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261217-004457-7060000-68d6",
+  "chain_id": "20261217-004457-7060000-68d6",
+  "status": "done",
+  "ok": true,
+  "resumed_from": "20261217-004452-3880000-65ff",
+  "duration_ms": 28085,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 82642,
+      "output_tokens": 4514,
+      "cost_usd": 0.02633748,
+      "cache_read_tokens": 70681,
+      "cache_write_tokens": 11947
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work",
+          "size": 12,
+          "hash": "0874b9bcb9fa2b43"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-004457-7090001-68d6",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-004457-7060000-68d6.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-004457-7060000-68d6.handover/0/kat.raw.txt",
+        "bytes": 3123,
+        "max_bytes": 12288,
+        "claims": 2,
+        "hypotheses": 2,
+        "notes": [
+          "demoted to a hypothesis: \"Single-word names sort correctly, so the problem only affects names containing s…\" (results/chess.txt: the quote is too short to be evidence (at least 8 characters))"
+        ]
+      },
+      "duration_ms": 22039,
+      "usage": {
+        "input_tokens": 50335,
+        "output_tokens": 3849,
+        "cost_usd": 0.00316618,
+        "cache_read_tokens": 43913,
+        "cache_write_tokens": 6414
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261217-004457-7090001-68d6",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 21900,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 50335,
+            "output_tokens": 3849,
+            "cost_usd": 0.00316618,
+            "cache_read_tokens": 43913,
+            "cache_write_tokens": 6414
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 21899,
+            "usage": {
+              "input_tokens": 50335,
+              "output_tokens": 3849,
+              "cost_usd": 0.00316618,
+              "cache_read_tokens": 43913,
+              "cache_write_tokens": 6414
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 21897,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 21880,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 50335,
+                      "output_tokens": 3849,
+                      "cost_usd": 0.00316618,
+                      "cache_read_tokens": 43913,
+                      "cache_write_tokens": 6414
+                    },
+                    "output": "The bug is in the ordering step, `lib/order.sh`. Its `sort` splits fields on whitespace, not on the tab that separates name from points, so any name with a space sorts as if it had 0 points.\n\n**Evidence**\n\n- `sh repro.sh` output: Ana Lima shows `105` in 4th place, and Carla de Souza (57) and Femi Okafor (47) sit below Eli (38) even though they should be ahead of him.\n- Ana's total is correct: 30 (shogi) + 35 (go) + 40 (chess) = 105. Bo's total of 73 is also correct (14 + 30 + 25 + 4).\n- The sort key is `-k 2,2nr` with no `-t`. Single-word names (Bo, Dee, Eli) split cleanly, so they sort correctly. For \"Ana Lima\" the second whitespace field is \"Lima\", which is non-numeric and sorts as 0. Carla de Souza and Femi Okafor have the same problem, so all three land after Eli. Among those three, the name tiebreak gives Ana, Carla, Femi, which matches the output.\n- `lib/load.sh` writes the name and points separated by a real tab (`\\1$tab\\2`), so the tab is available for the sort to use.\n\n**Where the fix belongs:** `lib/order.sh`, in `by_points`. Passing `-t` with a literal tab character should make the sort key the points column. `bin/leaderboard.sh` runs `lib/rank.sh`, which just execs `order.sh`, so no change is needed in the other stages. I did not change any file.\n\n**Not verified:** I could not run the pipeline stage by stage, because pipes and redirects are refused in this session. So I have not seen the sort's output on tab-separated input directly. The fix should be checked by running `sh repro.sh` after the change: the expected order is Ana Lima 105, Bo 73, Dee 69, Eli 38, Carla de Souza 57, Femi Okafor 47 — and that is not yet the order it should be. Correct order by points: Ana Lima 105, Bo 73, Dee 69, Carla de Souza 57, Femi Okafor 47, Eli 38.\n\n```kat\n{\n  \"summary\": \"The leaderboard order is wrong because lib/order.sh sorts by whitespace-separated fields, so multi-word names (Ana Lima, Carla de Souza, Femi Okafor) get points 0 and sink. Totals from merge are correct; the fix belongs in order.sh's sort call.\",\n  \"claims\": [\n    {\"claim\": \"The sort key ignores the tab separator, so names with spaces are sorted by their second word.\", \"evidence\": [\n      {\"path\": \"lib/order.sh\", \"exact\": \"sort -k 2,2nr -k 1,1\", \"shows\": \"sort has no -t, so it splits on whitespace\"},\n      {\"path\": \"lib/load.sh\", \"exact\": \"\\\\1$tab\\\\2\", \"shows\": \"load.sh emits name and points separated by a tab\"}\n    ]},\n    {\"claim\": \"Ana Lima's total of 105 is correct: her per-game points are 30, 35 and 40.\", \"evidence\": [\n      {\"path\": \"results/shogi.txt\", \"exact\": \"Ana Lima: 30\", \"shows\": \"shogi points\"},\n      {\"path\": \"results/go.txt\", \"exact\": \"Ana Lima: 35\", \"shows\": \"go points\"},\n      {\"path\": \"results/chess.txt\", \"exact\": \"Ana Lima: 40\", \"shows\": \"chess points\"}\n    ]},\n    {\"claim\": \"Single-word names sort correctly, so the problem only affects names containing spaces.\", \"evidence\": [\n      {\"path\": \"results/chess.txt\", \"exact\": \"Bo: 25\", \"shows\": \"single-word name with a normal total\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"Adding -t with a literal tab to the sort in by_points fixes the order: Ana Lima 105, Bo 73, Dee 69, Carla de Souza 57, Femi Okafor 47, Eli 38.\", \"test\": \"Apply the change to lib/order.sh and run sh repro.sh, then check the printed order against that list.\"}\n  ],\n  \"open_questions\": [\"Stage-by-stage output of the pipeline was not run directly because pipes are refused, so the sort's behaviour on the tab-separated input was inferred from the code and the output, not observed.\"],\n  \"next_focus\": [\n    {\"path\": \"lib/order.sh\", \"why\": \"by_points sort call (line 6) is the cause; add a tab field separator\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"results/bridge.txt\", \"reason\": \"Only grepped for player lines; not needed for the cause\"}\n  ]\n}\n```",
+                    "session": "0d2698b0-6c10-4058-824e-6cb123a6acf5",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work && claude --resume 0d2698b0-6c10-4058-824e-6cb123a6acf5"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004457-7090001-68d6"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work",
+          "size": 12,
+          "hash": "d9defebdfdf135d7"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-004519-7810002-68d6",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+      ],
+      "duration_ms": 6002,
+      "usage": {
+        "input_tokens": 32307,
+        "output_tokens": 665,
+        "cost_usd": 0.0231713,
+        "cache_read_tokens": 26768,
+        "cache_write_tokens": 5533
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261217-004519-7810002-68d6",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 5870,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 32307,
+            "output_tokens": 665,
+            "cost_usd": 0.0231713,
+            "cache_read_tokens": 26768,
+            "cache_write_tokens": 5533
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 5870,
+            "usage": {
+              "input_tokens": 32307,
+              "output_tokens": 665,
+              "cost_usd": 0.0231713,
+              "cache_read_tokens": 26768,
+              "cache_write_tokens": 5533
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 5869,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 5868,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 32307,
+                      "output_tokens": 665,
+                      "cost_usd": 0.0231713,
+                      "cache_read_tokens": 26768,
+                      "cache_write_tokens": 5533
+                    },
+                    "output": "I changed `lib/order.sh`. `by_points` called `sort -k 2,2nr -k 1,1` with no field separator, so sort split on whitespace. For multi-word names like \"Ana Lima\", field 2 was the surname instead of the points. I added `-t \"$(printf '\\t')\"` so it splits on the tab that `load.sh` emits.\n\n`sh repro.sh` now prints Ana Lima 105, Bo 73, Dee 69, Carla de Souza 57, Femi Okafor 47, Eli 38.",
+                    "session": "256c6cab-0671-4d78-9be7-a91e0d2420ec",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t2_unnamed.kat_stale.3/work && claude --resume 256c6cab-0671-4d78-9be7-a91e0d2420ec"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004519-7810002-68d6"
+      }
+    }
+  ]
+}

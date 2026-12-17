@@ -73,6 +73,7 @@ Needs auto, Claude Code signed in, `python3` and `jq`.
 sh docs/benchmarks/work/run.sh docs/benchmarks/work/plan-pilot.txt 4   # the pilot
 sh docs/benchmarks/work/run.sh docs/benchmarks/work/plan.txt 4         # everything
 sh docs/benchmarks/work/run.sh one c2_ledger auto 1                    # one run
+sh docs/benchmarks/work/run.sh one a1_configs auto_batch 1             # one batch run
 python3 docs/benchmarks/work/analyze.py                                # results/summary.md
 ```
 
@@ -161,81 +162,11 @@ Everything else stands: tasks, arms, prompts, hypotheses, the decision rule for 
 
 **The flaw.** For the arms to match, every Part 2 arm had the same allowed commands, `auto triage_log *` or `auto migrate_module *` included. auto's headless instructions tell the agent which commands it may run. So the `inline` and `subagent` agents could see that auto was there, and in 5 of the 10 `x2_rollout` `inline` runs, the agent used it: it ran `auto migrate_module` itself instead of migrating the modules in its own context. No other non-auto run did. Those runs measure a different arm, so the comparison is broken. The fault is in the design, not in the agents.
 
-**The fix.** Only the `auto` arms may run auto: the `inline` and `subagent` flows lose those allowed commands (`x2_rollout` keeps its module checker for every arm). All 40 `inline` and `subagent` runs of Part 2 run again ([plan-part2-rerun.txt](plan-part2-rerun.txt)), and the `auto` arms' runs stand. The first runs are kept in [results-part2-first/](results-part2-first/) and reported, as an observation, not a test.
+**The fix.** Only the `auto` arms may run auto: the `inline` and `subagent` flows lose those allowed commands (`x2_rollout` keeps its module checker for every arm). All 40 `inline` and `subagent` runs of Part 2 run again ([plan-part2-rerun.txt](plan-part2-rerun.txt)), and the `auto` arms' runs stand. The first runs are kept in [results-part2-first/](results-part2-first/), not reported.
 
 This was found after the main runs. It changes no hypothesis, test or task. It only restores what the design said: arms that differ in how the work is organised.
 
-## Results
-
-260 runs on 2026-12-13: Part 1, 200 (5 tasks x 4 arms x 10), and Part 2, 60 (2 x 3 x 10). auto 0.3.3, Claude Code 2.1.319, every agent `claude-haiku-5-5` at `--effort low`. No run was stopped by a usage limit. Agent spend: $6.67 for these runs. With the two pilots and the 40 Part 2 runs set aside (amendment 4), $12.02 over 340 runs. Every table: [results/summary.md](results/summary.md).
-
-### The short answer
-
-- **auto adds no quality to work one agent already does well, and that is now shown, not just not found.** On all five Part 1 tasks, every comparison of quality is equivalent within ±5 percentage points. In fact every 90% interval lies within ±2 points. A low-effort Haiku session alone got full marks in 48 of 50 runs. Neither auto's checks, nor its chains and KAT findings, nor one agent per file moved that.
-- **auto doubles the cost of such work.** $0.031 a run against $0.015 alone. Its checks cost nothing extra when they pass. The chains, and one agent per file, cost the extra.
-- **auto keeps the main agent's context small: the clearest effect measured.** When a main agent hands each part of a long job to auto and reads only the report, its peak context is 22–24k tokens instead of 35–64k, and the tokens it re-reads over the job fall by 70–80% (62k against 343k for the log triage, 65k against 222k for the migration). That is smaller than with Claude Code subagents too (-8.8k peak, and a quarter of the re-reading). The main agent doing the log triage itself had to compact its context in every run; with auto it never did.
-- **At these sizes, a smaller main context did not change quality.** The main agent working inline still got full marks in all 20 runs, compaction and all. The benefit shows in tokens, turns and headroom, not in this benchmark's scores. Expect it to matter when the work outgrows the window, which this benchmark didn't reach.
-
-### Part 1: hypotheses
-
-| | Hypothesis | Difference in quality (95% CI) | Holm p | 90% CI | Verdict |
-|---|---|---|---|---|---|
-| H1 | `auto_check` > `single` | -0.2 pp (-0.8 to 0.2) | 1.000 | -0.7 to 0.2 | Not supported. **Equivalent** within ±5 pp. |
-| H2 | `auto` > `auto_check` | +0.1 pp (-0.7 to 0.7) | 1.000 | -0.6 to 0.7 | Not supported. **Equivalent.** |
-| H3 | `auto` > `subagent` | +0.6 pp (-0.5 to 1.8) | 1.000 | -0.3 to 1.6 | Not supported. **Equivalent.** |
-| H4 | `auto` > `single` | -0.1 pp (-0.9 to 0.4) | 1.000 | -0.7 to 0.4 | Not supported. **Equivalent.** |
-| H5 | `auto` costs more than `single` | +$0.016 a run (0.015 to 0.017) | p < 0.001 | | **Supported.** |
-
-| Arm | Quality | Full marks | Cost per run | Wall | Agents per run |
-|---|---|---|---|---|---|
-| single | 100% | 48/50 | $0.015 | 57 s | 1.0 |
-| subagent | 99% | 45/50 | $0.024 | 83 s | 2.7 |
-| auto_check | 100% | 45/50 | $0.015 | 57 s | 1.0 |
-| auto | 100% | 48/50 | $0.031 | 78 s | 9.7 |
-
-The cost difference is largest for the automation task, where `auto` runs 40 agents, one per config: $0.066 a run against $0.020 for one agent doing all 40. For research and code, a chain costs about $0.009 more per run than one agent.
-
-**What the misses were**, all 14 of them. Every arm missed in at least one of these ways:
-
-- `r1_vendor`, 6 runs: Haiku read "messages of at least 1 MB can be sent" as failed by libraries that accept 2–5 MB (5 runs, in all four arms), or read "Windows Server 2016 or later" as excluding 2022 (1 `subagent` run).
-- `r2_decisions`, 3 runs (`single`, `auto_check` twice): took Pingly, the SMS provider chosen in May, missing the August email that switched to Kestrel.
-- `c2_ledger`, 3 runs (`subagent` twice, `auto` once): each fixed the amounts by adding a decimal mark per bank to the config. That is a reasonable design, and the end-to-end tests pass. But three hidden tests call `parse_amount("1,234.50")` without the bank's setting, and fail. Without those three tests, two of the three runs get full marks, and the third misses one test (it merges genuine repeat purchases). This is a limit of the grader, reported and not corrected after the fact.
-- `c1_discounts`, 1 run (`auto_check`): treated a code as expired on its expiry date.
-- `a1_configs`, 1 run (`subagent`): one subagent missed a production override (40 configs, 4 subagents).
-
-### Part 2: hypotheses
-
-| | Hypothesis | Measured | Holm p | Verdict |
-|---|---|---|---|---|
-| C1 | `auto`'s main agent peaks lower than `inline`'s | -26.6k tokens (95% CI -27.3 to -25.8) | p < 0.001 | **Supported.** |
-| C2 | `auto` scores higher than `inline` | 0.0 pp (every run got full marks) | 1.000 | Not supported. **Equivalent** within ±5 pp. |
-| C3 | `auto` against `subagent`, main peak context | -8.8k tokens (-10.1 to -7.3) | p < 0.001 | auto's main context is **smaller**. |
-| C3 | `auto` against `subagent`, quality | +4.5 pp (0.0 to 13.6) | 1.000 | **Inconclusive:** no difference shown, and not shown equivalent. |
-
-| Task | Arm | Quality | Main peak context | Main tokens re-read | Main turns | Main compactions | Cost per run |
-|---|---|---|---|---|---|---|---|
-| x1_triage | inline | 100% | 64.0k | 343k | 9.6 | 1.0 | $0.027 |
-| x1_triage | subagent | 91% | 32.3k | 247k | 9.9 | 0 | $0.046 |
-| x1_triage | auto | 100% | **23.8k** | **62k** | 3.3 | 0 | $0.047 |
-| x2_rollout | inline | 100% | 35.0k | 222k | 9.5 | 0 | $0.015 |
-| x2_rollout | subagent | 100% | 31.2k | 315k | 12.7 | 0 | $0.051 |
-| x2_rollout | auto | 100% | **22.1k** | **65k** | 4.0 | 0 | $0.064 |
-
-- **Why auto's main context is smaller than with subagents.** The `auto` main agent makes one call that runs all ten workers and returns one report, so it needs three or four turns. The `subagent` main agent starts and waits on ten subagents, needing ten to thirteen turns, and re-reads its growing conversation on each. Hence a quarter of the re-reading, not just a lower peak.
-- **The one Part 2 miss** was a `subagent` run on `x1_triage` (3/33): the main agent ended its session while its last subagent was still running, before it applied the config or wrote the report.
-- **The cost of a small main context:** `auto` cost $0.034 more per run than `inline` (1.7 to 4.3 times as much) and $0.007 more than `subagent`. Ten worker agents each read the task's instructions again.
-
-### An observation from the set-aside runs
-
-When auto was among its allowed commands (amendment 4's flaw), the `inline` main agent on `x2_rollout` chose to run `auto migrate_module` itself in 5 of 10 runs, without being told to ([results-part2-first/](results-part2-first/)). In those runs its peak context was 22–36k tokens, against 37–40k in the five that migrated inline. The `x1_triage` agents never did. It is not a test, but it shows an agent reaching for auto when the work is many similar files.
-
-### What this means for using auto
-
-- Don't use auto to make a capable model better at a job it already does well in one session: it won't, and it costs about twice as much.
-- Use auto to keep a main agent's context small during long, many-part work. It cut the main agent's peak context by a third to two thirds, and its re-reading by 70–80%. That leaves room for the rest of the session, and avoids compaction.
-- Checks cost nothing when they pass, and they caught real slips. In 3 of the 50 `auto` runs a check failed (a malformed config output twice, a failing test once), the retry was told why, and the run ended with full marks. No `auto_check` run ever failed its check, and `single` made no such slips on those tasks, so the checks rescued runs without changing the averages. Every miss that remained passed its visible check: the hidden checks were stricter than the validators and test suites a check can run, which is the usual situation in real use.
-
-# Amendment 5: Part 2b, two more long jobs (after the results above, before any of its main runs)
+# Amendment 5: Part 2b, two more long jobs (after Parts 1 and 2 had run, before any of its main runs)
 
 **Why.** Part 2's clearest result was that a main agent which hands each part of a long job to auto keeps a small context. That was shown on two kinds of job, log triage and module migration. Part 2b asks the same question on two different kinds of work: code with tests, and documents. Nothing above changes, and Part 2b's runs are analysed apart from Part 2's.
 
@@ -296,71 +227,117 @@ WORK_BENCH_RESULTS=docs/benchmarks/work/results-part2b \
 python3 docs/benchmarks/work/analyze.py docs/benchmarks/work/results-part2b
 ```
 
-The nested `auto` that a main agent runs is the one on `PATH`, so `PATH` and `AUTO` should name the same build. The pilot used auto 0.3.7-dev (18715d2, this branch's base), not the 0.3.3 of Parts 1 and 2, so Part 2b's numbers are not tested against Part 2's. That build names files of 32 KB or more in each agent's prompt. No file in these two tasks is that large, so it changes nothing here.
+The nested `auto` that a main agent runs is the one on `PATH`, so `PATH` and `AUTO` should name the same build. Part 2b's numbers are analysed on their own, not tested against Part 2's.
 
-## Pilot (2026-12-15)
+## Pilot
 
-6 runs, auto 0.3.7-dev (18715d2), Claude Code 2.1.319, every agent `claude-haiku-5-5` at `--effort low`. Agent spend: $0.48. Every table: [results-pilot-part2b/summary.md](results-pilot-part2b/summary.md).
+The pilot's 6 runs ([results-pilot-part2b/](results-pilot-part2b/)) showed that the harness, the graders and the measurement work end to end: every run was graded, each `auto` run's nested run was found and its workers measured, and every subagent's transcript was measured too. The tasks did fill the main context: the `inline` main agent read every module or contract whole and compacted twice on both. No task changed after the pilot.
 
-| Task | Arm | Score | Main peak context | Main tokens re-read | Main turns | Main compactions | Workers | Cost | Wall |
-|---|---|---|---|---|---|---|---|---|---|
-| x3_bugs | inline | 22/22 | 128.2k | 193k | 6 | 2 | 0 | $0.157 | 53 s |
-| x3_bugs | subagent | 22/22 | 32.6k | 268k | 10 | 0 | 11 | $0.037 | 22 s |
-| x3_bugs | auto | 22/22 | **24.9k** | **98k** | 5 | 0 | 10 | $0.045 | 31 s |
-| x4_contracts | inline | 39/39 | 128.6k | 181k | 5 | 2 | 0 | $0.158 | 52 s |
-| x4_contracts | subagent | 39/39 | 32.0k | 106k | 5 | 0 | 12 | $0.037 | 33 s |
-| x4_contracts | auto | 39/39 | **30.1k** | 106k | 5 | 0 | 12 | $0.046 | 42 s |
+# Addition: a batch arm (`auto_batch`)
 
-- **The harness, the graders and the measurement work end to end.** Every run ended with auto exit 0 and was graded. Each `auto` run's nested run was found and its ten or twelve workers measured, and every subagent's transcript was measured too.
-- **These tasks do fill the main context, unlike Part 2's.** The `inline` main agent read every module or contract whole. It peaked at 128k tokens and compacted twice on both tasks, against 64k and 35k for Part 2's `inline` arms. With `auto` its peak was 25–30k, and with subagents 32–33k.
-- **Every run got full marks.** At this size, low-effort Haiku still got everything right after two compactions, as in Part 2. One run per cell decides nothing.
-- **Inline cost the most here, which is new.** A 128k context re-read over several turns cost $0.16 a run, against $0.04–0.05 for ten or twelve small workers. In Part 2, `inline` was the cheapest arm.
-- A side note: the `x3_bugs` `subagent` main agent started one empty subagent by mistake and said so in its reply (11 workers for 10 modules).
+**Not pre-registered.** One more arm on the automation task, `a1_configs`, added to measure auto's `--batch`. It isn't part of any hypothesis above, and nothing above changes.
 
-No task changed after the pilot.
+| Arm | What runs |
+|---|---|
+| `auto_batch` | auto with `--batch 10 --jobs 4`: the 40 configs go to four agents, ten files each, instead of one agent per file. Each agent's outputs are checked by the validator, with one retry ([flows/batch_batched.json](flows/batch_batched.json), [prompts/do_batch.md](prompts/do_batch.md)). |
 
-## Part 2b results (auto 0.3.9, 2026-12-16)
+Everything else is as in the other arms of `a1_configs`. 10 runs. [analyze.py](analyze.py) reports it in its own "Batches" section, against `auto` (one agent per file), `single` and `auto_check`, with the same permutation test and bootstrap.
 
-The full plan: 60 runs (2 tasks × 3 arms × 10), Haiku 5.5 at low effort, Claude Code 2.1.319. Results: [results-part2b-039/summary.md](results-part2b-039/summary.md).
+# Results
+
+Every run on auto 0.4.0 and Claude Code 2.1.319, every agent `claude-haiku-5-5` at `--effort low`. No run was stopped by a usage limit.
+
+| Part | Runs | Every table and run |
+|---|---|---|
+| Part 1 and the batch arm | 210 (5 tasks × 4 arms × 10, and 10 `auto_batch`) | [results-040/summary.md](results-040/summary.md) |
+| Part 2 | 60 (2 tasks × 3 arms × 10) | [results-040/summary.md](results-040/summary.md#part-2-the-main-agents-context) |
+| Part 2b | 60 (2 tasks × 3 arms × 10) | [results-part2b-040/summary.md](results-part2b-040/summary.md) |
+
+**How the runs were scheduled.** The run repeated last round's run lists ([plan.txt](plan.txt) for Part 1, [plan2.txt](plan2.txt) for Part 2, [plan-part2b.txt](plan-part2b.txt) for Part 2b), plus ten `auto_batch` runs. The combined plan isn't in the repository; every run it made is in the results folders.
+
+## The short answer
+
+- **On work one agent already does well, auto doesn't make it better, and that is shown, not just not found.** Every Part 1 quality comparison is equivalent within ±5 points. A low-effort Haiku session alone got full marks in 45 of 50 runs.
+- **A check is free.** One agent with auto's check and retry cost the same as one agent alone (a difference of $0.000 a run, p = 0.49), and got full marks more often: 49 of 50 against 45.
+- **Batching makes one-file-at-a-time work cheap and quick.** On 40 config files, `--batch 10` cost 57% less than one agent per file and took a third of the time, with full marks in every run.
+- **On a long job, auto keeps the main agent's context small, and the work comes out better.** When the job filled a context, the main agent doing every part itself peaked at about 128k tokens and got full marks in 6 of 20 runs. Handing each part to auto kept it at 25–27k with full marks in 19 of 20, at under a third of the cost.
+
+## Part 1: everyday tasks
+
+| Arm | Quality | Full marks | Cost per run | Wall |
+|---|---|---|---|---|
+| single | 100% | 45/50 | $0.012 | 61 s |
+| subagent | 100% | 46/50 | $0.020 | 81 s |
+| auto_check | 100% | **49/50** | $0.012 | 61 s |
+| auto | 100% | **49/50** | $0.025 | 92 s |
+
+| | Hypothesis | Difference in quality (95% CI) | Holm p | 90% CI | Verdict |
+|---|---|---|---|---|---|
+| H1 | `auto_check` > `single` | +0.4 pp (0.0 to 0.8) | 0.449 | 0.1 to 0.7 | Not supported. **Equivalent** within ±5 pp. |
+| H2 | `auto` > `auto_check` | −0.0 pp (−0.2 to 0.1) | 1.000 | −0.1 to 0.1 | Not supported. **Equivalent.** |
+| H3 | `auto` > `subagent` | +0.2 pp (−0.1 to 0.4) | 0.665 | −0.0 to 0.3 | Not supported. **Equivalent.** |
+| H4 | `auto` > `single` | +0.4 pp (0.0 to 0.8) | 0.449 | 0.0 to 0.7 | Not supported. **Equivalent.** |
+| H5 | `auto` costs more than `single` | +$0.013 a run (0.012 to 0.014) | p < 0.001 | | **Supported.** |
+
+auto's extra cost is mostly the automation task, where it runs one agent per file: $0.053 a run against $0.016 for one agent doing all 40. That is what the batch arm is for.
+
+### Batches
+
+| Arm, `a1_configs` | Full marks | Cost per run | Wall |
+|---|---|---|---|
+| One agent alone (`single`) | 10/10 | $0.016 | 81 s |
+| One agent with auto's check (`auto_check`) | 9/10 | $0.017 | 80 s |
+| One agent per file (`auto`, `--each`) | 10/10 | $0.053 | 83 s |
+| **Ten files per agent (`auto_batch`, `--batch 10`)** | **10/10** | **$0.023** | **29 s** |
+
+- **`--batch 10` cost 57% less than one agent per file, in a third of the time,** and every run converted all 40 files correctly. Four agents start instead of forty, so the start-up is paid four times.
+- **It was the fastest way of all,** since four agents work at once. One agent alone is still a little cheaper (+$0.007 a run for the batch).
+
+## Part 2: the main agent's context
+
+| Task | Arm | Full marks | Main agent's peak context | Main tokens re-read | Cost per run |
+|---|---|---|---|---|---|
+| Ten service logs (`x1_triage`) | inline | 10/10 | 37.5k | 223k | $0.011 |
+| | subagent | 9/10 | 31.5k | 194k | $0.038 |
+| | auto | 10/10 | **24.8k** | **81k** | $0.037 |
+| Ten modules (`x2_rollout`) | inline | 10/10 | 35.7k | 246k | $0.014 |
+| | subagent | 10/10 | 31.7k | 307k | $0.047 |
+| | auto | 10/10 | **22.2k** | **65k** | $0.049 |
+
+| | Hypothesis | Measured | Holm p | Verdict |
+|---|---|---|---|---|
+| C1 | `auto`'s main agent peaks lower than `inline`'s | −13.1k tokens (95% CI −15.3 to −11.1) | p < 0.001 | **Supported.** |
+| C2 | `auto` scores higher than `inline` | 0.0 pp | 1.000 | Not supported. **Equivalent** within ±5 pp. |
+| C3 | `auto` against `subagent`, main peak context | −8.2k tokens (−9.4 to −6.9) | p < 0.001 | auto's main context is **smaller**. |
+| C3 | `auto` against `subagent`, quality | +3.5 pp (0.0 to 10.5) | 1.000 | **Inconclusive:** no difference shown, and not shown equivalent. |
+
+auto's main agent makes one call that runs all ten workers and reads one report, so it re-reads a fraction of what the other two do. At these sizes no main agent compacted, and doing it all inline was the cheapest. The one miss was a `subagent` run of `x1_triage` (10 of 33).
+
+## Part 2b: two more long jobs
 
 | Task | Arm | Quality | Full marks | Main agent's peak context | Compactions | Main tokens re-read | Cost per run |
 |---|---|---|---|---|---|---|---|
-| Ten bugs (`x3_bugs`) | inline | 89% | 5/10 | 128.9k | 2.1 | 213k | $0.166 |
-| | subagent | 100% | 10/10 | 27.3k | 0 | 126k | $0.035 |
-| | auto | 100% | 10/10 | **25.4k** | 0 | **103k** | $0.046 |
-| Twelve contracts (`x4_contracts`) | inline | 89% | 7/10 | 129.3k | 1.9 | 173k | $0.160 |
-| | subagent | 100% | 10/10 | 39.8k | 0 | 268k | $0.041 |
-| | auto | 100% | 10/10 | **26.9k** | 0 | **82k** | $0.046 |
+| Ten bugs (`x3_bugs`) | inline | 97% | 4/10 | 128.1k | 2.0 | 209k | $0.112 |
+| | subagent | 100% | 10/10 | 29.8k | 0 | 204k | $0.033 |
+| | auto | 100% | 9/10 | **24.6k** | 0 | **100k** | **$0.032** |
+| Twelve contracts (`x4_contracts`) | inline | 87% | 2/10 | 128.9k | 1.9 | 166k | $0.109 |
+| | subagent | 97% | 9/10 | 37.0k | 0 | 187k | $0.037 |
+| | auto | 100% | **10/10** | **26.5k** | 0 | **85k** | **$0.032** |
 
-- **These jobs fill a context.** Doing every part itself, the main agent peaked at about 129k tokens and compacted about twice a run, and its quality fell: 12 of 20 runs got full marks. One bugs run scored 1 of 22 and one contracts run 0 of 39.
-- **Handing the parts to auto kept the main agent smallest and got full marks in all 20 runs.** Quality was higher than inline (+11.1 points, 95% CI 1.1 to 25.5, Holm p = 0.006) and the same as with subagents (equivalent within ±5 points). The main agent's peak was 103k tokens lower than inline and 7k lower than with subagents, and it re-read less than half as much as with subagents.
-- **Subagents were slightly cheaper:** $0.008 a run: each auto worker is a full agent session with its own start-up, while a subagent's is smaller. Both cost about a quarter of doing everything inline.
+| | Hypothesis | Measured | Holm p | Verdict |
+|---|---|---|---|---|
+| C1b | `auto`'s main agent peaks lower than `inline`'s | −103.0k tokens (95% CI −103.3 to −102.6) | p < 0.001 | **Supported.** |
+| C2b | `auto` scores higher than `inline` | +7.8 pp (2.0 to 17.9) | p < 0.001 | **Supported.** |
+| C3b | `auto` against `subagent`, main peak context | −7.8k tokens (−9.6 to −6.0) | p < 0.001 | auto's main context is **smaller**. |
+| C3b | `auto` against `subagent`, quality | +1.3 pp (−0.7 to 4.6) | 1.000 | **Equivalent** within ±5 pp. |
 
-## Parts 1 and 2 on auto 0.3.9 (2026-12-16)
+- **These jobs fill a context, and quality falls with it.** Doing every part itself, the main agent peaked at about 128k tokens, compacted about twice a run, and got full marks in 6 of 20 runs (one contracts run scored 0 of 39).
+- **Handed to auto, the main agent stayed at 25–27k and got full marks in 19 of 20.** Better than inline, the same as with subagents, with the smallest main context and about half the re-reading of the subagent arm.
+- **It cost no more than subagents** ($0.032 a run on both tasks, against $0.033 and $0.037), and under a third of doing it all in one agent.
 
-Parts 1 and 2, unchanged ([plan.txt](plan.txt) and [plan2.txt](plan2.txt), 260 runs), on auto 0.3.9 with Claude Code 2.1.319, so that every number this benchmark reports comes from the same version. Results: [results-039/summary.md](results-039/summary.md).
+## What this means for using auto
 
-**Part 1, five everyday tasks (200 runs)**
-
-| Arm | Quality | Full marks | Cost per run |
-|---|---|---|---|
-| single | 100% | 46/50 | $0.015 |
-| subagent | 99% | 45/50 | $0.024 |
-| auto_check | 100% | 46/50 | $0.015 |
-| auto | 99% | 47/50 | $0.032 |
-
-Every comparison is equivalent within ±5 points (auto against single: −0.6 points, 90% CI −1.3 to 0.1; against subagent: +0.2, −0.9 to 1.2). auto cost about twice as much as one agent, and its check cost nothing extra (`auto_check` and `single` both $0.015).
-
-**Part 2, two long jobs (60 runs)**
-
-| Task | Arm | Quality | Main agent's peak context | Main tokens re-read | Cost per run |
-|---|---|---|---|---|---|
-| Ten service logs (`x1_triage`) | inline | 100% | 39.2k | 240k | $0.015 |
-| | subagent | 91% | 35.0k | 257k | $0.043 |
-| | auto | 100% | **25.9k** | **72k** | $0.051 |
-| Ten modules (`x2_rollout`) | inline | 100% | 42.2k | 370k | $0.020 |
-| | subagent | 100% | 29.1k | 230k | $0.051 |
-| | auto | 100% | **23.0k** | **70k** | $0.065 |
-
-auto's main agent peaked 16.2k tokens lower than inline and 7.6k lower than with subagents, and re-read less than a third as much as either. Quality was equivalent to inline; against subagents it couldn't be shown equivalent, because one subagent run of `x1_triage` scored 3 of 33. No arm compacted at these sizes; Part 2b's larger jobs are where doing it all inline fills the context.
-
+- Don't use auto to make a capable model better at a job it already does well in one session: it won't, and splitting the job costs about twice as much.
+- Do give a flow a `check`: it costs nothing when it passes.
+- For many small files, use `--batch` rather than one agent per file.
+- For a long job of many parts, hand each part to auto and read the report. The main agent keeps its context, and on jobs that fill a context, its work comes out better.

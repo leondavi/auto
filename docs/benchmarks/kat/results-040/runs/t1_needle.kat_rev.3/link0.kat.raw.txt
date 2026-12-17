@@ -1,0 +1,26 @@
+{
+  "summary": "lib/parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\"). The 9 such rows logged on 2026-11-30 sum to 19522.25, which equals the gap between the bank total and ours.",
+  "claims": [
+    {"claim": "parse.awk's amount regex only allows plain digits with an optional decimal part, so comma-grouped amounts are dropped and never summed.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "strict numeric regex, no commas"}
+    ]},
+    {"claim": "The log records amounts with thousands separators being dropped as not a number.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another dropped comma amount"}
+    ]},
+    {"claim": "sum.awk adds $3 directly, so dropped rows are silently excluded from the total.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "only rows that reach this point are counted"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The 9 'not a number' drops (comma amounts) fully explain the 19522.25 shortfall. I checked this by summing the logged amounts, not by re-running the pipeline.", "test": "Add comma stripping in parse.awk, then run on a small sample with comma amounts and confirm they are summed. Confirm 1482913.27 - 1463391.02 = 19522.25."},
+    {"claim": "Some bad-date drops (date \"\") may be shifted or malformed rows rather than genuinely invalid ones, but they are not needed to explain the gap.", "test": "Inspect the row format that produces an empty date field. No batch files remain, so this can only be reasoned from the code."}
+  ],
+  "open_questions": ["Whether any feed uses a decimal comma (European format), which would need different handling from stripping commas.", "Whether the 29 bad-date and 7 empty-id drops are legitimate. The batch files are gone, so this can't be checked."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip thousands-separator commas from amount before the numeric validation on line 14."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Large; only searched for WARN categories and the amount-drop lines."}
+  ]
+}

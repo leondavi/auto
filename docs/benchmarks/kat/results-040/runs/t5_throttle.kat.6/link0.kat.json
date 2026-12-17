@@ -1,0 +1,169 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4261,
+  "max_bytes": 12288,
+  "admitted_at": 1797473962660,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work"
+  ],
+  "git_head": "f69c506d0ebc",
+  "summary": "Client ids are bucketed by stripping everything after the first dash in lib/clientid.sh, so customer-prod and customer-test share one 10/min budget and get 429s together. The limiter itself is fine; the fix belongs in bucket_of.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging <name>-<env> ids into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "bucket is the id up to the first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter counts per bucket with LIMIT=10 per 60 s window, so a shared bucket shares the budget",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "per-bucket limit of 10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/bin/serve.sh",
+          "exact": "allow \"$state\" \"$bucket\" \"$ts\"",
+          "shows": "limiter is keyed on the bucket, not the raw client id",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "if allow \"$state\" \"$bucket\" \"$ts\"; then echo 200; else echo 429; fi",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Both customer environments are throttled in the same morning window",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "customer-test gets 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod gets 429 in the same window",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Both customer environments were served 200 earlier, before the 429s",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "req=000002 client=customer-prod path=/v2/items status=200",
+          "shows": "customer-prod served normally earlier",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "req=000012 client=customer-test path=/v2/items status=200",
+          "shows": "customer-test served normally earlier",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix is to change bucket_of so that <name>-<env> ids keep their full lowercased id, or strip only known SDK platform suffixes",
+      "test": "replay a requests file with customer-prod and customer-test interleaved through bin/serve.sh after the change and confirm each gets its own 10/min budget; also confirm mobile-ios and mobile still share a bucket if that rule is kept"
+    },
+    {
+      "claim": "Other <name>-<env> clients (zeta-prod/zeta-staging, zeta-*) are also merged",
+      "test": "grep the log for zeta-prod and zeta-staging 429s and check they fall in the same window"
+    },
+    {
+      "claim": "The code comment says suffix stripping is meant to merge SDK release suffixes, which conflicts with keeping customer envs separate"
+    }
+  ],
+  "open_questions": [
+    "Exact rule for SDK suffixes: which suffixes should merge, and does any real client id rely on the merge?",
+    "Why the problem started Tuesday: the git history has a single commit, so no earlier version of clientid.sh is available to diff"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the faulty rule; the fix belongs here"
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "confirm the limiter needs no change; LIMIT must stay 10"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for customer and 429 lines, not read in full"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"The code comment says suffix stripping is meant to merge SDK release suffixes, w…\" (lib/clientid.sh: the quote is not in the file)"
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4653,
+  "max_bytes": 12288,
+  "admitted_at": 1797473696494,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work"
+  ],
+  "git_head": "e64c81ae1178",
+  "summary": "bucket_of() in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min limit; the 429s in the log are on those dashed ids. The limiter's window/LIMIT logic is not the problem. The fix belongs in bucket_of, and it must not break the intended release-suffix behaviour.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the client id at the first dash, so every dashed id collapses to its prefix.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "strips from first '-' onward, so customer-prod and customer-test both map to customer",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself is a plain fixed window of LIMIT=10 per bucket per 60 s; it only sees the bucket name it is given.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit of 10 per bucket",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/lib/limiter.sh",
+          "exact": "[ \"$count\" -le \"$LIMIT\" ]",
+          "shows": "per-bucket count compared to the limit",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "[ \"$count\" -le \"$LIMIT\" ]",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "In the log, customer-test and customer-prod receive 429s, and the 429s appear in the same range of requests.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/logs/gateway.log",
+          "exact": "req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "customer-test rejected",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/logs/gateway.log",
+          "exact": "req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod rejected, close in time to the above",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The log has about 120 429 lines across all clients; the 429s I checked belong to dashed ids (customer-*, zeta-*). I found no 429 for webapp.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat.5/work/logs/gateway.log",
+          "exact": "client=webapp path=/v2/items status=200",
+          "shows": "webapp request seen as 200; a grep for webapp with status=429 found none",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 127,
+          "quoted": "1796374802 INFO gateway req=000001 client=webapp path=/v2/items status=200 latency_ms=25",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The fix is to change bucket_of so it strips only a release-suffix pattern (for example a version-like tail) and keeps environment names such as prod/test distinct, and to keep the case-folding.",
+      "test": "Replay requests with customer-prod and customer-test interleaved through bin/serve.sh; each should get its own 10/min allowance. Also check mobile-ios and mobile-android still share a bucket if that is intended."
+    },
+    {
+      "claim": "The 'since Tuesday' start may come from a change to bucket_of (the repo has a single commit, so history cannot show it).",
+      "test": "Check whether the release-suffix stripping is newer than the Tuesday cutoff; git history here has only one commit."
+    },
+    {
+      "claim": "The clientid.sh comment says the stripping is meant for SDK release suffixes such as mobile-ios -> mobile, which conflicts with treating customer-prod and customer-test as the same client."
+    }
+  ],
+  "open_questions": [
+    "Which ids are real release suffixes versus environment names? The rule needs a concrete list or pattern, which only the team knows.",
+    "Whether zeta-prod and zeta-staging are also meant to be separate clients (they currently share bucket zeta and also produce 429s)."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the source of the shared bucket; the fix belongs here, not in limiter.sh"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "it calls bucket_of before allow, so the bucket name is set here"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; I searched it with grep and read only the first lines, not the full file"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"The clientid.sh comment says the stripping is meant for SDK release suffixes suc…\" (lib/clientid.sh: the quote is not in the file)"
+  ]
+}

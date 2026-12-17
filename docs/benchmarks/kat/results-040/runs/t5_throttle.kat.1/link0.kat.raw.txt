@@ -1,0 +1,38 @@
+{
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which strips everything after the first dash, so customer-prod and customer-test share the single bucket 'customer' and its 10/min limit. The limiter (LIMIT=10, 60 s window) is behaving as written; the fix belongs in clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so every 'customer-*' id maps to 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips the suffix after the first dash"}
+    ]},
+    {"claim": "The limiter logs bucket=customer, with a count that exceeds the limit of 10, for requests from customer-test and customer-prod.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=customer window=29939605 count=13 limit=10", "shows": "combined count for both environments is over 10"}
+    ]},
+    {"claim": "The 429 responses for customer-test and customer-prod are logged while the shared bucket is over its limit.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test gets 429 at the same time as the shared bucket is over the limit"}
+    ]},
+    {"claim": "Requests from customer-prod were allowed earlier in the same window, so the shared bucket filled up from both environments.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200", "shows": "customer-prod gets 200 before the shared bucket is exhausted"}
+    ]},
+    {"claim": "The clientid.sh comment says suffix-stripping is meant for SDK release suffixes such as 'mobile-ios' -> 'mobile', which is broader than intended here.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix after a dash", "shows": "stated intent is release suffixes only", "prefix": ""}
+    ]},
+    {"claim": "zeta-staging also maps to bucket 'zeta' and is throttled under the same bug.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-staging shares the truncated 'zeta' bucket"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so it keeps the full lowercased id (or strips only a known release suffix) will stop customer-prod and customer-test from sharing a bucket, without changing LIMIT.", "test": "Replay the log's requests through bin/serve.sh after the change and check that customer-prod and customer-test each get their own count, and that per-client 429s only occur above 10 requests per 60 s."},
+    {"claim": "The 'Since Tuesday' timing may come from a deploy that introduced the truncation in clientid.sh.", "test": "Check git history of lib/clientid.sh (only commit in repo is 19d38e4 'task t5_throttle'); the repo history may not show it."}
+  ],
+  "open_questions": [
+    "Which release-suffix rule should replace the blanket truncation (e.g. strip only known SDK suffixes such as -ios/-android)? The second agent should decide and keep 'mobile-ios' and 'mobile' equal if that is still wanted.",
+    "I did not check whether the log contains other ids with dashes that are legitimately separate clients beyond customer and zeta."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; change the suffix stripping here"},
+    {"path": "lib/limiter.sh", "why": "confirm LIMIT=10 and the fixed window are unchanged; they are not the cause"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer, zeta and status=429 lines, not read in full"}
+  ]
+}

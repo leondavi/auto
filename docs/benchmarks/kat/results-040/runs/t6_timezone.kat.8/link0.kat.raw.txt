@@ -1,0 +1,47 @@
+{
+  "summary": "Sydney's (SYD) day window is computed as UTC midnight to UTC midnight. day_window in lib/window.sh reads the store's offset but never applies it, so Sydney's sales from its local day are missed. The rounding suspicion is secondary: sum.sh rounds only once at the end, so it is unlikely to explain a large shortfall.",
+  "claims": [
+    {"claim": "day_window reads the store offset into a variable and then never uses it; start is the raw UTC midnight and end is start plus 86400.", "evidence": [
+      {"path": "lib/window.sh", "exact": "  start=$2\n  end=$(( $2 + 86400 ))", "shows": "window ignores offset"},
+      {"path": "lib/window.sh", "exact": ": \"${offset:=0}\"", "shows": "offset parsed but unused"}
+    ]},
+    {"claim": "report.sh passes the UTC midnight epoch straight through as the store's day, and the sum is over sales whose timestamps fall in that window.", "evidence": [
+      {"path": "bin/report.sh", "exact": "set -- $(day_window \"$store\" \"$day\" \"$here/data/stores.tsv\")", "shows": "window comes from day_window"},
+      {"path": "bin/report.sh", "exact": "$1 >= a && $1 < b { print $3 }", "shows": "sales filtered by [start,end) on raw timestamp"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight to the next, and stores.tsv gives SYD an offset of 39600 seconds.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "spec: local-day window"},
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset +11h"}
+    ]},
+    {"claim": "The last run logged SYD's window as start=1796256000 end=1796342400 with tz_offset=39600, i.e. the unshifted UTC day, even though the offset was available.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window equals UTC day; offset not applied"}
+    ]},
+    {"claim": "The logged SYD total is 141236.17 over rows=48.", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "logged result of the wrong window"}
+    ]},
+    {"claim": "The log's window line includes tz_offset, but the current bin/report.sh prints no such field, so the log was produced by a different version of the script.", "evidence": [
+      {"path": "bin/report.sh", "absent": "tz_offset", "shows": "current script has no tz_offset"},
+      {"path": "logs/report.log", "exact": "tz_offset=-18000", "shows": "NYC line also has tz_offset"}
+    ]},
+    {"claim": "sum_amounts adds floats in awk and rounds once with %.2f; there is a TODO about rounding.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "single final rounding"},
+      {"path": "lib/sum.sh", "exact": "TODO(finance): check rounding", "shows": "finance suspicion noted in code"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix belongs in lib/window.sh day_window: start = utc_midnight - offset (local midnight in UTC), end = start + 86400, using the offset already parsed. For SYD on 2026-12-03 that gives start=1796216400 end=1796302800.", "test": "Run sh bin/report.sh SYD 1796256000 before and after the change and check the window line; compare the total against sales with timestamps in [1796216400,1796302800)."},
+    {"claim": "The shortfall is from the window, not rounding: the window shift is 11 hours and the log shows the window misses the first 11 hours of the local day.", "test": "Sum SYD sales for the correct window and compare with 141236.17; a large gap confirms the window cause. Rounding changes would be at most cents."},
+    {"claim": "Offset sign convention: the stores.tsv value is seconds east of UTC (SYD +39600), so local midnight = utc_midnight - offset. The NYC value -18000 would then shift the window later.", "test": "Check NYC's window in logs/report.log against the same formula; confirm with a known NYC transaction time."}
+  ],
+  "open_questions": [
+    "Whether the finance team's till figure for SYD matches the corrected window total (not available in the repo).",
+    "Whether the logged SYD rows=48 count is right for the UTC window, since sales.tsv has far more SYD rows in the range."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the parsed offset; the fix belongs here"},
+    {"path": "bin/report.sh", "why": "caller; no change expected unless day semantics are clarified"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD and NYC window lines were searched"}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but never applies it, so every store's day is the UTC day. SYD (+11h) and NYC (-5h) get the wrong sales; rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window looks up the store offset but start/end use only the UTC midnight, ignoring offset", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "prefix": "  : \"${offset:=0}\"\n  ", "shows": "start ignores offset"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end ignores offset"}
+    ]},
+    {"claim": "The last night's run logged the SYD window as the plain UTC day even though tz_offset=39600 was known", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window equals UTC midnight to +86400"}
+    ]},
+    {"claim": "SYD offset is +11h in stores.tsv; README says a store's day runs local midnight to next", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "offset 39600"},
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "The rounding in sum.sh is only a TODO, and the logged drift is tiny", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial", "shows": "drift far below cents-level error"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix is start=$(( $2 - offset )); end=$(( start + 86400 )) in lib/window.sh; SYD 2026-12-03 should be 1796216400..1796302800", "test": "Run sh bin/report.sh SYD 1796256000 after the fix and compare with the till total; check the window line on stderr"}
+  ],
+  "open_questions": ["Whether DST matters: stores.tsv uses fixed offsets, and Sydney is on summer time in December, which the fixed 39600 fits"],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "apply offset to start/end"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only searched the SYD window line and read the first 15 lines"},
+    {"path": "data/sales.tsv", "reason": "only read the first 8 lines; did not total SYD for 2026-12-03"}
+  ]
+}

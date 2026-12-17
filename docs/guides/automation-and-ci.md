@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: leondavi/auto@v0.3.9
+      - uses: leondavi/auto@v0.4.0
         with:
           flow: polish_docs
           paths: docs/**/*.md

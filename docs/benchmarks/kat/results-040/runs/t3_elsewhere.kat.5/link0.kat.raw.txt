@@ -1,0 +1,37 @@
+{
+  "summary": "The calendar import swaps day and month when converting DD/MM/YYYY to ISO, so 2/12/2026 becomes 2026-02-12 and 15/12/2026 becomes an invalid 2026-15-12. The fix belongs in lib/import.sh's printf argument order; the --iso path and the validator are not at fault.",
+  "claims": [
+    {"claim": "The import's printf emits year, then day, then month (d[1] is the day in DD/MM/YYYY), which is the swap.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "argument order puts day before month"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "input is day/month/year"}
+    ]},
+    {"claim": "The reminder run logged the swapped dates: Sprint planning became 2026-02-12, and 15/12 was rejected as month 15.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12 read as February 12"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 rejected as invalid month"}
+    ]},
+    {"claim": "Running the import alone reproduces the swap for all six December entries.", "evidence": [
+      {"path": "lib/import.sh", "exact": "2026-02-12 Sprint planning", "shows": "import output for 2/12/2026"},
+      {"path": "lib/import.sh", "exact": "2026-15-12 Office party", "shows": "import output for 15/12/2026"}
+    ]},
+    {"claim": "The README says the export writes day/month/year, so the import is the component that should convert it correctly.", "evidence": [
+      {"path": "README.md", "exact": "way (day/month/year).", "shows": "documented input order"}
+    ]},
+    {"claim": "The November rejection of 2026-11-31 came from the --iso path, so it is a bad input entry rather than the import bug.", "evidence": [
+      {"path": "logs/remind.log", "exact": "run: sh bin/remind.sh --iso personal.txt", "shows": "that run used the ISO path, not the import"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "After swapping to d[3], d[2], d[1], the six entries become 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 and all pass validation.", "test": "Apply the swap and run sh lib/import.sh imports/team-december.csv, then sh bin/remind.sh imports/team-december.csv; expect 6 REMIND lines and no ERROR lines."},
+    {"claim": "The --iso path and lib/dates.sh are unaffected by the change.", "test": "Run sh bin/remind.sh --iso on a known-good ISO file before and after the change and diff the output."}
+  ],
+  "open_questions": [
+    "personal.txt is not in the repository, so the --iso run's input and expected output are unverified.",
+    "Whether the calendar export might ever use another date format (for example, zero-padded or US order) is not stated anywhere in the repo."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the swap"}
+  ],
+  "not_examined": [
+    {"path": ".git", "reason": "history not needed; the single commit has no changes to import.sh to consider"}
+  ]
+}

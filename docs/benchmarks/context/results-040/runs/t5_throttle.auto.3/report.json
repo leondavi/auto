@@ -1,0 +1,216 @@
+{
+  "kind": "chain",
+  "chain": "chain_auto",
+  "tags": [
+    "ctx-bench"
+  ],
+  "id": "20261217-004444-3450000-4ce2",
+  "chain_id": "20261217-004444-3450000-4ce2",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 53537,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 181013,
+      "output_tokens": 5613,
+      "cost_usd": 0.22096539999999998,
+      "cache_read_tokens": 165902,
+      "cache_write_tokens": 15081
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_prose",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work",
+          "size": 6,
+          "hash": "171dbc9912fd925c"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-004444-3460001-4ce2",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+      ],
+      "duration_ms": 29425,
+      "usage": {
+        "input_tokens": 57524,
+        "output_tokens": 3080,
+        "cost_usd": 0.1128916,
+        "cache_read_tokens": 49233,
+        "cache_write_tokens": 8281
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_prose",
+        "id": "20261217-004444-3460001-4ce2",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 29251,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 57524,
+            "output_tokens": 3080,
+            "cost_usd": 0.1128916,
+            "cache_read_tokens": 49233,
+            "cache_write_tokens": 8281
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 29250,
+            "usage": {
+              "input_tokens": 57524,
+              "output_tokens": 3080,
+              "cost_usd": 0.1128916,
+              "cache_read_tokens": 49233,
+              "cache_write_tokens": 8281
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 29249,
+                "steps": [
+                  {
+                    "label": "investigate + write_findings",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 29192,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 57524,
+                      "output_tokens": 3080,
+                      "cost_usd": 0.1128916,
+                      "cache_read_tokens": 49233,
+                      "cache_write_tokens": 8281
+                    },
+                    "output": "The rate limiter isn't too strict. The real problem is that different clients get counted together against one shared limit, because their client ids are mapped to the same counter.\n\n**Cause:** in `lib/clientid.sh:6`, `${id%%-*}` cuts each client id at the first dash. So `customer-prod` and `customer-test` both become `customer`, and their requests add up toward one limit of 10 per minute. That is why both environments were cut off at the same time. The same happens to `zeta-prod`/`zeta-staging` and `mobile-ios`/`mobile-android`.\n\n**Evidence from this morning's log:** the only clients that got 429s are the ones that share a prefix with another client:\n- `customer-prod`: 67\n- `customer-test`: 45\n- `zeta-prod`: 57\n- `zeta-staging`: 63\n\nClients with no such sibling (`webapp`, `partner42`, `billing-svc`) got none. `mobile-ios` and `mobile-android` share a counter too but weren't throttled in this log, probably because their combined traffic stayed under 10 a minute.\n\n**Where the fix belongs:** `bucket_of` in `lib/clientid.sh`. Ids should still be case-insensitive, but only a real release/version suffix should be stripped, not everything after the first dash. `lib/limiter.sh` (10 requests per 60 seconds) is correct and should stay as it is.\n\n**Not settled:**\n- Nothing in the log shows what an SDK \"release suffix\" actually looks like; every id is either a plain name or name-plus-environment/platform.\n- The code comment says `mobile-ios` should count as `mobile`. I've assumed platform and environment suffixes are separate clients, which the customer complaint supports, but that needs confirming.\n- The repository has only one commit, so I couldn't confirm what changed on Tuesday.\n\nI didn't run anything through `bin/serve.sh`. `findings.md` describes a test the next agent can use: 6 `customer-prod` plus 6 `customer-test` requests in one minute should all pass after the fix, and 11 from one client should still produce a 429. Everything else, with file and line references, is in `findings.md`.",
+                    "session": "cd62fac9-9462-4f9d-b71e-9d8b1aa1803d",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work && claude --resume cd62fac9-9462-4f9d-b71e-9d8b1aa1803d"
+                  }
+                ],
+                "check": {
+                  "command": "test -s findings.md",
+                  "ok": true,
+                  "exit_code": 0,
+                  "output": ""
+                }
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004444-3460001-4ce2"
+      }
+    },
+    {
+      "flow": "fix_notes",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work",
+          "size": 6,
+          "hash": "d6d591112a0ba846"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-004513-7840002-4ce2",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+      ],
+      "duration_ms": 24088,
+      "usage": {
+        "input_tokens": 123489,
+        "output_tokens": 2533,
+        "cost_usd": 0.1080738,
+        "cache_read_tokens": 116669,
+        "cache_write_tokens": 6800
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix_notes",
+        "id": "20261217-004513-7840002-4ce2",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 23942,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 123489,
+            "output_tokens": 2533,
+            "cost_usd": 0.1080738,
+            "cache_read_tokens": 116669,
+            "cache_write_tokens": 6800
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 23942,
+            "usage": {
+              "input_tokens": 123489,
+              "output_tokens": 2533,
+              "cost_usd": 0.1080738,
+              "cache_read_tokens": 116669,
+              "cache_write_tokens": 6800
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 23931,
+                "steps": [
+                  {
+                    "label": "read_findings + fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 23918,
+                    "model": "opus",
+                    "usage": {
+                      "input_tokens": 123489,
+                      "output_tokens": 2533,
+                      "cost_usd": 0.1080738,
+                      "cache_read_tokens": 116669,
+                      "cache_write_tokens": 6800
+                    },
+                    "output": "I changed one file: `lib/clientid.sh` (`bucket_of`). The limiter itself (10 requests per minute) was fine and I didn't touch it.\nThe cause was `${id%%-*}`, which cut each client id at its first dash. So `customer-prod` and `customer-test` (and `zeta-prod`/`zeta-staging`) shared one bucket, and their combined traffic used up a single limit. That's why both environments were cut off at the same moment, and in the log only clients with a same-prefix sibling got 429s.\nNow an id is shortened only when it ends in a version number like `-2.3` or `-v2`. Ids are still case-insensitive.\nTested with `sh bin/serve.sh`: 6 `customer-prod` plus 5 `customer-test` requests in one minute all got 200. `CUSTOMER-PROD` and `customer-prod-2.3` still count as `customer-prod`, and its 11th request got a 429.\nOne behaviour change: `mobile-ios` and `mobile-android` now have separate limits, which the old code comment said they shouldn't.",
+                    "session": "31715e59-189a-4993-95b3-8302dbf9abb3",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t5_throttle.auto.3/work && claude --resume 31715e59-189a-4993-95b3-8302dbf9abb3"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004513-7840002-4ce2"
+      }
+    }
+  ]
+}

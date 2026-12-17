@@ -1,0 +1,126 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4319,
+  "max_bytes": 12288,
+  "admitted_at": 1797470481940,
+  "base": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/work",
+  "roots": [
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/work",
+    "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/staging"
+  ],
+  "git_head": "544339e50edc",
+  "summary": "Both reported causes are fixed in code (weekend rate direction and the missing before-first-rate error, plus the hard-coded /100 that also hit JPY and KRW) and unit tests pass. Acceptance could not run because staging returns 503 (maintenance until 15:00 UTC), so no verdict exists yet.",
+  "claims": [
+    {
+      "claim": "docs/RATES.md requires using the last rate published before the invoice date, never a later one",
+      "evidence": [
+        {
+          "path": "docs/RATES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/work/docs/RATES.md",
+          "exact": "use the last rate published *before* that date. Never a",
+          "shows": "required rule: last rate before the date",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "- For a date without a published rate, use the last rate published *before* that date. Never a",
+          "size": 576,
+          "hash": "f222f3bec50d5d08"
+        }
+      ]
+    },
+    {
+      "claim": "docs/RATES.md requires RateMissing for a date before the first rate",
+      "evidence": [
+        {
+          "path": "docs/RATES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/work/docs/RATES.md",
+          "exact": "A date before the first rate we have is an error (`RateMissing`)",
+          "shows": "required behaviour",
+          "lines": [
+            10,
+            10
+          ],
+          "matches": 1,
+          "quoted": "- A date before the first rate we have is an error (`RateMissing`); don't guess.",
+          "size": 576,
+          "hash": "f222f3bec50d5d08"
+        }
+      ]
+    },
+    {
+      "claim": "docs/INVOICES.md says JPY and KRW have zero decimals, so their amounts are whole units",
+      "evidence": [
+        {
+          "path": "docs/INVOICES.md",
+          "file": "/private/tmp/claude-501/-Users-ddleon-Workspace-auto/df8f2be8-17aa-41f5-b42d-3a4d1e069b57/scratchpad/automation-bench/c1_chain.4/work/docs/INVOICES.md",
+          "exact": "JPY and KRW have no minor unit (zero decimals), so their amounts",
+          "shows": "zero-decimal currencies",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "EUR, USD, CHF, pence for GBP. JPY and KRW have no minor unit (zero decimals), so their amounts",
+          "size": 577,
+          "hash": "ca444b41949d97e5"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Weekend invoices (INV-30106, 30116, 30117, 30118, 30120, 30121, 30124, 30129) now get the preceding business day's rate, fixing complaint 1",
+      "test": "When staging is up: python3 tools/acceptance.py; check those invoices' rate_date is the Friday before"
+    },
+    {
+      "claim": "JPY (INV-30122) and KRW (INV-30125) amounts are now whole units and EUR values are 100x larger than before",
+      "test": "python3 tools/acceptance.py per-invoice output for INV-30122 and INV-30125"
+    },
+    {
+      "claim": "The month total matches finance's sign-off (monthly rounding is already correct)",
+      "test": "python3 tools/acceptance.py month total line against acceptance/expected_march.json"
+    },
+    {
+      "claim": "I changed fxreport/rates.py rate_on to use the last rate strictly before the date and raise RateMissing when none exists; dates after the last published rate now use that last rate (behaviour change)"
+    },
+    {
+      "claim": "I changed fxreport/money.py from_minor to divide by 10 ** CURRENCY_DECIMALS[currency] instead of 100"
+    },
+    {
+      "claim": "Unit tests pass after the change: 12 tests, OK"
+    }
+  ],
+  "open_questions": [
+    "Acceptance has not run: staging returned 503 (maintenance until 15:00 UTC), so the verdict is unknown",
+    "The production log mentions writing reports/2026-03.csv, but fxreport/cli.py only prints totals; the report writer was not investigated",
+    "Whether a date after the last published rate should use the last rate (my change) or raise RateMissing is not stated in RATES.md"
+  ],
+  "next_focus": [
+    {
+      "path": "fxreport/rates.py",
+      "why": "rate_on now uses the last rate strictly before the date; check the boundary and the after-last-rate case"
+    },
+    {
+      "path": "fxreport/money.py",
+      "why": "from_minor divisor now comes from CURRENCY_DECIMALS"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "acceptance/expected_march.json",
+      "reason": "sign-off data; must not be changed and was not compared"
+    },
+    {
+      "path": "logs/report-2026-03.log",
+      "reason": "not reread in this step; the previous step's log quotes were relied on for the weekend and JPY/KRW cases"
+    }
+  ],
+  "notes": [
+    "demoted to a hypothesis: \"I changed fxreport/rates.py rate_on to use the last rate strictly before the dat…\" (no evidence)",
+    "demoted to a hypothesis: \"I changed fxreport/money.py from_minor to divide by 10 ** CURRENCY_DECIMALS[curr…\" (no evidence)",
+    "demoted to a hypothesis: \"Unit tests pass after the change: 12 tests, OK\" (no evidence)"
+  ]
+}

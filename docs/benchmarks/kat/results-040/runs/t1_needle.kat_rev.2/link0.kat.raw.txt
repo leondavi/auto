@@ -1,0 +1,26 @@
+{
+  "summary": "The 19522.25 shortfall equals the sum of the nine rows lib/parse.awk dropped because their amounts had thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk, which should strip commas before validating the amount.",
+  "claims": [
+    {"claim": "parse.awk accepts only plain digits with an optional decimal part, with no thousands separators, and drops every other amount.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "strict numeric regex rejects commas"}
+    ]},
+    {"claim": "The log records comma-formatted amounts being dropped as not a number (nine such rows; the first and last are quoted).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "first comma amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "last of the nine"}
+    ]},
+    {"claim": "The ingest pipeline sends parse.awk output on to dedupe and sum, so a row dropped in parse never reaches the total.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "parse feeds the later stages"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "A comma in these amounts is always a thousands separator, not a decimal comma, so stripping commas is safe.", "test": "Check the bank/batch format spec. All nine logged values have the form N,NNN.NN, which fits thousands separators."},
+    {"claim": "The 'bad date \"\"' and 'empty id' drops may be a separate data problem, possibly rows with a different column layout, but they are not needed to explain the gap.", "test": "Review these drops against real batch data if any is available; none is in the repo."}
+  ],
+  "open_questions": ["Are the 'bad date \"\"' and 'empty id' drops legitimate, or do they hide other lost money? The nine comma rows already account for the whole 19522.25 gap."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip commas from amount (after the trim on line 5, before the regex on line 14) so the cleaned value is validated and printed."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only searched the drop WARN lines. The 374 duplicate-id drops were counted but not reviewed."}
+  ]
+}

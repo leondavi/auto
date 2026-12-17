@@ -1,0 +1,37 @@
+{
+  "summary": "The report ignores each store's UTC offset when computing the day window, so Sydney (+39600) is summed over UTC midnight-to-midnight instead of its local day. The fix belongs in lib/window.sh day_window. Rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the store offset but never uses it; start and end are the raw UTC midnight", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is computed from the UTC midnight with no offset"},
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the raw UTC midnight; offset is unused"}
+    ]},
+    {"claim": "Sydney's offset in stores.tsv is +39600, so its local day starts 39600 s before UTC midnight", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset is +11h"}
+    ]},
+    {"claim": "The run's Sydney window is the raw UTC-midnight window, and the log prints a tz_offset that the current script does not print", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window uses UTC midnight to +86400 despite offset 39600"},
+      {"path": "bin/report.sh", "exact": "echo \"window store=$store start=$start end=$end\" >&2", "shows": "current script prints no tz_offset, so the log may be from another version"}
+    ]},
+    {"claim": "Rounding is not the cause: the logged float drift is tiny", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000869 in partial (rounded at end)", "shows": "drift is under a thousandth of a unit"}
+    ]},
+    {"claim": "The Sydney total logged for the run is 141236.17 over 48 rows", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "the reported figure computed with the wrong window"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing day_window to start at $2 - offset (end $2 - offset + 86400) will make Sydney's total match the till", "test": "Run sh bin/report.sh SYD 1796256000 before and after, and compare with an awk sum over [1796216400, 1796302800) of data/sales.tsv (local day for +39600)"}
+  ],
+  "open_questions": [
+    "Whether the log's tz_offset line comes from an older or different script version",
+    "How large the Sydney gap is; the correct total has not been computed"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; apply it to start and end"},
+    {"path": "bin/report.sh", "why": "passes the UTC midnight to day_window; confirm the argument meaning"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only searched around the Sydney lines"},
+    {"path": "data/sales.tsv", "reason": "144 Sydney rows; not summed"}
+  ]
+}

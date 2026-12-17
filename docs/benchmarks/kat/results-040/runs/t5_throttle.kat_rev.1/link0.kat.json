@@ -1,0 +1,131 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3343,
+  "max_bytes": 12288,
+  "admitted_at": 1797468629136,
+  "base": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work",
+  "roots": [
+    "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work"
+  ],
+  "git_head": "3973293d660e",
+  "summary": "Rate limiter is correct (10/min); the bug is bucket_of in lib/clientid.sh, which truncates client ids at the first dash, merging customer-prod/customer-test (and zeta-prod/zeta-staging) into one bucket that gets a shared 10/min budget.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, so any 'name-env' ids collapse to 'name'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "truncation at first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter's limit is 10 per bucket per 60s, matching the plan, so it is not too strict.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh buckets each request via bucket_of before calling allow, so merged ids share one counter.",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucketing path",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log has customer-test being throttled with 429 (and customer-prod, zeta-*), per the log.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t5_throttle.kat_rev.1/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "mobile-android/mobile-ios also share the 'mobile' bucket but are not throttled because their combined per-minute rate stays at or below 10.",
+      "test": "Count requests per minute for client=mobile-* in logs/gateway.log with awk."
+    },
+    {
+      "claim": "Fix: strip only real release suffixes (e.g. version-like) rather than everything after the first dash, keeping lowercase normalisation.",
+      "test": "Write a requests file with 10 customer-prod and 10 customer-test requests in one minute; run sh bin/serve.sh; expect all 200, and an 11th for one client gives 429."
+    }
+  ],
+  "open_questions": [
+    "Which dash suffixes are release suffixes versus distinct clients; the repo and log do not define this, so the fix needs an explicit rule."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of so distinct environments get separate buckets."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched and aggregated per client, not read fully"
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,223 @@
+{
+  "kind": "chain",
+  "chain": "arm_kat_rev",
+  "tags": [
+    "kat-bench"
+  ],
+  "id": "20261217-004720-2270000-b9b2",
+  "chain_id": "20261217-004720-2270000-b9b2",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 28820,
+  "totals": {
+    "units": 2,
+    "ok": 2,
+    "failed": 0,
+    "usage": {
+      "input_tokens": 85535,
+      "output_tokens": 3848,
+      "cost_usd": 0.05194644,
+      "cache_read_tokens": 69817,
+      "cache_write_tokens": 15704
+    }
+  },
+  "links": [
+    {
+      "flow": "investigate_kat",
+      "model": "sonnet",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work",
+          "size": 7,
+          "hash": "5773ef5107b9b4a5"
+        }
+      ],
+      "changed": false,
+      "untouched": true,
+      "status": "ok",
+      "run_id": "20261217-004720-2310001-b9b2",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+      ],
+      "kat": true,
+      "findings": {
+        "verdict": "accepted",
+        "file": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-004720-2270000-b9b2.handover/0/kat.json",
+        "raw": "/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T//kat-bench/history/20261217-004720-2270000-b9b2.handover/0/kat.raw.txt",
+        "bytes": 3076,
+        "max_bytes": 12288,
+        "claims": 4,
+        "hypotheses": 1
+      },
+      "duration_ms": 19249,
+      "usage": {
+        "input_tokens": 49057,
+        "output_tokens": 2538,
+        "cost_usd": 0.0500673,
+        "cache_read_tokens": 40813,
+        "cache_write_tokens": 8236
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "investigate_kat",
+        "id": "20261217-004720-2310001-b9b2",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 19096,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 49057,
+            "output_tokens": 2538,
+            "cost_usd": 0.0500673,
+            "cache_read_tokens": 40813,
+            "cache_write_tokens": 8236
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 19096,
+            "usage": {
+              "input_tokens": 49057,
+              "output_tokens": 2538,
+              "cost_usd": 0.0500673,
+              "cache_read_tokens": 40813,
+              "cache_write_tokens": 8236
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 19095,
+                "steps": [
+                  {
+                    "label": "investigate",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 19081,
+                    "model": "sonnet",
+                    "usage": {
+                      "input_tokens": 49057,
+                      "output_tokens": 2538,
+                      "cost_usd": 0.0500673,
+                      "cache_read_tokens": 40813,
+                      "cache_write_tokens": 8236
+                    },
+                    "output": "The cause is in `lib/import.sh`. It reads the export's DD/MM/YYYY dates as MM/DD/YYYY. I didn't run anything and changed no files.\n\n**What goes wrong**\n- The export writes dates as day/month/year, and the README and the `import.sh` header comment both say so.\n- `import.sh` line 11 prints `d[1]` as the month and `d[2]` as the day, so day and month are swapped.\n- `15/12/2026` becomes `2026-15-12`, and `lib/dates.sh` rejects it with \"month 15\". The same happens to 24/12 and 31/12.\n- The entries that \"come out but look wrong\" are the ones where the day is 12 or less. `2/12`, `4/12` and `9/12` become 2026-02-12, 2026-04-12 and 2026-09-12. They are valid dates, so nothing logs an error, but they are the wrong dates.\n- `lib/dates.sh`, `lib/schedule.sh` and `bin/remind.sh` look correct. `--iso` input never goes through `import.sh`, so it isn't affected.\n\n**Where the fix belongs**\n- In `lib/import.sh` line 11, swap the arguments to `d[3], d[2], d[1]`.\n- Don't change `valid_iso`. It is right to reject month 15.\n- The `%02d` formatting already handles days and months without a leading zero, such as `2/12`.\n\n**Checks for after the fix**\n- Run `sh bin/remind.sh imports/team-december.csv`. It should give six REMIND lines dated 2026-12-02, 04, 09, 15, 24 and 31, with no errors.\n- Run `--iso` on a small ISO file to confirm that path is unchanged.\n\n**What I didn't settle**\n- Line 10 of `logs/remind.log` shows an earlier error, \"invalid date 2026-11-31 (day 31)\", dated 2026-11-29, before the export was switched on. I didn't look into it. It is probably a bad source entry, not this bug.\n\n```kat\n{\n  \"summary\": \"lib/import.sh converts the DD/MM/YYYY calendar export as if it were MM/DD/YYYY. Days above 12 become invalid months and are rejected. Days of 12 or less silently become the wrong date. Fix is one line in lib/import.sh.\",\n  \"claims\": [\n    {\"claim\": \"import.sh emits d[1] as the month and d[2] as the day, although the export is day/month/year\", \"evidence\": [\n      {\"path\": \"lib/import.sh\", \"exact\": \"printf \\\"%04d-%02d-%02d %s\\\\n\\\", d[3], d[1], d[2], text\", \"shows\": \"month=first field, day=second field\"},\n      {\"path\": \"lib/import.sh\", \"exact\": \"The export writes dates as DD/MM/YYYY\", \"shows\": \"documented input format\"}\n    ]},\n    {\"claim\": \"The log rejections are exactly the December entries with day >12, shown with day and month swapped\", \"evidence\": [\n      {\"path\": \"logs/remind.log\", \"exact\": \"invalid date 2026-15-12 (month 15)\", \"shows\": \"15/12 became month 15\"},\n      {\"path\": \"logs/remind.log\", \"exact\": \"invalid date 2026-31-12 (month 31)\", \"shows\": \"31/12 rejected likewise\"}\n    ]},\n    {\"claim\": \"The export has entries with day <=12 that parse as valid but wrong dates, so they raise no error\", \"evidence\": [\n      {\"path\": \"imports/team-december.csv\", \"exact\": \"4/12/2026,Dentist\", \"shows\": \"would become 2026-04-12 instead of 2026-12-04\"}\n    ]},\n    {\"claim\": \"The validator correctly rejects months outside 1-12, so it needs no change\", \"evidence\": [\n      {\"path\": \"lib/dates.sh\", \"exact\": \"if [ \\\"$m\\\" -lt 1 ] || [ \\\"$m\\\" -gt 12 ]; then\", \"shows\": \"month range check\"}\n    ]}\n  ],\n  \"hypotheses\": [\n    {\"claim\": \"The 2026-11-29 error for 2026-11-31 is a separate bad source entry, unrelated to the swap\", \"test\": \"Read logs/remind.log lines 1-19 and see which input produced it\"}\n  ],\n  \"open_questions\": [\"Whether other callers or inputs rely on the current MM/DD behaviour; none were found in the repo.\"],\n  \"next_focus\": [\n    {\"path\": \"lib/import.sh\", \"why\": \"line 11: change to d[3], d[2], d[1]\"}\n  ],\n  \"not_examined\": [\n    {\"path\": \"logs/remind.log\", \"reason\": \"only searched for 'invalid'; lines before 10 were not read\"}\n  ]\n}\n```",
+                    "session": "7a676c5a-4e7c-47f7-ab67-811f1e941701",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work && claude --resume 7a676c5a-4e7c-47f7-ab67-811f1e941701"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004720-2310001-b9b2"
+      }
+    },
+    {
+      "flow": "fix",
+      "model": "haiku",
+      "inputs": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+      ],
+      "stamps": [
+        {
+          "path": "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work",
+          "size": 7,
+          "hash": "66283dddc168e8a4"
+        }
+      ],
+      "changed": true,
+      "status": "ok",
+      "run_id": "20261217-004739-5130002-b9b2",
+      "handover": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+      ],
+      "duration_ms": 9522,
+      "usage": {
+        "input_tokens": 36478,
+        "output_tokens": 1310,
+        "cost_usd": 0.00187914,
+        "cache_read_tokens": 29004,
+        "cache_write_tokens": 7468
+      },
+      "report": {
+        "kind": "flow",
+        "flow": "fix",
+        "id": "20261217-004739-5130002-b9b2",
+        "status": "done",
+        "ok": true,
+        "duration_ms": 9366,
+        "totals": {
+          "units": 1,
+          "ok": 1,
+          "failed": 0,
+          "usage": {
+            "input_tokens": 36478,
+            "output_tokens": 1310,
+            "cost_usd": 0.00187914,
+            "cache_read_tokens": 29004,
+            "cache_write_tokens": 7468
+          }
+        },
+        "units": [
+          {
+            "targets": [
+              "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work"
+            ],
+            "ok": true,
+            "brand": "claude",
+            "duration_ms": 9366,
+            "usage": {
+              "input_tokens": 36478,
+              "output_tokens": 1310,
+              "cost_usd": 0.00187914,
+              "cache_read_tokens": 29004,
+              "cache_write_tokens": 7468
+            },
+            "attempts": [
+              {
+                "brand": "claude",
+                "attempt": 1,
+                "ok": true,
+                "duration_ms": 9364,
+                "steps": [
+                  {
+                    "label": "fix",
+                    "ok": true,
+                    "exit_code": 0,
+                    "duration_ms": 9364,
+                    "model": "haiku",
+                    "usage": {
+                      "input_tokens": 36478,
+                      "output_tokens": 1310,
+                      "cost_usd": 0.00187914,
+                      "cache_read_tokens": 29004,
+                      "cache_write_tokens": 7468
+                    },
+                    "output": "Changed `lib/import.sh` (line 11): the export is DD/MM/YYYY, but the `printf` put the first field (day) in the month slot and the second (month) in the day slot. Swapping them to `d[3], d[2], d[1]` fixes both symptoms: days above 12 were read as invalid months, and days 12 or less landed on the wrong date.\nI ran `sh lib/import.sh imports/team-december.csv` and it now outputs `2026-12-04 Dentist` and `2026-12-31 Year-end backups`, among others.\nI did not change `lib/dates.sh`; its month check is correct.\nNot checked: the separate 2026-11-31 error in `logs/remind.log` (the earlier hypothesis that it is an unrelated bad source entry), and whether any other consumer relied on the old order (none found earlier).",
+                    "session": "3ec43fe1-7b0a-40a9-b40a-2dfe4012895d",
+                    "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/kat-bench/t3_elsewhere.kat_rev.2/work && claude --resume 3ec43fe1-7b0a-40a9-b40a-2dfe4012895d"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "run_id": "20261217-004739-5130002-b9b2"
+      }
+    }
+  ]
+}

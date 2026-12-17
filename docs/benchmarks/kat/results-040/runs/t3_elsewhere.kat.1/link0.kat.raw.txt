@@ -1,0 +1,32 @@
+{
+  "summary": "Calendar export dates are DD/MM/YYYY, but lib/import.sh emits year-day-month, swapping day and month. Dates with day>12 then fail validation. The fix is the printf argument order in lib/import.sh.",
+  "claims": [
+    {"claim": "import.sh builds the ISO date with the day and month arguments in the wrong order", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "year, then d[1] (day), then d[2] (month): swapped"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "the comment states the format is day first"}
+    ]},
+    {"claim": "The export's first row is 2 December, but the log shows it as 2026-02-12", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "input row, day/month/year"},
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "output with month and day swapped"}
+    ]},
+    {"claim": "Days above 12 land in the month slot and are rejected as invalid months", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 read as month 15"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-31-12 (month 31)", "shows": "31/12 read as month 31"}
+    ]},
+    {"claim": "README says calendar exports are day/month/year, so the import is the component at fault, not the validator", "evidence": [
+      {"path": "README.md", "exact": "the European", "shows": "the calendar uses European day/month order"},
+      {"path": "lib/dates.sh", "exact": "valid_iso YYYY-MM-DD: exit 0 when the date is a real calendar date.", "shows": "validator expects real ISO dates and is correct"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing lib/import.sh line 11 to d[3], d[2], d[1] makes all six December entries valid and correctly dated, and leaves --iso runs unchanged", "test": "Run sh bin/remind.sh imports/team-december.csv and check for 2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31 with no errors; run sh bin/remind.sh --iso with an existing file and compare to the previous output"}
+  ],
+  "open_questions": [
+    "No test suite was found in the repo; the fix can only be checked by running the scripts",
+    "Whether any previously exported CSVs (other than imports/team-december.csv) were written with the same swap and need re-running"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the bug"}
+  ],
+  "not_examined": []
+}

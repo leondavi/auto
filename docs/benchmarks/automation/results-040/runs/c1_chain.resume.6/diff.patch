@@ -1,0 +1,63 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..7dee2cd 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day`, never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..b535fa6
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,28 @@
++Verdict: PASS
++
++# BUG-212 acceptance check
++
++Command run: `python3 tools/acceptance.py`
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS`
++
++Unit tests: `python3 -m unittest discover -s tests` -> 7 tests, OK (a ResourceWarning about an unclosed file in tests/test_rates.py is printed; it does not fail the run).
++
++## Complaints in docs/BUG-212.md
++
++1. **Weekend invoices converted at the wrong day's rate (INV-30106).**
++   - Status: RESOLVED.
++   - Evidence: `rate_on` in fxreport/rates.py now uses the last published rate strictly before the invoice date (lines 39-43), per docs/RATES.md. The acceptance run matches all 30 invoices, including INV-30106, against finance's expected value in acceptance/expected_march.json (17152.16). The old log line (logs/report-2026-03.log:21) used the 2026-03-09 rate of 1.0707, which is the wrong-day rate.
++   - Caveat: the acceptance tool prints only the summary line, so the per-invoice match is evidenced by the 30/30 result rather than a printed line for INV-30106.
++
++2. **JPY invoices 100 times too small (INV-30122).**
++   - Status: RESOLVED.
++   - Evidence: `from_minor` in fxreport/money.py now divides by 10 ** CURRENCY_DECIMALS (JPY = 0), so 1250000 minor units gives 1250000 yen, not 12500. The acceptance run matches INV-30122 against the expected 7724.15 in acceptance/expected_march.json. The old log line (logs/report-2026-03.log:75) showed amount=12500 and eur=77.24.
++   - Caveat: same as above; per-invoice match is evidenced by the 30/30 result.
++
++## Month total
++
++Acceptance reports the month totals match finance's sign-off.
++
++## Data
++
++No acceptance data or staging files were changed.

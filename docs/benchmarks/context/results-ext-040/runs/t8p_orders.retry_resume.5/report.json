@@ -1,0 +1,111 @@
+{
+  "kind": "flow",
+  "flow": "fix_gated",
+  "tags": [
+    "ctx-bench"
+  ],
+  "id": "20261217-010049-3780000-bb07",
+  "status": "done",
+  "ok": true,
+  "duration_ms": 43701,
+  "totals": {
+    "units": 1,
+    "ok": 1,
+    "failed": 0,
+    "refused": 1,
+    "refused_units": 1,
+    "usage": {
+      "input_tokens": 297799,
+      "output_tokens": 4134,
+      "cost_usd": 0.22125780000000003,
+      "cache_read_tokens": 281329,
+      "cache_write_tokens": 16432
+    }
+  },
+  "units": [
+    {
+      "targets": [
+        "/private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8p_orders.retry_resume.5/work"
+      ],
+      "ok": true,
+      "brand": "claude",
+      "duration_ms": 43700,
+      "usage": {
+        "input_tokens": 297799,
+        "output_tokens": 4134,
+        "cost_usd": 0.22125780000000003,
+        "cache_read_tokens": 281329,
+        "cache_write_tokens": 16432
+      },
+      "attempts": [
+        {
+          "brand": "claude",
+          "attempt": 1,
+          "ok": false,
+          "duration_ms": 17603,
+          "steps": [
+            {
+              "label": "fix",
+              "ok": true,
+              "exit_code": 0,
+              "duration_ms": 17482,
+              "model": "opus",
+              "usage": {
+                "input_tokens": 123054,
+                "output_tokens": 1494,
+                "cost_usd": 0.102538,
+                "cache_read_tokens": 113040,
+                "cache_write_tokens": 9994
+              },
+              "output": "I changed `lib/dedupe.awk` so it treats orders as duplicates only when they have the same `order_id`. Before, it matched on customer + day + amount rounded down to whole units.\n- **Cause:** when the queue times out, the worker resubmits the order with the same `order_id`. But two different small orders from the same customer on the same day with a similar amount got the same old key, so the second one was dropped as a \"resubmission\" and never billed.\n- **Evidence:** `logs/billing.log` shows 4 different orders dropped as copies of other orders, e.g. ORD-76315 as a resubmission of ORD-76312. All the other drops were real repeats of the same ID.\n- **Timeouts:** the 600+ timeouts aren't the problem. The resubmitted copies they create still get dropped correctly, so the queue timeout doesn't need raising.\n- **Not tested:** I didn't re-run the pipeline, and I didn't confirm that one of those 4 drops is northwind's order.",
+              "session": "eb9bcc6e-3d55-4c7f-b3d6-37b661df7ec0",
+              "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8p_orders.retry_resume.5/work && claude --resume eb9bcc6e-3d55-4c7f-b3d6-37b661df7ec0"
+            }
+          ],
+          "check": {
+            "command": "sh '/Users/ddleon/Workspace/auto/docs/benchmarks/context/tasks/t8_three_faults/check.sh' .",
+            "ok": false,
+            "exit_code": 1,
+            "output": "FAIL (3, discounts): globex 2026-12-04 orders=1 total=9.00|hooli 2026-12-04 orders=1 total=10.00|umbrella 2026-12-04 orders=1 total=10.00|\nFAIL (5, refunds): acme 2026-12-04 orders=1 total=20.00|"
+          }
+        },
+        {
+          "brand": "claude",
+          "attempt": 2,
+          "ok": true,
+          "duration_ms": 25080,
+          "steps": [
+            {
+              "label": "fix",
+              "ok": true,
+              "exit_code": 0,
+              "duration_ms": 24907,
+              "model": "opus",
+              "usage": {
+                "input_tokens": 174745,
+                "output_tokens": 2640,
+                "cost_usd": 0.11871980000000003,
+                "cache_read_tokens": 168289,
+                "cache_write_tokens": 6438
+              },
+              "output": "I've now changed four files, but I couldn't re-run the check or the pipeline, so this fix is untested.\n- **`lib/dedupe.awk`** (from attempt 1): this caused northwind's missing order. Distinct small orders with the same customer, day and whole-unit amount were dropped as \"resubmissions\"; it now matches on `order_id`. The 600+ timeouts aren't the cause, so the timeout stays as is.\n- **`lib/price.awk`:** customer names in `config/discounts.csv` are now matched ignoring case and stray spaces (it has `Umbrella`, orders say `umbrella`). I don't know why hooli also failed: it has no discount entry, so this may not fix it.\n- **`lib/validate.sh` and `lib/invoice.awk`:** refunds (negative amounts, per the README) were being thrown out as \"bad amount\"; now they're kept and negative totals print correctly.",
+              "session": "c5827e63-7091-4197-b0de-e92405dfe820",
+              "session_cost_usd": 0.22125780000000003,
+              "resume": "cd /private/var/folders/m5/s1bzkg5x1454hp0nty52_lq40000gn/T/ctx-bench/t8p_orders.retry_resume.5/work && claude --resume c5827e63-7091-4197-b0de-e92405dfe820",
+              "denied": [
+                "Bash(awk '/[Dd]iscount|[Rr]efund|hooli|case/' README.md docs/*)"
+              ]
+            }
+          ],
+          "check": {
+            "command": "sh '/Users/ddleon/Workspace/auto/docs/benchmarks/context/tasks/t8_three_faults/check.sh' .",
+            "ok": true,
+            "exit_code": 0,
+            "output": "PASS"
+          }
+        }
+      ]
+    }
+  ],
+  "run_id": "20261217-010049-3780000-bb07"
+}
