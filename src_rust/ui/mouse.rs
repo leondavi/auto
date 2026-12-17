@@ -115,7 +115,7 @@ fn on_mouse_dialog(app: &mut App, kind: MouseEventKind, pos: Position) {
                 click_row(app, idx);
             } else if matches!(app.mode, Mode::ChooseHome(_) | Mode::ConfirmCreateHome) {
                 // A stray click must not answer "where do my flows live?".
-            } else if matches!(app.mode, Mode::Help) || !inside(hits.dialog, pos) {
+            } else if !inside(hits.dialog, pos) || matches!(app.mode, Mode::Help) {
                 app.on_key(key(KeyCode::Esc));
             }
         }
@@ -161,6 +161,11 @@ fn click_row(app: &mut App, idx: usize) {
 
 /// Wheel over a dialog list.
 fn scroll_rows(app: &mut App, delta: isize) {
+    if matches!(app.mode, Mode::Help) {
+        let next = i64::from(app.help_scroll) + delta as i64;
+        app.help_scroll = next.clamp(0, i64::from(u16::MAX)) as u16;
+        return;
+    }
     match &mut app.mode {
         Mode::RunWizard(w) => w.scroll(delta),
         Mode::EditDirs(e) => match e.picker.as_mut() {

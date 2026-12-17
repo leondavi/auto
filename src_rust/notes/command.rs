@@ -35,14 +35,52 @@ pub struct NoteOptions {
 }
 
 pub fn note(ws: &Workspace, o: NoteOptions) -> Result<()> {
+    if o.list {
+        let runs = history::all_runs(&ws.home);
+        let record = find(&runs, o.run.as_deref(), true)?;
+        let target = chain_of(&runs, record);
+        let store = Store::new(&history::runs_dir(&ws.home), &target.id)
+            .context("this run has no valid id")?;
+        return list(target, &store, o.json);
+    }
+    let added = add(ws, &o, |runs, target| confirm_hard(runs, target, o.yes))?;
+    if let Some((link, number)) = &added.via_link {
+        if !o.json {
+            term::dim(&format!(
+                "run {link} is link {number} of chain run {}: the note goes to the chain (its running and later links)",
+                added.run.id
+            ));
+        }
+    }
+    report_added(&added, o.json)
+}
+
+/// A note added to a run in progress.
+#[derive(Debug, Clone)]
+pub struct Added {
+    /// The run it went to (a link's chain, when a link was named).
+    pub run: RunRecord,
+    pub note: Note,
+    /// How it reaches each agent, one line per kind of agent.
+    pub delivery: Vec<String>,
+    /// The chain link that was named (its id and 1-based number), when
+    /// the note went to its chain instead.
+    pub via_link: Option<(String, usize)>,
+}
+
+/// Add the note `o` describes to a run in progress, with every check of
+/// `auto note`; the UI's live notes come here too. `confirm_hard` is asked
+/// before a hard note stops the agent (with every run, and the run).
+pub fn add(
+    ws: &Workspace,
+    o: &NoteOptions,
+    confirm_hard: impl FnOnce(&[RunRecord], &RunRecord) -> Result<()>,
+) -> Result<Added> {
     let runs = history::all_runs(&ws.home);
-    let record = find(&runs, o.run.as_deref(), o.list)?;
+    let record = find(&runs, o.run.as_deref(), false)?;
     let target = chain_of(&runs, record);
     let store =
         Store::new(&history::runs_dir(&ws.home), &target.id).context("this run has no valid id")?;
-    if o.list {
-        return list(target, &store, o.json);
-    }
     let text = o.text.as_deref().map(str::trim).unwrap_or_default();
     check_text(text)?;
     refuse_unless_open(target)?;
@@ -66,7 +104,7 @@ pub fn note(ws: &Workspace, o: NoteOptions) -> Result<()> {
         .transpose()?;
     let units = targets(&file, o.level, path.as_deref())?;
     if o.level == Level::Hard {
-        confirm_hard(&runs, target, o.yes)?;
+        confirm_hard(&runs, target)?;
     }
     let mut new = Note {
         level: o.level,
@@ -82,15 +120,26 @@ pub fn note(ws: &Workspace, o: NoteOptions) -> Result<()> {
         f.notes.push(new.clone());
         f.clone()
     })?;
-    if record.id != target.id && !o.json {
-        term::dim(&format!(
-            "run {} is link {} of chain run {}: the note goes to the chain (its running and later links)",
-            record.id,
-            record.link.map_or(0, |l| l + 1),
-            target.id
-        ));
-    }
-    report_added(target, &new, &file, o.json)
+    let via_link =
+        (record.id != target.id).then(|| (record.id.clone(), record.link.map_or(0, |l| l + 1)));
+    Ok(Added {
+        run: target.clone(),
+        delivery: delivery(&new, &file),
+        note: new,
+        via_link,
+    })
+}
+
+/// What a hard note to run `id` would cost, in words (shown before the
+/// person confirms it).
+pub fn hard_estimate(ws: &Workspace, id: &str) -> String {
+    let runs = history::all_runs(&ws.home);
+    let last = runs
+        .iter()
+        .find(|r| r.id == id)
+        .map(|r| chain_of(&runs, r))
+        .and_then(|r| last_step_usage(&runs, r));
+    hard_cost(last)
 }
 
 /// A note is text only, not empty and at most [`MAX_TEXT`] bytes.
@@ -351,8 +400,8 @@ fn last_step_usage(runs: &[RunRecord], r: &RunRecord) -> Option<Usage> {
 }
 
 /// Say the note was added, and how it reaches each agent.
-fn report_added(r: &RunRecord, note: &Note, file: &NotesFile, json_out: bool) -> Result<()> {
-    let how = delivery(note, file);
+fn report_added(added: &Added, json_out: bool) -> Result<()> {
+    let (r, note, how) = (&added.run, &added.note, &added.delivery);
     if json_out {
         let v = json!({ "run": r.id, "note": note, "delivery": how });
         println!("{}", serde_json::to_string_pretty(&v)?);
@@ -365,7 +414,7 @@ fn report_added(r: &RunRecord, note: &Note, file: &NotesFile, json_out: bool) ->
         r.flow,
         note.level.label()
     ));
-    for line in &how {
+    for line in how {
         println!("  {}", term::muted(line));
     }
     println!(

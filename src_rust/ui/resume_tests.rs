@@ -320,7 +320,7 @@ fn runs_that_cant_be_continued_say_why() {
     let toast = app.toast.take().map(|t| t.0).unwrap_or_default();
     assert!(toast.contains("no recorded runs yet"), "{toast}");
     // Elsewhere R still resets the settings (after asking).
-    press(&mut app, KeyCode::Char('6'));
+    press(&mut app, KeyCode::Char('7'));
     press(&mut app, KeyCode::Char('R'));
     assert!(matches!(app.mode, Mode::ConfirmReset));
 }

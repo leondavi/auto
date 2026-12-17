@@ -19,8 +19,8 @@
 mod steps;
 
 pub use steps::{
-    about_of, buttons, choice_text, command_line, label_of, review_facts, rows as step_rows,
-    summary, value_of, Tone, MORE,
+    about_of, buttons, choice_text, command_line, duration, label_of, review_facts,
+    rows as step_rows, summary, value_of, Tone, MORE,
 };
 
 use std::path::PathBuf;

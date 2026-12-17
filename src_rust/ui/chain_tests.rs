@@ -627,9 +627,9 @@ fn chaining_is_easy_to_find() {
     assert!(text.contains("start a chain with this flow"), "{text}");
     press(&mut app, KeyCode::Char('?'));
     let text = screen(&mut app, 140, 40);
-    assert!(text.contains("Flows: c"), "{text}");
+    assert!(text.contains("start a chain with it"), "{text}");
     press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Char('2'));
+    press(&mut app, KeyCode::Char('3'));
     let text = screen(&mut app, 140, 40);
     assert!(text.contains("Chain them instead"), "{text}");
 }

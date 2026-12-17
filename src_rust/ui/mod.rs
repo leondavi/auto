@@ -1,8 +1,10 @@
 //! The interactive terminal UI (`auto ui`).
 //!
-//! Browse flows, prompts and skills, see which agent CLIs are installed,
-//! pick the default brand, manage the content folders, and edit or reset
-//! every setting — with the keyboard or the mouse. Running a flow opens the
+//! Browse flows, prompts and skills, follow every run (what it did, what
+//! it cost, a note for one in progress, continue one that failed), see
+//! which agent CLIs are installed, pick the default brand, manage the
+//! content folders, and edit or reset every setting — with the keyboard
+//! or the mouse. Running a flow opens the
 //! Run wizard (what to work on, settings, review), then closes the UI and
 //! hands the run back to the normal CLI path, so output streams to a
 //! regular terminal.
@@ -10,6 +12,8 @@
 //! - `app.rs`     — state and key handling
 //! - `render.rs`  — frame layout, tab bar, status bar
 //! - `panes.rs`   — per-tab content
+//! - `runs.rs`    — the Runs tab: recent runs, what each did and cost,
+//!   and the live-note box
 //! - `dialogs.rs` — modal dialogs (the Run wizard, folders, input,
 //!   confirm, help, continue a run)
 //! - `create.rs`  — the Create tab: describe → agent drafts → approve
@@ -26,6 +30,7 @@
 //! - `app/run.rs` — the Run wizard's choices, the check before a run, and
 //!   launching
 //! - `app/resume.rs` — run history, and continuing a failed run
+//! - `app/runs.rs` — the Runs tab's data and keys, and live notes
 
 mod app;
 mod browser;
@@ -38,6 +43,7 @@ mod note;
 mod panes;
 mod preflight;
 mod render;
+mod runs;
 mod text;
 mod theme;
 mod wizard;
@@ -48,11 +54,15 @@ mod chain_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod options_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+mod runs_tests;
 #[cfg(test)]
 mod save_place_tests;
 #[cfg(test)]
@@ -363,7 +373,7 @@ mod tests {
             press(&mut app, KeyCode::Esc);
 
             // Folder manager and its picker.
-            press(&mut app, KeyCode::Char('6'));
+            press(&mut app, KeyCode::Char('7'));
             press(&mut app, KeyCode::Up);
             while app.selected() != 0 {
                 press(&mut app, KeyCode::Up);
@@ -390,7 +400,7 @@ mod tests {
     #[test]
     fn arrows_leave_settings() {
         let mut app = App::new(workspace());
-        press(&mut app, KeyCode::Char('6'));
+        press(&mut app, KeyCode::Char('7'));
         assert_eq!(app.tab, Tab::Settings);
         press(&mut app, KeyCode::Right);
         assert_eq!(app.tab, Tab::Flows);

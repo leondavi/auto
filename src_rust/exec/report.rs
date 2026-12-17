@@ -609,7 +609,7 @@ pub fn cost(u: &Usage) -> String {
     u.cost_usd.map_or("—".into(), |c| format!("${c:.4}"))
 }
 
-fn usage_text(u: &Usage) -> String {
+pub fn usage_text(u: &Usage) -> String {
     let mut parts = Vec::new();
     if u.input_tokens.is_some() || u.output_tokens.is_some() {
         parts.push(format!("{} tokens", tokens(u)));
