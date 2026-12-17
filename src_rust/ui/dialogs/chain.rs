@@ -174,7 +174,7 @@ fn keys_hint(panel: bool) -> &'static str {
     if panel {
         " a add · enter change flow · d remove · K/J move · ctrl+s save · ctrl+r run"
     } else {
-        " a add · d remove · K/J move · b agent · m model · c check · v vars · s conversation · f findings"
+        " a add · d remove · K/J move · b m c v s f: the link's agent, model, check, vars, session, findings"
     }
 }
 

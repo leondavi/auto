@@ -256,6 +256,19 @@ fn draw_items(
         }
         y += h;
     }
+    // Rows above or below the screen: say so, at the edge they are past.
+    let below = heights[first..].iter().sum::<u16>() > area.height;
+    let mark = match (first > 0, below) {
+        (_, true) => " ↓ more ",
+        (true, false) => " ↑ more ",
+        _ => return landed,
+    };
+    let w = mark.chars().count() as u16;
+    if area.width > w && area.height > 0 {
+        let row = if below { area.bottom() - 1 } else { area.y };
+        let at = Rect::new(area.right() - w, row, w, 1);
+        frame.render_widget(Paragraph::new(mark).style(theme::keycap()), at);
+    }
     landed
 }
 

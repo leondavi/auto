@@ -93,3 +93,37 @@ fn empty_lists_say_how_to_fill_them() {
         assert!(text.contains(want), "{want} on {}:\n{text}", tab.title());
     }
 }
+
+/// Every step of the Run wizard, and the chain builder, keep their
+/// buttons on screen at 80x24 (the steps scroll instead).
+#[test]
+fn the_run_wizard_and_chain_builder_fit_80_by_24() {
+    let (_root, ws) = fixture("layout-wizard");
+    let mut app = App::new(ws);
+    super::flow_tests::select(&mut app, "a_draft");
+    press(&mut app, KeyCode::Enter);
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    assert!(text.contains("Next ▶"), "{text}");
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
+    app.run_choices.more = true;
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    assert!(text.contains("◀ Back"), "{text}");
+    app.run_choices.vars = vec![("out".into(), "o.md".into())];
+    press(&mut app, KeyCode::Right);
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    assert!(text.contains("▶ Run"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    assert!(matches!(app.mode, Mode::Normal));
+
+    super::flow_tests::select(&mut app, "b_chain");
+    press(&mut app, KeyCode::Char('c'));
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    assert!(text.contains("Save"), "{text}");
+}
