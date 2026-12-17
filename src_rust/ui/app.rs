@@ -303,7 +303,7 @@ impl App {
         self.create.poll(&self.ws);
         self.poll_history();
         if self.tab == Tab::Runs && matches!(self.mode, Mode::Normal) {
-            self.refresh_runs_if_due();
+            self.refresh_runs_if_due(false);
         }
         if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
             self.refresh_dashboard();
@@ -690,7 +690,7 @@ impl App {
         self.preview_scroll = 0;
         match tab {
             Tab::Flows => self.refresh_history_if_stale(),
-            Tab::Runs => self.refresh_runs_if_due(),
+            Tab::Runs => self.refresh_runs_if_due(true),
             _ => {}
         }
     }

@@ -268,7 +268,7 @@ impl App {
 
     /// Read history again when the Runs tab shows old news: shown after a
     /// while, or a run on it is going.
-    pub(super) fn refresh_runs_if_due(&mut self) {
+    pub(super) fn refresh_runs_if_due(&mut self, shown: bool) {
         if self.history.loading() {
             return;
         }
@@ -281,7 +281,7 @@ impl App {
             .any(|r| r.status == Status::Running);
         let due = match age {
             None => true,
-            Some(a) => a > STALE || (live && a > LIVE),
+            Some(a) => (shown && a > STALE) || (live && a > LIVE),
         };
         if due {
             self.start_history_load();
