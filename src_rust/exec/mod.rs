@@ -39,6 +39,7 @@ pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
 pub use verify::FAILED_MARKER;
+pub use verify::LOG_DIR;
 use verify::{
     declared_failure, fingerprint, guarded_dirs, missing_outputs, read_only_changed, run_check,
     NOT_PRODUCED,
@@ -49,6 +50,9 @@ use verify::{
 pub struct ExecOptions {
     /// One unit per target instead of one unit for all targets.
     pub each: bool,
+    /// With `each`: up to this many targets per unit (`--batch`; 0 or 1:
+    /// one each).
+    pub batch: usize,
     /// Units run in parallel (0 or 1 = one at a time).
     pub jobs: usize,
     pub retries: Option<u32>,
@@ -73,6 +77,10 @@ pub struct ExecOptions {
     /// failure is retried, with the reason, like a failing `check`). A
     /// chain link that hands on KAT findings uses it for its packet.
     pub reply_gate: Option<ReplyGate>,
+    /// Start a one-unit run's first attempt in this conversation (agent
+    /// id, conversation id) and what it had cost so far: a chain link that
+    /// continues the previous link's conversation.
+    pub conversation: Option<((String, String), Option<f64>)>,
 }
 
 /// A function that judges a final reply: `Err(why)` fails the attempt.
@@ -290,8 +298,9 @@ pub fn run_observed(
     let Planned { units, total } = match &x.units {
         Some(p) => p.clone(),
         None => {
-            let list = units(flow, base, x.each)?;
+            let list = units(cat, flow, base, x.each, x.batch)?;
             observer.planned(&list);
+            let conversation = x.conversation.clone().filter(|_| list.len() == 1);
             Planned {
                 total: list.len(),
                 units: list
@@ -300,6 +309,8 @@ pub fn run_observed(
                     .map(|(index, paths)| UnitSpec {
                         index,
                         paths,
+                        conversation: conversation.as_ref().map(|(c, _)| c.clone()),
+                        conversation_cost: conversation.as_ref().and_then(|(_, cost)| *cost),
                         ..UnitSpec::default()
                     })
                     .collect(),
@@ -371,9 +382,27 @@ pub fn run_observed(
 }
 
 /// Split the work: one unit with the given paths, or one per target.
-fn units(flow: &Flow, base: &RunOptions, each: bool) -> Result<Vec<Vec<String>>> {
+fn units(
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    each: bool,
+    batch: usize,
+) -> Result<Vec<Vec<String>>> {
     if !each {
         return Ok(vec![base.paths.clone()]);
+    }
+    // Several files per agent: a prompt, output or check that names one
+    // file (`{{path}}`) would work on the first of each group only.
+    if batch > 1 {
+        let prompts = crate::catalog::resolve_prompts(cat, flow)?;
+        if let Some(place) = compose::names_one_target(flow, &prompts) {
+            bail!(
+                "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
+                 use {{{{files}}}} there, or run with --each alone",
+                flow.name
+            );
+        }
     }
     let cwd = std::env::current_dir().context("reading current directory")?;
     let patterns = if base.paths.is_empty() {
@@ -389,10 +418,8 @@ fn units(flow: &Flow, base: &RunOptions, each: bool) -> Result<Vec<Vec<String>>>
     if targets.is_empty() {
         bail!("--each needs targets: pass --path (globs work) or give the flow default files");
     }
-    Ok(targets
-        .into_iter()
-        .map(|t| vec![t.display().to_string()])
-        .collect())
+    let names: Vec<String> = targets.iter().map(|t| t.display().to_string()).collect();
+    Ok(names.chunks(batch.max(1)).map(<[String]>::to_vec).collect())
 }
 
 /// Fail when an agent the run would use (its brand, the flow's or the
@@ -1005,11 +1032,21 @@ fn run_attempt(
             error = Some(verify::unchanged(&plan.targets));
         }
     }
-    let check = if steps_ok && error.is_none() {
+    let mut check = if steps_ok && error.is_none() {
         run_checks(&ctx.checks, |cmd| run_check(cmd, plan, &env, ctx.timeout))
     } else {
         None
     };
+    // A failed check's whole output, when longer than the retry is shown,
+    // is saved where the retry's agent can search it; a passed unit's goes.
+    if let Some(c) = check.as_mut() {
+        if let Some(full) = c.full.take().filter(|_| !c.ok) {
+            c.log = verify::save_log(plan, t.unit, &full);
+        }
+    }
+    if steps_ok && error.is_none() && check.as_ref().is_none_or(|c| c.ok) {
+        verify::forget_log(plan, t.unit);
+    }
     // Show why a check failed right away, not only in the JSON report.
     if let Some(c) = check.as_ref().filter(|c| !c.ok && !ctx.quiet) {
         let _guard = ctx.print_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1030,6 +1067,12 @@ fn run_attempt(
             .rev()
         {
             eprintln!("  {}", term::muted(line));
+        }
+        if let (Some(size), Some(log)) = (&c.size, &c.log) {
+            eprintln!(
+                "  {}",
+                term::muted(&format!("whole output ({}): {log}", size.text()))
+            );
         }
     }
     Attempt {
@@ -1565,6 +1608,7 @@ pub fn dry_run_json(ws: &Workspace, plan: &Plan, checks: &[String]) -> Result<se
                 "command": {
                     "program": inv.program,
                     "args": inv.args,
+                    "env": inv.env.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
                     "prompt_on_stdin": inv.stdin.is_some(),
                 },
             })

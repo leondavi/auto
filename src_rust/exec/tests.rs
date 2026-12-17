@@ -1971,3 +1971,111 @@ fn unknown_flow_keys_are_warned_about() {
         );
     }
 }
+
+#[test]
+fn batch_gives_each_agent_a_group_of_files() {
+    // Each agent appends the count of files it got to a log.
+    let (ws, root) = fixture(
+        "batch",
+        "cat > /dev/null; printf '%s\\n' \"$AUTO_TARGETS\" | wc -l | tr -d ' ' >> \"$AUTO_HOME/sizes.log\"",
+    );
+    fs::write(root.join("prompts/p.md"), "Do it to {{files}}").unwrap();
+    fs::write(root.join("work/d.md"), "x").unwrap();
+    let report = run_flow(
+        &ws,
+        &root,
+        ExecOptions {
+            each: true,
+            batch: 3,
+            ..ExecOptions::default()
+        },
+    );
+    assert!(report.ok, "{report:?}");
+    // Four files, three to an agent: two agents, with 3 and 1.
+    assert_eq!(report.units.len(), 2);
+    let mut sizes: Vec<String> = fs::read_to_string(root.join("sizes.log"))
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    sizes.sort();
+    assert_eq!(sizes, ["1", "3"]);
+}
+
+#[test]
+fn batch_refuses_a_prompt_that_names_one_file() {
+    let (ws, root) = fixture("batch-path", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![root.join("work/*.md").display().to_string()],
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        each: true,
+        batch: 2,
+        ..ExecOptions::default()
+    };
+    let err = run(&ws, &cat, &flow, &base, &x).unwrap_err().to_string();
+    assert!(
+        err.contains("{{path}}") && err.contains("--each alone"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_long_failing_check_is_saved_whole_for_the_retry() {
+    let (ws, root) = fixture(
+        "check-log",
+        "cat >> \"$AUTO_HOME/prompts.log\"; echo ---- >> \"$AUTO_HOME/prompts.log\"; \
+         if [ -f \"$AUTO_HOME/once\" ]; then touch \"$AUTO_HOME/second\"; else touch \"$AUTO_HOME/once\"; fi; echo done",
+    );
+    let work = root.join("work");
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![work.join("a.md").display().to_string()],
+        workdir: Some(work.clone()),
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        retries: Some(1),
+        retry_delay: Some(Duration::from_millis(1)),
+        check: Some(
+            "test -f \"$AUTO_HOME/second\" || { echo 'error: the first problem'; seq 1 3000; exit 1; }"
+                .into(),
+        ),
+        ..ExecOptions::default()
+    };
+    let report = run(&ws, &cat, &flow, &base, &x).unwrap();
+    assert!(report.ok, "{report:?}");
+    let first = report.units[0].attempts[0].check.clone().unwrap();
+    let size = first.size.unwrap();
+    assert_eq!(size.lines, 3001);
+    assert_eq!(
+        first.first_failure.as_deref(),
+        Some("line 1: error: the first problem")
+    );
+    let log = first.log.unwrap();
+    assert!(log.contains(LOG_DIR), "{log}");
+    // The retry was told the size, where the whole output is, and the
+    // first failure (which the end of the output doesn't show).
+    let prompts = fs::read_to_string(root.join("prompts.log")).unwrap();
+    let retry = prompts.split("----").nth(1).unwrap();
+    assert!(
+        retry.contains(&size.text()) && retry.contains(&log),
+        "{retry}"
+    );
+    assert!(retry.contains("error: the first problem"));
+    // The unit passed: its saved output is gone, and the folder with it.
+    assert!(!work.join(LOG_DIR).exists());
+}
+
+#[test]
+fn output_sizes_read_like_a_person_would_say_them() {
+    use report::OutputSize;
+    let s = |bytes, lines| OutputSize { bytes, lines }.text();
+    assert_eq!(s(900, 12), "900 bytes in 12 lines");
+    assert_eq!(s(84 * 1024, 2100), "84 KB in 2,100 lines");
+    assert_eq!(s(3 * 1024 * 1024, 1_234_567), "3.0 MB in 1,234,567 lines");
+}

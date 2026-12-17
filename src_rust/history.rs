@@ -115,6 +115,9 @@ pub struct RunMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autonomy: Option<String>,
     pub each: bool,
+    /// `--batch N`: each unit had up to N files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u32>,
     pub jobs: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retries: Option<u32>,
@@ -315,6 +318,12 @@ pub struct ChainLink {
     /// a resume still asks it for findings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kat: Option<crate::kat::KatSpec>,
+    /// The link's `"session"` option (from the chain definition).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::catalog::flow::LinkSession>,
+    /// The link's agent continued the previous link's conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continued: bool,
     /// The findings (KAT packet) this link handed to the next one: the
     /// gate's verdict and where the checked packet is saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]

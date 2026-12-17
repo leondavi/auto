@@ -349,6 +349,23 @@ pub struct LinkSpec {
     /// `{"max_bytes": N}`. Wins over the flow's own `"kat"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kat: Option<crate::kat::KatSpec>,
+    /// `"continue"`: this link's agent continues the previous link's
+    /// conversation (Claude Code: a fork of it) instead of starting a new
+    /// one, so it keeps what that agent already read. Only with the same
+    /// agent, model and tools; otherwise the link starts a new one and
+    /// auto says why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<LinkSession>,
+}
+
+/// Which conversation a chain link's agent works in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkSession {
+    /// A new conversation (the default).
+    New,
+    /// The previous link's conversation, continued.
+    Continue,
 }
 
 impl LinkRef {

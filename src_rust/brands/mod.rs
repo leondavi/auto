@@ -112,14 +112,18 @@ impl AgentRequest {
 pub struct Spec {
     pub args: Vec<String>,
     pub stdin: Option<String>,
+    /// Environment settings for the agent's CLI (on top of auto's own).
+    pub env: Vec<(String, String)>,
 }
 
 /// A ready-to-spawn command.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Invocation {
     pub program: String,
     pub args: Vec<String>,
     pub stdin: Option<String>,
+    /// Environment settings the brand gives its CLI.
+    pub env: Vec<(String, String)>,
 }
 
 impl Invocation {
@@ -129,6 +133,9 @@ impl Invocation {
             Some(text) => format!("<prompt on stdin: {} chars> | ", text.chars().count()),
             None => String::new(),
         };
+        for (k, v) in &self.env {
+            out.push_str(&format!("{k}={} ", shell_quote(v)));
+        }
         out.push_str(&shell_quote(&self.program));
         for arg in &self.args {
             out.push(' ');
@@ -278,6 +285,7 @@ pub trait Brand: Send + Sync {
             program: binary_for(self, settings),
             args: spec.args,
             stdin: spec.stdin,
+            env: spec.env,
         }
     }
 }
@@ -371,8 +379,17 @@ mod tests {
             program: "claude".into(),
             args: vec!["-p".into(), "a b".into()],
             stdin: None,
+            env: vec![],
         };
         assert_eq!(inv.display(80), "claude -p 'a b'");
+        let with_env = Invocation {
+            env: vec![("CLAUDE_CODE_PROMPT_CACHE_TTL".into(), "5m".into())],
+            ..inv.clone()
+        };
+        assert_eq!(
+            with_env.display(80),
+            "CLAUDE_CODE_PROMPT_CACHE_TTL=5m claude -p 'a b'"
+        );
         assert!(inv.display(1).contains("[3 chars]"));
     }
 

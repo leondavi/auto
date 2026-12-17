@@ -94,6 +94,7 @@ impl Brand for Copilot {
         Spec {
             args,
             stdin: Some(req.full_prompt()),
+            env: vec![],
         }
     }
 }

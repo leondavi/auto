@@ -110,6 +110,7 @@ impl Brand for CustomAdapter {
         Spec {
             args,
             stdin: (!uses_prompt).then_some(full),
+            env: vec![],
         }
     }
 }

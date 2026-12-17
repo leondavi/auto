@@ -39,6 +39,7 @@ export function rerunCommand(run, opts = {}) {
   if (m.model) parts.push("--model", q(m.model));
   if (m.autonomy) parts.push("--autonomy", m.autonomy);
   if (m.each) parts.push("--each");
+  if (m.batch) parts.push("--batch", String(m.batch));
   if (m.jobs > 1) parts.push("-j", String(m.jobs));
   if (m.retries != null) parts.push("--retries", String(m.retries));
   if (m.fallback && m.fallback.length) parts.push("--fallback", m.fallback.join(","));

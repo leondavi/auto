@@ -9,6 +9,7 @@ auto polish_docs --path 'docs/**/*.md' --each --jobs 4
 ```
 
 - `--each` runs the flow once per file (instead of once for all files).
+- `--batch N` is `--each` with up to N files per agent instead of one. Each agent costs its start-up (its tools, its instructions, reading the task), so for many small files a group per agent costs less: on 40 config files, ten to an agent. The flow must name its files with `{{files}}` (and check them all), not `{{path}}`, or auto refuses to start.
 - `--jobs 4` runs four at a time. Output is collected and printed per file, so it never interleaves.
 
 ## When things go wrong

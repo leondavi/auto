@@ -43,6 +43,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         kat_findings: None,
         chain_tools: None,
         max_cost: args.max_cost,
+        continues: None,
     }
 }
 
@@ -63,7 +64,8 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         brand: args.brand.clone(),
         model: args.model.clone(),
         autonomy: args.autonomy.map(|a| a.label().to_string()),
-        each: args.each,
+        each: args.per_unit(),
+        batch: args.batch,
         jobs,
         retries: args.retries,
         fallback: args.fallback.clone(),
@@ -107,7 +109,8 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         ..FlowArgs::default()
     };
     let x = ExecOptions {
-        each: args.each,
+        each: args.per_unit(),
+        batch: args.batch.map_or(1, |n| n as usize),
         jobs,
         retries: args.retries,
         fallback: args.fallback,

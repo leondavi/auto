@@ -2,6 +2,15 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+Cheaper everyday work: where the benchmarks showed auto paying more than one agent alone, for the same result.
+
+- **New: a chain link can continue the previous link's conversation.** `{"flow": "fix", "session": "continue"}` gives the fix link's agent the investigator's conversation (Claude Code: a fork of it) instead of a new agent that loads its tools and reads the same code again. It continues only with the same agent, model and tools (links that differ only by `edit` qualify); otherwise the link starts a new conversation and auto says why, in the dry run and when the link starts. The handover is still checked, and the link is charged only what it added. See [Continuing the conversation](docs/guides/chains.md#continuing-the-conversation).
+- **Claude Code steps use the 5-minute prompt cache.** A Claude subscription caches a `claude -p` conversation for an hour, and an hour's cache writes cost 1.6 times as much, while one step's calls come seconds apart. auto now starts Claude Code with `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` (shown in `--dry-run`), unless that variable is already set where auto runs (set it to `1h` to keep the hour). Other agents are unchanged.
+- **New: `--batch N`.** Like `--each`, with up to N files per agent instead of one: for many small files, a few agents each started once cost less than one agent per file. The flow must name its files with `{{files}}`; one that uses `{{path}}` (in its prompt, outputs or check) is refused, since it would work on the first file of each group only.
+- **A retry sees all of a long failing check.** A retry was shown the last 2,000 characters of a failing check, so a compiler's first error at the top of a long log was lost, and an agent without a shell couldn't run the check again to see it. Now, when the output is longer, the retry is also told its size, the first line that reports a failure, and where the whole output is saved: `.auto-logs/<flow>-<unit>.log` in the work folder (git-ignored), to search or read in parts. A unit that passes removes it. The check report gains `size`, `first_failure` and `log`.
+
 ## 0.3.9 (2026-12-16)
 
 Fixes from a full review of the engine and from ten field reports by agents that used auto with Copilot CLI and with chains. Each report was checked against the code first. All ten were real, in whole or in part. Every benchmark was rerun on this version (693 runs: [work](docs/benchmarks/work/README.md), [context](docs/benchmarks/context/README.md), [KAT](docs/benchmarks/kat/README.md), [automation](docs/benchmarks/automation/README.md)), with the results in each benchmark's README, the README and the website.

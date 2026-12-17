@@ -49,6 +49,8 @@ pub fn flows<'c>(cat: &'c Catalog, chain: &Chain) -> Result<Vec<&'c Flow>> {
 pub struct Ahead {
     pub plans: Vec<Option<Plan>>,
     pub warnings: Vec<String>,
+    /// Each link continues the previous link's conversation (as planned).
+    pub continues: Vec<bool>,
 }
 
 /// Compose every link from `from` on against the input it is predicted to
@@ -73,6 +75,7 @@ pub fn plan_ahead(
         .and_then(|n| cat.flow(n))
         .map(Flow::key_warnings)
         .unwrap_or_default();
+    let mut continues = vec![false; flows.len()];
     let mut paths = input.to_vec();
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();
     for i in from..flows.len() {
@@ -80,14 +83,35 @@ pub fn plan_ahead(
         base.note = (i == from).then(|| args.note.clone()).flatten();
         base.chain_tools = compose::chain_tools(flows, &super::link_brands(ws, args, chain, flows));
         super::findings::predict(&mut base, chain, flows, i);
-        let plan = compose::plan(ws, cat, flows[i], &base).with_context(|| {
-            format!(
-                "link {} of {} ({}) can't start",
-                i + 1,
-                flows.len(),
-                flows[i].name
-            )
-        })?;
+        let can_start = |base: &compose::RunOptions| {
+            compose::plan(ws, cat, flows[i], base).with_context(|| {
+                format!(
+                    "link {} of {} ({}) can't start",
+                    i + 1,
+                    flows.len(),
+                    flows[i].name
+                )
+            })
+        };
+        let mut plan = can_start(&base)?;
+        if chain.links[i].session == Some(crate::catalog::flow::LinkSession::Continue) {
+            let prev = i.checked_sub(1).and_then(|p| plans[p].as_ref());
+            match super::thread::planned(ws, prev, &plan) {
+                Ok(system) => {
+                    base.continues = Some(system);
+                    plan = can_start(&base)?;
+                    continues[i] = true;
+                }
+                // A resume starting here: the earlier link doesn't run again,
+                // so there is no conversation to continue (said when it runs).
+                Err(_) if i == from && i > 0 => {}
+                Err(why) => warnings.push(format!(
+                    "link {} ({}) will start a new conversation instead of continuing the previous link's: {why}",
+                    i + 1,
+                    flows[i].name
+                )),
+            }
+        }
         // A link check runs with the link's variables (it may use its own
         // braces, so only a warning).
         if let Some(check) = &chain.links[i].check {
@@ -111,7 +135,11 @@ pub fn plan_ahead(
             .collect();
         plans[i] = Some(plan);
     }
-    Ok(Ahead { plans, warnings })
+    Ok(Ahead {
+        plans,
+        warnings,
+        continues,
+    })
 }
 
 /// What a link hands over: its declared outputs, else its targets.

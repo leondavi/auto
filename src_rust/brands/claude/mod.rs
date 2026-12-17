@@ -154,7 +154,24 @@ impl Brand for Claude {
         Spec {
             args,
             stdin: Some(stdin),
+            env: cache_ttl(std::env::var_os(CACHE_TTL).is_some()),
         }
+    }
+}
+
+/// Claude Code's prompt-cache lifetime setting ("5m" or "1h").
+pub const CACHE_TTL: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+
+/// The prompt cache auto asks for: 5 minutes. Without it, a Claude
+/// subscription caches for an hour, and an hour's cache writes cost 1.6
+/// times as much, while the calls of one step come seconds apart (the
+/// next step, or a retry, follows within minutes too). Left alone when
+/// the setting is already in auto's environment, so `1h` can be chosen.
+fn cache_ttl(already_set: bool) -> Vec<(String, String)> {
+    if already_set {
+        vec![]
+    } else {
+        vec![(CACHE_TTL.to_string(), "5m".to_string())]
     }
 }
 
@@ -214,6 +231,15 @@ fn permission_mode(autonomy: Autonomy) -> &'static str {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn asks_for_the_five_minute_cache_unless_the_user_chose() {
+        assert_eq!(
+            cache_ttl(false),
+            [(CACHE_TTL.to_string(), "5m".to_string())]
+        );
+        assert!(cache_ttl(true).is_empty());
+    }
 
     #[test]
     fn prompt_on_stdin_skills_from_file() {
