@@ -5,12 +5,13 @@
 // for spend.
 
 import {
-  h, pill, badge, progress, kpi, meter, since, stackedBars, valueBars, fmtDuration, fmtCost,
-  compact, plural, basename, copyButton, tagChips,
+  h, pill, badge, progress, kpi, meter, since, stackedBars, valueBars, hbars, sparkline, fmtDuration, fmtCost,
+  compact, plural, basename, cmdLine, tagChips, money, cacheShare,
 } from "./ui.js";
 import {
-  DAY, isChain, isTop, runDuration, median, sumUsage, tagStats, lastDays, costLimitMessage,
+  DAY, isChain, isTop, runDuration, median, sumUsage, tagStats, lastDays, costLimitMessage, failureTally, ISSUES,
 } from "./metrics.js";
+import { icon } from "./icons.js";
 import { chainRail, chainState, resumeCommand } from "./views-chain.js";
 import { runsTable, pageHead, firstRun } from "./views-list.js";
 import { handoversCard, handoverAttentionItem, needingAttention } from "./views-handover.js";
@@ -35,32 +36,41 @@ export function overview(ctx) {
   const failedWeek = finished.filter((r) => r.status === "error").length;
   const tokens = usage.input_tokens == null && usage.output_tokens == null ? "—"
     : [compact(usage.input_tokens), h("span", { class: "suffix" }, " in")];
+  // The last 14 days behind each headline number, as a sparkline.
+  const days = lastDays(now, 14);
+  const flowRuns = all.filter((r) => !isChain(r));
+  const perDay = (list, f) => days.map((d) => f(list.filter((r) => r.started_at >= d.start && r.started_at < d.end)));
+  const runsLine = perDay(runs, (x) => x.length);
+  const spendLine = perDay(flowRuns, (x) => sumUsage(x.map((r) => r.usage)).cost_usd || 0);
+  const share = cacheShare(usage);
   const kpis = h("div", { class: "grid grid-kpi" },
     kpi("Running now", String(running.length), running.length ? plural(running.reduce((n, r) => n + (r.current || []).length, 0), "unit") + " in progress" : "all quiet", running.length > 0),
-    kpi("Runs · 7 days", String(week.length), `${plural(runs.length, "run")} in history`),
+    kpi("Runs · 7 days", String(week.length), `${plural(runs.length, "run")} in history`, false, sparkline(runsLine, "Runs per day, last 14 days")),
     kpi("Success · 7 days", finished.length ? [String(Math.round((100 * ok) / finished.length)), h("span", { class: "suffix" }, "%")] : "—", `${ok} of ${finished.length} finished`, false,
       finished.length ? meter([["ok", ok], ["err", failedWeek], ["warn", finished.length - ok - failedWeek]], `${ok} done, ${failedWeek} error, ${finished.length - ok - failedWeek} interrupted`) : null),
-    kpi("Spend · 7 days", fmtCost(usage), "captured runs only"),
-    kpi("Tokens · 7 days", tokens, usage.output_tokens == null ? "in / out" : `${compact(usage.output_tokens)} out`),
+    kpi("Spend · 7 days", fmtCost(usage), "as the agents reported it", false, usage.cost_usd != null ? sparkline(spendLine, "Spend per day, last 14 days") : null),
+    kpi("Tokens · 7 days", tokens, share != null ? `${Math.round(share * 100)}% from cache · ${compact(usage.output_tokens)} out` : usage.output_tokens == null ? "in / out" : `${compact(usage.output_tokens)} out`,
+      false, share != null ? meter([["cache", share], ["fresh", 1 - share]], `${Math.round(share * 100)}% of input tokens served from the prompt cache`) : null),
     kpi("Median duration", med == null ? "—" : fmtDuration(med), "finished runs, 7 days"));
 
   const live = h("section", { class: "section" },
-    h("div", { class: "section-head" }, h("h2", {}, "Running now"), running.length ? h("span", { class: "live-tag" }, h("span", { class: "live-dot", "aria-hidden": "true" }), `${running.length} live`) : null),
+    h("div", { class: "section-head" }, h("h2", {}, icon("play", { size: 18, class: "ic-lead" }), "Running now"), running.length ? h("span", { class: "live-tag" }, h("span", { class: "live-dot", "aria-hidden": "true" }), `${running.length} live`) : null),
     running.length
       ? h("div", { class: "grid grid-cards" }, running.map((r) => runningCard(ctx, r)))
-      : h("div", { class: "card quiet" }, h("span", { class: "quiet-dot", "aria-hidden": "true" }),
+      : h("div", { class: "card quiet" }, h("span", { class: "quiet-mark", "aria-hidden": "true" }, icon("check", { size: 15 })),
         h("span", {}, "Nothing on the road right now. Start a flow and it appears here within seconds.")));
 
   const side = [chainsCard(ctx, runs, now), handoversCard(ctx), tagsCard(all, now)].filter(Boolean);
+  const insight = [failuresCard(all, now), spendCard(all, now)].filter(Boolean);
   // A broken chain that was resumed is taken care of: its resume shows instead.
   const attention = runs.filter((r) => (r.status === "error" || r.status === "interrupted") && !r.resumed_by).slice(0, 5);
   const hoAttention = needingAttention(ctx).slice(0, 3);
   const split = h("section", { class: "section split" },
     h("div", {},
-      h("div", { class: "section-head" }, h("h2", {}, "Recent runs"), h("a", { href: "#/runs" }, "View all runs →")),
+      h("div", { class: "section-head" }, h("h2", {}, icon("runs", { size: 18, class: "ic-lead" }), "Recent runs"), h("a", { href: "#/runs" }, "View all runs →")),
       runsTable(ctx, runs.slice(0, 8), { compact: true, selectedId: ctx.state.selId })),
     h("div", {},
-      h("div", { class: "section-head" }, h("h2", {}, "Needs attention"), attention.length ? h("a", { href: "#/runs?status=error" }, "All errors →")
+      h("div", { class: "section-head" }, h("h2", {}, icon("alert", { size: 18, class: "ic-lead" }), "Needs attention"), attention.length ? h("a", { href: "#/runs?status=error" }, "All errors →")
         : hoAttention.length ? h("a", { href: "#/handovers?attention=1" }, "All handovers →") : null),
 
       h("div", { class: "card attention" }, attention.length || hoAttention.length
@@ -69,6 +79,7 @@ export function overview(ctx) {
 
   return h("div", {}, pageHead("Overview", "Every auto run on this computer — live.", null, "Dashboard"), kpis, live,
     activity(ctx, all, runs, now),
+    insight.length ? h("section", { class: `section duo${insight.length === 1 ? " is-single" : ""}` }, insight) : null,
     side.length ? h("section", { class: `section duo${side.length === 1 ? " is-single" : ""}` }, side) : null,
     split);
 }
@@ -87,48 +98,104 @@ function attentionItem(r) {
 // ---------- activity: runs or spend per day ----------
 
 function activity(ctx, all, runs, now) {
-  const mode = ctx.state.chart === "spend" ? "spend" : "runs";
-  const days = lastDays(now, 14);
+  const mode = ["spend", "tokens", "success"].includes(ctx.state.chart) ? ctx.state.chart : "runs";
+  const n = ctx.state.days === 30 ? 30 : 14;
+  const days = lastDays(now, n);
+  const inDay = (list, d) => list.filter((r) => r.started_at >= d.start && r.started_at < d.end);
+  const flowRuns = all.filter((r) => !isChain(r));
+  // A bar opens Runs for that day.
+  const onPick = (d) => ctx.navigate(`#/runs?day=${d.key}`);
   let chart, sub, legend;
   if (mode === "runs") {
     const rows = days.map((d) => {
-      const inDay = runs.filter((r) => r.started_at >= d.start && r.started_at < d.end);
-      return {
-        ...d,
-        done: inDay.filter((r) => r.status === "done").length,
-        error: inDay.filter((r) => r.status === "error").length,
-        interrupted: inDay.filter((r) => r.status === "interrupted").length,
-      };
+      const x = inDay(runs, d);
+      return { ...d, done: x.filter((r) => r.status === "done").length, error: x.filter((r) => r.status === "error").length, interrupted: x.filter((r) => r.status === "interrupted").length };
     });
-    const total = rows.reduce((n, d) => n + d.done + d.error + d.interrupted, 0);
-    const bad = rows.reduce((n, d) => n + d.error + d.interrupted, 0);
-    chart = stackedBars(rows);
-    sub = `Last 14 days · ${plural(total, "run")}${bad ? ` · ${bad} not done` : ""}`;
+    const total = rows.reduce((k, d) => k + d.done + d.error + d.interrupted, 0);
+    const bad = rows.reduce((k, d) => k + d.error + d.interrupted, 0);
+    chart = stackedBars(rows, { onPick });
+    sub = `Last ${n} days · ${plural(total, "run")}${bad ? ` · ${bad} not done` : ""}`;
     legend = h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-done" }), "Done"),
       h("span", {}, h("i", { class: "l-error" }), "Error"), h("span", {}, h("i", { class: "l-interrupted" }), "Interrupted"));
-  } else {
-    const flowRuns = all.filter((r) => !isChain(r));
+  } else if (mode === "spend") {
+    const rows = days.map((d) => ({ ...d, value: sumUsage(inDay(flowRuns, d).map((r) => r.usage)).cost_usd }));
+    const total = rows.reduce((k, d) => k + (d.value || 0), 0);
+    chart = valueBars(rows, { fmt: money, what: "spent", aria: `Spend per day for the last ${n} days`, onPick });
+    sub = rows.some((d) => d.value != null) ? `Last ${n} days · $${total.toFixed(2)} reported by the agents` : `Last ${n} days · no agent reported a cost`;
+    legend = h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-value" }), "Spend (USD, as reported)"), h("span", {}, h("i", { class: "l-today" }), "Today"));
+  } else if (mode === "tokens") {
     const rows = days.map((d) => {
-      const u = sumUsage(flowRuns.filter((r) => r.started_at >= d.start && r.started_at < d.end).map((r) => r.usage));
-      return { ...d, value: u.cost_usd };
+      const u = sumUsage(inDay(flowRuns, d).map((r) => r.usage));
+      const cached = u.cache_read_tokens || 0;
+      const fresh = Math.max(0, (u.input_tokens || 0) - cached);
+      return { ...d, value: u.input_tokens, parts: [["seg-cached", cached], ["seg-fresh", fresh]], note: u.input_tokens ? `${Math.round((100 * cached) / u.input_tokens)}% from cache` : "" };
     });
-    const total = rows.reduce((n, d) => n + (d.value || 0), 0);
-    const any = rows.some((d) => d.value != null);
-    const money = (v) => (v >= 100 ? `$${Math.round(v)}` : v >= 10 ? `$${v.toFixed(1)}` : `$${v.toFixed(2)}`);
-    chart = valueBars(rows, { fmt: money, what: "spent", aria: "Spend per day for the last 14 days" });
-    sub = any ? `Last 14 days · $${total.toFixed(2)} reported by the agents` : "Last 14 days · no agent reported a cost";
-    legend = h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-spend" }), "Spend (USD, as reported)"));
+    const u = sumUsage(flowRuns.filter((r) => r.started_at >= days[0].start).map((r) => r.usage));
+    const sh = cacheShare(u);
+    chart = valueBars(rows, { fmt: compact, what: "input tokens", aria: `Input tokens per day for the last ${n} days`, onPick });
+    sub = u.input_tokens ? `Last ${n} days · ${compact(u.input_tokens)} in${sh != null ? `, ${Math.round(sh * 100)}% served from the prompt cache` : ""}` : `Last ${n} days · no tokens reported`;
+    legend = h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-cached" }), "From cache"), h("span", {}, h("i", { class: "l-fresh" }), "Fresh input"));
+  } else {
+    const rows = days.map((d) => {
+      const x = inDay(runs, d).filter((r) => r.status !== "running");
+      const okN = x.filter((r) => r.status === "done").length;
+      return { ...d, value: x.length ? okN / x.length : null, note: x.length ? `${okN} of ${x.length} done` : "" };
+    });
+    chart = valueBars(rows, { fmt: (v) => `${Math.round(v * 100)}%`, what: "done", aria: `Share of runs done per day for the last ${n} days`, onPick, max: 1 });
+    const fin = runs.filter((r) => r.started_at >= days[0].start && r.status !== "running");
+    sub = fin.length ? `Last ${n} days · ${Math.round((100 * fin.filter((r) => r.status === "done").length) / fin.length)}% of ${plural(fin.length, "finished run")} done` : `Last ${n} days · nothing finished`;
+    legend = h("div", { class: "legend" }, h("span", {}, h("i", { class: "l-value" }), "Share done"));
   }
   const toggle = h("div", { class: "segmented", role: "group", "aria-label": "Chart" },
-    [["runs", "Runs"], ["spend", "Spend"]].map(([key, label]) => h("button", {
+    [["runs", "Runs"], ["spend", "Spend"], ["tokens", "Tokens"], ["success", "Success"]].map(([key, label]) => h("button", {
       type: "button", "aria-pressed": String(mode === key),
       onClick: () => { ctx.state.chart = key; ctx.rerender(); },
     }, label)));
-  return h("section", { class: "section card chart-card" },
+  const range = h("div", { class: "segmented", role: "group", "aria-label": "Days" },
+    [[14, "14d"], [30, "30d"]].map(([k, label]) => h("button", { type: "button", "aria-pressed": String(n === k), onClick: () => { ctx.state.days = k; ctx.rerender(); } }, label)));
+  return h("section", { class: `section card chart-card days-${n}` },
     h("div", { class: "section-head" },
-      h("div", {}, h("h2", {}, "Activity"), h("p", { class: "section-sub" }, sub)),
-      h("div", { class: "chart-tools" }, legend, toggle)),
-    chart);
+      h("div", {}, h("h2", {}, icon("gauge", { size: 18, class: "ic-lead" }), "Activity"), h("p", { class: "section-sub" }, sub)),
+      h("div", { class: "chart-tools" }, toggle, range)),
+    chart,
+    h("div", { class: "chart-foot" }, legend, h("span", { class: "faint" }, "Click a day to list its runs")));
+}
+
+// ---------- why attempts failed, and where the money went ----------
+
+function failuresCard(all, now) {
+  const tally = failureTally(all.filter((r) => r.started_at >= now - 7 * DAY));
+  if (!tally.length) return null;
+  const total = tally.reduce((k, [, v]) => k + v, 0);
+  const issue = (kind) => (ISSUES[kind] ? kind : null);
+  return h("article", { class: "card side-card" },
+    h("div", { class: "section-head" },
+      h("div", {}, h("h2", {}, icon("retry", { size: 17, class: "ic-lead" }), "Why attempts failed"),
+        h("p", { class: "section-sub" }, `Last 7 days · ${plural(total, "failed attempt")}, retried or final`))),
+    hbars(tally.slice(0, 6).map(([kind, v]) => ({
+      label: kind, value: v, text: String(v), href: issue(kind) ? `#/runs?issue=${encodeURIComponent(kind)}&range=7d` : null,
+      aria: `${kind}: ${v} — show these runs`,
+    }))));
+}
+
+function spendCard(all, now) {
+  const by = new Map();
+  for (const r of all) {
+    if (isChain(r) || r.started_at < now - 7 * DAY || !r.usage || r.usage.cost_usd == null) continue;
+    by.set(r.flow, (by.get(r.flow) || 0) + r.usage.cost_usd);
+  }
+  if (!by.size) return null;
+  const rows = [...by.entries()].sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((k, [, v]) => k + v, 0);
+  return h("article", { class: "card side-card" },
+    h("div", { class: "section-head" },
+      h("div", {}, h("h2", {}, icon("coin", { size: 17, class: "ic-lead" }), "Spend by flow"),
+        h("p", { class: "section-sub" }, `Last 7 days · ${money(total)} across ${plural(rows.length, "flow")}`))),
+    hbars(rows.slice(0, 6).map(([flow, v]) => ({
+      label: flow, value: v, text: `${money(v)} · ${Math.round((100 * v) / (total || 1))}%`,
+      href: `#/runs?flow=${encodeURIComponent(flow)}&range=7d&sort=-cost`,
+    }))),
+    rows.length > 6 ? h("p", { class: "faint side-more" }, `+${rows.length - 6} more flows`) : null);
 }
 
 // ---------- chains ----------
@@ -146,7 +213,7 @@ function chainsCard(ctx, runs, now) {
 
   return h("article", { class: "card side-card chains-card" },
     h("div", { class: "section-head" },
-      h("div", {}, h("h2", {}, "Chains"), h("p", { class: "section-sub" }, `Last 7 days · ${plural(week.length, "chain")}`)),
+      h("div", {}, h("h2", {}, icon("link", { size: 17, class: "ic-lead" }), "Chains"), h("p", { class: "section-sub" }, `Last 7 days · ${plural(week.length, "chain")}`)),
       h("a", { href: "#/runs?kind=chain" }, "All chains →")),
     h("div", { class: "chain-stats" },
       stat("done", "complete", tally.done, "ok"),
@@ -164,7 +231,7 @@ function chainsCard(ctx, runs, now) {
           h("div", { class: "main" },
             h("div", { class: "line" }, h("a", { href: `#/runs/${r.id}` }, h("strong", {}, r.flow || "—")), chainRail(r),
               h("span", { class: "faint" }, chainState(r), " · ", since(r.started_at))),
-            h("div", { class: "cmd mini" }, h("span", { class: "prompt" }, "$"), h("code", {}, cmd), copyButton(cmd, "Copy"))));
+            cmdLine(cmd, { mini: true })));
       }))
       : h("div", { class: "all-clear" }, h("span", { class: "ok-mark", "aria-hidden": "true" }, "✓"),
         h("p", {}, tally.error || chains.some((r) => r.status === "error") ? "Every broken chain has been resumed." : "No broken chains.")),
@@ -180,7 +247,7 @@ function tagsCard(all, now) {
   const max = Math.max(1, ...shown.map((s) => s.runs));
   return h("article", { class: "card side-card tags-card" },
     h("div", { class: "section-head" },
-      h("div", {}, h("h2", {}, "Tags"), h("p", { class: "section-sub" }, `Last 7 days · ${plural(stats.length, "tag")} in use`)),
+      h("div", {}, h("h2", {}, icon("filter", { size: 17, class: "ic-lead" }), "Tags"), h("p", { class: "section-sub" }, `Last 7 days · ${plural(stats.length, "tag")} in use`)),
       h("span", { class: "faint" }, "runs · success · spend")),
     shown.length
       ? h("ul", { class: "tag-table" }, shown.map((s) => h("li", {},

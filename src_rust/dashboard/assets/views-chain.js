@@ -1,10 +1,16 @@
-// Chains: the link rail shown in run lists, and the chain page — each link,
-// what it handed to the next, where the chain broke and how to resume it.
+// Chains: the link rail shown in run lists, and the chain page — a pipeline
+// of its links (what each handed to the next, the conversation they shared,
+// the findings that travelled), where the chain broke and how to resume it.
 // A flow that failed is marked on its *node*; a handover that was refused
 // (missing/empty files, a failing link check) on the *connector* after it.
 
-import { h, pill, badge, since, copyButton, fmtDuration, fmtCost, fmtTokens, fmtAbs, basename, plural, tagChips, copy } from "./ui.js";
-import { isChain, isTop, costLimitMessage, tagsOf } from "./metrics.js";
+import {
+  h, pill, badge, since, copyButton, cmdLine, code, fmtDuration, fmtCost, fmtTokens, fmtCache, fmtAbs, basename, plural, tagChips, copy,
+  money, hbars,
+} from "./ui.js";
+import { isChain, isTop, costLimitMessage, tagsOf, chainTraits } from "./metrics.js";
+import { icon } from "./icons.js";
+import { katTrack, packetChip, openPacket, crossing, hasFindings, packetFromRoute } from "./views-kat.js";
 
 const LABEL = {
   ok: "ok", failed: "flow failed", broken: "handover refused", skipped: "not run",
@@ -43,7 +49,7 @@ export function chainRail(run) {
   links.forEach((l, i) => {
     if (i) {
       const prev = linkState(run, links[i - 1]);
-      parts.push(h("i", { class: `rail-line${prev === "broken" ? " is-broken" : prev === "ok" || prev === "reused" ? " is-ok" : ""}` }));
+      parts.push(h("i", { class: `rail-line${prev === "broken" ? " is-broken" : prev === "ok" || prev === "reused" ? " is-ok" : ""}${l.continued ? " is-thread" : ""}` }));
     }
     const s = linkState(run, l);
     parts.push(h("i", { class: `rail-node is-${s}`, title: `${i + 1}. ${l.flow}: ${LABEL[s] || s}` }));
@@ -141,43 +147,6 @@ function files(list) {
   return names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
 }
 
-function linkCard(run, l, i, n) {
-  const s = linkState(run, l);
-  const opts = [
-    l.brand ? `agent ${l.brand}` : null, l.model ? `model ${l.model}` : null,
-    ...Object.entries(l.vars || {}).map(([k, v]) => `${k}=${v}`),
-  ].filter(Boolean);
-  return h("article", { class: `card link-card is-${s}` },
-    h("div", { class: "link-head" },
-      h("span", { class: "link-num" }, String(i + 1)),
-      h("div", { class: "link-title" },
-        h("strong", {}, l.flow),
-        h("span", { class: "faint" }, (l.inputs || []).length ? `on ${files(l.inputs)}` : i === 0 ? "" : "on the previous link's files")),
-      h("span", { class: `link-state is-${s}` }, LABEL[s] || s),
-      h("span", { class: "link-meta num" },
-        s === "reused" ? "from the earlier run" : [fmtDuration(l.duration_ms || 0), " · ", fmtCost(l.usage)]),
-      l.run_id ? h("a", { class: "btn ghost small", href: `#/runs/${l.run_id}` }, "Open run →") : null),
-    opts.length ? h("div", { class: "chips link-opts" }, opts.map((o) => badge(o))) : null,
-    s === "failed" ? h("ul", { class: "problems" }, (l.problems || []).map((p) => h("li", {}, p))) : null,
-    s === "failed" && l.changed ? h("p", { class: "faint" }, "It changed its files before failing.") : null);
-}
-
-function connector(run, l, i, next) {
-  const s = linkState(run, l);
-  if (s === "broken") {
-    return h("div", { class: "handover is-broken", role: "note" },
-      h("span", { class: "handover-mark", "aria-hidden": "true" }, "✗"),
-      h("div", {},
-        h("strong", {}, next ? `Handover to ${next.flow} refused` : "Result refused"),
-        h("ul", { class: "problems" }, (l.problems || []).map((p) => h("li", {}, p)))));
-  }
-  if (s !== "ok" && s !== "reused") return h("div", { class: "handover is-idle", "aria-hidden": "true" });
-  return h("div", { class: "handover is-ok" },
-    h("span", { class: "handover-mark", "aria-hidden": "true" }, "↓"),
-    h("span", {}, `passes ${files(l.handover)} to `, h("strong", {}, next.flow)),
-    l.check ? badge(l.check_ok ? "check ok" : "check", l.check_ok ? "ok" : "", l.check) : null);
-}
-
 /** Notes added while the run ran (`auto note`), read-only: each one's
  *  level, status, and where and how it reached an agent. */
 export function liveNotes(run) {
@@ -186,13 +155,185 @@ export function liveNotes(run) {
   const tone = { delivered: "ok", waiting: "warn", "not delivered": "err" };
   const where = (d) => `${d.link != null ? `link ${d.link + 1}, ` : ""}unit ${d.unit + 1}: ${d.how}`;
   return h("section", { class: "section live-notes", "aria-label": "Live notes" },
-    h("div", { class: "section-head" }, h("h2", {}, "Live notes"), h("span", { class: "faint" }, "added with auto note while it ran")),
+    h("div", { class: "section-head" }, h("h2", {}, icon("info", { size: 17, class: "ic-lead ic-info" }), "Live notes"), h("span", { class: "faint" }, "added with auto note while it ran")),
     h("ul", { class: "live-notes-list" }, notes.map((n) => h("li", { class: "card live-note" },
       h("div", { class: "chips" }, h("strong", {}, `#${n.id}`), badge(n.level, "info"), badge(n.status, tone[n.status] || ""),
         n.file ? badge(basename(n.file), "", n.file) : null, n.from_agent ? badge("from an agent", "warn") : null,
         h("span", { class: "faint" }, since(n.added_at))),
       h("p", { class: "note-text" }, n.text),
       (n.deliveries || []).length ? h("p", { class: "note-went muted" }, n.deliveries.map(where).join(" · ")) : null))));
+}
+
+// ---------- the pipeline ----------
+//
+// One node per link, an edge between each pair: the files handed over,
+// the link's check, and the findings (KAT) packets crossing it. Links that
+// continued the previous link's conversation share one thread under them.
+// Horizontal on wide screens, stacked on narrow ones. Arrow keys move
+// between nodes; Enter or a click shows the link's details below.
+
+/** The link whose details show when none is picked: the running one,
+ *  else the one that broke, else the first. */
+function defaultLink(run) {
+  const links = run.chain || [];
+  const running = links.findIndex((l) => linkState(run, l) === "running");
+  if (running >= 0) return running;
+  const at = brokenAt(run);
+  return at ? at - 1 : 0;
+}
+
+function selectedLink(ctx, run) {
+  const n = Number(ctx.route.params.link);
+  return Number.isInteger(n) && n >= 1 && n <= (run.chain || []).length ? n - 1 : defaultLink(run);
+}
+
+/** Link summaries (agent, model) from the link's own run, when listed. */
+function linkRun(ctx, l) {
+  return l.run_id ? ctx.data.runs.find((r) => r.id === l.run_id) : null;
+}
+
+function pipeline(ctx, run, sel) {
+  const links = run.chain || [];
+  // Animate the nodes in once per chain page, never on the live re-renders.
+  const intro = !ctx.state.intro.has(run.id);
+  ctx.state.intro.add(run.id);
+  const resumeAt = run.resumed_from ? links.findIndex((l) => !l.reused) : -1;
+  const pick = (i) => ctx.setParams({ ...ctx.route.params, link: String(i + 1) });
+  const parts = [];
+  links.forEach((l, i) => {
+    const s = linkState(run, l);
+    const lr = linkRun(ctx, l);
+    const brand = (lr && lr.brand) || l.brand;
+    const model = l.model || (lr && lr.meta && lr.meta.model);
+    const next = links[i + 1];
+    const thread = [l.continued ? "thr-in" : "", next && next.continued ? "thr-out" : ""].filter(Boolean).join(" ");
+    parts.push(h("button", {
+      class: `pl-node is-${s}${i === sel ? " is-sel" : ""}${thread ? ` ${thread}` : ""}${i === resumeAt ? " is-resume-start" : ""}`,
+      type: "button", id: `pl-node-${i}`, dataset: { link: String(i) }, tabindex: i === sel ? "0" : "-1",
+      css: intro ? { "--d": `${i * 70}ms` } : null,
+      "aria-pressed": String(i === sel),
+      "aria-label": `Link ${i + 1} of ${links.length}: ${l.flow}, ${LABEL[s] || s}${brand ? `, ${brand}` : ""}${l.continued ? ", continues the previous conversation" : ""}`,
+      title: [`${i + 1}. ${l.flow}: ${LABEL[s] || s}`, brand && `agent ${brand}${model ? ` · ${model}` : ""}`,
+        l.continued && "continued the previous link's conversation", (l.problems || [])[0]].filter(Boolean).join("\n"),
+      onClick: () => pick(i),
+      onKeydown: (e) => {
+        const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (dir == null) return;
+        const to = document.getElementById(`pl-node-${Math.max(0, Math.min(links.length - 1, i + dir))}`);
+        if (to) { to.focus(); e.preventDefault(); e.stopPropagation(); }
+      },
+    },
+      i === resumeAt ? h("span", { class: "pl-flag" }, icon("flag", { size: 12 }), "resumed here") : null,
+      h("span", { class: "pl-top" }, h("span", { class: "pl-num num" }, String(i + 1)), h("span", { class: `pl-state is-${s}` }, s === "running" ? h("span", { class: "spin", "aria-hidden": "true" }) : null, LABEL[s] || s)),
+      h("span", { class: "pl-name" }, l.flow),
+      h("span", { class: "pl-agent" }, brand ? [icon("agents", { size: 12 }), brand] : h("span", { class: "faint" }, "agent —"), model ? h("span", { class: "faint" }, ` · ${model}`) : null),
+      h("span", { class: "pl-figs num" }, s === "reused" ? "kept from the earlier run"
+        : s === "running" && lr ? [since(lr.started_at, "elapsed"), " · ", fmtCost(lr.usage)]
+          : s === "skipped" || s === "pending" ? "—" : `${fmtDuration(l.duration_ms || 0)} · ${fmtCost(l.usage)}`),
+      l.continued ? h("span", { class: "pl-thread", title: "Same agent conversation as the link before" }, icon("thread", { size: 12 }), "same conversation") : null,
+      thread ? h("span", { class: "pl-band", "aria-hidden": "true" }) : null));
+    if (next) parts.push(edge(ctx, run, l, i, next));
+    else if (s === "broken") parts.push(edge(ctx, run, l, i, null));
+  });
+  const anyThread = links.some((l) => l.continued);
+  const anyKat = links.some((l) => l.findings || (l.kat != null && l.kat !== false));
+  return h("section", { class: "section card pipeline-card", "aria-label": "Pipeline" },
+    h("div", { class: "section-head" },
+      h("div", {}, h("h2", {}, icon("flows", { size: 18, class: "ic-lead" }), "Pipeline"),
+        h("p", { class: "section-sub" }, `${plural(links.length, "link")} · ${chainState(run)} · pick a link for its details`)),
+      h("div", { class: "legend" },
+        h("span", {}, icon("file", { size: 13 }), "handed over"),
+        anyThread ? h("span", {}, h("i", { class: "l-thread" }), "one conversation") : null,
+        anyKat ? h("span", {}, icon("packet", { size: 13 }), "findings") : null)),
+    h("div", { class: `pipeline${intro ? " intro" : ""}`, role: "group", "aria-label": `Links of ${run.flow}` }, parts));
+}
+
+/** What passes from link `i` to the next: files, check, findings. */
+function edge(ctx, run, l, i, next) {
+  const s = linkState(run, l);
+  const ok = s === "ok" || s === "reused";
+  const thread = next && next.continued;
+  const crossing = crossingPackets(ctx, run, i);
+  const own = packetChip(ctx, run, i);
+  const carried = crossing.filter((c) => !c.made).map((c) => h("button", {
+    class: "packet-chip is-carried", type: "button", title: `Link ${c.from + 1}'s findings, carried on: the links since changed nothing`,
+    "aria-label": `Open link ${c.from + 1}'s findings, carried past this link`, onClick: () => openPacket(ctx, run, c.from),
+  }, icon("packet", { size: 12 }), `from ${c.from + 1}`));
+  const state = s === "broken" ? "is-broken" : ok ? "is-ok" : "is-idle";
+  return h("div", { class: `pl-edge ${state}${thread ? " is-thread" : ""}`, role: "presentation" },
+    h("span", { class: "pl-line", "aria-hidden": "true" }),
+    h("div", { class: "pl-cargo" },
+      s === "broken" ? h("span", { class: "pl-refused", title: (l.problems || []).join("\n") }, icon("x", { size: 13 }), next ? "handover refused" : "result refused")
+        : ok && (l.handover || []).length ? h("span", { class: "pl-files", title: (l.handover || []).join("\n") }, icon("file", { size: 13 }), (l.handover || []).length === 1 ? basename(l.handover[0]) : `${l.handover.length} files`) : null,
+      l.check && ok ? h("span", { class: `pl-check${l.check_ok ? " is-ok" : ""}`, title: `Check: ${l.check}` }, l.check_ok ? "✓" : "·", " check") : null,
+      own, carried));
+}
+
+function crossingPackets(ctx, run, i) {
+  return crossing(ctx, run, i);
+}
+
+// ---------- one link's details ----------
+
+function linkDetails(ctx, run, i) {
+  const l = (run.chain || [])[i];
+  if (!l) return null;
+  const s = linkState(run, l);
+  const lr = linkRun(ctx, l);
+  const brand = (lr && lr.brand) || l.brand;
+  const model = l.model || (lr && lr.meta && lr.meta.model);
+  const usage = s === "running" && lr ? lr.usage : l.usage;
+  const k = ctx.kat && ctx.kat.id === run.id && ctx.kat.links[i];
+  const received = (k && k.received) || [];
+  const convo = l.continued ? "continued the previous link's conversation"
+    : l.session === "continue" ? (s === "ok" || s === "failed" || s === "broken" ? "asked to continue, but its agent started a new one" : "will continue the previous link's conversation")
+      : i ? "a new conversation" : "the first conversation";
+  const kv = (label, value) => (value == null || value === "" ? null : h("div", { class: "kv" }, h("span", { class: "label" }, label), h("div", { class: "v" }, value)));
+  return h("section", { class: `card link-detail is-${s}`, "aria-label": `Link ${i + 1} details` },
+    h("div", { class: "link-head" },
+      h("span", { class: "link-num" }, String(i + 1)),
+      h("div", { class: "link-title" }, h("strong", {}, l.flow),
+        h("span", { class: "faint" }, (l.inputs || []).length ? `on ${files(l.inputs)}` : i === 0 ? "" : "on the previous link's files")),
+      h("span", { class: `link-state is-${s}` }, LABEL[s] || s),
+      l.run_id ? h("a", { class: "btn small", href: `#/runs/${l.run_id}` }, "Open its run", icon("arrow", { size: 13 })) : null),
+    s === "failed" || s === "broken" ? h("ul", { class: "problems" }, (l.problems || []).map((p) => h("li", {}, p))) : null,
+    s === "failed" && l.changed ? h("p", { class: "faint" }, "It changed its files before failing.") : null,
+    h("div", { class: "kv-grid" },
+      kv("Agent", brand ? [brand, model ? h("span", { class: "faint" }, ` · ${model}`) : null] : null),
+      kv("Conversation", h("span", {}, l.continued ? icon("thread", { size: 13, class: "ic-lead" }) : null, convo)),
+      kv(s === "running" ? "Running for" : "Duration", s === "reused" ? "kept from the earlier run" : s === "running" && lr ? since(lr.started_at, "elapsed") : s === "pending" || s === "skipped" ? null : fmtDuration(l.duration_ms || 0)),
+      kv("Cost", s === "reused" || s === "pending" || s === "skipped" ? null : fmtCost(usage)),
+      kv("Tokens", s === "reused" || s === "pending" || s === "skipped" ? null : [fmtTokens(usage), fmtCache(usage) ? h("span", { class: "faint" }, ` · ${fmtCache(usage)}`) : null]),
+      kv("Handed over", (l.handover || []).length ? h("span", { class: "mono", title: l.handover.join("\n") }, files(l.handover)) : null),
+      kv("Check", l.check ? h("span", {}, h("code", {}, l.check), " ", l.check_ok == null ? null : l.check_ok ? badge("passed", "ok") : badge("failed", "err")) : null),
+      kv("Changed", l.untouched ? "nothing (findings made before it travel on)" : l.changed === false ? "none of its input files" : l.changed ? "its files" : null),
+      kv("Options", Object.keys(l.vars || {}).length ? h("span", { class: "chips" }, Object.entries(l.vars).map(([k2, v]) => badge(`${k2}=${v}`))) : null),
+      kv("Findings", l.findings || (l.kat != null && l.kat !== false) ? h("span", { class: "chips" }, packetChip(ctx, run, i) || badge("none yet"),
+        l.findings && l.findings.bytes ? h("span", { class: "faint num" }, `${(l.findings.bytes / 1024).toFixed(1)} of ${(l.findings.max_bytes / 1024).toFixed(1)} KB`) : null) : null),
+      kv("Received", received.length ? h("span", { class: "chips" }, received.map((r) => h("button", { class: "packet-chip is-plain", type: "button", onClick: () => openPacket(ctx, run, r.from) },
+        icon("packet", { size: 12 }), `link ${r.from + 1}'s findings${r.through ? " (carried on)" : ""}`))) : null)));
+}
+
+/** Where the money went: cost per link and per agent. */
+function chainCost(ctx, run) {
+  const links = run.chain || [];
+  const rows = links.map((l, i) => {
+    const lr = linkRun(ctx, l);
+    const u = linkState(run, l) === "running" && lr ? lr.usage : l.usage;
+    return { i, l, cost: u && u.cost_usd, brand: (lr && lr.brand) || l.brand };
+  }).filter((r) => r.cost != null && r.cost > 0 && !r.l.reused);
+  if (rows.length < 2) return null;
+  const byBrand = new Map();
+  for (const r of rows) byBrand.set(r.brand || "?", (byBrand.get(r.brand || "?") || 0) + r.cost);
+  const total = rows.reduce((n, r) => n + r.cost, 0);
+  const sorted = [...rows].sort((a, b) => b.cost - a.cost);
+  return h("section", { class: "section duo" },
+    h("article", { class: "card side-card" },
+      h("div", { class: "section-head" }, h("div", {}, h("h2", {}, icon("coin", { size: 17, class: "ic-lead" }), "Cost by link"), h("p", { class: "section-sub" }, `${money(total)} across ${plural(rows.length, "link")} that ran here`))),
+      hbars(sorted.map((r) => ({ label: `${r.i + 1}. ${r.l.flow}`, value: r.cost, text: money(r.cost), href: r.l.run_id ? `#/runs/${r.l.run_id}` : null })))),
+    h("article", { class: "card side-card" },
+      h("div", { class: "section-head" }, h("div", {}, h("h2", {}, icon("agents", { size: 17, class: "ic-lead" }), "Cost by agent"), h("p", { class: "section-sub" }, "as each agent reported it"))),
+      hbars([...byBrand.entries()].sort((a, b) => b[1] - a[1]).map(([b, v]) => ({ label: b, value: v, text: `${money(v)} · ${Math.round((100 * v) / total)}%` })))));
 }
 
 export function chainView(ctx, run, rerun, fact) {
@@ -202,9 +343,12 @@ export function chainView(ctx, run, rerun, fact) {
   const ok = links.filter((l) => l.status === "ok").length;
   const duration = (run.finished_at || now) - run.started_at;
   const resume = resumeCommand(run);
-  const last = links[n - 1];
   const at = brokenAt(run);
   const refused = at && links[at - 1].status === "broken";
+  const sel = selectedLink(ctx, run);
+  const tab = ctx.route.params.tab || "links";
+  packetFromRoute(ctx, run);
+  const traits = chainTraits(run);
 
   const capped = capCallout(run, rerun);
   const cap = capGauge(run);
@@ -213,46 +357,47 @@ export function chainView(ctx, run, rerun, fact) {
 
   const hero = h("section", { class: "card hero" },
     h("div", { class: "hero-top" },
-      h("div", {},
-        h("span", { class: "eyebrow" }, "Chain"),
-        h("h1", {}, run.flow || "—", pill(run.status, true), badge(chainState(run), at ? "err" : run.status === "done" ? "ok" : "")),
+      h("div", { class: "hero-title" },
+        h("span", { class: "eyebrow" }, run.resumed_from ? "Resumed chain" : "Chain"),
+        h("h1", {}, run.flow || "—", pill(run.status, true), run.status === "running" ? null : badge(chainState(run), at ? "err" : run.status === "done" ? "ok" : "")),
         desc ? h("p", { class: "desc" }, desc) : null,
         tagChips(run.tags, { large: true })),
-      h("div", { class: "chips" },
-        h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-chain-${run.id}.json` }, "Download JSON"),
+      h("div", { class: "chips hero-actions" },
+        h("a", { class: "btn", href: `#/compare?a=${encodeURIComponent(run.id)}` }, icon("compare", { size: 15 }), "Compare"),
+        h("a", { class: "btn", href: `/api/runs/${run.id}/raw`, download: `auto-chain-${run.id}.json` }, icon("download", { size: 15 }), "JSON"),
         copyButton(run.id, "Copy id"))),
-    h("div", { class: "rail-big" }, chainRail(run)),
     h("div", { class: "facts" },
       fact("Started", h("span", { title: fmtAbs(run.started_at) }, since(run.started_at))),
       fact(run.status === "running" ? "Running for" : "Duration", run.status === "running" ? since(run.started_at, "elapsed") : fmtDuration(duration)),
       fact("Links", `${ok} ok / ${n}`),
-      fact("Tokens", fmtTokens(run.usage)),
+      fact("Tokens", [fmtTokens(run.usage), fmtCache(run.usage) ? h("span", { class: "fact-sub" }, fmtCache(run.usage)) : null]),
       cap ? fact("Spend / cap", cap) : fact("Cost", fmtCost(run.usage)),
-      fact("Source", badge(run.source || "cli"))),
-    h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, rerun), copyButton(rerun, "Copy")),
-    run.resumed_from ? h("div", { class: "alert info" }, h("span", {}, "Resumed from ", runLink(ctx.data.runs, run.resumed_from, "an earlier run"),
+      traits.continued ? fact("Conversations", `${n - traits.continued} for ${plural(n, "link")}`) : fact("Source", badge(run.source || "cli"))),
+    cmdLine(rerun),
+    run.resumed_from ? h("div", { class: "alert info" }, icon("info", { size: 16 }), h("span", {}, "Resumed from ", runLink(ctx.data.runs, run.resumed_from, "an earlier run"),
       " — reused links weren't run (or paid for) again.")) : null,
-    run.resumed_by ? h("div", { class: "alert info" }, h("span", {}, "This chain was resumed: ", runLink(ctx.data.runs, run.resumed_by, "see how it went →"))) : null,
-    run.error && !capped ? h("div", { class: "alert err", role: "alert" },
-      h("strong", {}, at ? `Broken at link ${at} (${links[at - 1].flow})` : "Error"),
-      h("span", {}, at ? (links[at - 1].problems || []).join("; ") || run.error : run.error)) : null,
-    run.status === "interrupted" ? h("div", { class: "alert warn" },
+    run.resumed_by ? h("div", { class: "alert info" }, icon("info", { size: 16 }), h("span", {}, "This chain was resumed: ", runLink(ctx.data.runs, run.resumed_by, "see how it went →"))) : null,
+    run.error && !capped ? h("div", { class: "alert err", role: "alert" }, icon("alert", { size: 16 }),
+      h("div", { class: "alert-body" }, h("strong", {}, at ? `Broken at link ${at} (${links[at - 1].flow}) ` : "Error "),
+        h("span", {}, at ? (links[at - 1].problems || []).join("; ") || run.error : run.error))) : null,
+    run.status === "interrupted" ? h("div", { class: "alert warn" }, icon("alert", { size: 16 }),
       "The chain stopped reporting before it finished (closed terminal, crash or Ctrl+C).") : null,
     capped,
     resume && !capped ? h("div", { class: "resume" },
       h("p", {}, `Fix it, then continue from link ${at || links.findIndex((l) => l.status !== "ok") + 1}${at > 1 ? " — earlier links are kept" : ""}:`),
-      h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, resume), copyButton(resume, "Copy")),
+      cmdLine(resume),
       refused ? h("p", { class: "faint" }, "Fixed the files by hand? Check them without running the agent again: ",
         h("code", {}, `${resume} --recheck`)) : null) : null);
 
-  const body = h("section", { class: "section chain-links" },
-    h("div", { class: "section-head" }, h("h2", {}, "Links"), h("span", { class: "faint" },
-      last && linkState(run, last) === "ok" ? `result: ${files(last.handover)}` : "")),
-    links.map((l, i) => [linkCard(run, l, i, n),
-      i + 1 < n ? connector(run, l, i, links[i + 1])
-        : linkState(run, l) === "broken" ? connector(run, l, i, null) : null]));
+  const tabs = [["links", "Links"], hasFindings(run) ? ["findings", "Findings"] : null, ["raw", "Raw JSON"]].filter(Boolean);
+  const subtabs = h("div", { class: "subtabs", role: "tablist" }, tabs.map(([key, label]) =>
+    h("button", { type: "button", role: "tab", "aria-selected": String(tab === key), onClick: () => ctx.setParams({ ...ctx.route.params, tab: key === "links" ? undefined : key }) },
+      label, key === "findings" ? h("span", { class: "tab-count" }, String(links.filter((l) => l.findings).length || "")) : null)));
+  const body = tab === "raw" ? code(JSON.stringify(run, null, 2), { wrap: false, key: `${run.id}:raw` })
+    : tab === "findings" ? katTrack(ctx, run)
+      : h("div", {}, linkDetails(ctx, run, sel), chainCost(ctx, run));
 
   return h("div", {},
     h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#/runs" }, "Runs"), h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", {}, run.flow || "—"), h("span", { class: "faint mono crumb-id" }, run.id)),
-    hero, liveNotes(run), body);
+    hero, pipeline(ctx, run, sel), liveNotes(run), subtabs, body);
 }

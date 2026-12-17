@@ -73,6 +73,31 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/handover.css"),
     ),
     (
+        "/assets/chain.css",
+        "text/css; charset=utf-8",
+        include_str!("assets/chain.css"),
+    ),
+    (
+        "/assets/compare.css",
+        "text/css; charset=utf-8",
+        include_str!("assets/compare.css"),
+    ),
+    (
+        "/assets/icons.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/icons.js"),
+    ),
+    (
+        "/assets/views-kat.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-kat.js"),
+    ),
+    (
+        "/assets/views-compare.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-compare.js"),
+    ),
+    (
         "/assets/logo.svg",
         "image/svg+xml",
         include_str!("../../assets/logo.svg"),
@@ -202,6 +227,32 @@ mod tests {
             route(&get("/assets/handover.css"), &s).content_type,
             "text/css; charset=utf-8"
         );
+        for js in ["icons", "views-kat", "views-compare"] {
+            let r = route(&get(&format!("/assets/{js}.js")), &s);
+            assert_eq!(
+                (r.status, r.content_type),
+                (200, "text/javascript; charset=utf-8")
+            );
+        }
+        for css in ["chain", "compare"] {
+            assert_eq!(
+                route(&get(&format!("/assets/{css}.css")), &s).status,
+                200
+            );
+        }
+        // Every script and stylesheet the page loads is served.
+        let index = include_str!("assets/index.html");
+        for part in index.split('"').filter(|p| p.starts_with("/assets/")) {
+            assert_eq!(route(&get(part), &s).status, 200, "{part}");
+        }
+        // And every module a script imports.
+        for (_, _, body) in ASSETS.iter().filter(|(p, _, _)| p.ends_with(".js")) {
+            for module in body.split("from \"./").skip(1) {
+                let name = module.split('"').next().unwrap();
+                let path = format!("/assets/{name}");
+                assert_eq!(route(&get(&path), &s).status, 200, "{path}");
+            }
+        }
     }
 
     #[test]

@@ -1,10 +1,14 @@
 // auto dashboard — app shell: routing (#/view?params), live polling with
 // back-off, rendering, theme, keyboard shortcuts and finish notifications.
 
-import { h, toast, tickTimes, plural } from "./ui.js";
+import { h, toast, tickTimes, plural, copy } from "./ui.js";
+import { icon } from "./icons.js";
 import { runsView, flowsView, agentsView } from "./views-list.js";
 import { overview } from "./views-overview.js";
-import { runView } from "./views-run.js";
+import { runView, rerunCommand } from "./views-run.js";
+import { resumeCommand, flowResumeCommand } from "./views-chain.js";
+import { hasFindings } from "./views-kat.js";
+import { compareView, defaultPartner } from "./views-compare.js";
 import { handoversView, handoverView, needingAttention } from "./views-handover.js";
 
 const FAST = 2000;   // while anything runs
@@ -17,22 +21,28 @@ const ctx = {
   flows: null,
   agents: null,
   run: null,          // the run shown in the detail view
+  kat: null,          // /api/runs/<id>/kat for the chain shown
+  cmp: { a: null, b: null }, // full records of the two runs compared
   handovers: null,    // /api/handovers
   handover: null,     // the handover shown in its own page
   route: { view: "overview", params: {}, id: null },
   // selId: the run selected with j/k (by id, so it survives re-renders and
   // expanded chains); open: chains expanded in Runs; chart: runs or spend.
-  state: { limit: 50, selId: null, visible: [], expanded: new Set(), collapsed: new Set(), open: new Set(), chart: "runs", searchTimer: 0 },
+  // intro: chain pages whose pipeline has played its entrance already;
+  // marked: runs picked with x in Runs, to compare.
+  state: { limit: 50, selId: null, visible: [], expanded: new Set(), collapsed: new Set(), open: new Set(), chart: "runs", days: 14, searchTimer: 0, intro: new Set(), marked: [] },
   navigate(hash) { if (location.hash !== hash) location.hash = hash; else render(); },
   setParams(params) {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
     const base = ctx.route.id ? `#/${ctx.route.view === "handover" ? "handovers" : "runs"}/${ctx.route.id}` : `#/${ctx.route.view}`;
+    const before = ctx.route.view === "compare" ? `${ctx.route.params.a}|${ctx.route.params.b}` : "";
     const next = qs.toString() ? `${base}?${qs}` : base;
     history.replaceState(null, "", next);
     parseRoute();
     ctx.state.limit = 50;
     ctx.state.selId = null; // the list is a different one now
     render();
+    if (ctx.route.view === "compare" && `${ctx.route.params.a}|${ctx.route.params.b}` !== before) refreshSoon();
   },
   rerender() { render(); },
 };
@@ -44,6 +54,8 @@ let backTo = "#/runs";    // where Esc returns from a run (keeps filters)
 let backToHo = "#/handovers";
 let lastRunsText = "";
 let lastRunText = "";
+let lastKatText = "";
+let lastCmpText = "";
 let lastHosText = "", lastHoText = "", hosAt = 0;
 let failures = 0;
 let timer = 0;
@@ -63,7 +75,7 @@ function parseRoute() {
   } else if (parts[0] === "handovers" && parts[1]) {
     ctx.route = { view: "handover", params, id: decodeURIComponent(parts[1]) };
   } else {
-    const view = ["overview", "runs", "flows", "agents", "handovers"].includes(parts[0]) ? parts[0] : "overview";
+    const view = ["overview", "runs", "flows", "agents", "handovers", "compare"].includes(parts[0]) ? parts[0] : "overview";
     ctx.route = { view, params, id: null };
   }
 }
@@ -76,8 +88,8 @@ window.addEventListener("hashchange", (e) => {
   if (ctx.route.view === "handover" && from && !from.startsWith("#/handovers/")) backToHo = from.startsWith("#/runs/") ? "#/handovers" : from;
   ctx.state.selId = null;
   if (ctx.route.id && `${ctx.route.view}:${ctx.route.id}` !== before) {
-    ctx.run = null; lastRunText = ""; ctx.handover = null; lastHoText = ""; refresh();
-  }
+    ctx.run = null; lastRunText = ""; ctx.handover = null; lastHoText = ""; ctx.kat = null; lastKatText = ""; refresh();
+  } else if (ctx.route.view === "compare") refreshSoon();
   render();
   document.getElementById("view").focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -131,6 +143,34 @@ async function refresh() {
         }
       }
     }
+    // A chain's findings (KAT), with the chain, while its page is open.
+    if (ctx.route.view === "run" && ctx.run && ctx.run.id === ctx.route.id && ctx.run.kind === "chain" && hasFindings(ctx.run)) {
+      const wanted = ctx.route.id;
+      const res = await getJson(`/api/runs/${encodeURIComponent(wanted)}/kat`);
+      if (ctx.route.id === wanted && typeof res === "string" && stable(res) !== stable(lastKatText)) {
+        lastKatText = res;
+        ctx.kat = JSON.parse(res);
+        changed = true;
+      }
+    }
+    // Compare: B defaults to the previous run of A's flow; both in full.
+    if (ctx.route.view === "compare") {
+      const p = ctx.route.params;
+      if (p.a && !p.b) {
+        const b = defaultPartner(ctx.data.runs, p.a);
+        if (b) { history.replaceState(null, "", `#/compare?a=${encodeURIComponent(p.a)}&b=${encodeURIComponent(b)}`); parseRoute(); changed = true; }
+      }
+      const { a, b } = ctx.route.params;
+      if (a && b) {
+        const [ra, rb] = await Promise.all([getJson(`/api/runs/${encodeURIComponent(a)}`), getJson(`/api/runs/${encodeURIComponent(b)}`)]);
+        const text = `${typeof ra === "string" ? stable(ra) : "-"}|${typeof rb === "string" ? stable(rb) : "-"}`;
+        if (text !== lastCmpText) {
+          lastCmpText = text;
+          ctx.cmp = { a: typeof ra === "string" ? JSON.parse(ra) : null, b: typeof rb === "string" ? JSON.parse(rb) : null };
+          changed = true;
+        }
+      }
+    }
     // Handovers: every poll where they're shown, else now and then (the
     // tab's attention count).
     const view = ctx.route.view;
@@ -172,7 +212,7 @@ async function refresh() {
   } catch (err) {
     failures += 1;
     setLive("offline");
-    banner(`The dashboard server is not responding — retrying. If you closed auto, run \`auto dashboard\` again.`);
+    banner(`The dashboard server is not responding — retrying. If you closed auto, run \`auto dashboard\` again.`, true);
   } finally {
     inFlight = false;
   }
@@ -218,15 +258,18 @@ function setLive(mode) {
   else text.textContent = ctx.data.counts.running ? `Live · ${ctx.data.counts.running} running` : "Live";
 }
 
-function banner(message) {
+function banner(message, retry = false) {
   const el = document.getElementById("banner");
   el.hidden = !message;
-  el.textContent = message || "";
+  el.replaceChildren();
+  if (!message) return;
+  el.append(icon("alert", { size: 16 }), h("span", { class: "banner-text" }, message),
+    retry ? h("button", { class: "btn small", type: "button", onClick: () => refresh() }, icon("refresh", { size: 13 }), "Retry now") : null);
 }
 
 function chrome() {
   for (const a of document.querySelectorAll(".tabs a")) {
-    const active = a.dataset.tab === (ctx.route.view === "run" ? "runs" : ctx.route.view === "handover" ? "handovers" : ctx.route.view);
+    const active = a.dataset.tab === (ctx.route.view === "run" || ctx.route.view === "compare" ? "runs" : ctx.route.view === "handover" ? "handovers" : ctx.route.view);
     a.setAttribute("aria-selected", String(active));
     a.tabIndex = active ? 0 : -1;
   }
@@ -292,13 +335,20 @@ function paint() {
   const scroll = window.scrollY;
 
   let node;
-  if (!loaded) node = h("div", {}, h("div", { class: "skeleton sk-kpi" }), h("div", { class: "section" }, h("div", { class: "skeleton sk-row" }), h("div", { class: "skeleton sk-row" })));
+  if (!loaded) {
+    node = h("div", { class: "loading", "aria-busy": "true", "aria-label": "Loading runs" },
+      h("div", { class: "skeleton sk-head" }),
+      h("div", { class: "grid grid-kpi" }, [0, 1, 2, 3].map(() => h("div", { class: "skeleton sk-kpi" }))),
+      h("div", { class: "section skeleton sk-chart" }),
+      h("div", { class: "section" }, [0, 1, 2, 3].map(() => h("div", { class: "skeleton sk-row" }))));
+  }
   else if (ctx.route.view === "run") node = runView(ctx, ctx.run);
   else if (ctx.route.view === "runs") node = runsView(ctx);
   else if (ctx.route.view === "flows") { node = flowsView(ctx); if (!ctx.flows) refreshSoon(); }
   else if (ctx.route.view === "agents") { node = agentsView(ctx); if (!ctx.agents) refreshSoon(); }
   else if (ctx.route.view === "handovers") { node = handoversView(ctx); if (!ctx.handovers) refreshSoon(); }
   else if (ctx.route.view === "handover") node = handoverView(ctx, ctx.handover);
+  else if (ctx.route.view === "compare") node = compareView(ctx);
   else node = overview(ctx);
 
   view.replaceChildren(node);
@@ -326,7 +376,7 @@ function applyTheme(theme) {
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
   const btn = document.getElementById("theme");
-  btn.replaceChildren(h("span", { class: `theme-glyph is-${theme}`, "aria-hidden": "true" }),
+  btn.replaceChildren(icon(theme === "dark" ? "moon" : theme === "light" ? "sun" : "auto", { size: 15 }),
     h("span", { class: "theme-text" }, theme === "dark" ? "Dark" : theme === "light" ? "Light" : "Auto"));
   btn.setAttribute("aria-label", `Theme: ${theme === "system" ? "auto" : theme} (change)`);
   try { localStorage.setItem("auto-theme", theme); } catch { /* private mode */ }
@@ -392,6 +442,26 @@ document.addEventListener("keydown", (e) => {
       }
       break;
     }
+    case "x": {
+      // Compare: from a run's page, with the previous run of its flow; in
+      // Runs, mark the selected row (two marked open the comparison).
+      if (ctx.route.view === "run" && ctx.route.id) { ctx.navigate(`#/compare?a=${encodeURIComponent(ctx.route.id)}`); e.preventDefault(); break; }
+      const id = ctx.state.selId || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
+      if (!id || ctx.route.view !== "runs") break;
+      const m = ctx.state.marked;
+      if (m.includes(id)) m.splice(m.indexOf(id), 1); else m.push(id);
+      if (m.length >= 2) { const [a, b] = m.splice(0, 2); ctx.navigate(`#/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`); } else { toast(m.length ? "Marked — pick one more with x to compare" : "Unmarked", "info", 1800); render(); }
+      e.preventDefault();
+      break;
+    }
+    case "c": {
+      // Copy what continues this run, else what runs it again.
+      if (ctx.route.view !== "run" || !ctx.run || ctx.run.missing) break;
+      const cmd = resumeCommand(ctx.run) || flowResumeCommand(ctx.run) || rerunCommand(ctx.run);
+      copy(cmd, `Copied: ${cmd.length > 60 ? `${cmd.slice(0, 57)}…` : cmd}`);
+      e.preventDefault();
+      break;
+    }
     case "r": refresh().then((ok) => { if (ok) toast("Refreshed", "info", 1200); }); break;
     case "T": if (e.shiftKey) cycleTheme(); break;
     case "?": dialog.showModal(); e.preventDefault(); break;
@@ -418,6 +488,10 @@ document.querySelector(".skip").addEventListener("click", (e) => {
   e.preventDefault();
   document.getElementById("view").focus();
 });
+// Line icons on the tabs and the help button.
+const TAB_ICONS = { overview: "overview", runs: "runs", flows: "flows", agents: "agents", handovers: "handover" };
+for (const a of document.querySelectorAll(".tabs a")) a.prepend(icon(TAB_ICONS[a.dataset.tab] || "info", { size: 15 }));
+document.getElementById("help").append(icon("keyboard", { size: 16 }));
 document.getElementById("help").addEventListener("click", () => { const d = document.getElementById("shortcuts"); if (!d.open) d.showModal(); });
 document.getElementById("shortcuts-close").addEventListener("click", () => document.getElementById("shortcuts").close());
 document.getElementById("theme").addEventListener("click", cycleTheme);
