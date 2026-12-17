@@ -5,12 +5,13 @@
 
 import {
   h, pill, badge, progress, empty, since, fmtDuration, fmtTokens, fmtCost, fmtAbs, plural, basename,
-  copyButton, tagChips,
+  copyButton, cmdLine, tagChips, cacheShare,
 } from "./ui.js";
 import {
   DAY, isChain, isTop, runDuration, median, sumUsage, runBrands, linkRunsByChain, tagsOf, allTags,
-  costLimitMessage,
+  costLimitMessage, dayRange, ISSUES, chainTraits,
 } from "./metrics.js";
+import { icon } from "./icons.js";
 import { chainRail, chainState, linkState, brokenAt, resumeCommand } from "./views-chain.js";
 
 // ---------- the run table ----------
@@ -51,7 +52,7 @@ function flowCell(ctx, run, opts) {
         onClick: (e) => { e.stopPropagation(); toggleChain(ctx, run.id); },
       }) : null,
       h("div", { class: "cell-main" },
-        h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"), fromBadge, capBadge),
+        h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), " ", badge("chain", "accent"), fromBadge, capBadge, traitBadges(run)),
         h("span", { class: "desc chain-desc" }, chainRail(run), h("span", {}, chainState(run)),
           run.resumed_by ? h("span", { class: "faint" }, "· resumed") : null),
         tags));
@@ -59,10 +60,20 @@ function flowCell(ctx, run, opts) {
   return h("div", { class: "cell-flow" },
     h("div", { class: "cell-title" }, h("strong", {}, run.flow || "—"), run.kind === "compare" ? [" ", badge("compare", "info")] : null,
       run.parent ? [" ", badge(`link ${(run.link || 0) + 1}`, "", "part of a chain")] : null, fromBadge, capBadge,
+      run.meta && run.meta.batch > 1 ? [" ", badge(`batch ${run.meta.batch}`, "", `--batch ${run.meta.batch}: each agent got up to ${run.meta.batch} files`)] : null,
       // Like a chain's "· resumed": taken care of by a later run.
       run.resumed_by ? h("span", { class: "faint", title: `Resumed by run ${run.resumed_by}` }, "· resumed") : null),
     run.description ? h("span", { class: "desc" }, run.description) : null,
     tags);
+}
+
+/** A chain's findings (KAT) and shared conversations, as small badges. */
+function traitBadges(run) {
+  const t = chainTraits(run);
+  return [
+    t.kat ? [" ", h("span", { class: `badge${t.refused ? " err" : " info"}`, title: t.refused ? "Findings (KAT) were refused at a link" : "Links hand on checked findings (KAT)" }, icon("packet", { size: 11 }), "findings")] : null,
+    t.continued ? [" ", h("span", { class: "badge thread-badge", title: `${plural(t.continued, "link")} continued the previous link's conversation` }, icon("thread", { size: 11 }), `${t.continued + 1} share a conversation`)] : null,
+  ];
 }
 
 /** "resume" on a run `auto resume` made, with what it kept and redid. */
@@ -83,7 +94,7 @@ function runRow(ctx, run, i, opts, links) {
   const compactRow = opts.compact;
   const chain = opts.expandable && isChain(run);
   return h("tr", {
-    class: `${opts.selectedId === run.id ? "selected" : ""}${chain && ctx.state.open.has(run.id) ? " is-open" : ""}`,
+    class: `${opts.selectedId === run.id ? "selected" : ""}${chain && ctx.state.open.has(run.id) ? " is-open" : ""}${ctx.state.marked.includes(run.id) ? " is-marked" : ""}`,
     tabindex: "0", dataset: { index: String(i), id: run.id },
     onClick: open,
     onKeydown: (e) => {
@@ -105,7 +116,8 @@ function runRow(ctx, run, i, opts, links) {
       h("span", { class: "num faint" }, `${run.units_ok || 0}/${run.units_total || run.units_done || 0}`))),
     h("td", { class: "c-started nowrap", title: fmtAbs(run.started_at) }, since(run.started_at)),
     h("td", { class: "c-dur num" }, run.status === "running" ? since(run.started_at, "elapsed") : fmtDuration(runDuration(run, ctx.data.now))),
-    compactRow ? null : h("td", { class: "c-tokens num hide-sm" }, fmtTokens(run.usage)),
+    compactRow ? null : h("td", { class: "c-tokens num hide-sm" }, fmtTokens(run.usage),
+      cacheShare(run.usage) != null ? h("span", { class: "cell-sub", title: "Share of input tokens served from the prompt cache" }, `${Math.round(cacheShare(run.usage) * 100)}% cached`) : null),
     compactRow ? null : h("td", { class: "c-cost num hide-sm" }, fmtCost(run.usage)));
 }
 
@@ -174,16 +186,14 @@ export function runsTable(ctx, runs, opts = {}) {
       h("thead", {}, h("tr", {},
         header("Status", "status"), header("Flow", "flow"), opts.compact ? null : header("Targets", "", "hide-md"), header("Agent", ""),
         opts.compact ? null : header("Source", "", "hide-md c-source"), opts.compact ? null : header("Progress", ""), header("Started", "started"),
-        header("Duration", "duration", "num"), opts.compact ? null : header("Tokens", "", "num hide-sm"),
+        header("Duration", "duration", "num"), opts.compact ? null : header("Tokens", "tokens", "num hide-sm"),
         opts.compact ? null : header("Cost", "cost", "num hide-sm"))),
       h("tbody", {}, rows)));
 }
 
 export function firstRun() {
   return empty("No runs yet", "Set the route once. auto drives the distance. Runs you start from the terminal, the UI or CI show up here live.",
-    h("div", { class: "starter" },
-      ...["auto ui", "auto <flow> --path <file>", "auto --list"].map((c) =>
-        h("div", { class: "cmd" }, h("span", { class: "prompt" }, "$"), h("code", {}, c), copyButton(c)))));
+    h("div", { class: "starter" }, ...["auto ui", "auto <flow> --path <file>", "auto --list"].map((c) => cmdLine(c))));
 }
 
 export function pageHead(title, subtitle, extra, eyebrow) {
@@ -198,6 +208,7 @@ const RANGES = { "24h": DAY, "7d": 7 * DAY, "30d": 30 * DAY, all: Infinity };
 export function filterRuns(runs, p, now) {
   const q = (p.q || "").toLowerCase();
   const range = RANGES[p.range || "all"] || Infinity;
+  const day = dayRange(p.day);
   let out = runs.filter((r) =>
     (!p.status || r.status === p.status)
     && (!p.source || r.source === p.source)
@@ -205,6 +216,9 @@ export function filterRuns(runs, p, now) {
     && (!p.agent || r.brand === p.agent || runBrands(r).includes(p.agent))
     && (!p.tag || tagsOf(r).includes(p.tag))
     && (range === Infinity || r.started_at >= now - range)
+    && (!day || (r.started_at >= day[0] && r.started_at < day[1]))
+    && (!p.issue || (ISSUES[p.issue] && ISSUES[p.issue][1](r)))
+    && (!p.cost || (r.usage && r.usage.cost_usd != null && r.usage.cost_usd >= Number(p.cost)))
     && (!q || [r.flow, r.id, r.resumed_from, r.cwd, r.error, r.description, ...tagsOf(r), ...((r.meta && r.meta.paths) || [])]
       .some((v) => v && String(v).toLowerCase().includes(q))));
   const sort = p.sort || "-started";
@@ -212,7 +226,7 @@ export function filterRuns(runs, p, now) {
   const dir = sort.startsWith("-") ? -1 : 1;
   const val = (r) => ({
     started: r.started_at, duration: runDuration(r, now), cost: r.usage ? r.usage.cost_usd : null,
-    flow: r.flow, status: r.status,
+    flow: r.flow, status: r.status, tokens: r.usage ? r.usage.input_tokens : null,
   })[key];
   // Unknown values (no cost reported) sort last in either direction.
   out = [...out].sort((a, b) => {
@@ -244,7 +258,7 @@ export function runsView(ctx) {
   const agents = [...new Set(runs.flatMap(runBrands))].sort();
   const tags = allTags(ctx.data.runs);
   if (p.tag && !tags.includes(p.tag)) tags.unshift(p.tag); // a deep link to a tag no run has (any more)
-  const anyFilter = ["status", "source", "flow", "agent", "range", "q", "kind", "tag"].some((k) => p[k]);
+  const anyFilter = ["status", "source", "flow", "agent", "range", "q", "kind", "tag", "day", "issue", "cost"].some((k) => p[k]);
 
   const search = h("input", {
     class: "input", id: "search", type: "search", placeholder: "Search flow, file, tag, error…  ( / )",
@@ -255,13 +269,19 @@ export function runsView(ctx) {
   const filters = h("div", { class: "filters", role: "search", "aria-label": "Filter runs" },
     seg("status", "Status", [["", "All", counts.total], ["running", "Running", counts.running], ["done", "Done", counts.done],
       ["error", "Error", counts.error], ["interrupted", "Interrupted", counts.interrupted]]),
-    h("div", { class: "search-wrap" }, h("span", { class: "glyph", "aria-hidden": "true" }, "⌕"), search),
+    h("div", { class: "search-wrap" }, h("span", { class: "glyph", "aria-hidden": "true" }, icon("search", { size: 15 })), search),
     seg("source", "Source", [["", "Any source"], ["cli", "CLI"], ["ui", "UI"], ["ci", "CI"]]),
     ctx.data.runs.some(isChain) ? seg("kind", "Kind", [["", "Flows & chains"], ["chain", "Chains"]]) : null,
     select("flow", "All flows", flows),
     select("agent", "All agents", agents),
     tags.length ? select("tag", "All tags", tags) : null,
-    seg("range", "Time range", [["", "All time"], ["24h", "24h"], ["7d", "7d"], ["30d", "30d"]]),
+    h("select", { class: `select${p.issue ? " is-set" : ""}`, "aria-label": "Issue", onChange: (e) => set("issue", e.target.value) },
+      h("option", { value: "" }, "Any issue"), Object.entries(ISSUES).map(([k, [text]]) => h("option", { value: k, selected: p.issue === k }, text))),
+    h("select", { class: `select${p.cost ? " is-set" : ""}`, "aria-label": "Cost", onChange: (e) => set("cost", e.target.value) },
+      h("option", { value: "" }, "Any cost"), [["0.1", "≥ $0.10"], ["1", "≥ $1"], ["5", "≥ $5"], ["10", "≥ $10"]].map(([v, t]) => h("option", { value: v, selected: p.cost === v }, t))),
+    p.day ? h("button", { class: "tag is-active day-chip", type: "button", title: "Clear the day", onClick: () => set("day", "") },
+      icon("clock", { size: 12 }), new Date(dayRange(p.day) ? dayRange(p.day)[0] : 0).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }), " ✗") : null,
+    p.day ? null : seg("range", "Time range", [["", "All time"], ["24h", "24h"], ["7d", "7d"], ["30d", "30d"]]),
     anyFilter ? h("button", { class: "btn ghost", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters") : null);
 
   const opts = {
@@ -270,7 +290,7 @@ export function runsView(ctx) {
   };
   const body = !runs.length ? firstRun()
     : !filtered.length ? empty("No runs match", p.tag ? `No run tagged “${p.tag}” matches these filters.` : "Try a different filter or search.",
-      h("button", { class: "btn", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters"))
+      h("button", { class: "btn", type: "button", onClick: () => ctx.setParams({}) }, "Clear filters"), "search")
       : h("div", {},
         runsTable(ctx, shown, opts),
         filtered.length > shown.length ? h("div", { class: "section" },
@@ -279,7 +299,13 @@ export function runsView(ctx) {
 
   const what = p.tag ? [`${plural(filtered.length, "run")} tagged `, tagChips([p.tag], { active: p.tag, onPick: () => set("tag", "") })]
     : `${plural(filtered.length, "run")}${anyFilter ? " match" : ""}`;
-  return h("div", {}, pageHead("Runs", [what, " · newest first by default", ctx.data.runs.some(isChain) ? " · → expands a chain" : ""]), filters, body);
+  // Spend of what's listed: flow runs only (a chain sums its links).
+  const spend = sumUsage(filtered.filter((r) => !isChain(r)).map((r) => r.usage)).cost_usd;
+  const marked = ctx.state.marked.filter((id) => ctx.data.runs.some((r) => r.id === id));
+  const actions = h("div", { class: "chips" },
+    marked.length ? h("span", { class: "muted" }, "1 marked · press x on another") : null,
+    h("a", { class: "btn", href: marked.length ? `#/compare?a=${encodeURIComponent(marked[0])}` : "#/compare", title: "Compare two runs (x marks a row)" }, icon("compare", { size: 15 }), "Compare"));
+  return h("div", {}, pageHead("Runs", [what, spend != null ? ` · ${fmtCost({ cost_usd: spend })} spent` : "", " · ", h("kbd", {}, "x"), " marks two to compare", ctx.data.runs.some(isChain) ? [" · ", h("kbd", {}, "→"), " expands a chain"] : ""], actions), filters, body);
 }
 
 // ---------- Flows ----------
@@ -309,7 +335,7 @@ export function flowsView(ctx) {
     pageHead("Flows", `${plural(catalog.flows.length - nChains, "flow")}${nChains ? ` and ${plural(nChains, "saved chain")}` : ""} in your folders`),
     catalog.issues && catalog.issues.length ? h("div", { class: "alert warn" },
       `${plural(catalog.issues.length, "file")} could not be loaded: `, catalog.issues.map((i) => `${basename(i.path)} (${i.message})`).join("; ")) : null,
-    cards.length ? h("div", { class: "grid grid-cards section" }, cards) : empty("No flows yet", "Create one with `auto create \"…\"` or in auto ui → Create."));
+    cards.length ? h("div", { class: "grid grid-cards section" }, cards) : empty("No flows yet", "Create one with `auto create \"…\"` or in auto ui → Create.", null, "flows"));
 }
 
 function flowCard(name, f, rs, now) {
@@ -414,11 +440,12 @@ export function agentsView(ctx) {
         stat("Runs", String(s.runs)), stat("Units finished", String(s.units)),
         stat("Attempts ok", s.attempts ? `${Math.round((100 * s.attemptsOk) / s.attempts)}% of ${s.attempts}` : "—"),
         stat("Avg / attempt", s.attempts ? fmtDuration(s.ms / s.attempts) : "—"),
-        stat("Tokens", fmtTokens(usage)), stat("Cost", fmtCost(usage)))
+        stat("Tokens", fmtTokens(usage)), stat("Cost", fmtCost(usage)),
+        cacheShare(usage) != null ? stat("From cache", `${Math.round(cacheShare(usage) * 100)}%`) : null)
         : h("p", { class: "muted" }, "No runs with this agent yet."),
       h("div", { class: "entity-foot muted" }, `model: ${a.model || "CLI default"} · ${a.reports_usage ? "reports tokens/cost" : "no usage reporting"}`));
   });
   return h("div", {}, pageHead("Agents", "Who did the driving, how often, how well, and at what cost."),
-    cards.length ? h("div", { class: "grid grid-cards" }, cards) : empty("No agents configured", "Install an agent CLI (Claude Code, Codex, Gemini CLI…) and it appears here."));
+    cards.length ? h("div", { class: "grid grid-cards" }, cards) : empty("No agents configured", "Install an agent CLI (Claude Code, Codex, Gemini CLI…) and it appears here.", null, "agents"));
 }
 

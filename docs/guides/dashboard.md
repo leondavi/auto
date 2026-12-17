@@ -21,19 +21,59 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens, median duration), cards for every run happening **right now** with live progress and the units in flight, a 14-day chart of runs or of spend, your chains (complete, broken, and the broken ones still waiting for `auto resume`, with the command), your tags, runs that need attention, and the most recent runs. |
-| **Runs** | Every run, newest first. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent, tag and time range, or search by flow, file, folder, tag or error text. Click a run for the details. |
+| **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens and the share served from the prompt cache, median duration), with a 14-day sparkline under runs and spend. Cards for every run happening **right now** with live progress and the units in flight. A chart of runs, spend, tokens (cached and fresh input) or success rate over 14 or 30 days: click a day to list its runs. **Why attempts failed** (check failed, timed out, cost cap, changed nothing, a read-only folder changed, agent error) and **Spend by flow**, both for the last 7 days and both clickable. Then your chains (complete, broken, and the broken ones still waiting for `auto resume`, with the command), your tags, runs that need attention, and the most recent runs. |
+| **Runs** | Every run, newest first, with the total spend of what's listed. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent, tag, time range or day, by **issue** (retried, fallback agent, refused calls, cost cap, check failed, timed out, changed nothing, read-only folder changed, agent error) and by **cost** (at least $0.10, $1, $5 or $10). Search by flow, file, folder, tag or error text. Sort by status, flow, start, duration, tokens or cost. The tokens column also shows how much came from the prompt cache. Click a run for the details. |
 | **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. A saved chain shows its links, how many of its runs completed or broke, its last run and any broken run still waiting for a resume. |
 | **Handovers** | Every [agent handover](agent-handover.md): work moved from one agent conversation to another. Each shows its stage (draft → released → accepted, or cancelled), who hands to whom, how the source's and the target's checks went, its processes and what needs attention. |
 | **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
-A run's page shows its status, timing, agent, folder and options, plus the exact command to **run it again** (with its folders, note and arguments for the agent). Below that is every unit (one per file with `--each`) and every attempt inside it. Each attempt shows its agent, the retry number and any fallback, then the agent's output, the error and the `--check` result. The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **Download JSON** button give you everything.
+A run's page shows its status, timing, agent and model, folder and options, plus the exact command to **run it again** (with its folders, note and arguments for the agent). The totals say how many retries and fallbacks it took and **why** (for example *after 1 check failed*), how many tool calls were refused, and how much of the input the prompt cache served. When more than one agent spent money, **Cost by agent** splits it.
+
+Below that is every unit (one per file with `--each`; with `--batch N`, one per batch, named *Batch 2 · 5 files* with its files listed) and every attempt inside it. Failed units, and retried ones in a short run, are open. Each attempt shows:
+
+- its agent, the retry number or the fallback, and **why it happened** (*retry 1 · after check failed*, *fallback · after timed out*);
+- why it failed, in the same words the Overview groups by;
+- each step's output, error, tokens, cost and prompt cache (*84% cached · 19.7k written*), its model, and, for a continued conversation, the conversation's whole cost that auto didn't count twice;
+- the `--check` result. A failed check whose output was too long to keep shows its full size, the **first failure** line and where the **whole log** is saved (with a Copy button). The retry was told all three;
+- the files it changed in a **read-only folder**, when it did (such an attempt isn't retried).
+
+The **Timeline** tab draws each unit as a bar across the run. You can see what ran in parallel, how long each part took, and where an attempt failed (red) before a retry or fallback agent took over. A **Raw JSON** tab and a **JSON** button give you everything.
+
+## Comparing two runs
+
+Press **Compare** on a run's page (or `x`) to set it beside the previous run of the same flow, or pick any two runs: in **Runs**, press `x` on one row and then on another. The page shows A in slate and B in the brand gradient, with B's change against A:
+
+- duration, cost, input tokens, the share served from the cache, cache writes, output tokens, units (or links) ok, retries and refused calls;
+- the options that differ (agent, model, jobs, batch, retries, fallback, check, timeout, cost cap, note, targets);
+- each unit against its counterpart (matched by its files), or each chain link against the one in the same place.
+
+The link (`#/compare?a=<id>&b=<id>`) can be shared or bookmarked.
 
 ## Chains
 
-[Chains](chains.md) appear in **Runs** with a rail of their links (●─●─✗─○) and a status: *complete*, *broken at 2/3*, *running* or *interrupted*. A chain's page shows every link, what it handed to the next one, where it broke and the `auto resume` command to continue. A flow that failed is marked on its link; a refused handover is marked on the arrow after it. Chain runs count once in the totals, and their spend is counted from the flow runs themselves.
+[Chains](chains.md) appear in **Runs** with a rail of their links (●─●─✗─○) and a status: *complete*, *broken at 2/3*, *running* or *interrupted*. Badges say when links hand on **findings** (red when findings were refused) and how many links **share a conversation**. Chain runs count once in the totals, and their spend is counted from the flow runs themselves.
+
+A chain's page draws its links as a **pipeline**, left to right (stacked on a phone):
+
+- each link's status, agent and model, time and cost; the running link glows softly;
+- on the arrow after a link: the files it handed over, its check (✓), and the findings packets crossing it. A flow that failed is marked on its link; a refused handover is marked on the arrow after it;
+- links that continued the previous link's conversation (`"session": "continue"`) are joined by one gradient **thread**;
+- in a resumed chain, reused links are dimmed and a flag marks where the resume started.
+
+Click a link, or move with `←` `→` and press Enter, to see its details below: agent, conversation (continued, a new one, or asked to continue but its agent started a new one), time, cost, tokens and cache, the files it handed over, its check, what it changed, its options, and the findings it made and received. **Cost by link** and **Cost by agent** show where the money went. The `auto resume` command to continue a broken chain is in the header.
 
 In **Runs**, click the arrow on a chain row (or press `→` on it) to see its links right there: each link's status, agent, time and cost, and why it failed. Click a link to open its run. A link's own page says which chain it belongs to and shows the chain's resume command.
+
+## Findings (KAT)
+
+A chain whose links hand on [findings](chains.md#findings-kat) gets a **Findings** tab. It shows the chain as a track, live while it runs:
+
+- each link as a stage: waiting, running, ok, broken or reused;
+- under each link that made a packet, the gate's verdict (**accepted**, **trimmed** or **refused**), its size against its budget, the claims it kept and the claims the budget dropped, its hypotheses, and how many quotes auto verified and how many it couldn't find;
+- where the packet went: the next link, and further when the links in between changed nothing (*carried past link 2*);
+- on each receiving link, which packets it received and that auto looked at them again on delivery.
+
+Click a packet (on the track or on a pipeline arrow) to open it: its summary, each claim with its quotes (`file:line`, the quoted text, *verified*), its hypotheses with how to test them, open questions, where to look next, and what the gate did (demotions, evidence left out, trims). **Look again now** reads every quoted file again, as `auto kat show` does, and marks each quote *fresh*, *moved*, *changed* or *stale*. It only reads files inside the folders the packet allows, and changes nothing. The `auto kat show` and `auto kat check` commands are ready to copy. A link such as `#/runs/<id>?tab=findings&packet=1` opens a packet directly.
 
 ## Resuming a failed run
 
@@ -106,7 +146,9 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 | `1` `2` `3` `4` `5` | Overview · Runs · Flows · Agents · Handovers |
 | `/` | Search runs |
 | `j` / `k` | Move through runs or handovers; `Enter` opens one |
-| `→` / `←` | Show or hide a chain's links in **Runs** |
+| `→` / `←` | Show or hide a chain's links in **Runs**; move between links in a chain's pipeline |
+| `x` | Compare: this run with its previous one, or mark two runs in **Runs** |
+| `c` | On a run's page: copy the command that resumes it (or runs it again) |
 | `Esc` | Back to the list |
 | `r` | Refresh now |
 | `Shift`+`T` | Theme: auto, dark or light |
@@ -133,7 +175,8 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
   - A second `auto dashboard` for the same home reuses the one already running.
 - **Over SSH**, forward the port: `ssh -L 7410:127.0.0.1:7410 your-server`, then open `http://127.0.0.1:7410/` locally.
 - **Security.**
-  - The server listens on `127.0.0.1` only and is read-only.
+  - The server listens on `127.0.0.1` only and is read-only. It starts no agent runs: every action is a command for you to copy and run.
+  - It reads a chain's saved findings only from the run history folder. **Look again now** reads the files a packet quotes, read-only and only inside the folders the packet was allowed.
   - It rejects requests addressed to any other host name, which protects against DNS-rebinding attacks.
   - It allows no inline scripts.
   - Other people who can log in to the same computer can open it too. That's the same as most local development servers.

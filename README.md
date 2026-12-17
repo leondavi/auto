@@ -110,7 +110,7 @@ Every run gets the same safety net:
 | Run in GitHub Actions | `uses: leondavi/auto@v0.3.9` | [CI](docs/guides/automation-and-ci.md#github-actions) |
 | See runs, costs and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
-<p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: running flows, activity, chains, tags and recent runs" width="820"></p>
+<p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: headline numbers, running flows and chains, activity, why attempts failed and spend by flow" width="820"></p>
 
 Every command is in the [CLI reference](docs/technical/cli-reference.md), and everything else in [the docs](docs/README.md).
 

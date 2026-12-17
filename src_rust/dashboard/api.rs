@@ -81,8 +81,181 @@ pub fn run(state: &State, id: &str) -> Option<Value> {
     }
     let mut v = serde_json::to_value(&record).ok()?;
     cap_outputs(&mut v);
+    mark_failures(&mut v);
     v["now"] = json!(history::now_ms());
     Some(v)
+}
+
+/// Give every failed attempt a `failure`: why it failed, in the words the
+/// listing groups by ([`history::failure_kind`]), so a retry says why.
+fn mark_failures(v: &mut Value) {
+    let Some(units) = v.get_mut("units").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for a in units
+        .iter_mut()
+        .filter_map(|u| u.get_mut("attempts").and_then(Value::as_array_mut))
+        .flatten()
+    {
+        if a["ok"].as_bool() == Some(true) || a["rechecked"].as_bool() == Some(true) {
+            continue;
+        }
+        let steps = list_of(a, "steps");
+        let step_error = steps
+            .iter()
+            .find(|s| s["ok"].as_bool() != Some(true) && s["error"].is_string())
+            .and_then(|s| s["error"].as_str());
+        let kind = history::failure_kind(
+            a["error"].as_str().or(step_error),
+            steps.iter().any(|s| s["timed_out"].as_bool() == Some(true)),
+            a["check"]["ok"].as_bool() == Some(false),
+        );
+        a["failure"] = json!(kind);
+    }
+}
+
+// ----- chain findings (KAT) --------------------------------------------------
+
+/// Saved packets larger than this aren't read (a packet's budget is 256 KB
+/// at most; the whole version of a trimmed one is a little larger).
+const PACKET_CAP: u64 = 2 * 1024 * 1024;
+
+/// `GET /api/runs/<id>/kat`: a chain's findings, link by link: each link's
+/// packet as the gate let it through (claims with their checked quotes,
+/// hypotheses, questions), the gate's verdict, and where it travelled
+/// (the next link, and past links that changed nothing), by the same rule
+/// the chain uses ([`crate::kat::HandoffChain`]). With `look_again`
+/// (`/kat/fresh`) every quote is also looked at again now, as `auto kat
+/// show` does: read-only, and only inside the folders the packet allows.
+/// `None` when the run isn't in history or isn't a chain.
+pub fn kat(state: &State, id: &str, look_again: bool) -> Option<Value> {
+    let record = history::get(&state.home, id)?;
+    if record.kind != "chain" {
+        return None;
+    }
+    let history_dir = history::runs_dir(&state.home);
+    let mut held = crate::kat::HandoffChain::default();
+    let mut links = Vec::with_capacity(record.chain.len());
+    for (i, l) in record.chain.iter().enumerate() {
+        let received: Vec<Value> = held
+            .for_link(i)
+            .iter()
+            .map(|h| json!({ "from": h.link, "through": crate::kat::deliver_to(h.link) != i }))
+            .collect();
+        held.ran(i, l.untouched.then_some(false));
+        let rec = l.findings.as_ref();
+        let file = rec
+            .and_then(|r| r.file.as_deref())
+            .and_then(|f| inside(&history_dir, Path::new(f)));
+        let packet = file.as_deref().and_then(read_packet);
+        if let (Some(f), Some(r)) = (&file, rec) {
+            if matches!(r.verdict.as_str(), "accepted" | "trimmed") {
+                held.step(crate::kat::Held {
+                    link: i,
+                    file: f.clone(),
+                });
+            }
+        }
+        let whole = file
+            .as_deref()
+            .map(|f| f.with_file_name("kat.whole.json"))
+            .is_some_and(|w| w.is_file());
+        let fresh = match (&packet, look_again) {
+            (Some(p), true) => fresh_of(p),
+            _ => Value::Null,
+        };
+        links.push(json!({
+            "index": i,
+            "flow": l.flow,
+            "status": l.status,
+            "reused": l.reused,
+            "untouched": l.untouched,
+            "changed": l.changed,
+            "continued": l.continued,
+            "session": l.session,
+            "kat": l.kat,
+            "brand": l.brand,
+            "model": l.model,
+            "findings": rec,
+            "quotes": quote_counts(packet.as_ref(), rec),
+            "packet": packet.as_ref().map(|p| serde_json::to_value(p).unwrap_or(Value::Null)),
+            "whole": whole,
+            "received": received,
+            "fresh": fresh,
+        }));
+    }
+    // Who received each link's packet (the reverse of `received`).
+    let mut delivered: Vec<Vec<usize>> = vec![Vec::new(); links.len()];
+    for (i, l) in links.iter().enumerate() {
+        for r in list_of(l, "received") {
+            if let Some(from) = r["from"]
+                .as_u64()
+                .and_then(|f| delivered.get_mut(f as usize))
+            {
+                from.push(i);
+            }
+        }
+    }
+    for (l, to) in links.iter_mut().zip(delivered) {
+        l["delivered_to"] = json!(to);
+    }
+    Some(json!({
+        "id": record.id,
+        "status": record.status,
+        "looked_again": look_again,
+        "now": history::now_ms(),
+        "links": links,
+    }))
+}
+
+/// `path`, canonical, when it is a file inside `dir` (the run history):
+/// a record never makes the server read anything else.
+fn inside(dir: &Path, path: &Path) -> Option<std::path::PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    let real = path.canonicalize().ok()?;
+    (real.starts_with(&dir) && real.is_file()).then_some(real)
+}
+
+fn read_packet(file: &Path) -> Option<crate::kat::gate::Admitted> {
+    if std::fs::metadata(file).ok()?.len() > PACKET_CAP {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// Quotes the gate checked (kept with their claims) and the ones it could
+/// not find (each named in a note: left out of a claim, or the reason a
+/// claim was demoted to a hypothesis).
+fn quote_counts(
+    packet: Option<&crate::kat::gate::Admitted>,
+    rec: Option<&crate::kat::KatRecord>,
+) -> Value {
+    let notes: &[String] = match (packet, rec) {
+        (Some(p), _) => &p.notes,
+        (None, Some(r)) => &r.notes,
+        _ => &[],
+    };
+    let failed = notes
+        .iter()
+        .filter(|n| {
+            n.starts_with("evidence left out")
+                || (n.starts_with("demoted to a hypothesis") && !n.ends_with("(no evidence)"))
+        })
+        .count();
+    let verified = packet.map_or(0, |p| p.claims.iter().map(|c| c.evidence.len()).sum());
+    json!({ "verified": verified, "failed": failed })
+}
+
+/// Each quote looked at again now: per claim, per piece of evidence.
+fn fresh_of(p: &crate::kat::gate::Admitted) -> Value {
+    let verdicts = crate::kat::fresh::look_all(p);
+    json!({
+        "code_moved": crate::kat::fresh::code_moved(p),
+        "claims": verdicts.iter().map(|c| c.iter().map(|v| json!({
+            "label": v.label(),
+            "stale": v.is_stale(),
+        })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+    })
 }
 
 /// The live notes of a run that hasn't settled them yet (it is running, or
@@ -522,6 +695,103 @@ mod tests {
             handover_folder("/work/api/", "x"),
             "/work/api/.auto/handovers/x"
         );
+    }
+
+    /// A three-link chain: link 1 hands on an accepted packet, link 2
+    /// changed nothing (so the packet travels on to link 3) and made one
+    /// that was trimmed; a fourth link's packet lies outside the history.
+    #[test]
+    fn chain_findings_travel_link_to_link() {
+        let home = std::env::temp_dir().join(format!("auto-kat-api-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let runs = history::runs_dir(&home);
+        let id = "20261216-101500-1230000-4f2a";
+        let packet = |verdict: &str, claims: Value| {
+            json!({ "auto": "kat/1", "verdict": verdict, "bytes": 900, "max_bytes": 12288,
+                    "admitted_at": 1, "summary": "where it stands", "claims": claims,
+                    "hypotheses": [{ "claim": "the cache is never cleared", "test": "restart twice" }],
+                    "notes": ["evidence left out for \"x\": a.rs: not found",
+                              "demoted to a hypothesis: \"y\" (b.rs: not found)",
+                              "demoted to a hypothesis: \"z\" (no evidence)"] })
+        };
+        let claim = json!([{ "claim": "retries ignore the cap", "evidence": [
+            { "path": "src/a.rs", "file": "/nowhere/src/a.rs", "exact": "let cap = 0;",
+              "lines": [12, 12], "matches": 1, "size": 10, "hash": "0" }] }]);
+        let save = |link: usize, v: &Value| {
+            let dir = runs.join(format!("{id}.handover")).join(link.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("kat.json"), v.to_string()).unwrap();
+            dir.join("kat.json").display().to_string()
+        };
+        let first = save(0, &packet("accepted", claim.clone()));
+        let second = save(1, &packet("trimmed", json!([])));
+        let outside = home.join("elsewhere.json");
+        std::fs::write(&outside, packet("accepted", claim).to_string()).unwrap();
+        let finding = |verdict: &str, file: &str| {
+            json!({ "verdict": verdict, "file": file,
+            "bytes": 900, "max_bytes": 12288, "claims": 1, "hypotheses": 1, "claims_dropped": 2 })
+        };
+        let record = json!({
+            "id": id, "kind": "chain", "flow": "review", "status": "done", "started_at": 1, "updated_at": 2,
+            "chain": [
+                { "flow": "find", "status": "ok", "findings": finding("accepted", &first), "duration_ms": 1 },
+                { "flow": "review", "status": "ok", "untouched": true, "continued": true, "session": "continue",
+                  "findings": finding("trimmed", &second), "duration_ms": 1 },
+                { "flow": "fix", "status": "ok", "findings": finding("accepted", &outside.display().to_string()), "duration_ms": 1 },
+                { "flow": "ship", "status": "pending", "duration_ms": 0 },
+            ],
+        });
+        std::fs::write(runs.join(format!("{id}.json")), record.to_string()).unwrap();
+        let state = State::new(home.clone(), 7410);
+
+        let v = kat(&state, id, false).unwrap();
+        let links = v["links"].as_array().unwrap();
+        assert_eq!(
+            links[0]["packet"]["claims"][0]["evidence"][0]["lines"],
+            json!([12, 12])
+        );
+        assert_eq!(links[0]["quotes"], json!({ "verified": 1, "failed": 2 }));
+        assert_eq!(links[0]["findings"]["claims_dropped"], 2);
+        // Link 1's packet reaches link 2, and passes the untouched link 2 to link 3.
+        assert_eq!(links[0]["delivered_to"], json!([1, 2]));
+        assert_eq!(
+            links[2]["received"],
+            json!([{ "from": 0, "through": true }, { "from": 1, "through": false }])
+        );
+        assert_eq!(
+            (
+                links[1]["continued"].as_bool(),
+                links[1]["session"].as_str()
+            ),
+            (Some(true), Some("continue"))
+        );
+        // A packet file outside the run history is never read, and never travels.
+        assert!(links[2]["packet"].is_null());
+        assert_eq!(links[3]["received"], json!([]));
+        assert!(links[0]["fresh"].is_null());
+        // Looking again: the quoted file is gone, so the quote is stale.
+        let again = kat(&state, id, true).unwrap();
+        assert_eq!(again["links"][0]["fresh"]["claims"][0][0]["stale"], true);
+        // A flow run, or an unknown id, has no findings to show.
+        assert!(kat(&state, "20250101-000000-0000000-0000", false).is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn failed_attempts_say_why() {
+        let mut v = json!({ "units": [{ "attempts": [
+            { "ok": false, "check": { "ok": false } },
+            { "ok": false, "steps": [{ "ok": false, "error": "cost limit reached: $2 of $2" }] },
+            { "ok": false, "rechecked": true },
+            { "ok": true },
+        ] }] });
+        mark_failures(&mut v);
+        let a = &v["units"][0]["attempts"];
+        assert_eq!(
+            (a[0]["failure"].as_str(), a[1]["failure"].as_str()),
+            (Some("check failed"), Some("cost cap"))
+        );
+        assert!(a[2].get("failure").is_none() && a[3].get("failure").is_none());
     }
 
     #[test]

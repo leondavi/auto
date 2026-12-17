@@ -73,6 +73,31 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/handover.css"),
     ),
     (
+        "/assets/chain.css",
+        "text/css; charset=utf-8",
+        include_str!("assets/chain.css"),
+    ),
+    (
+        "/assets/compare.css",
+        "text/css; charset=utf-8",
+        include_str!("assets/compare.css"),
+    ),
+    (
+        "/assets/icons.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/icons.js"),
+    ),
+    (
+        "/assets/views-kat.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-kat.js"),
+    ),
+    (
+        "/assets/views-compare.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-compare.js"),
+    ),
+    (
         "/assets/logo.svg",
         "image/svg+xml",
         include_str!("../../assets/logo.svg"),
@@ -109,6 +134,16 @@ pub fn route(req: &Request, state: &State) -> Response {
                 "run not found (history keeps the newest 500 runs)",
             ),
         },
+        ["api", "runs", id, "kat"] | ["api", "runs", id, "kat", "fresh"] => {
+            let look_again = segments.len() == 5;
+            match (history::valid_id(id), api::kat(state, id, look_again)) {
+                (false, _) => Response::error(400, "bad_id", "invalid run id"),
+                (true, Some(v)) => Response::json(200, &v),
+                (true, None) => {
+                    Response::error(404, "not_found", "no chain with this id in history")
+                }
+            }
+        }
         ["api", "runs", id, "raw"] => {
             match history::record_path(&state.home, id).and_then(|p| std::fs::read(p).ok()) {
                 Some(bytes) => Response::new(200, "application/json; charset=utf-8", bytes)
@@ -192,6 +227,29 @@ mod tests {
             route(&get("/assets/handover.css"), &s).content_type,
             "text/css; charset=utf-8"
         );
+        for js in ["icons", "views-kat", "views-compare"] {
+            let r = route(&get(&format!("/assets/{js}.js")), &s);
+            assert_eq!(
+                (r.status, r.content_type),
+                (200, "text/javascript; charset=utf-8")
+            );
+        }
+        for css in ["chain", "compare"] {
+            assert_eq!(route(&get(&format!("/assets/{css}.css")), &s).status, 200);
+        }
+        // Every script and stylesheet the page loads is served.
+        let index = include_str!("assets/index.html");
+        for part in index.split('"').filter(|p| p.starts_with("/assets/")) {
+            assert_eq!(route(&get(part), &s).status, 200, "{part}");
+        }
+        // And every module a script imports.
+        for (_, _, body) in ASSETS.iter().filter(|(p, _, _)| p.ends_with(".js")) {
+            for module in body.split("from \"./").skip(1) {
+                let name = module.split('"').next().unwrap();
+                let path = format!("/assets/{name}");
+                assert_eq!(route(&get(&path), &s).status, 200, "{path}");
+            }
+        }
     }
 
     #[test]
@@ -207,6 +265,15 @@ mod tests {
         assert_eq!(route(&get("/api/handovers/a.json"), &s).status, 400);
         assert_eq!(
             route(&get("/api/handovers/20250101-000000-0000000-0000"), &s).status,
+            404
+        );
+        assert_eq!(route(&get("/api/runs/..%2fx/kat"), &s).status, 400);
+        assert_eq!(
+            route(&get("/api/runs/20250101-000000-0000000-0000/kat"), &s).status,
+            404
+        );
+        assert_eq!(
+            route(&get("/api/runs/20250101-000000-0000000-0000/kat/fresh"), &s).status,
             404
         );
         assert_eq!(route(&get("/api/nope"), &s).status, 404);
