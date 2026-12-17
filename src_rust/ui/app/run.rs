@@ -27,6 +27,8 @@ pub struct RunChoices {
     pub brand: Option<String>,
     /// One run per marked file instead of one run for all.
     pub each: bool,
+    /// With `each`: give each agent up to this many files (`--batch`).
+    pub batch: Option<u32>,
     /// Parallel runs when `each` is on.
     pub jobs: usize,
     /// `--tag` labels (kept from flow to flow, like the agent).
@@ -44,6 +46,22 @@ pub struct RunChoices {
     pub max_cost: Option<f64>,
     /// `--note`: an instruction added to every prompt of the run.
     pub note: Option<String>,
+    /// `--model` (`None` = the flow's / the agent's configured model).
+    pub model: Option<String>,
+    /// `--retries` (`None` = the flow's, if any).
+    pub retries: Option<u32>,
+    /// `--fallback`: agents to try, in order, when the main one fails.
+    pub fallback: Vec<String>,
+    /// `--timeout` in seconds, per agent step.
+    pub timeout: Option<u64>,
+    /// `--check`: a command that must pass afterwards.
+    pub check: Option<String>,
+    /// `--dir` and `--read-dir`: extra folders the agent may use (or only
+    /// read).
+    pub dirs: Vec<String>,
+    pub read_dirs: Vec<String>,
+    /// The Settings step shows its less common options too.
+    pub more: bool,
     /// `--then`: flows to run after this one, as a chain made on the spot
     /// (the chain builder's "run now"); used once.
     pub then: Vec<String>,
@@ -57,6 +75,7 @@ impl Default for RunChoices {
         RunChoices {
             brand: None,
             each: false,
+            batch: None,
             jobs: 1,
             tags: Vec::new(),
             flow: String::new(),
@@ -65,6 +84,14 @@ impl Default for RunChoices {
             autonomy: None,
             max_cost: None,
             note: None,
+            model: None,
+            retries: None,
+            fallback: Vec::new(),
+            timeout: None,
+            check: None,
+            dirs: Vec::new(),
+            read_dirs: Vec::new(),
+            more: false,
             then: Vec::new(),
             targets: Vec::new(),
         }
@@ -84,10 +111,28 @@ impl RunChoices {
             tags: self.tags.clone(),
             note: self.note.clone(),
             then: self.then.clone(),
-            each: self.each,
+            each: self.each && self.batch.is_none(),
+            batch: self.batch.filter(|_| self.each),
             jobs: Some(if self.each { self.jobs } else { 1 }),
+            model: self.model.clone(),
+            retries: self.retries,
+            fallback: self.fallback.clone(),
+            timeout: self.timeout,
+            check: self.check.clone(),
+            dirs: self.dirs.clone(),
+            read_dirs: self.read_dirs.clone(),
             ..FlowArgs::default()
         }
+    }
+
+    /// Any of the less common options (shown under "More options") is set.
+    pub fn has_more(&self) -> bool {
+        self.retries.is_some()
+            || !self.fallback.is_empty()
+            || self.timeout.is_some()
+            || self.check.is_some()
+            || !self.dirs.is_empty()
+            || !self.read_dirs.is_empty()
     }
 
     /// Forget what belonged to another flow. Returns whether choices made
@@ -102,6 +147,13 @@ impl RunChoices {
         self.autonomy = None;
         self.max_cost = None;
         self.note = None;
+        self.model = None;
+        self.retries = None;
+        self.fallback.clear();
+        self.timeout = None;
+        self.check = None;
+        self.dirs.clear();
+        self.read_dirs.clear();
         self.then.clear();
         self.targets.clear();
         false
@@ -154,7 +206,7 @@ impl App {
         let flow = cat.flows.get(self.selected())?.clone();
         let then = &self.run_choices.then;
         let (vars, links) = if then.is_empty() {
-            let links = flow.chain.iter().map(|l| l.flow().to_string()).collect();
+            let links: Vec<String> = flow.chain.iter().map(|l| l.flow().to_string()).collect();
             (run_vars(cat, &flow), links)
         } else {
             let chain = chaining::one_off(&flow.name, then);
@@ -175,6 +227,8 @@ impl App {
                 .collect(),
             default_autonomy: self.ws.config.autonomy,
             start_dir: self.start_dir.clone(),
+            can_batch: links.is_empty()
+                && matches!(crate::exec::batch_refusal(cat, &flow), Ok(None)),
             vars,
             links,
             flow,

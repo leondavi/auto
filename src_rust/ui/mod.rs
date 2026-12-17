@@ -48,6 +48,8 @@ mod chain_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod options_tests;
+#[cfg(test)]
 mod resume_tests;
 #[cfg(test)]
 mod run_tests;

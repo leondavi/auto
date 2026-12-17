@@ -392,16 +392,9 @@ fn units(
     if !each {
         return Ok(vec![base.paths.clone()]);
     }
-    // Several files per agent: a prompt, output or check that names one
-    // file (`{{path}}`) would work on the first of each group only.
     if batch > 1 {
-        let prompts = crate::catalog::resolve_prompts(cat, flow)?;
-        if let Some(place) = compose::names_one_target(flow, &prompts) {
-            bail!(
-                "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
-                 use {{{{files}}}} there, or run with --each alone",
-                flow.name
-            );
+        if let Some(why) = batch_refusal(cat, flow)? {
+            bail!("{why}");
         }
     }
     let cwd = std::env::current_dir().context("reading current directory")?;
@@ -420,6 +413,20 @@ fn units(
     }
     let names: Vec<String> = targets.iter().map(|t| t.display().to_string()).collect();
     Ok(names.chunks(batch.max(1)).map(<[String]>::to_vec).collect())
+}
+
+/// Why `flow` can't give each agent several files (`--batch`), if it
+/// can't: a prompt, output or check that names one file (`{{path}}`)
+/// would work on the first of each group only.
+pub fn batch_refusal(cat: &Catalog, flow: &Flow) -> Result<Option<String>> {
+    let prompts = crate::catalog::resolve_prompts(cat, flow)?;
+    Ok(compose::names_one_target(flow, &prompts).map(|place| {
+        format!(
+            "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
+             use {{{{files}}}} there, or run with --each alone",
+            flow.name
+        )
+    }))
 }
 
 /// Fail when an agent the run would use (its brand, the flow's or the

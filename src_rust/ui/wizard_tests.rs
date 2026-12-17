@@ -231,7 +231,7 @@ fn variables_are_fields() {
     let text = screen(&mut app, 120, 36);
     dump(&text);
     for want in [
-        "Variables  (* required)",
+        "Variables  * required",
         "out *",
         "not set yet",
         "where to write",
