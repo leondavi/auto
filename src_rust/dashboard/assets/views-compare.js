@@ -45,7 +45,7 @@ function sideCard(ctx, side, sum, other) {
     h("div", { class: "cmp-side-head" }, tag,
       h("a", { href: `#/runs/${sum.id}`, class: "cmp-name" }, h("strong", {}, sum.flow), isChain(sum) ? badge("chain", "accent") : null),
       pill(sum.status)),
-    h("div", { class: "cmp-side-meta muted" }, since(sum.started_at), " · ", runBrands(sum).join(", ") || sum.brand || "—",
+    h("div", { class: "cmp-side-meta muted" }, since(sum.started_at), " · ", (isChain(sum) ? [...new Set((sum.chain || []).map((l) => l.brand).filter(Boolean))] : runBrands(sum)).join(", ") || sum.brand || "—",
       sum.meta && sum.meta.model ? ` · ${sum.meta.model}` : ""),
     picker(ctx, side, sum.id, other));
 }
@@ -134,8 +134,8 @@ function parts(a, b, fa, fb) {
     const n = Math.max((a.chain || []).length, (b.chain || []).length);
     rows = Array.from({ length: n }, (_, i) => {
       const la = (a.chain || [])[i], lb = (b.chain || [])[i];
-      return { name: `${i + 1}. ${(la || lb).flow}`, a: la && { ok: la.status === "ok" || la.status === "reused", state: la.status, ms: la.duration_ms, usage: la.usage },
-        b: lb && { ok: lb.status === "ok" || lb.status === "reused", state: lb.status, ms: lb.duration_ms, usage: lb.usage } };
+      return { name: `${i + 1}. ${(la || lb).flow}`, a: la && { ok: la.status === "ok" || la.status === "reused", state: la.reused ? "reused" : la.status, ms: la.duration_ms, usage: la.usage },
+        b: lb && { ok: lb.status === "ok" || lb.status === "reused", state: lb.reused ? "reused" : lb.status, ms: lb.duration_ms, usage: lb.usage } };
     });
   } else {
     if (!fa || !fb) return h("div", { class: "section" }, h("div", { class: "skeleton sk-row" }), h("div", { class: "skeleton sk-row" }));
@@ -151,7 +151,9 @@ function parts(a, b, fa, fb) {
     rows = [...map.values()];
   }
   if (!rows.length) return null;
-  const cell = (x) => (x ? h("td", {}, h("span", { class: "cmp-unit" }, h("span", { class: `dot-state is-${x.ok ? "ok" : "err"}`, "aria-hidden": "true" }),
+  const cell = (x) => (x && x.state === "reused" ? h("td", { class: "muted" }, "reused from an earlier run")
+    : x && (x.state === "skipped" || x.state === "pending") ? h("td", { class: "faint" }, "not run")
+    : x ? h("td", {}, h("span", { class: "cmp-unit" }, h("span", { class: `dot-state is-${x.ok ? "ok" : "err"}`, "aria-hidden": "true" }),
     h("span", { class: "num" }, fmtDuration(x.ms || 0)), h("span", { class: "num muted" }, fmtCost(x.usage)),
     x.tries > 1 ? badge(`${x.tries} tries`, "warn") : null)) : h("td", { class: "faint" }, "—"));
   return h("section", { class: "section" },

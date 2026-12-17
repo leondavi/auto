@@ -235,10 +235,7 @@ mod tests {
             );
         }
         for css in ["chain", "compare"] {
-            assert_eq!(
-                route(&get(&format!("/assets/{css}.css")), &s).status,
-                200
-            );
+            assert_eq!(route(&get(&format!("/assets/{css}.css")), &s).status, 200);
         }
         // Every script and stylesheet the page loads is served.
         let index = include_str!("assets/index.html");
