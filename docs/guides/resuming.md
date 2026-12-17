@@ -29,6 +29,8 @@ A failed run ends by saying how to continue:
 
 `--json` and `--report` carry the same thing as `run_id` and `resume`, so an agent or a CI job can act on it.
 
+In `auto ui`, the **Runs** tab lists every run with why it failed (a failed check's first failing line, and its saved output: `e` opens it); `enter` on a failed run offers the ways below as buttons: resume, with a note, recheck, or continue the conversations.
+
 ## The ways to continue
 
 | Command | What it does |

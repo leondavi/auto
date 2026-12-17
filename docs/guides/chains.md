@@ -64,6 +64,8 @@ In the chain builder:
 | `b` / `m` | The link's agent / model |
 | `c` | The link's check: a command that must pass before the next link starts |
 | `v` | Variables for this link only, e.g. `out=final.md` |
+| `s` | Continue the previous link's conversation (`"session": "continue"`), or start a new one again |
+| `f` | The link's findings for the next link (`"kat"`): the flow's own setting, on, or off |
 | `ctrl+s` | Save: a name, a description, then the exact file to approve |
 | `ctrl+r` | Run now, without saving (like `--then`) |
 
@@ -71,7 +73,7 @@ While you build, each link says what it gets from the one before ("gets link 1's
 
 Saving writes `<name>.json` to your flows folder only after you approve the file it shows. Editing a chain changes only its `description` and `chain`, and keeps everything else in the file as it is (`files`, `vars`, `dirs`, `max_cost`, …).
 
-**Run now** opens the normal Run wizard for the first link, with the whole chain shown in its title, its step bar and its review: pick what it works on, fill in the variables (every link's), and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list.
+**Run now** opens the normal Run wizard for the first link, with the whole chain shown in its title, its step bar and its review: pick what it works on, fill in the variables (every link's), and run. A one-off run can't keep a link's own options, so save a chain that has them, then run it from the list. The Review step lists what the chain's check before a run warns about, as `--dry-run` does: a link that can't continue the conversation it asks for, two links writing the same file, and so on.
 
 ## What gets handed over
 
