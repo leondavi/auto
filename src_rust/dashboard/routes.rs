@@ -109,6 +109,16 @@ pub fn route(req: &Request, state: &State) -> Response {
                 "run not found (history keeps the newest 500 runs)",
             ),
         },
+        ["api", "runs", id, "kat"] | ["api", "runs", id, "kat", "fresh"] => {
+            let look_again = segments.len() == 5;
+            match (history::valid_id(id), api::kat(state, id, look_again)) {
+                (false, _) => Response::error(400, "bad_id", "invalid run id"),
+                (true, Some(v)) => Response::json(200, &v),
+                (true, None) => {
+                    Response::error(404, "not_found", "no chain with this id in history")
+                }
+            }
+        }
         ["api", "runs", id, "raw"] => {
             match history::record_path(&state.home, id).and_then(|p| std::fs::read(p).ok()) {
                 Some(bytes) => Response::new(200, "application/json; charset=utf-8", bytes)
@@ -207,6 +217,15 @@ mod tests {
         assert_eq!(route(&get("/api/handovers/a.json"), &s).status, 400);
         assert_eq!(
             route(&get("/api/handovers/20250101-000000-0000000-0000"), &s).status,
+            404
+        );
+        assert_eq!(route(&get("/api/runs/..%2fx/kat"), &s).status, 400);
+        assert_eq!(
+            route(&get("/api/runs/20250101-000000-0000000-0000/kat"), &s).status,
+            404
+        );
+        assert_eq!(
+            route(&get("/api/runs/20250101-000000-0000000-0000/kat/fresh"), &s).status,
             404
         );
         assert_eq!(route(&get("/api/nope"), &s).status, 404);

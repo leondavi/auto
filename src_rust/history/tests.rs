@@ -438,3 +438,57 @@ fn old_failed_runs_without_details_say_none_was_recorded() {
     assert!(is_bare_count("12 of 13 runs failed"));
     assert!(!is_bare_count("1 of 1 runs failed: x"));
 }
+
+#[test]
+fn failed_attempts_are_grouped_by_why() {
+    assert_eq!(
+        failure_kind(Some("cost limit reached: $1.02 of $1.00"), false, false),
+        "cost cap"
+    );
+    assert_eq!(
+        failure_kind(Some("read-only folder changed: a.md"), false, false),
+        "read-only folder"
+    );
+    assert_eq!(failure_kind(None, true, false), "timed out");
+    assert_eq!(failure_kind(None, false, true), "check failed");
+    assert_eq!(
+        failure_kind(Some("no target file was changed"), false, false),
+        "no change"
+    );
+    assert_eq!(
+        failure_kind(Some("'codex' is not installed"), false, false),
+        "agent missing"
+    );
+    assert_eq!(failure_kind(Some("exit 1"), false, false), "agent error");
+
+    // Two failed tries (a failing check, then a timeout), then a success;
+    // a recheck that failed isn't agent work and isn't counted.
+    let unit = serde_json::json!({
+        "ok": true, "brand": "claude",
+        "attempts": [
+            { "brand": "claude", "attempt": 1, "ok": false, "steps": [{ "ok": true }],
+              "check": { "command": "cargo test", "ok": false } },
+            { "brand": "claude", "attempt": 2, "ok": false,
+              "steps": [{ "ok": false, "timed_out": true, "error": "timed out" }] },
+            { "brand": "claude", "attempt": 3, "ok": true, "steps": [{ "ok": true }] },
+        ],
+    });
+    let rechecked = serde_json::json!({
+        "ok": false, "brand": "claude",
+        "attempts": [{ "brand": "claude", "attempt": 1, "ok": false, "rechecked": true }],
+    });
+    let s = summarize(RunRecord {
+        units: vec![unit, rechecked],
+        ..Default::default()
+    });
+    assert_eq!(s.failures.len(), 2);
+    assert_eq!(
+        (s.failures["check failed"], s.failures["timed out"]),
+        (1, 1)
+    );
+    assert_eq!(s.retries, 2);
+    let listed = serde_json::to_value(&s).unwrap();
+    assert_eq!(listed["failures"]["check failed"], 1);
+    let none = serde_json::to_value(summarize(RunRecord::default())).unwrap();
+    assert!(none.get("failures").is_none());
+}
