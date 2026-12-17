@@ -298,7 +298,7 @@ pub fn run_observed(
     let Planned { units, total } = match &x.units {
         Some(p) => p.clone(),
         None => {
-            let list = units(cat, flow, base, x.each, x.batch)?;
+            let list = units(cat, flow, base, x.each, x.batch, x.check.as_deref())?;
             observer.planned(&list);
             let conversation = x.conversation.clone().filter(|_| list.len() == 1);
             Planned {
@@ -388,6 +388,7 @@ fn units(
     base: &RunOptions,
     each: bool,
     batch: usize,
+    check: Option<&str>,
 ) -> Result<Vec<Vec<String>>> {
     if !each {
         return Ok(vec![base.paths.clone()]);
@@ -396,7 +397,12 @@ fn units(
     // file (`{{path}}`) would work on the first of each group only.
     if batch > 1 {
         let prompts = crate::catalog::resolve_prompts(cat, flow)?;
-        if let Some(place) = compose::names_one_target(flow, &prompts) {
+        let place = compose::names_one_target(flow, &prompts).or_else(|| {
+            check
+                .filter(|c| compose::needs_one_target(c))
+                .map(|_| "--check".to_string())
+        });
+        if let Some(place) = place {
             bail!(
                 "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
                  use {{{{files}}}} there, or run with --each alone",
@@ -516,6 +522,19 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 break;
             }
         };
+        // A chain link that continues the previous link's conversation: an
+        // attempt that starts a new one instead (a fallback agent, a fresh
+        // retry) gets the link's own prompt and skills, not the line saying
+        // it already has the earlier work.
+        let fresh_plan = ctx.base.continues.as_ref().and_then(|_| {
+            let own = RunOptions {
+                continues: None,
+                ..opts.clone()
+            };
+            compose::plan(ctx.ws, ctx.cat, ctx.flow, &own).ok()
+        });
+        // Whether the conversation the next attempt resumes is that one.
+        let mut threaded = false;
         targets = plan
             .targets
             .iter()
@@ -616,13 +635,25 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 Some((c, r)) => (Some(c), r),
                 None => (None, false),
             };
+            // Into the continued conversation (or a retry back into it):
+            // the continuing plan; a new conversation: the link's own.
+            threaded = match &conversation {
+                Some(_) if !retry_in_conversation => true,
+                Some(_) => threaded,
+                None => false,
+            };
+            let plan = if threaded {
+                &plan
+            } else {
+                fresh_plan.as_ref().unwrap_or(&plan)
+            };
             let seals: Vec<&crate::tree::Seal> =
                 sealed.iter().filter(|s| guarded.contains(&s.dir)).collect();
             let result = run_attempt(
                 ctx,
                 brand.as_ref(),
                 &executable,
-                &plan,
+                plan,
                 &Try {
                     unit: spec.index,
                     label: &label,
@@ -1032,6 +1063,10 @@ fn run_attempt(
             error = Some(verify::unchanged(&plan.targets));
         }
     }
+    // The previous attempt's saved check output has served this attempt's
+    // agent: gone before the check runs, so a check that scans the folder
+    // (`grep -r`, a spell checker) never finds its own earlier output.
+    verify::forget_log(plan, t.unit);
     let mut check = if steps_ok && error.is_none() {
         run_checks(&ctx.checks, |cmd| run_check(cmd, plan, &env, ctx.timeout))
     } else {
@@ -1043,9 +1078,6 @@ fn run_attempt(
         if let Some(full) = c.full.take().filter(|_| !c.ok) {
             c.log = verify::save_log(plan, t.unit, &full);
         }
-    }
-    if steps_ok && error.is_none() && check.as_ref().is_none_or(|c| c.ok) {
-        verify::forget_log(plan, t.unit);
     }
     // Show why a check failed right away, not only in the JSON report.
     if let Some(c) = check.as_ref().filter(|c| !c.ok && !ctx.quiet) {

@@ -154,13 +154,42 @@ impl Brand for Claude {
         Spec {
             args,
             stdin: Some(stdin),
-            env: cache_ttl(std::env::var_os(CACHE_TTL).is_some()),
+            env: cache_ttl(ttl_chosen()),
         }
     }
 }
 
 /// Claude Code's prompt-cache lifetime setting ("5m" or "1h").
 pub const CACHE_TTL: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+
+/// Whether the person already chose Claude Code's prompt-cache lifetime:
+/// the environment variable where auto runs, or `promptCacheTtl` (or that
+/// variable under `env`) in Claude Code's user settings or this folder's
+/// project settings. auto's own choice would override theirs.
+fn ttl_chosen() -> bool {
+    if std::env::var_os(CACHE_TTL).is_some() {
+        return true;
+    }
+    let user = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| crate::config::user_dir().map(|h| h.join(".claude")));
+    let project = std::path::Path::new(".claude");
+    user.iter()
+        .map(|d| d.join("settings.json"))
+        .chain([
+            project.join("settings.json"),
+            project.join("settings.local.json"),
+        ])
+        .any(|f| sets_ttl(&std::fs::read_to_string(f).unwrap_or_default()))
+}
+
+/// A Claude Code settings file that sets the prompt-cache lifetime.
+fn sets_ttl(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    v.get("promptCacheTtl").is_some() || v.pointer(&format!("/env/{CACHE_TTL}")).is_some()
+}
 
 /// The prompt cache auto asks for: 5 minutes. Without it, a Claude
 /// subscription caches for an hour, and an hour's cache writes cost 1.6

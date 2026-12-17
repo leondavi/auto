@@ -156,7 +156,7 @@ It continues only when it can do so cheaply, and otherwise the link starts a new
 - **The same tools.** Links that differ only by `edit` share their tools in a chain already (an investigator that may not edit still loads the edit tools, every edit refused), so an investigate-then-fix pair qualifies. Other differences don't.
 - **A conversation to continue.** The previous link ran in this run and its agent's CLI finished its turn. A resumed chain that starts at this link starts a new conversation.
 
-The link keeps the earlier conversation's skills as its system text (so the cache still matches) and gets its own skills, if they differ, at the top of its prompt. Its cost is only what it added: the report charges the earlier link's share once.
+The link keeps the earlier conversation's skills as its system text (so the cache still matches) and gets its own skills, if they differ, at the top of its prompt. Its cost is only what it added: the report charges the earlier link's share once. If the link's agent can't continue after all (a fallback agent takes over, or a retry starts a new conversation), that attempt gets the link's own prompt and skills, as if the option weren't set.
 
 **When to use it:** a short follow-up to work the previous agent just did (investigate then fix, draft then revise). **Leave it off** for a long chain or one with many parts: a fresh context per link is what keeps each agent focused and stops one from running out of room.
 

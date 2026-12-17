@@ -2079,3 +2079,59 @@ fn output_sizes_read_like_a_person_would_say_them() {
     assert_eq!(s(84 * 1024, 2100), "84 KB in 2,100 lines");
     assert_eq!(s(3 * 1024 * 1024, 1_234_567), "3.0 MB in 1,234,567 lines");
 }
+
+#[test]
+fn a_check_that_searches_the_folder_never_finds_its_own_saved_output() {
+    let (ws, root) = fixture(
+        "check-log-scan",
+        "cat > /dev/null; if [ -f \"$AUTO_HOME/once\" ]; then touch \"$AUTO_HOME/second\"; else touch \"$AUTO_HOME/once\"; fi; echo done",
+    );
+    let work = root.join("work");
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![work.join("a.md").display().to_string()],
+        workdir: Some(work.clone()),
+        ..Default::default()
+    };
+    // A long failure the first time; the second time it passes unless it
+    // finds its own words in the folder (where the first one was saved).
+    let x = ExecOptions {
+        retries: Some(1),
+        retry_delay: Some(Duration::from_millis(1)),
+        check: Some(
+            "if grep -rq needle-in-log .; then echo found-own-log; exit 1; fi; \
+             test -f \"$AUTO_HOME/second\" || { echo needle-in-log; seq 1 3000; exit 1; }"
+                .into(),
+        ),
+        ..ExecOptions::default()
+    };
+    let report = run(&ws, &cat, &flow, &base, &x).unwrap();
+    assert!(report.ok, "{report:?}");
+    assert!(report.units[0].attempts[0]
+        .check
+        .as_ref()
+        .unwrap()
+        .log
+        .is_some());
+}
+
+#[test]
+fn batch_refuses_a_check_option_that_names_one_file() {
+    let (ws, root) = fixture("batch-check", "cat > /dev/null");
+    fs::write(root.join("prompts/p.md"), "Do it to {{files}}").unwrap();
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![root.join("work/*.md").display().to_string()],
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        each: true,
+        batch: 2,
+        check: Some("test -s {{path}}".into()),
+        ..ExecOptions::default()
+    };
+    let err = run(&ws, &cat, &flow, &base, &x).unwrap_err().to_string();
+    assert!(err.contains("--check"), "{err}");
+}

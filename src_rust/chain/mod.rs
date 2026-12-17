@@ -291,7 +291,7 @@ pub fn execute(
     start: Start,
 ) -> Result<Outcome> {
     if args.per_unit() {
-        bail!("--each isn't supported for chains yet — run the chain once per file instead");
+        bail!("--each and --batch aren't supported for chains yet — run the chain once per file instead");
     }
     let flows = check::flows(cat, chain)?;
     let first_input: Vec<String> = match &start.input {

@@ -853,14 +853,17 @@ pub fn needs_target(body: &str) -> bool {
     compact.contains("{{path}}") || compact.contains("{{files}}")
 }
 
+/// Whether `text` names a single target (`{{path}}`).
+pub fn needs_one_target(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("{{path}}")
+}
+
 /// Where `flow` names a single target (`{{path}}`, the first one): a
 /// prompt, an output, a folder, the check or a variable default it uses.
 /// `None` when it names none (it uses `{{files}}`, or no target at all).
 pub fn names_one_target(flow: &Flow, prompts: &[(String, String)]) -> Option<String> {
-    let one = |text: &str| {
-        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains("{{path}}")
-    };
+    let one = needs_one_target;
     if let Some((name, _)) = prompts.iter().find(|(_, body)| one(body)) {
         return Some(format!("the prompt {name}"));
     }

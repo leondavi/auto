@@ -544,31 +544,36 @@ pub(super) fn save_log(plan: &Plan, unit: usize, full: &str) -> Option<String> {
     std::fs::create_dir_all(&dir).ok()?;
     let ignore = dir.join(".gitignore");
     if !ignore.exists() {
-        std::fs::write(&ignore, "# auto: check output kept for retries\n*\n").ok()?;
+        std::fs::write(&ignore, GITIGNORE).ok()?;
     }
     let path = dir.join(log_name(plan, unit));
     std::fs::write(&path, full).ok()?;
     Some(path.display().to_string())
 }
 
-/// A unit that passed no longer needs its saved check output; the folder
-/// goes too once nothing else is in it.
+/// The unit's saved check output, once its agent has had it: removed
+/// before the next check runs. The folder goes too when nothing else is
+/// in it, never with another unit's log inside (`remove_dir` refuses a
+/// folder that isn't empty, and the `.gitignore` is put back then).
 pub(super) fn forget_log(plan: &Plan, unit: usize) {
     let dir = plan.workdir.join(LOG_DIR);
-    let path = dir.join(log_name(plan, unit));
-    if std::fs::remove_file(&path).is_ok() {
-        let rest = std::fs::read_dir(&dir)
-            .map(|rd| {
-                rd.flatten()
-                    .filter(|e| e.file_name() != ".gitignore")
-                    .count()
-            })
-            .unwrap_or(1);
-        if rest == 0 {
-            let _ = std::fs::remove_dir_all(&dir);
+    if std::fs::remove_file(dir.join(log_name(plan, unit))).is_err() {
+        return;
+    }
+    let only_ignore = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().all(|e| e.file_name() == ".gitignore"))
+        .unwrap_or(false);
+    if only_ignore {
+        let ignore = dir.join(".gitignore");
+        let _ = std::fs::remove_file(&ignore);
+        if std::fs::remove_dir(&dir).is_err() {
+            let _ = std::fs::write(&ignore, GITIGNORE);
         }
     }
 }
+
+/// What the log folder's `.gitignore` says: ignore everything in it.
+const GITIGNORE: &str = "# auto: check output kept for retries\n*\n";
 
 fn log_name(plan: &Plan, unit: usize) -> String {
     let flow: String = plan

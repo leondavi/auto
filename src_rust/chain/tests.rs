@@ -550,6 +550,7 @@ echo "$*" >> "{r}/calls.log"
 n=$(wc -l < "{r}/calls.log" | tr -d ' ')
 cat > "{r}/prompt-$n"
 echo "${{CLAUDE_CODE_PROMPT_CACHE_TTL:-unset}}" > "{r}/ttl-$n"
+[ "$n" = 2 ] && [ -f "{r}/fail2" ] && exit 1
 id=""; prev=""
 for a in "$@"; do [ "$prev" = "--session-id" ] && id="$a"; prev="$a"; done
 printf '{{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s","total_cost_usd":0.01}}\n' "$id"
@@ -653,4 +654,33 @@ fn a_continue_link_on_another_model_starts_a_new_conversation() {
     assert!(!prompt.starts_with(crate::compose::CONTINUED));
     let record = history::get(&ws.home, out.id.as_deref().unwrap()).unwrap();
     assert!(!record.chain[1].continued);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_continue_link_s_fresh_retry_gets_its_own_prompt() {
+    let (ws, root) = claude_fixture(
+        "continue-retry",
+        r#"{"chain":["look",{"flow":"fix_again","session":"continue"}]}"#,
+    );
+    fs::write(
+        root.join("flows/fix_again.json"),
+        r#"{"prompts":["p"],"tools":["read","edit"],"retries":1}"#,
+    )
+    .unwrap();
+    // Link 2's first attempt (the continued one) crashes: its retry starts
+    // a new conversation, so it must not be told it already has the work.
+    fs::write(root.join("fail2"), "").unwrap();
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[1].contains("--resume") && !calls[2].contains("--resume"));
+    assert!(fs::read_to_string(root.join("prompt-2"))
+        .unwrap()
+        .starts_with(crate::compose::CONTINUED));
+    assert!(!fs::read_to_string(root.join("prompt-3"))
+        .unwrap()
+        .starts_with(crate::compose::CONTINUED));
 }
