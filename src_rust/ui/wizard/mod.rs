@@ -5,7 +5,9 @@
 //!    in the browser, no files, the flow's own files), and one run per
 //!    file or one for all.
 //! 2. **Settings**: a form with one field per variable, then the note,
-//!    agent, autonomy, parallel runs, cost cap and tags.
+//!    agent, model, autonomy, parallel runs, files per agent, cost cap and
+//!    tags; "More options" adds retries, fallback agents, a timeout, an
+//!    extra check and folders.
 //! 3. **Review**: what will happen, the equivalent command line, and the
 //!    Back / Dry run / Run buttons.
 //!
@@ -17,8 +19,8 @@
 mod steps;
 
 pub use steps::{
-    about_of, buttons, choice_text, command_line, label_of, review_facts, rows as step_rows,
-    summary, value_of, Tone,
+    about_of, buttons, choice_text, command_line, duration, label_of, review_facts,
+    rows as step_rows, summary, value_of, Tone, MORE,
 };
 
 use std::path::PathBuf;
@@ -115,6 +117,9 @@ pub struct Ctx {
     pub default_autonomy: Autonomy,
     /// Where the UI was opened: "this folder".
     pub start_dir: PathBuf,
+    /// The flow's prompts name every file (`{{files}}`), so one agent can
+    /// take several (`--batch`).
+    pub can_batch: bool,
 }
 
 impl Ctx {
@@ -128,10 +133,12 @@ impl Ctx {
 pub enum Row {
     /// One of the "what to work on" choices.
     Choice(Target),
-    /// One run per file, or one for all.
+    /// One run for all the files, one per file, or a few files per agent.
     Each,
     /// A setting.
     Field(Field),
+    /// Show (or hide) the less common settings.
+    More,
     Button(Button),
 }
 
@@ -142,17 +149,38 @@ pub enum Field {
     Var(String),
     Note,
     Agent,
+    Model,
     Autonomy,
     /// Parallel runs (only with one run per file).
     Jobs,
+    /// Files per agent (only when files are batched).
+    Batch,
     MaxCost,
     Tags,
+    // Under "More options":
+    Retries,
+    Fallback,
+    Timeout,
+    Check,
+    Dirs,
+    ReadDirs,
 }
 
 impl Field {
     /// Edited as a line of text (the others cycle, or open the note).
     fn is_text(&self) -> bool {
-        matches!(self, Field::Var(_) | Field::MaxCost | Field::Tags)
+        matches!(
+            self,
+            Field::Var(_)
+                | Field::Model
+                | Field::MaxCost
+                | Field::Tags
+                | Field::Fallback
+                | Field::Timeout
+                | Field::Check
+                | Field::Dirs
+                | Field::ReadDirs
+        )
     }
 }
 
@@ -197,6 +225,9 @@ pub struct RunWizard {
     pub tried: bool,
     /// Why the value just typed can't be used.
     pub error: Option<String>,
+    /// How far the Review step is scrolled (it can be longer than the
+    /// screen: many warnings, say).
+    pub review_scroll: u16,
 }
 
 impl RunWizard {
@@ -211,6 +242,12 @@ impl RunWizard {
         if choices.target == Target::Unset {
             choices.target = steps::default_target(ctx);
         }
+        // Options set under "More options" stay in sight.
+        choices.more |= choices.has_more();
+        // Batches need prompts that name every file.
+        if !ctx.can_batch {
+            choices.batch = None;
+        }
         let mut w = RunWizard {
             step: Step::What,
             reached: Step::What,
@@ -221,6 +258,7 @@ impl RunWizard {
             note: None,
             tried: false,
             error: None,
+            review_scroll: 0,
         };
         let complete = w.missing(Step::What, ctx, choices).is_none();
         if complete && remembered {
@@ -344,6 +382,7 @@ impl RunWizard {
         self.editing = None;
         self.tried = false;
         self.error = None;
+        self.review_scroll = 0;
         if step == Step::Review {
             let run = self.button_row(Button::Run, ctx, choices);
             self.set_cursor(run);
@@ -413,6 +452,13 @@ impl RunWizard {
         let on_button = matches!(rows.get(cur), Some(Row::Button(_)));
         let prev_is_button = cur > 0 && matches!(rows.get(cur - 1), Some(Row::Button(_)));
         match key.code {
+            // The review scrolls; its buttons are walked with ←→.
+            KeyCode::Up | KeyCode::PageUp if self.step == Step::Review => {
+                self.scroll_review(if key.code == KeyCode::Up { -1 } else { -8 })
+            }
+            KeyCode::Down | KeyCode::PageDown if self.step == Step::Review => {
+                self.scroll_review(if key.code == KeyCode::Down { 1 } else { 8 })
+            }
             KeyCode::Up => self.set_cursor(cur.saturating_sub(1)),
             KeyCode::Down => self.set_cursor((cur + 1).min(last)),
             KeyCode::Tab => self.set_cursor(if cur >= last { 0 } else { cur + 1 }),
@@ -468,9 +514,10 @@ impl RunWizard {
             Row::Choice(Target::Files) => self.browsing = true,
             Row::Choice(target) => self.choose(target, ctx, choices),
             Row::Each => {
-                choices.each = !choices.each;
+                steps::cycle_split(ctx, choices);
                 self.tried = false;
             }
+            Row::More => choices.more = !choices.more,
             Row::Field(field) => self.begin_edit(field, ctx, choices),
             Row::Button(button) => return self.press(button, ctx, choices),
         }
@@ -543,7 +590,9 @@ impl RunWizard {
             Field::Agent => steps::cycle_agent(ctx, choices),
             Field::Autonomy => steps::cycle_autonomy(choices),
             Field::Jobs => steps::cycle_jobs(choices),
-            Field::Var(_) | Field::MaxCost | Field::Tags => {}
+            Field::Batch => steps::cycle_batch(choices),
+            Field::Retries => steps::cycle_retries(choices),
+            _ => {}
         }
     }
 
@@ -602,10 +651,19 @@ impl RunWizard {
         }
     }
 
-    /// The mouse wheel: moves in the file browser when it is open.
+    /// The mouse wheel: moves in the file browser when it is open, and
+    /// scrolls the review.
     pub fn scroll(&mut self, delta: isize) {
         if self.browsing {
             self.browser.move_by(delta);
+        } else if self.step == Step::Review {
+            self.scroll_review(delta);
         }
+    }
+
+    /// Scroll the review by `delta` rows (kept in range when drawn).
+    fn scroll_review(&mut self, delta: isize) {
+        let next = i64::from(self.review_scroll) + delta as i64;
+        self.review_scroll = next.clamp(0, i64::from(u16::MAX)) as u16;
     }
 }

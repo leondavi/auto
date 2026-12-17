@@ -13,6 +13,12 @@ use crate::ui::preflight::{CHAIN_EACH, NEEDS_TARGET};
 
 /// Parallel runs offered (one run per file only).
 pub const JOB_STEPS: [usize; 4] = [1, 2, 4, 8];
+/// Files per agent offered when files are batched (`--batch`).
+pub const BATCH_STEPS: [u32; 5] = [2, 3, 5, 10, 20];
+/// Files per agent when batching is first chosen.
+const DEFAULT_BATCH: u32 = 5;
+/// Retries offered (`None`: the flow's own).
+const RETRY_STEPS: [u32; 4] = [1, 2, 3, 0];
 
 /// How a value reads on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,13 +67,29 @@ pub fn fields(ctx: &Ctx, choices: &RunChoices) -> Vec<Field> {
         .iter()
         .map(|(v, _)| Field::Var(v.name.clone()))
         .collect();
-    out.extend([Field::Note, Field::Agent, Field::Autonomy]);
+    out.extend([Field::Note, Field::Agent, Field::Model, Field::Autonomy]);
     if choices.each {
         out.push(Field::Jobs);
     }
+    if choices.each && choices.batch.is_some() {
+        out.push(Field::Batch);
+    }
     out.extend([Field::MaxCost, Field::Tags]);
+    if choices.more {
+        out.extend(MORE);
+    }
     out
 }
+
+/// The settings "More options" shows.
+pub const MORE: [Field; 6] = [
+    Field::Retries,
+    Field::Fallback,
+    Field::Timeout,
+    Field::Check,
+    Field::Dirs,
+    Field::ReadDirs,
+];
 
 /// The rows of `step` that take the keyboard, buttons last.
 pub fn rows(step: Step, browsing: bool, ctx: &Ctx, choices: &RunChoices) -> Vec<Row> {
@@ -80,7 +102,11 @@ pub fn rows(step: Step, browsing: bool, ctx: &Ctx, choices: &RunChoices) -> Vec<
             }
             rows
         }
-        Step::Settings => fields(ctx, choices).into_iter().map(Row::Field).collect(),
+        Step::Settings => {
+            let mut rows: Vec<Row> = fields(ctx, choices).into_iter().map(Row::Field).collect();
+            rows.push(Row::More);
+            rows
+        }
         Step::Review => Vec::new(),
     };
     rows.extend(buttons(step, browsing).iter().map(|b| Row::Button(*b)));
@@ -182,6 +208,12 @@ pub fn text_of(field: &Field, choices: &RunChoices) -> String {
             .map(|v| format!("{v:.2}"))
             .unwrap_or_default(),
         Field::Tags => choices.tags.join(", "),
+        Field::Model => choices.model.clone().unwrap_or_default(),
+        Field::Fallback => choices.fallback.join(", "),
+        Field::Timeout => choices.timeout.map(|t| t.to_string()).unwrap_or_default(),
+        Field::Check => choices.check.clone().unwrap_or_default(),
+        Field::Dirs => choices.dirs.join(", "),
+        Field::ReadDirs => choices.read_dirs.join(", "),
         _ => String::new(),
     }
 }
@@ -193,9 +225,50 @@ pub fn apply_text(field: &Field, text: &str, choices: &mut RunChoices) -> Result
         Field::Var(name) => set_var(choices, name, text),
         Field::MaxCost => choices.max_cost = parse_cost(text)?,
         Field::Tags => choices.tags = parse_tags(text)?,
+        Field::Model => choices.model = some_text(text),
+        Field::Fallback => choices.fallback = parse_list(text),
+        Field::Timeout => choices.timeout = parse_timeout(text)?,
+        Field::Check => choices.check = some_text(text),
+        Field::Dirs => choices.dirs = parse_list(text),
+        Field::ReadDirs => choices.read_dirs = parse_list(text),
         _ => {}
     }
     Ok(())
+}
+
+/// The text, or `None` when it is empty.
+fn some_text(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// "codex, gemini" or "codex gemini" -> each word.
+fn parse_list(text: &str) -> Vec<String> {
+    text.split([',', ' '])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// "90", "90s", "10m" or "1h" -> seconds; empty -> no timeout.
+fn parse_timeout(text: &str) -> Result<Option<u64>, String> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let lower = text.to_lowercase();
+    let (digits, unit) = match lower.strip_suffix(['s', 'm', 'h']) {
+        Some(d) if lower.ends_with('m') => (d, 60),
+        Some(d) if lower.ends_with('h') => (d, 3600),
+        Some(d) => (d, 1),
+        None => (lower.as_str(), 1),
+    };
+    digits
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .map(|n| Some(n * unit))
+        .ok_or_else(|| "expected seconds, e.g. 600, or 10m or 1h (empty: no timeout)".to_string())
 }
 
 /// Set a variable; empty text removes it (its default applies again).
@@ -261,6 +334,44 @@ pub fn cycle_autonomy(choices: &mut RunChoices) {
     };
 }
 
+/// One run for all the files → one per file → a few files per agent (when
+/// the flow can take them) → back.
+pub fn cycle_split(ctx: &Ctx, choices: &mut RunChoices) {
+    let batches = ctx.can_batch && !ctx.is_chain();
+    match (choices.each, choices.batch) {
+        (false, _) => {
+            choices.each = true;
+            choices.batch = None;
+        }
+        (true, None) if batches => choices.batch = Some(DEFAULT_BATCH),
+        _ => {
+            choices.each = false;
+            choices.batch = None;
+        }
+    }
+}
+
+/// 2 → 3 → 5 → 10 → 20 → 2 files per agent.
+pub fn cycle_batch(choices: &mut RunChoices) {
+    let i = BATCH_STEPS
+        .iter()
+        .position(|b| Some(*b) == choices.batch)
+        .map_or(0, |i| i + 1);
+    choices.batch = Some(BATCH_STEPS[i % BATCH_STEPS.len()]);
+}
+
+/// The flow's retries → 1 → 2 → 3 → none → back.
+pub fn cycle_retries(choices: &mut RunChoices) {
+    choices.retries = match choices.retries {
+        None => Some(RETRY_STEPS[0]),
+        Some(r) => RETRY_STEPS
+            .iter()
+            .position(|s| *s == r)
+            .and_then(|i| RETRY_STEPS.get(i + 1))
+            .copied(),
+    };
+}
+
 /// 1 → 2 → 4 → 8 → 1 runs at a time.
 pub fn cycle_jobs(choices: &mut RunChoices) {
     let i = JOB_STEPS
@@ -309,12 +420,21 @@ pub fn summary(ctx: &Ctx, choices: &RunChoices, browser: &FileBrowser) -> String
         Target::NoFiles => "no files (this flow doesn't need any)".to_string(),
         Target::FlowFiles => format!("the flow's own files: {}", ctx.own_files.join(", ")),
     };
-    let each = if choices.each && shows_each(choices) {
-        " · one run per file"
-    } else {
-        ""
+    let each = match split_text(choices) {
+        Some(how) if shows_each(choices) => format!(" · {how}"),
+        _ => String::new(),
     };
     format!("Working on: {on}{each}")
+}
+
+/// "one run per file" or "up to 5 files per agent"; `None` for one run
+/// for all the files.
+pub fn split_text(choices: &RunChoices) -> Option<String> {
+    match (choices.each, choices.batch) {
+        (false, _) => None,
+        (true, None) => Some("one run per file".into()),
+        (true, Some(n)) => Some(format!("up to {n} files per agent")),
+    }
 }
 
 /// "a.md", or "3 files: a.md, b.md, c.md".
@@ -340,10 +460,18 @@ pub fn label_of(field: &Field, ctx: &Ctx) -> String {
         }
         Field::Note => "Note".into(),
         Field::Agent => "Agent".into(),
+        Field::Model => "Model".into(),
         Field::Autonomy => "Autonomy".into(),
         Field::Jobs => "Parallel runs".into(),
+        Field::Batch => "Files per agent".into(),
         Field::MaxCost => "Max cost".into(),
         Field::Tags => "Tags".into(),
+        Field::Retries => "Retries".into(),
+        Field::Fallback => "Fallback".into(),
+        Field::Timeout => "Timeout".into(),
+        Field::Check => "Check".into(),
+        Field::Dirs => "Folders".into(),
+        Field::ReadDirs => "Read-only".into(),
     }
 }
 
@@ -360,10 +488,18 @@ pub fn about_of(field: &Field, ctx: &Ctx) -> String {
         }
         Field::Note => "added to every prompt",
         Field::Agent => "enter: the next installed one",
+        Field::Model => "empty: the agent's default",
         Field::Autonomy => "what the agent may do unasked",
         Field::Jobs => "files worked on at once",
+        Field::Batch => "fewer agents, each started once",
         Field::MaxCost => "a spending cap, in US dollars",
         Field::Tags => "labels for the dashboard",
+        Field::Retries => "extra tries when it fails",
+        Field::Fallback => "agents to try next, e.g. codex",
+        Field::Timeout => "per agent step, e.g. 10m",
+        Field::Check => "must pass afterwards, e.g. npm test",
+        Field::Dirs => "extra folders it may use",
+        Field::ReadDirs => "folders it may only read",
     };
     text.to_string()
 }
@@ -391,6 +527,74 @@ pub fn value_of(field: &Field, ctx: &Ctx, choices: &RunChoices) -> (String, Tone
             [] => ("none".into(), Tone::Unset),
             tags => (tags.join(", "), Tone::Set),
         },
+        Field::Model => model_value(ctx, choices),
+        Field::Batch => match choices.batch {
+            Some(n) => (format!("up to {n}"), Tone::Set),
+            None => ("-".into(), Tone::Unset),
+        },
+        Field::Retries => match (choices.retries, ctx.flow.retries) {
+            (Some(0), _) => ("none".into(), Tone::Set),
+            (Some(r), _) => (format!("{r}"), Tone::Set),
+            (None, Some(r)) => (format!("{r} (flow)"), Tone::Default),
+            (None, None) => ("none".into(), Tone::Unset),
+        },
+        Field::Fallback => list_value(&choices.fallback, &ctx.flow.fallback),
+        Field::Timeout => match (choices.timeout, ctx.flow.timeout) {
+            (Some(t), _) => (duration(t), Tone::Set),
+            (None, Some(t)) => (format!("{} (flow)", duration(t)), Tone::Default),
+            (None, None) => ("none".into(), Tone::Unset),
+        },
+        Field::Check => match (&choices.check, &ctx.flow.check) {
+            (Some(c), _) => (c.clone(), Tone::Set),
+            (None, Some(c)) => (format!("the flow's: {c}"), Tone::Default),
+            (None, None) => ("none".into(), Tone::Unset),
+        },
+        Field::Dirs => list_value(&choices.dirs, &[]),
+        Field::ReadDirs => list_value(&choices.read_dirs, &[]),
+    }
+}
+
+/// A list chosen here, else the flow's own (`flow`), else none.
+fn list_value(chosen: &[String], flow: &[String]) -> (String, Tone) {
+    match (chosen, flow) {
+        ([], []) => ("none".into(), Tone::Unset),
+        ([], own) => (format!("{} (flow)", own.join(", ")), Tone::Default),
+        (list, _) => (list.join(", "), Tone::Set),
+    }
+}
+
+/// "45s", "10 min", "2 h", "1 h 30 min".
+pub fn duration(secs: u64) -> String {
+    match (secs / 3600, secs % 3600 / 60, secs % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, 0) => format!("{m} min"),
+        (h, 0, 0) => format!("{h} h"),
+        (0, m, s) => format!("{m} min {s}s"),
+        (h, m, _) => format!("{h} h {m} min"),
+    }
+}
+
+/// The model a run asks for: chosen here, else the flow's, else the one
+/// configured for the agent (`brands.<id>.model`), else the agent's own.
+fn model_value(ctx: &Ctx, choices: &RunChoices) -> (String, Tone) {
+    if let Some(m) = &choices.model {
+        return (m.clone(), Tone::Set);
+    }
+    if let Some(m) = &ctx.flow.model {
+        return (format!("{m} (flow)"), Tone::Default);
+    }
+    let brand = choices
+        .brand
+        .as_deref()
+        .or(ctx.flow.brand.as_deref())
+        .unwrap_or(&ctx.default_brand);
+    match ctx
+        .models
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(brand))
+    {
+        Some((_, m)) => (format!("{m} (settings)"), Tone::Default),
+        None => ("the agent's default".into(), Tone::Default),
     }
 }
 
@@ -463,32 +667,15 @@ pub fn review_facts(
     let on = summary(ctx, choices, browser);
     let on = on.strip_prefix("Working on: ").unwrap_or(&on).to_string();
     out.push(("On", on, Tone::Set));
-    if choices.each && shows_each(choices) {
+    if let Some(how) = split_text(choices).filter(|_| shows_each(choices)) {
         out.push((
             "How",
-            format!("one run per file, {} at a time", choices.jobs),
+            format!("{how}, {} at a time", choices.jobs),
             Tone::Set,
         ));
     }
     let (agent, tone) = agent_value(ctx, choices);
-    // As a run picks it: the flow's model, else the one configured for the
-    // agent (`brands.<id>.model`), else the agent's own default.
-    let brand = choices
-        .brand
-        .as_deref()
-        .or(ctx.flow.brand.as_deref())
-        .unwrap_or(&ctx.default_brand);
-    let model = ctx
-        .flow
-        .model
-        .as_deref()
-        .or_else(|| {
-            ctx.models
-                .iter()
-                .find(|(id, _)| id.eq_ignore_ascii_case(brand))
-                .map(|(_, m)| m.as_str())
-        })
-        .unwrap_or("the agent's default");
+    let (model, _) = model_value(ctx, choices);
     out.push(("Agent", format!("{agent} · model: {model}"), tone));
     let (autonomy, tone) = autonomy_value(ctx, choices);
     let autonomy = match tone {
@@ -502,7 +689,7 @@ pub fn review_facts(
     let (note, tone) = value_of(&Field::Note, ctx, choices);
     out.push(("Note", note, tone));
     out.extend(limits(ctx, choices));
-    out.extend(access(ctx));
+    out.extend(access(ctx, choices));
     out
 }
 
@@ -530,12 +717,19 @@ fn vars_text(ctx: &Ctx, choices: &RunChoices) -> String {
         .join(", ")
 }
 
-/// The cost cap and tags, when there are any.
+/// The cost cap, retries, fallbacks, timeout and tags, when there are any.
 fn limits(ctx: &Ctx, choices: &RunChoices) -> Vec<(&'static str, String, Tone)> {
     let mut out = Vec::new();
-    let (cost, tone) = value_of(&Field::MaxCost, ctx, choices);
-    if tone != Tone::Unset {
-        out.push(("Max cost", cost, tone));
+    for (label, field) in [
+        ("Max cost", Field::MaxCost),
+        ("Retries", Field::Retries),
+        ("Fallback", Field::Fallback),
+        ("Timeout", Field::Timeout),
+    ] {
+        let (text, tone) = value_of(&field, ctx, choices);
+        if tone != Tone::Unset {
+            out.push((label, text, tone));
+        }
     }
     if !choices.tags.is_empty() {
         out.push(("Tags", choices.tags.join(", "), Tone::Set));
@@ -543,13 +737,25 @@ fn limits(ctx: &Ctx, choices: &RunChoices) -> Vec<(&'static str, String, Tone)> 
     out
 }
 
-/// Folders (read-only marked), outputs and checks the flow sets.
-fn access(ctx: &Ctx) -> Vec<(&'static str, String, Tone)> {
+/// Folders (read-only marked), outputs and checks the flow and the
+/// wizard set.
+fn access(ctx: &Ctx, choices: &RunChoices) -> Vec<(&'static str, String, Tone)> {
     let flow = &ctx.flow;
     let mut out = Vec::new();
-    if !flow.dirs.is_empty() {
-        let dirs: Vec<String> = flow.dirs.iter().map(ToString::to_string).collect();
-        out.push(("Folders", dirs.join(", "), Tone::Default));
+    let given = crate::dirspec::from_flags(&choices.dirs, &choices.read_dirs);
+    if !flow.dirs.is_empty() || !given.is_empty() {
+        let dirs: Vec<String> = flow
+            .dirs
+            .iter()
+            .chain(&given)
+            .map(ToString::to_string)
+            .collect();
+        let tone = if given.is_empty() {
+            Tone::Default
+        } else {
+            Tone::Set
+        };
+        out.push(("Folders", dirs.join(", "), tone));
     }
     if !flow.outputs.is_empty() {
         out.push(("Outputs", flow.outputs.join(", "), Tone::Default));
@@ -559,6 +765,9 @@ fn access(ctx: &Ctx) -> Vec<(&'static str, String, Tone)> {
         checks.push("must change a file".to_string());
     }
     if let Some(c) = &flow.check {
+        checks.push(c.clone());
+    }
+    if let Some(c) = &choices.check {
         checks.push(c.clone());
     }
     for (i, link) in flow.chain.iter().map(LinkRef::spec).enumerate() {
@@ -591,6 +800,9 @@ pub fn command_line(ctx: &Ctx, args: &FlowArgs) -> String {
     if let Some(b) = &args.brand {
         flag("--brand", b);
     }
+    if let Some(m) = &args.model {
+        flag("--model", m);
+    }
     if let Some(a) = args.autonomy {
         flag("--autonomy", a.label());
     }
@@ -609,8 +821,31 @@ pub fn command_line(ctx: &Ctx, args: &FlowArgs) -> String {
         };
         flag("--note", &shown);
     }
+    if let Some(r) = args.retries {
+        flag("--retries", &r.to_string());
+    }
+    if !args.fallback.is_empty() {
+        flag("--fallback", &args.fallback.join(","));
+    }
+    if let Some(t) = args.timeout {
+        flag("--timeout", &t.to_string());
+    }
+    if let Some(c) = &args.check {
+        flag("--check", c);
+    }
+    for d in &args.dirs {
+        flag("--dir", d);
+    }
+    for d in &args.read_dirs {
+        flag("--read-dir", d);
+    }
+    if let Some(n) = args.batch {
+        flag("--batch", &n.to_string());
+    }
     if args.each {
         cmd.push("--each".into());
+    }
+    if args.per_unit() {
         if let Some(j) = args.jobs.filter(|j| *j > 1) {
             cmd.push(format!("-j {j}"));
         }
@@ -662,5 +897,23 @@ mod tests {
         assert!(parse_cost("lots").unwrap_err().contains("US dollars"));
         assert_eq!(parse_tags("weekly, ci").unwrap(), ["weekly", "ci"]);
         assert!(parse_tags("bad tag!").is_err());
+    }
+
+    #[test]
+    fn timeouts_take_seconds_minutes_or_hours() {
+        assert_eq!(parse_timeout("90"), Ok(Some(90)));
+        assert_eq!(parse_timeout("90s"), Ok(Some(90)));
+        assert_eq!(parse_timeout("10m"), Ok(Some(600)));
+        assert_eq!(parse_timeout("2H"), Ok(Some(7200)));
+        assert_eq!(parse_timeout(""), Ok(None));
+        assert!(parse_timeout("0").is_err());
+        assert!(parse_timeout("soon").is_err());
+        assert_eq!(duration(45), "45s");
+        assert_eq!(duration(600), "10 min");
+        assert_eq!(duration(5400), "1 h 30 min");
+        assert_eq!(
+            parse_list("codex, gemini copilot"),
+            ["codex", "gemini", "copilot"]
+        );
     }
 }

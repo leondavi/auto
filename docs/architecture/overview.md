@@ -40,7 +40,7 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
 | `compare.rs` | Same flow on several agents, each in its own copy of the files; diff stats, checks, anonymised judging. |
 | `export.rs` | Writes flows as native commands and skills for each agent. |
 | `authoring.rs` | Agents draft flows as JSON proposals; validation, preview, saving; `auto new`; the `auto teach` skill. |
-| `ui/` | The terminal UI: `app` (state, keys), `render`/`panes`/`dialogs` (drawing), `create` (Create tab), `browser`, `dirs`, `mouse`, `theme`. |
+| `ui/` | The terminal UI: `app` (state, keys), `render`/`panes`/`dialogs` (drawing), `runs` (Runs tab, live notes), `wizard` (Run wizard), `chain_builder`, `create` (Create tab), `browser`, `dirs`, `mouse`, `theme` (Aurora palette). It runs flows through the CLI's own path (`FlowArgs` → `actions`). |
 | `actions.rs`, `commands.rs` | Thin command handlers that print results. |
 | `scan.rs` | Finds installed agent CLIs (PATH plus common install folders, Windows shims). |
 | `history.rs` | Records every run in one per-user history folder (`<id>.json`; see the dashboard guide), whichever home it ran in, through `exec::Observer`; a writer thread coalesces updates and sends a heartbeat, so a dead process shows as *interrupted*. |

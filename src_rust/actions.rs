@@ -375,8 +375,7 @@ pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool)
 
 /// `auto teach`: install the flow-authoring skill into the agents.
 pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
-    let (description, body) = authoring::teach_skill(ws);
-    let written = export::install_skill(ws, authoring::SKILL_NAME, &description, &body, &opts)?;
+    let written = install_teach_skill(ws, &opts)?;
     export::print(&written, false);
     println!(
         "\n  {} Now ask your agent, for example: {}",
@@ -384,6 +383,13 @@ pub fn teach(ws: &Workspace, opts: ExportOptions) -> Result<()> {
         term::accent("\"make an auto flow that turns meeting notes into action items\"")
     );
     Ok(())
+}
+
+/// Install the "auto-flows" skill into the agents `opts` names (what
+/// `auto teach` writes; the UI's Brands tab, `t`, too).
+pub fn install_teach_skill(ws: &Workspace, opts: &ExportOptions) -> Result<Vec<export::Written>> {
+    let (description, body) = authoring::teach_skill(ws);
+    export::install_skill(ws, authoring::SKILL_NAME, &description, &body, opts)
 }
 
 /// `auto new <name> [--to <dir>]`.

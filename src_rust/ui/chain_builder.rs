@@ -4,7 +4,9 @@
 //! - Add, remove, replace and reorder links; flows are picked from a list
 //!   you can filter by typing.
 //! - Each link may have its own agent, model, check ("must pass before the
-//!   next link") and variables.
+//!   next link") and variables; it may continue the previous link's
+//!   conversation (`"session": "continue"`) and hand the next link checked
+//!   findings (`"kat"`).
 //! - While you build, every link says what it gets from the one before
 //!   (predicted by [`crate::chain::preview`]) and what it still needs.
 //! - Saving asks for a name and a description, then shows the exact file
@@ -24,9 +26,11 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use super::text::{parse_vars, Input};
+use crate::catalog::flow::LinkSession;
 use crate::catalog::{Catalog, Flow, LinkRef, LinkSpec};
 use crate::chain::preview::{self, Preview};
 use crate::config::Workspace;
+use crate::kat::KatSpec;
 
 pub use save::{check_name, short_path, Review};
 
@@ -280,6 +284,8 @@ impl ChainBuilder {
             KeyCode::Char('m') => self.edit_field(LinkField::Model),
             KeyCode::Char('c') => self.edit_field(LinkField::Check),
             KeyCode::Char('v') => self.edit_field(LinkField::Vars),
+            KeyCode::Char('s') => self.toggle_session(ctx),
+            KeyCode::Char('f') => self.cycle_findings(ctx),
             _ => {}
         }
         Outcome::Stay
@@ -373,6 +379,40 @@ impl ChainBuilder {
                 .position(|a| a == cur)
                 .and_then(|i| ctx.agents.get(i + 1))
                 .cloned(),
+        };
+        self.changed(ctx);
+    }
+
+    /// The selected link: continue the previous link's conversation, or
+    /// start a new one (the default). The first link has none to continue.
+    fn toggle_session(&mut self, ctx: &Ctx) {
+        if self.selected == 0 && !self.links.is_empty() {
+            self.note = Some((
+                "link 1 has no conversation before it to continue".into(),
+                true,
+            ));
+            return;
+        }
+        let Some(link) = self.links.get_mut(self.selected) else {
+            return;
+        };
+        link.session = match link.session {
+            Some(LinkSession::Continue) => None,
+            _ => Some(LinkSession::Continue),
+        };
+        self.changed(ctx);
+    }
+
+    /// The selected link's findings for the next link (KAT): the flow's
+    /// own setting → on → off → back.
+    fn cycle_findings(&mut self, ctx: &Ctx) {
+        let Some(link) = self.links.get_mut(self.selected) else {
+            return;
+        };
+        link.kat = match &link.kat {
+            None => Some(KatSpec::On(true)),
+            Some(k) if k.enabled() => Some(KatSpec::On(false)),
+            Some(_) => None,
         };
         self.changed(ctx);
     }
@@ -581,9 +621,11 @@ pub fn own_options(link: &LinkSpec) -> Option<String> {
     if !link.dirs.is_empty() {
         what.push("folders");
     }
-    // Kept on save even though the builder has no key for it yet.
     if link.kat.is_some() {
         what.push("findings (kat)");
+    }
+    if link.session.is_some() {
+        what.push("conversation (session)");
     }
     (!what.is_empty()).then(|| what.join(", "))
 }

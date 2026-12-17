@@ -264,6 +264,89 @@ fn saving_writes_the_file_shown_and_it_loads() {
     );
 }
 
+/// `s` makes a link continue the previous link's conversation (not the
+/// first link: it has none before it) and `f` cycles its findings for the
+/// next link; both show, are saved, and keep "run now" from dropping them.
+#[test]
+fn a_link_can_continue_the_conversation_and_hand_on_findings() {
+    use crate::catalog::flow::LinkSession;
+    use crate::kat::KatSpec;
+    let (root, ws) = fixture("chain-session");
+    let mut app = App::new(ws.clone());
+    build(&mut app, "c_edit", &["a_draft"]);
+    assert_eq!(builder(&app).selected, 1);
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Char('f'));
+    let link = &builder(&app).links[1];
+    assert_eq!(link.session, Some(LinkSession::Continue));
+    assert_eq!(link.kat, Some(KatSpec::On(true)));
+    let text = screen(&mut app, 140, 40);
+    for want in [
+        "continues link 1's conversation",
+        "continues · findings",
+        "on · the last link",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+    press(&mut app, KeyCode::Char('f')); // off
+    assert_eq!(builder(&app).links[1].kat, Some(KatSpec::On(false)));
+    press(&mut app, KeyCode::Char('f')); // the flow's own
+    assert_eq!(builder(&app).links[1].kat, None);
+
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Char('s'));
+    assert_eq!(builder(&app).links[0].session, None);
+    let text = screen(&mut app, 140, 40);
+    assert!(
+        text.contains("link 1 has no conversation before it"),
+        "{text}"
+    );
+
+    // A one-off run can't keep it: save first.
+    ctrl(&mut app, 'r');
+    assert!(app.launch.is_none());
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("conversation (session)"), "{text}");
+
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 'u');
+    type_text(&mut app, "follow_up");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    let text = screen(&mut app, 140, 40);
+    assert!(text.contains("\"session\": \"continue\""), "{text}");
+    press(&mut app, KeyCode::Enter);
+    let cat = Catalog::load(&ws);
+    let saved = cat.flow("follow_up").expect("the chain loads");
+    assert_eq!(saved.chain[1].spec().session, Some(LinkSession::Continue));
+    let _ = root;
+}
+
+/// What the chain's check before a run warns about (here: a link that
+/// asks to continue a conversation with another agent) shows on the
+/// Review step, as `--dry-run` says it.
+#[test]
+fn a_chains_warnings_show_on_review() {
+    let (root, ws) = fixture("chain-warn");
+    fs::write(
+        root.join("flows/e_follow.json"),
+        r#"{"description": "Follow up",
+            "chain": ["c_edit", {"flow": "c_edit", "brand": "codex", "session": "continue"}]}"#,
+    )
+    .unwrap();
+    let mut app = App::new(ws);
+    select(&mut app, "e_follow");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Right);
+    press(&mut app, KeyCode::Right);
+    assert_eq!(wizard(&app).step, WizardStep::Review);
+    let text = screen(&mut app, 140, 40);
+    for want in ["Worth a look", "will start a new conversation"] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+}
+
 #[test]
 fn editing_a_chain_keeps_what_the_builder_does_not_show() {
     let (root, ws) = fixture("chain-edit");
@@ -544,9 +627,9 @@ fn chaining_is_easy_to_find() {
     assert!(text.contains("start a chain with this flow"), "{text}");
     press(&mut app, KeyCode::Char('?'));
     let text = screen(&mut app, 140, 40);
-    assert!(text.contains("Flows: c"), "{text}");
+    assert!(text.contains("start a chain with it"), "{text}");
     press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Char('2'));
+    press(&mut app, KeyCode::Char('3'));
     let text = screen(&mut app, 140, 40);
     assert!(text.contains("Chain them instead"), "{text}");
 }

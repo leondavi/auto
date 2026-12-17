@@ -163,100 +163,121 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
     buttons(frame, hits, slot, list);
 }
 
-/// Key reference.
-pub fn help(frame: &mut Frame, hits: &mut Hits) {
-    let rows: &[(&str, &str)] = &[
-        ("← → · tab · 1-6", "switch tabs (or click them)"),
-        ("↑ ↓  or  j k", "move selection (or scroll the wheel)"),
-        ("pgup / pgdn", "scroll the preview"),
-        ("e", "open the selected file in $EDITOR"),
-        ("s", "save settings"),
-        ("R", "reset all settings to defaults"),
-        ("", "  on the Flows tab: continue the flow's last run"),
-        ("", ""),
-        ("Flows: enter", "run the flow: a wizard in three steps"),
-        ("Flows: p / x", "composed-prompt preview / export to agents"),
-        (
-            "Flows: c",
-            "chain: start one with this flow, or edit a chain",
-        ),
-        (
-            "Chain: a d K/J",
-            "add · remove · move links · b m c v: options",
-        ),
-        (
-            "Chain: ctrl+s / ctrl+r",
-            "save (shows the file first) / run now",
-        ),
-        (
-            "Continue: r n k c",
-            "resume · with a note · recheck · conversations",
-        ),
-        (
-            "Run: → / enter · ← / esc",
-            "next step · back (esc on step 1 cancels)",
-        ),
-        (
-            "Run: ↑ ↓, enter",
-            "move · choose a target or change a setting",
-        ),
-        ("Run: .", "step 1: work on this folder"),
-        (
-            "Run: files browser",
-            "space mark · enter open · ctrl+o hidden · esc done",
-        ),
-        (
-            "Run: ctrl+r / ctrl+d",
-            "run / dry run from any step (or go to what's missing)",
-        ),
-        (
-            "Run: alt+1/2/3",
-            "jump to a step already reached (or click it)",
-        ),
-        ("Note box", "enter done · alt+enter or ctrl+j new line"),
-        (
-            "Create: type, then enter",
-            "your agent drafts a flow; approve it",
-        ),
-        (
-            "Create: ←→ / b",
-            "choose where to save it / browse for a folder",
-        ),
-        ("Brands: enter / r", "make default / rescan"),
-        (
-            "Settings: enter, space",
-            "edit / cycle · folders open the manager",
-        ),
-        ("Settings: d", "restore one setting to default"),
-        ("", ""),
-        (
-            "w",
-            "web dashboard: every run, live (or click it, top right)",
-        ),
-        (
-            "",
-            "  start it in the background (4h) or while the UI is open",
-        ),
-        ("mouse", "click to select, click again to open"),
-        ("q / esc", "quit"),
-    ];
-    // As wide as the longest row (2 + 24 for the key, the text, borders).
-    let widest = rows
+/// The key reference, in groups: (heading, [(keys, what they do)]).
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Everywhere",
+        &[
+            ("1-7 · tab · ← →", "switch tabs (or click them)"),
+            ("↑ ↓ · j k", "move (or the mouse wheel)"),
+            ("pgup pgdn", "scroll the details"),
+            ("e", "open the selected file in your editor"),
+            ("w", "web dashboard: every run, live"),
+            ("s · q", "save settings · quit"),
+        ],
+    ),
+    (
+        "Flows",
+        &[
+            ("enter", "run it: what to work on, settings, review"),
+            ("R", "continue its last run"),
+            ("c", "start a chain with it, or edit a chain"),
+            ("p · x", "the exact prompt · export to your agents"),
+        ],
+    ),
+    (
+        "Runs",
+        &[
+            ("enter · R", "continue a run that failed or stopped"),
+            ("n", "a note for a run in progress (tab: soft, now, hard)"),
+            ("e", "open a failed check's saved output"),
+            ("r", "read the history again"),
+        ],
+    ),
+    (
+        "Run wizard",
+        &[
+            ("→ enter · ← esc", "next · back (esc on step 1 cancels)"),
+            (".", "step 1: work on this folder"),
+            ("space", "files: mark a file or folder"),
+            ("ctrl+r · ctrl+d", "run · dry run, from any step"),
+            ("alt+1 2 3", "jump to a step already reached"),
+            ("↑ ↓ on Review", "scroll what will happen"),
+        ],
+    ),
+    (
+        "Chain builder",
+        &[
+            ("a · d · K J", "add · remove · move links"),
+            ("b m c v", "the link's agent · model · check · variables"),
+            ("s · f", "continue the conversation · findings"),
+            ("ctrl+s · ctrl+r", "save (shows the file first) · run now"),
+        ],
+    ),
+    (
+        "Continue a run",
+        &[("r n k c", "resume · with a note · recheck · conversations")],
+    ),
+    (
+        "Note box",
+        &[
+            ("enter · esc", "done · back"),
+            ("alt+enter · ctrl+j", "new line"),
+        ],
+    ),
+    (
+        "Create · Brands · Settings",
+        &[
+            (
+                "type, then enter",
+                "your agent drafts a flow; you approve it",
+            ),
+            ("enter · t · r", "default agent · teach agents · rescan"),
+            ("enter · space · d", "edit · cycle · restore the default"),
+            ("R", "reset every setting"),
+        ],
+    ),
+    ("Mouse", &[("click", "select; click again to open")]),
+];
+
+/// Key reference: grouped, scrolled with ↑↓ (or the wheel) when the
+/// screen is short; any other key closes it.
+pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16) {
+    let key_w = 20;
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, (heading, rows)) in HELP.iter().enumerate() {
+        if i > 0 {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::styled(format!(" {heading}"), theme::violet()));
+        for (k, v) in *rows {
+            lines.push(Line::from(vec![
+                Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
+                Span::styled(*v, theme::text()),
+            ]));
+        }
+    }
+    let widest = HELP
         .iter()
+        .flat_map(|(_, rows)| rows.iter())
         .map(|(_, v)| v.chars().count())
         .max()
         .unwrap_or(0);
-    let width = (widest + 26 + 3) as u16;
-    let inner = frame_dialog(frame, hits, "Keys", width, rows.len() as u16 + 4);
-    let lines: Vec<Line> = std::iter::once(Line::from(""))
-        .chain(rows.iter().map(|(k, v)| {
-            Line::from(vec![
-                Span::styled(format!("  {k:<24}"), theme::accent()),
-                Span::styled(*v, theme::text()),
-            ])
-        }))
-        .collect();
-    frame.render_widget(Paragraph::new(lines), inner);
+    let screen = frame.area();
+    let width = ((widest + key_w + 7) as u16).min(screen.width.saturating_sub(2));
+    let height = (lines.len() as u16 + 4).min(screen.height.saturating_sub(2));
+    let inner = frame_dialog(frame, hits, "Keys", width, height);
+    let [body, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    let max = (lines.len() as u16).saturating_sub(body.height);
+    *scroll = (*scroll).min(max);
+    frame.render_widget(Paragraph::new(lines).scroll((*scroll, 0)), body);
+    hits.browser = Some(body);
+    let more = if *scroll < max {
+        " ↑↓ more · any other key closes"
+    } else {
+        " any key closes"
+    };
+    frame.render_widget(Paragraph::new(more).style(theme::faint()), foot);
 }
 
 /// The browser listing inside a panel titled with the current folder;
@@ -515,6 +536,11 @@ pub fn dir_status(ws: &Workspace, raw: &str, count: usize, noun: &str) -> Vec<Sp
         ("✗ ", theme::bad())
     };
     let detail = if exists {
+        let noun = if count == 1 {
+            noun.trim_end_matches('s')
+        } else {
+            noun
+        };
         format!("  {count} {noun}")
     } else {
         "  missing".to_string()

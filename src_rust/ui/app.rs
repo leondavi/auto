@@ -26,12 +26,14 @@ mod confirm;
 mod dash;
 mod resume;
 mod run;
+mod runs;
 mod save_place;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
-pub use resume::{ago, ResumeOffer, RunHistory};
+pub use resume::{ago, ResumeOffer, RunHistory, RunSummary};
 pub use run::{run_vars, RunChoices};
+pub use runs::{LiveNote, RunFacts, MAX_RUNS};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
@@ -40,6 +42,7 @@ const TOAST_TTL: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Flows,
+    Runs,
     Create,
     Prompts,
     Skills,
@@ -48,8 +51,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Flows,
+        Tab::Runs,
         Tab::Create,
         Tab::Prompts,
         Tab::Skills,
@@ -60,6 +64,7 @@ impl Tab {
     pub fn title(self) -> &'static str {
         match self {
             Tab::Flows => "Flows",
+            Tab::Runs => "Runs",
             Tab::Create => "Create",
             Tab::Prompts => "Prompts",
             Tab::Skills => "Skills",
@@ -68,7 +73,7 @@ impl Tab {
         }
     }
 
-    fn index(self) -> usize {
+    pub(super) fn index(self) -> usize {
         Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
     }
 }
@@ -93,6 +98,8 @@ pub enum Mode {
     ChooseHome(Input),
     /// Export the named flow into the agents' native formats.
     ConfirmExport(String),
+    /// Teach the agents to write flows (`auto teach`): where?
+    ConfirmTeach,
     /// Start the dashboard: in the background, or while the UI is open?
     DashboardStart,
     /// A background dashboard is running: open it or stop it.
@@ -101,6 +108,10 @@ pub enum Mode {
     ResumeRun(Box<ResumeOffer>),
     /// Typing the note to resume that run with.
     ResumeNote(Box<ResumeOffer>, NoteEditor),
+    /// Writing a note for a run in progress (`auto note`; Runs tab, `n`).
+    LiveNote(Box<LiveNote>),
+    /// A hard note stops the agent: sure? (with what it costs)
+    ConfirmHardNote(Box<LiveNote>, String),
     /// Building or editing a chain (`c` on the Flows tab).
     ChainBuilder(Box<super::chain_builder::ChainBuilder>),
     /// Create tab, Browse…: picking a folder to save the new flow in.
@@ -138,10 +149,12 @@ pub struct App {
     pub catalog: Catalog,
     pub tab: Tab,
     /// List selection per tab (indexed by `Tab::index`).
-    pub lists: [ListState; 6],
+    pub lists: [ListState; 7],
     pub settings: Vec<Setting>,
     /// Vertical scroll of the right-hand preview pane.
     pub preview_scroll: u16,
+    /// Vertical scroll of the key reference (`?`).
+    pub help_scroll: u16,
     /// Flows tab: show the fully composed prompt instead of the summary.
     pub show_composed: bool,
     pub mode: Mode,
@@ -192,6 +205,7 @@ impl App {
             lists: Default::default(),
             settings,
             preview_scroll: 0,
+            help_scroll: 0,
             show_composed: false,
             mode: Mode::Normal,
             toast: None,
@@ -250,6 +264,7 @@ impl App {
     fn len_of(&self, tab: Tab) -> usize {
         match tab {
             Tab::Flows => self.catalog.flows.len() + self.broken_flows().len(),
+            Tab::Runs => self.history.runs.len().min(MAX_RUNS),
             Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
             Tab::Skills => self.catalog.skills.len(),
@@ -287,6 +302,9 @@ impl App {
     pub fn tick(&mut self) {
         self.create.poll(&self.ws);
         self.poll_history();
+        if self.tab == Tab::Runs && matches!(self.mode, Mode::Normal) {
+            self.refresh_runs_if_due(false);
+        }
         if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
             self.refresh_dashboard();
         }
@@ -362,6 +380,7 @@ impl App {
     pub fn on_paste(&mut self, text: &str) {
         match &mut self.mode {
             Mode::ResumeNote(_, note) => note.insert(text),
+            Mode::LiveNote(live) => live.editor.insert(text),
             Mode::EditSetting(input) | Mode::ChooseHome(input) => input.insert(text),
             Mode::RunWizard(wizard) => wizard.paste(text),
             Mode::SaveFolder(picker) => picker.paste(text),
@@ -402,6 +421,8 @@ impl App {
             Mode::EditDirs(editor) => self.on_dirs_key(editor, key),
             Mode::ResumeRun(offer) => self.on_resume_key(offer, key),
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
+            Mode::LiveNote(note) => self.on_live_note_key(note, key),
+            Mode::ConfirmHardNote(note, cost) => self.on_hard_note_key(note, cost, key),
             Mode::ChainBuilder(b) => self.on_chain_key(b, key),
             Mode::SaveFolder(picker) => self.on_save_folder_key(picker, key),
             Mode::AddFolders(place, name) => {
@@ -428,6 +449,14 @@ impl App {
                 match key.code {
                     KeyCode::Char('p') => self.export_flow(&flow, false),
                     KeyCode::Char('u') => self.export_flow(&flow, true),
+                    _ => {}
+                }
+                Mode::Normal
+            }
+            Mode::ConfirmTeach => {
+                match key.code {
+                    KeyCode::Char('p') => self.teach(false),
+                    KeyCode::Char('u') => self.teach(true),
                     _ => {}
                 }
                 Mode::Normal
@@ -483,7 +512,26 @@ impl App {
                 }
                 _ => Mode::Normal,
             },
-            Mode::Help => Mode::Normal,
+            // ↑↓ scroll the key reference; any other key closes it.
+            Mode::Help => match key.code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.help_scroll = self.help_scroll.saturating_sub(1);
+                    Mode::Help
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.help_scroll = self.help_scroll.saturating_add(1);
+                    Mode::Help
+                }
+                KeyCode::PageUp => {
+                    self.help_scroll = self.help_scroll.saturating_sub(10);
+                    Mode::Help
+                }
+                KeyCode::PageDown => {
+                    self.help_scroll = self.help_scroll.saturating_add(10);
+                    Mode::Help
+                }
+                _ => Mode::Normal,
+            },
         };
     }
 
@@ -491,13 +539,19 @@ impl App {
         if self.tab == Tab::Create && self.on_create_key(key) {
             return;
         }
+        if self.tab == Tab::Runs && self.on_runs_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.request_quit(),
-            KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char('?') => {
+                self.help_scroll = 0;
+                self.mode = Mode::Help;
+            }
             KeyCode::Char('w') => self.open_dashboard(),
             KeyCode::Tab => self.switch_tab(1),
             KeyCode::BackTab => self.switch_tab(Tab::ALL.len() - 1),
-            KeyCode::Char(c @ '1'..='6') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
+            KeyCode::Char(c @ '1'..='7') => self.set_tab(Tab::ALL[c as usize - '1' as usize]),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(10),
@@ -540,6 +594,7 @@ impl App {
                 self.preview_scroll = 0;
             }
             (Tab::Brands, KeyCode::Char('r')) if !self.scanning() => self.start_scan(),
+            (Tab::Brands, KeyCode::Char('t')) => self.mode = Mode::ConfirmTeach,
             (Tab::Brands, KeyCode::Enter) => self.make_selected_brand_default(),
             (Tab::Settings, KeyCode::Enter) => self.begin_setting_edit(),
             // ←/→ always switch tabs (handled below), as on every other tab;
@@ -633,8 +688,10 @@ impl App {
     pub(super) fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.preview_scroll = 0;
-        if tab == Tab::Flows {
-            self.refresh_history_if_stale();
+        match tab {
+            Tab::Flows => self.refresh_history_if_stale(),
+            Tab::Runs => self.refresh_runs_if_due(true),
+            _ => {}
         }
     }
 
@@ -785,7 +842,7 @@ impl App {
             Tab::Prompts => self.catalog.prompts.get(idx).map(|p| p.path.clone()),
             Tab::Skills => self.catalog.skills.get(idx).map(|s| s.path.clone()),
             Tab::Brands | Tab::Settings => Some(self.ws.config_path()),
-            Tab::Create => None,
+            Tab::Create | Tab::Runs => None,
         };
     }
 
@@ -822,6 +879,37 @@ impl App {
                 self.toast(msg, ToastKind::Success);
             }
             Err(e) => self.toast(format!("export failed: {e:#}"), ToastKind::Error),
+        }
+    }
+
+    /// Teach the agents to write flows (`auto teach`): user-wide, or into
+    /// the folder the UI was opened in.
+    fn teach(&mut self, user: bool) {
+        let opts = crate::export::ExportOptions {
+            brands: vec![],
+            user,
+            out: self.start_dir.clone(),
+            force: false,
+            dry_run: false,
+            link: false,
+            check: false,
+        };
+        match crate::actions::install_teach_skill(&self.ws, &opts) {
+            Ok(written) => {
+                let new = written
+                    .iter()
+                    .filter(|w| w.status == "created" || w.status == "overwritten")
+                    .count();
+                let msg = match (new, written.len()) {
+                    (0, _) => "your agents already have the auto-flows skill".to_string(),
+                    (n, _) => format!(
+                        "taught {n} agent{}: ask one to \"make an auto flow that …\"",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                };
+                self.toast(msg, ToastKind::Success);
+            }
+            Err(e) => self.toast(format!("teach failed: {e:#}"), ToastKind::Error),
         }
     }
 

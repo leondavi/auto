@@ -101,6 +101,18 @@ impl App {
                 buttons: offer.buttons(),
                 default: 0,
             },
+            Mode::ConfirmTeach => Confirm {
+                title: "Teach your agents",
+                question: "Install the auto-flows skill into Claude Code, Copilot, Gemini and Codex, so they can write and run auto flows for you?".into(),
+                buttons: vec![("All my projects  u", k('u')), ("This project  p", k('p')), ("Cancel  esc", esc)],
+                default: 0,
+            },
+            Mode::ConfirmHardNote(_, cost) => Confirm {
+                title: "Stop the agent?",
+                question: cost.clone(),
+                buttons: vec![("Stop and add it  y", k('y')), ("Back  esc", esc)],
+                default: 1,
+            },
             _ => return None,
         };
         Some(dialog)

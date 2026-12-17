@@ -358,7 +358,7 @@ fn marked_files_survive_a_dry_run() {
 fn create_box_scrolls_with_a_long_description() {
     let (_root, ws) = fixture("create");
     let mut app = App::new(ws);
-    press(&mut app, KeyCode::Char('2'));
+    press(&mut app, KeyCode::Char('3'));
     assert_eq!(app.tab, Tab::Create);
     press(&mut app, KeyCode::Enter);
     type_text(&mut app, &"word ".repeat(120));
@@ -400,4 +400,25 @@ fn renders_flows_and_run_wizards_at_any_size() {
             assert!(matches!(app.mode, Mode::Normal));
         }
     }
+}
+
+/// `t` on the Brands tab teaches the agents (`auto teach`): asked first,
+/// then the auto-flows skill is written where the person chose (here: the
+/// folder the UI was opened in).
+#[test]
+fn teach_from_the_brands_tab() {
+    let (root, ws) = fixture("teach");
+    let mut app = App::new(ws);
+    app.start_dir = root.clone();
+    app.set_tab(Tab::Brands);
+    press(&mut app, KeyCode::Char('t'));
+    assert!(matches!(app.mode, Mode::ConfirmTeach));
+    let text = screen(&mut app, 120, 36);
+    assert!(text.contains("Teach your agents"), "{text}");
+    press(&mut app, KeyCode::Char('p'));
+    assert!(matches!(app.mode, Mode::Normal));
+    let toast = app.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("taught"), "{toast}");
+    let skill = root.join(".claude/skills/auto-flows/SKILL.md");
+    assert!(skill.is_file(), "{} written", skill.display());
 }
