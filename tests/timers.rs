@@ -800,9 +800,13 @@ fn a_check_that_cannot_run_ends_the_timer() {
         &[],
     );
     let t = f.ended(&id, 15);
-    // `sh` exits 127 for a script it can't find.
+    // `sh` can't open a script that isn't there: bash exits 127, dash 2
+    // ("cannot open").
     assert_eq!(reason(&t), "error", "{t:#}");
     assert!(t["end"]["detail"].as_str().unwrap().contains("can't run"));
-    assert_eq!(t["last_probe"]["exit_code"], 127);
+    assert!(
+        matches!(t["last_probe"]["exit_code"].as_i64(), Some(2 | 127)),
+        "{t:#}"
+    );
     assert_eq!(f.count(), 0);
 }

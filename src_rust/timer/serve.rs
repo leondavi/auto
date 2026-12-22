@@ -381,6 +381,19 @@ fn spent_detail(t: &Timer) -> String {
     )
 }
 
+/// A probe command that can't run at all, rather than one that ran and
+/// said no: exit 126 or 127 (not executable, not found), or the shell
+/// itself unable to open a script (`sh missing.sh`: dash exits 2 with
+/// "cannot open"). A command's own exit 2 (`grep` on a file not there
+/// yet) is an answer, not a typo.
+fn cannot_run(exit_code: Option<i32>, output: &str) -> bool {
+    let shell_said = {
+        let low = output.to_lowercase();
+        low.contains("cannot open") || low.contains("can't open")
+    };
+    matches!(exit_code, Some(126 | 127)) || (exit_code == Some(2) && shell_said)
+}
+
 /// The environment of `--if`/`--until` commands.
 pub fn probe_env(t: &Timer) -> Vec<(String, String)> {
     let mut env = vec![
@@ -440,7 +453,7 @@ fn probe(home: &Path, t: &mut Timer, cmd: &str) -> Probed {
             PROBE_TIMEOUT.as_secs()
         ));
     }
-    let broken = matches!(p.exit_code, Some(126 | 127));
+    let broken = cannot_run(p.exit_code, &p.output);
     let passed = p.passed;
     let detail = format!(
         "`{cmd}` can't run (exit {}): {}",
@@ -457,5 +470,30 @@ fn probe(home: &Path, t: &mut Timer, cmd: &str) -> Probed {
         Probed::Passed
     } else {
         Probed::Failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cannot_run;
+
+    #[test]
+    fn a_probe_that_cannot_run_is_told_from_one_that_says_no() {
+        assert!(cannot_run(
+            Some(127),
+            "sh: tools/pendng.sh: No such file or directory"
+        ));
+        assert!(cannot_run(Some(126), "permission denied"));
+        assert!(cannot_run(
+            Some(2),
+            "sh: 0: cannot open tools/pendng.sh: No such file"
+        ));
+        // An answer: grep on a file that isn't there yet, or plain "no".
+        assert!(!cannot_run(
+            Some(2),
+            "grep: inbox/new.txt: No such file or directory"
+        ));
+        assert!(!cannot_run(Some(1), ""));
+        assert!(!cannot_run(None, "timed out"));
     }
 }
