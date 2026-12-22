@@ -47,6 +47,7 @@ mod scaffold;
 mod scan;
 mod settings;
 mod term;
+mod timer;
 mod tree;
 mod ui;
 mod usage;
@@ -56,7 +57,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::Parser;
 
-use cli::{Cli, Command, ConfigAction, ExternalFlow, KatCmd, ListWhat};
+use cli::{Cli, Command, ConfigAction, ExternalFlow, KatCmd, ListWhat, TimerCmd};
 use config::Workspace;
 use export::ExportOptions;
 
@@ -174,9 +175,46 @@ fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Command::Show { flow, json: true }) => commands::show_json(&ws, &flow),
         Some(Command::Show { flow, .. }) => commands::show(&ws, &flow),
-        Some(Command::Run { flow, args }) => {
-            actions::run_flow(&ws, &flow, args, history::Origin::Cli)
-        }
+        Some(Command::Run { flow, args, timer }) => run_or_time(&ws, &flow, args, timer),
+        Some(Command::Timer { action }) => match action {
+            TimerCmd::List {
+                all,
+                active,
+                ended,
+                json,
+            } => timer::command::list(
+                &ws,
+                timer::command::ListOpts {
+                    all,
+                    active,
+                    ended,
+                    json,
+                },
+            ),
+            TimerCmd::Status {
+                name,
+                all,
+                ended,
+                json,
+            } => timer::command::status(&ws, name.as_deref(), all, ended, json),
+            TimerCmd::Show { id, json } => timer::command::show(&ws, &id, json),
+            TimerCmd::Wait {
+                id,
+                next,
+                after,
+                timeout,
+                json,
+            } => timer::command::wait(&ws, &id, next, after, timeout, json),
+            TimerCmd::Stop { id, now, json } => timer::command::stop(&ws, &id, now, json),
+            TimerCmd::Pause { id, json } => {
+                timer::command::hold(&ws, &id, timer::command::Hold::Pause, json)
+            }
+            TimerCmd::Resume { id, json } => {
+                timer::command::hold(&ws, &id, timer::command::Hold::Resume, json)
+            }
+            TimerCmd::Flush { all, now, json } => timer::command::flush(&ws, all, now, json),
+            TimerCmd::Serve { id } => timer::serve::serve(&ws, &id),
+        },
         Some(Command::Handover { action, drive }) => {
             use cli::HandoverCmd as H;
             match action {
@@ -382,9 +420,18 @@ fn dispatch(cli: Cli) -> Result<()> {
             if let Some(home) = parsed.home.as_deref() {
                 ws = Workspace::load(Some(home))?;
             }
-            actions::run_flow(&ws, &parsed.flow, parsed.args, history::Origin::Cli)
+            run_or_time(&ws, &parsed.flow, parsed.args, parsed.timer)
         }
     }
+}
+
+/// `auto <flow> …`: one run, or a timer when `--every`/`--delay` is given.
+fn run_or_time(ws: &Workspace, flow: &str, args: cli::FlowArgs, t: cli::TimerArgs) -> Result<()> {
+    if t.requested() {
+        return timer::create::start(ws, flow, args, t);
+    }
+    timer::create::refuse_stray(&t)?;
+    actions::run_flow(ws, flow, args, history::Origin::Cli)
 }
 
 /// Open the UI. When the user runs a flow from it (or continues a failed

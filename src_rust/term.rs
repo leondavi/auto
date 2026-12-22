@@ -114,6 +114,23 @@ pub fn row(name: &str, width: usize, desc: &str) {
     println!("  {}{}  {}", silver(name), " ".repeat(pad), muted(desc));
 }
 
+/// Someone can be asked: both stdin and stderr are terminals. (It shows
+/// a terminal answers, not that a person does: a program can fake one.)
+pub fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Ask a yes/no question on stderr (stdout may carry JSON); no is the
+/// default. Call only when [`interactive`].
+pub fn ask(question: &str) -> bool {
+    use std::io::Write;
+    eprint!("{} {question} [y/N] ", accent("?"));
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
 /// A `key  value` detail line.
 pub fn kv(key: &str, value: &str) {
     println!("  {:<12} {}", muted(key), value);

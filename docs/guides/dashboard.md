@@ -25,6 +25,7 @@ Skip the question with `--background` or `--foreground`. Scripts and pipes are n
 | **Runs** | Every run, newest first, with the total spend of what's listed. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent, tag, time range or day, by **issue** (retried, fallback agent, refused calls, cost cap, check failed, timed out, changed nothing, read-only folder changed, agent error) and by **cost** (at least $0.10, $1, $5 or $10). Search by flow, file, folder, tag or error text. Sort by status, flow, start, duration, tokens or cost. The tokens column also shows how much came from the prompt cache. Click a run for the details. |
 | **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. A saved chain shows its links, how many of its runs completed or broke, its last run and any broken run still waiting for a resume. |
 | **Handovers** | Every [agent handover](agent-handover.md): work moved from one agent conversation to another. Each shows its stage (draft → released → accepted, or cancelled), who hands to whom, how the source's and the target's checks went, its processes and what needs attention. |
+| **Timers** | Every [timer](timers.md), active and ended: its state, runs (and skipped ticks), schedule, what it spent against its cap, when it runs next or why it ended, and recent flushes. Click one to see its runs. Read-only: stop or flush timers with `auto timer` or in `auto ui`. |
 | **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
 A run's page shows its status, timing, agent and model, folder and options, plus the exact command to **run it again** (with its folders, note and arguments for the agent). The totals say how many retries and fallbacks it took and **why** (for example *after 1 check failed*), how many tool calls were refused, and how much of the input the prompt cache served. When more than one agent spent money, **Cost by agent** splits it.
@@ -143,7 +144,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 
 | Key | Does |
 |---|---|
-| `1` `2` `3` `4` `5` | Overview · Runs · Flows · Agents · Handovers |
+| `1` `2` `3` `4` `5` `6` | Overview · Runs · Flows · Agents · Handovers · Timers |
 | `/` | Search runs |
 | `j` / `k` | Move through runs or handovers; `Enter` opens one |
 | `→` / `←` | Show or hide a chain's links in **Runs**; move between links in a chain's pipeline |
@@ -165,7 +166,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
   - **Linux:** `~/.local/state/auto/runs`
   - **Windows:** `%LOCALAPPDATA%\auto\runs`
 
-  Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up.
+  Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up. [Timers](timers.md) are kept in its `timers/` folder.
 - **One dashboard for everything.** Starting the dashboard again, from any folder or from `auto ui`, reuses the one already running.
 - **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
 - **Options.**

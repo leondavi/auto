@@ -192,6 +192,16 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("n", "a note for a run in progress (tab: soft, now, hard)"),
             ("e", "open a failed check's saved output"),
             ("r", "read the history again"),
+            ("t", "switch between runs and timers"),
+        ],
+    ),
+    (
+        "Timers (Runs tab, t)",
+        &[
+            ("p", "pause the selected timer, or resume it"),
+            ("x", "stop the selected timer (after its run, or now)"),
+            ("F", "flush active timers (this folder's, or all)"),
+            ("enter", "the tag its runs carry"),
         ],
     ),
     (

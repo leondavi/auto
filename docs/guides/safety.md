@@ -77,6 +77,7 @@ Nobody is there to approve a command in a headless run. With the default autonom
 
 - `--max-cost 2.00` (or `"max_cost"` in the flow) caps what a run may spend. auto checks it before each step. In a terminal it asks whether to raise the cap; without one, it stops. **Only Claude Code's steps are counted**: it is the only agent CLI that reports a cost (Gemini and Codex report tokens only; Copilot and custom agents nothing). Other agents' steps run uncapped, and auto says so before the run.
 - `--timeout 600` (or `"timeout"`) stops a stuck agent step.
+- **Timers are bounded and approved.** A [timer](timers.md) always has a count (default 1, at most 100), a lifetime (at most 24h) and one `--max-cost` for all its runs, and it stops after failed runs in a row. A person approves it (in a terminal, or `--yes` after the preview). Its flow is locked: if the flow, its prompts or the config change, it ends. It never survives a restart, and flushing all timers needs a person at a terminal or in `auto ui`.
 - **Nesting is limited.** An agent that runs auto again is one level deeper, and auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`).
 - **Live notes** let a person steer or stop a run while it works ([Live notes](live-notes.md)). A flow can refuse them with `"live_notes": false`.
 
@@ -104,11 +105,14 @@ Releases before 0.3.5 have no attestation; check those against the release's `SH
 - **Codex under `edits` ignores `allow_commands`**: its sandbox, not the list, decides which commands run.
 - **Cost caps count only Claude Code.** A run on another agent isn't stopped by `--max-cost`.
 - **Custom agents** get no autonomy setting and no command rules: they do what their command line allows.
+- **Approval in a terminal** (starting a timer without `--yes`, flushing timers, `--hard` notes) shows that something answered at a terminal, not that a person did: a program can fake a terminal. It stops an agent acting by mistake; your agent CLI's own permission prompt for running `auto` is the other half.
 - **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
 - **auto uses your agent's own sign-in.** No API key goes through auto, and auto sends nothing anywhere itself. What the agent sends to its own provider is between you and that provider.
 
 ## Nothing behind your back
 
 auto asks before it creates its folder. It never changes your settings, flows, prompts or skills unless you ask.
+
+auto keeps running in the background only when you ask: a background dashboard (at most 4 hours) and [timers](timers.md) you approved. Every timer is listed by `auto timer list` with what it may still run and spend. Nothing is registered with launchd, systemd, cron or Task Scheduler, so a restart ends them all.
 
 See also: [Flow format](../technical/flow-format.md) for every field · [Configuration](../technical/configuration.md) · [Agent guide](../../agent_start_here.md).

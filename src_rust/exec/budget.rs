@@ -23,7 +23,7 @@
 //! [`Brand::reports_cost`]: crate::brands::Brand::reports_cost
 
 use std::collections::HashSet;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 
 use crate::term;
@@ -72,8 +72,7 @@ impl Budget {
     /// A cap of `cap` USD; `raise` is the step offered when it's reached.
     /// `quiet` (JSON output) means nobody can be asked.
     pub fn new(cap: f64, raise: Option<f64>, quiet: bool) -> Arc<Budget> {
-        let interactive =
-            !quiet && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+        let interactive = !quiet && crate::term::interactive();
         Arc::new(Budget {
             state: Mutex::new(State {
                 cap,

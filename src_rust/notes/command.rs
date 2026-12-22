@@ -168,6 +168,8 @@ fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r
             .iter()
             .filter(|r| r.parent.is_none() && r.cwd == here && is_live(r))
             .filter(|r| r.kind == "flow" || r.kind == "chain")
+            // A timer's run is noted by its id (it may start any time).
+            .filter(|r| !crate::timer::is_timer_run(&r.tags))
             .collect();
         return match running.as_slice() {
             [one] => Ok(one),

@@ -10,6 +10,7 @@ import { resumeCommand, flowResumeCommand } from "./views-chain.js";
 import { hasFindings } from "./views-kat.js";
 import { compareView, defaultPartner } from "./views-compare.js";
 import { handoversView, handoverView, needingAttention } from "./views-handover.js";
+import { timersView } from "./views-timers.js";
 
 const FAST = 2000;   // while anything runs
 const SLOW = 8000;   // otherwise
@@ -24,6 +25,7 @@ const ctx = {
   kat: null,          // /api/runs/<id>/kat for the chain shown
   cmp: { a: null, b: null }, // full records of the two runs compared
   handovers: null,    // /api/handovers
+  timers: null,       // /api/timers
   handover: null,     // the handover shown in its own page
   route: { view: "overview", params: {}, id: null },
   // selId: the run selected with j/k (by id, so it survives re-renders and
@@ -57,6 +59,7 @@ let lastRunText = "";
 let lastKatText = "";
 let lastCmpText = "";
 let lastHosText = "", lastHoText = "", hosAt = 0;
+let lastTimersText = "", timersAt = 0;
 let failures = 0;
 let timer = 0;
 let lastOk = 0;
@@ -75,7 +78,7 @@ function parseRoute() {
   } else if (parts[0] === "handovers" && parts[1]) {
     ctx.route = { view: "handover", params, id: decodeURIComponent(parts[1]) };
   } else {
-    const view = ["overview", "runs", "flows", "agents", "handovers", "compare"].includes(parts[0]) ? parts[0] : "overview";
+    const view = ["overview", "runs", "flows", "agents", "handovers", "timers", "compare"].includes(parts[0]) ? parts[0] : "overview";
     ctx.route = { view, params, id: null };
   }
 }
@@ -190,6 +193,12 @@ async function refresh() {
         }
       }
     }
+    // Timers: every poll while shown, else now and then (the tab's count).
+    if (view === "timers" || !timersAt || Date.now() - timersAt > META_EVERY) {
+      const text = await getJson("/api/timers");
+      if (stable(text) !== stable(lastTimersText)) { lastTimersText = text; ctx.timers = JSON.parse(text); changed = true; }
+      timersAt = Date.now();
+    }
     // Flows and agents change rarely (a new flow, an agent installed):
     // re-read them every half minute while their tab is open.
     const stale = (at) => !at || Date.now() - at > META_EVERY;
@@ -284,6 +293,11 @@ function chrome() {
   hoCount.textContent = attn ? String(attn) : "";
   hoCount.className = `tab-count${attn ? " is-warn" : ""}`;
   hoCount.title = attn ? `${plural(attn, "handover")} need${attn === 1 ? "s" : ""} attention` : "";
+  const tmCount = document.getElementById("count-timers");
+  const activeTimers = ((ctx.timers && ctx.timers.timers) || []).filter((t) => !t.end).length;
+  tmCount.textContent = activeTimers ? String(activeTimers) : "";
+  tmCount.className = "tab-count";
+  tmCount.title = activeTimers ? `${plural(activeTimers, "timer")} active` : "";
   document.title = c.running ? `(${c.running}) running · auto` : "auto · dashboard";
   const where = document.getElementById("home-path");
   where.textContent = ctx.data.history ? `runs: ${ctx.data.history}` : "";
@@ -348,6 +362,7 @@ function paint() {
   else if (ctx.route.view === "agents") { node = agentsView(ctx); if (!ctx.agents) refreshSoon(); }
   else if (ctx.route.view === "handovers") { node = handoversView(ctx); if (!ctx.handovers) refreshSoon(); }
   else if (ctx.route.view === "handover") node = handoverView(ctx, ctx.handover);
+  else if (ctx.route.view === "timers") { node = timersView(ctx); if (!ctx.timers) refreshSoon(); }
   else if (ctx.route.view === "compare") node = compareView(ctx);
   else node = overview(ctx);
 
@@ -422,7 +437,7 @@ document.addEventListener("keydown", (e) => {
   // would make showModal() throw).
   if (dialog.open || e.defaultPrevented) return;
   if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-  const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents", 5: "#/handovers" };
+  const tabs = { 1: "#/overview", 2: "#/runs", 3: "#/flows", 4: "#/agents", 5: "#/handovers", 6: "#/timers" };
   if (tabs[e.key]) { ctx.navigate(tabs[e.key]); e.preventDefault(); return; }
   switch (e.key) {
     case "/": {
@@ -489,7 +504,7 @@ document.querySelector(".skip").addEventListener("click", (e) => {
   document.getElementById("view").focus();
 });
 // Line icons on the tabs and the help button.
-const TAB_ICONS = { overview: "overview", runs: "runs", flows: "flows", agents: "agents", handovers: "handover" };
+const TAB_ICONS = { overview: "overview", runs: "runs", flows: "flows", agents: "agents", handovers: "handover", timers: "clock" };
 for (const a of document.querySelectorAll(".tabs a")) a.prepend(icon(TAB_ICONS[a.dataset.tab] || "info", { size: 15 }));
 document.getElementById("help").append(icon("keyboard", { size: 16 }));
 document.getElementById("help").addEventListener("click", () => { const d = document.getElementById("shortcuts"); if (!d.open) d.showModal(); });

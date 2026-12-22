@@ -166,7 +166,7 @@ pub const CACHE_TTL: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 /// the environment variable where auto runs, or `promptCacheTtl` (or that
 /// variable under `env`) in Claude Code's user settings or this folder's
 /// project settings. auto's own choice would override theirs.
-fn ttl_chosen() -> bool {
+pub(crate) fn ttl_chosen() -> bool {
     if std::env::var_os(CACHE_TTL).is_some() {
         return true;
     }

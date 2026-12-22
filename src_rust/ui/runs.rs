@@ -453,3 +453,162 @@ pub fn live_note(frame: &mut Frame, hits: &mut super::mouse::Hits, note: &mut Li
         ("Add note", "Back"),
     );
 }
+
+/// The Runs tab showing timers (`t`): every timer on the left, the
+/// selected one on the right.
+pub fn draw_timers(frame: &mut Frame, app: &mut App, area: Rect) {
+    let [left, right] = split(area, 40);
+    let now = now_ms();
+    let room = left.width.saturating_sub(6) as usize;
+    let items: Vec<ListItem<'static>> = app
+        .timers
+        .list
+        .iter()
+        .map(|t| timer_item(t, now, room))
+        .collect();
+    let active = app.timers.list.iter().filter(|t| t.active()).count();
+    let title = match (app.timers.list.len(), active) {
+        (0, _) => "Timers".to_string(),
+        (n, 0) => format!("Timers · {n}"),
+        (n, a) => format!("Timers · {a} active of {n}"),
+    };
+    let empty = super::panes::empty_state(
+        "No timers",
+        &[
+            "A timer runs a flow again and again, bounded by a count, a lifetime and a cap:",
+            "auto <flow> --every 15m --times 4 --max-cost 2",
+            "t: back to runs",
+        ],
+    );
+    render_list(frame, app, left, &title, items, empty);
+    let Some(t) = app.selected_timer().cloned() else {
+        render_detail(frame, app, right, "Timers", timers_help());
+        return;
+    };
+    let lines = timer_details(&t, now);
+    render_detail(frame, app, right, &format!("timer · {}", t.flow), lines);
+}
+
+fn timer_mark(t: &crate::timer::Timer) -> (&'static str, Style) {
+    use crate::timer::EndReason as E;
+    match (&t.end, t.status) {
+        (Some(e), _) if e.reason.ok() => ("✓", theme::ok()),
+        (Some(e), _) if matches!(e.reason, E::Stopped | E::Flushed) => ("■", theme::muted()),
+        (Some(_), _) => ("✗", theme::bad()),
+        (None, crate::timer::Status::Running) => ("●", theme::info()),
+        (None, crate::timer::Status::Paused) => ("‖", theme::warn()),
+        (None, _) => ("◷", theme::accent_light()),
+    }
+}
+
+fn timer_item(t: &crate::timer::Timer, now: u64, room: usize) -> ListItem<'static> {
+    let (mark, style) = timer_mark(t);
+    let line1 = Line::from(vec![
+        Span::styled(format!("{mark} "), style),
+        Span::styled(
+            truncate(&t.flow, room.saturating_sub(2)),
+            theme::silver().add_modifier(Modifier::BOLD),
+        ),
+    ]);
+    let state = match &t.end {
+        Some(e) => format!("{} · {}", e.reason.label(), ago(e.at, now)),
+        None => match t.next_at {
+            Some(n) if t.status != crate::timer::Status::Running => {
+                format!("next in {}", duration(n.saturating_sub(now) / 1000))
+            }
+            _ => "running".to_string(),
+        },
+    };
+    let line2 = Line::styled(
+        truncate(
+            &format!("  {} of {} runs · {state}", t.runs.len(), t.times),
+            room,
+        ),
+        theme::muted(),
+    );
+    ListItem::new(Text::from(vec![line1, line2, Line::from("")]))
+}
+
+fn timer_details(t: &crate::timer::Timer, now: u64) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::from("")];
+    kv(&mut lines, "timer", &t.id);
+    kv(&mut lines, "state", &t.state_line());
+    kv(
+        &mut lines,
+        "folder",
+        &pretty_path(std::path::Path::new(&t.cwd)),
+    );
+    kv(&mut lines, "schedule", &t.schedule_line());
+    if let Some(c) = &t.if_cmd {
+        kv(&mut lines, "if", c);
+    }
+    if let Some(c) = &t.until {
+        kv(&mut lines, "until", c);
+    }
+    if let Some(e) = &t.end {
+        kv(
+            &mut lines,
+            "ended",
+            &format!("{} ({})", e.reason.label(), ago(e.at, now)),
+        );
+        lines.push(Line::styled(format!("   {}", e.detail), theme::muted()));
+    } else if let Some(n) = t.next_at {
+        kv(
+            &mut lines,
+            "next run",
+            &format!("in {}", duration(n.saturating_sub(now) / 1000)),
+        );
+    }
+    if !t.runs.is_empty() {
+        section(&mut lines, "Runs");
+        for (i, r) in t.runs.iter().enumerate() {
+            let (mark, style) = if r.ok {
+                ("✓", theme::ok())
+            } else {
+                ("✗", theme::bad())
+            };
+            let cost = r
+                .cost_usd
+                .map(|c| format!(" · ${c:.3}"))
+                .unwrap_or_default();
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {mark} "), style),
+                Span::raw(format!("run {} · {}{cost}", i + 1, ago(r.finished_at, now))),
+            ]));
+            if let Some(why) = &r.reason {
+                lines.push(Line::styled(
+                    format!("      {}", shorten(why, 70)),
+                    theme::muted(),
+                ));
+            }
+        }
+    }
+    section(&mut lines, "What you can do");
+    if t.active() {
+        let pause = if t.status == crate::timer::Status::Paused {
+            "  p  resume it"
+        } else {
+            "  p  pause it (its lifetime keeps counting)"
+        };
+        lines.push(Line::raw(pause));
+        lines.push(Line::raw("  x  stop it (after its run, or now)"));
+    }
+    lines.push(Line::raw("  F  flush active timers"));
+    lines.push(Line::styled(
+        format!("  its runs carry the tag {}", t.tag()),
+        theme::muted(),
+    ));
+    lines
+}
+
+fn timers_help() -> Vec<Line<'static>> {
+    vec![
+        Line::from(""),
+        Line::styled(" Flows that run on a timer, active and ended.", theme::accent_light()),
+        Line::from(""),
+        Line::styled(
+            " Select one to see its runs, what it spent and why it ended. x stops it; F flushes every active timer. t goes back to runs.",
+            theme::muted(),
+        ),
+    ]
+}

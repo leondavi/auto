@@ -156,7 +156,12 @@ fn unfinished(r: &&RunRecord) -> bool {
         Some(Status::Running) => r.pid.is_some() && !still_running(r),
         _ => false,
     };
-    stopped && r.resumed_by.is_none() && !r.tags.iter().any(|t| t.starts_with("handover:"))
+    // Timer runs are left out of a bare `auto resume` too: the timer
+    // decides what runs next (resume one by its id).
+    stopped
+        && r.resumed_by.is_none()
+        && !r.tags.iter().any(|t| t.starts_with("handover:"))
+        && !crate::timer::is_timer_run(&r.tags)
 }
 
 /// The run `query` names, or the newest unfinished one started in this

@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.4.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.4.0"><b>Download v0.4.0</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.0"><b>Download v0.5.0</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -20,48 +20,160 @@
 
 ---
 
-<h3 align="center">Explain a job once. Run it with one command, on any agent, on any number of files.</h3>
+<h3 align="center">Hand your AI agent the big jobs. auto checks every piece and keeps what worked.</h3>
 
-You probably ask your AI agent for the same things again and again: tidy these docs, fix this kind of bug, check these files against our rules. With auto you write that job down once, as a **flow**, and run it whenever you like, with Claude Code, GitHub Copilot, Gemini, Codex or any other agent CLI. auto checks the result, retries what fails, and tells you plainly what passed.
+<p align="center">Works with Claude Code, GitHub Copilot, Gemini, Codex or any other agent CLI, with your own sign-in.</p>
+
+An agent is great at one task in one conversation. It struggles when the job is sixty files long, has to pass the tests before it counts, or needs doing again every fifteen minutes. With auto you write the job down once, as a **flow**. auto then runs it on as many files as you like, checks every result with your own tests, retries what fails, and when something breaks, it tells you plainly and picks up from there.
+
+## What it looks like
+
+Say 60 test files need to move from `unittest` to `pytest`. By hand, that's a day of careful edits. One agent on all 60 at once runs out of room and stops checking its work. With a flow, each file gets its own fresh agent and must pass its own tests:
 
 ```bash
-auto polish_docs --path README.md                      # one file
-auto polish_docs --path 'docs/*.md' --each --jobs 4    # every file, four at a time
+auto unittest_to_pytest --each --jobs 4 --max-cost 15 --tag pytest-migration
 ```
 
-## Get started
+```text
+  ✓ test_billing.py   claude · 41.3s
+  ✓ test_invoices.py  codex · 77.9s
+  ✗ test_legacy_io.py  agent reported failure: patches a module global that two other files rely on
+  …
+
+✗ unittest_to_pytest 59 of 60 ok · 1412.6s · 2100k / 96k tokens · $11.8200
+
+  fix it, then continue (the 59 that worked are kept):
+    auto resume 20261203-091207-2218840-5c1e
+```
+
+Four files ran at a time, and the whole run stayed under $15. When a file failed its tests, the next attempt got pytest's output, and Codex took over when Claude ran out of tries. One file couldn't be converted safely, so the agent said why instead of guessing. You decide what to do and finish that one file, without paying again for the other 59:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.sh | sh   # macOS, Linux
+auto resume --note "move the global into a fixture in conftest.py; the other two files can use it"
 ```
 
-Windows and installers are under [Install](#install). You also need an agent CLI that's installed and signed in: auto uses your own sign-in, so no API key passes through it.
+<details>
+<summary><b>The flow behind it</b>: a small JSON file and a prompt in plain Markdown</summary>
 
-Then pick the way that suits you:
+<br>
 
-- **Ask your agent:** *"Read https://github.com/leondavi/auto/blob/main/agent_start_here.md, then turn the jobs I keep asking you for into auto flows."*
-- **Open the app:** `auto ui`, then pick a flow, choose files and run it.
-- **Try one safely:** `auto meeting_action_items --path notes.md --dry-run` shows what would happen and runs nothing.
-
-[Getting started](docs/guides/getting-started.md) takes you through your first flow in a few minutes.
-
-## How it works
-
-A **flow** is a small JSON file. It names a **prompt** (what to do) and, if you like, **skills** (how you like it done), both plain Markdown:
+`flows/unittest_to_pytest.json`:
 
 ```json
 {
-  "description": "Turn meeting notes into a checklist of action items",
-  "prompts": ["extract_action_items"],
-  "skills": ["action-item-checklist"],
-  "tools": ["read", "edit"],
-  "must_edit": true
+  "description": "Convert one unittest file to plain pytest, keeping every test",
+  "prompts": ["unittest_to_pytest"],
+  "skills": ["our-testing-style"],
+  "files": ["tests/**/test_*.py"],
+  "must_edit": true,
+  "tools": ["read", "edit", "shell"],
+  "allow_commands": ["python -m pytest *"],
+  "check": "python -m pytest -q {{path}}",
+  "retries": 1,
+  "fallback": ["codex"],
+  "timeout": 900
 }
 ```
 
-Save it as `flows/meeting_action_items.json` and run `auto meeting_action_items`. Or skip the typing: `auto create "turn meeting notes into a checklist"` asks your agent to draft one for you to approve.
+`prompts/unittest_to_pytest.md`:
 
-Every run is checked (your tests or validator decide, not the agent), a retry picks up where the failed attempt left off, and a run that broke halfway resumes with `auto resume`, keeping what already worked. More in [Creating flows](docs/guides/creating-flows.md).
+```markdown
+---
+description: Convert a unittest file to pytest
+---
+Convert {{path}} from unittest to plain pytest: test functions instead of TestCase
+classes, bare `assert` instead of `self.assert*`, fixtures instead of setUp/tearDown.
+Keep every test and every assertion; never change what is being tested.
+When you're done, run `python -m pytest -q {{path}}` and fix anything that fails.
+```
+
+`check` is what decides success: the tests, not the agent's word. `must_edit` fails a file the agent didn't actually change. The whole walkthrough is in [Examples](docs/guides/examples.md#2-migrate-a-whole-test-suite-file-by-file-while-you-do-something-else).
+
+</details>
+
+## What else it's good at
+
+### A bug, from investigation to a tested fix
+
+A **chain** runs flows one after another and checks every handover. Here one agent finds the cause and a second one fixes it. With `"kat": true`, the investigator hands the fixer its **findings**: what it saw, each claim quoting a real line of a real file, what it suspects and where to look. auto checks every quote before it travels, so the fixer doesn't start the investigation over.
+
+```json
+{
+  "description": "Find the cause of a bug, then fix it with a regression test",
+  "chain": [
+    { "flow": "investigate", "kat": true },
+    { "flow": "fix", "check": "python -m pytest -q" }
+  ],
+  "max_cost": 3
+}
+```
+
+```text
+◆ chain fix_bug · investigate → fix
+
+◆ link 1/2 · investigate  on refunds.py
+✓ passes refunds.py (6.2 KB) to fix · findings accepted: 4 claims, 2 hypotheses (2.3 KB of 12.0 KB) · $0.07 so far
+
+◆ link 2/2 · fix  on refunds.py
+✓ result: refunds.py (6.4 KB) · check ok · $0.16 so far
+
+✓ chain fix_bug complete · 2 links · 112.4s · $0.16
+```
+
+The fix only counts once the whole test suite passes. If the tests fail, the chain stops at that link, keeps the investigation and its findings, and `auto resume` carries on from there. Add a gate between the links and a person approves the diagnosis before any code changes: see [Chains](docs/guides/chains.md) and [this example](docs/guides/examples.md#3-from-bug-report-to-a-tested-fix-with-your-approval-in-the-middle).
+
+### Work that repeats, on a timer
+
+Triage the inbox every 15 minutes, act once CI goes green. Without a timer, an agent waits and looks again in its own conversation, re-reading all of it every time. Instead, it starts a timer, and auto runs the flow, checks it, waits and runs it again:
+
+```bash
+auto triage --every 15m --times 8 --max-cost 2 --if 'sh tools/pending.sh'   # no agent starts unless work waits
+auto timer status triage --json                                             # runs done, failed and left; time and money left
+auto timer wait <id> --next                                                 # return after its next run
+```
+
+A timer always has a count, a lifetime (at most 24 hours), one cost cap for all its runs, and it stops after failed runs in a row. A person approves it once, and `--dry-run` shows exactly what it will do. Every run is checked, recorded and resumable, and the work goes on after the agent that started it stops. For a short loop early in a fresh session, the agent's own loop can still be cheaper. See [Timers](docs/guides/timers.md).
+
+### The same flow inside your agent and in CI
+
+A flow isn't locked into auto. `auto export --to claude` turns your flows into Claude Code slash commands (Copilot, Gemini and Codex too), and one step runs a flow in GitHub Actions:
+
+```yaml
+- uses: leondavi/auto@v0.5.0
+  with:
+    flow: unittest_to_pytest
+    each: true
+    jobs: 4
+    install-agents: claude
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+See [Flows inside your agents](docs/guides/flows-inside-agents.md) and [Automation and CI](docs/guides/automation-and-ci.md#github-actions).
+
+## Get started
+
+**1. Install auto.**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.sh | sh    # macOS, Linux
+```
+
+```powershell
+irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex           # Windows
+```
+
+Prefer an installer? `.dmg`, `.exe`, `.deb` and `.tar.gz` are on the [latest release](https://github.com/leondavi/auto/releases/latest), each with a signed build attestation. Or build from source: `cargo install --git https://github.com/leondavi/auto`.
+
+**2. Have an agent CLI installed and signed in.** auto uses your own sign-in, so no API key passes through it.
+
+**3. Pick the way that suits you.**
+
+- **Ask your agent:** *"Read https://github.com/leondavi/auto/blob/main/agent_start_here.md, then turn the jobs I keep asking you for into auto flows."*
+- **Open the app:** `auto ui`, then pick a flow, choose files and run it.
+- **Try one safely:** `auto meeting_action_items --path notes.md --dry-run` shows the exact prompt and command, and runs nothing.
+
+[Getting started](docs/guides/getting-started.md) takes you through your first flow in a few minutes.
 
 ## What you can do
 
@@ -70,14 +182,31 @@ Every run is checked (your tests or validator decide, not the agent), a retry pi
 | Work through many files | `--each --jobs 4`, or `--batch 10` for small ones | [Automation](docs/guides/automation-and-ci.md) |
 | Run steps in order, checked at each handover | `"chain": ["investigate", "fix"]` | [Chains](docs/guides/chains.md) |
 | Hand the next step checked findings | `"kat": true` | [Findings](docs/guides/chains.md#findings-kat) |
-| Pick up a failed run | `auto resume` | [Resuming](docs/guides/resuming.md) |
+| Pick up a failed run where it stopped | `auto resume` | [Resuming](docs/guides/resuming.md) |
+| Run a flow again and again, with no agent waiting | `--every 15m --times 8 --max-cost 2` | [Timers](docs/guides/timers.md) |
 | Steer a run while it works | `auto note "…"` | [Live notes](docs/guides/live-notes.md) |
-| Run in GitHub Actions | `uses: leondavi/auto@v0.4.0` | [CI](docs/guides/automation-and-ci.md#github-actions) |
+| Try the same flow on several agents | `auto compare <flow> -b claude,codex` | [Comparing agents](docs/guides/comparing-agents.md) |
+| Hand a job to another agent session | `auto handover --to codex` | [Agent handover](docs/guides/agent-handover.md) |
+| Use your flows as slash commands | `auto export --to claude` | [Inside your agents](docs/guides/flows-inside-agents.md) |
 | See every run, its cost and what needs you | `auto dashboard` | [Dashboard](docs/guides/dashboard.md) |
 
-There's more (comparing agents, handing work between them, flows as slash commands) in [the docs](docs/README.md) and the [CLI reference](docs/technical/cli-reference.md).
+Every command and option is in the [CLI reference](docs/technical/cli-reference.md).
 
-<p align="center"><img src="assets/dashboard-overview.jpg" alt="The auto dashboard: headline numbers, running flows and chains, activity, why attempts failed and spend by flow" width="820"></p>
+## How it works
+
+A **flow** is a small JSON file. It names a **prompt** (what to do) and, if you like, **skills** (how you like it done), both plain Markdown, plus the tools the agent may load and the check that decides whether a run passed. Save it as `flows/<name>.json` and run `auto <name>`. Or skip the typing: `auto create "turn meeting notes into a checklist"` asks your agent to draft one for you to approve.
+
+When you run it, auto composes the prompt for each file, starts your agent CLI with only the folders, tools and commands the flow allows, runs the check, retries or falls back to another agent when it fails, and writes everything to your run history. A run that broke halfway resumes with `auto resume`, keeping what already worked.
+
+More in [Creating flows](docs/guides/creating-flows.md) and the [architecture overview](docs/architecture/overview.md).
+
+## Safe by default
+
+- **Preview first:** `--dry-run` shows the exact prompt and command, and runs nothing.
+- **Only what it needs:** the folders, tools and commands you allow, never your home folder or `~/.ssh`.
+- **Limits you set:** `--max-cost` caps spending, and `--timeout` stops a stuck agent.
+
+More in [Safety and permissions](docs/guides/safety.md).
 
 ## Benchmarks
 
@@ -101,44 +230,35 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 | **Small files go faster in groups** | `--batch 10` on 40 config files costs 57% less than one agent per file, and finishes in a third of the time. |
 | **A small job is still cheapest alone** | One agent fixes a small bug for $0.077. auto adds checks, not smarts, so skip it for quick one-offs. |
 
+New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a repeated check to a timer cut the main agent's turns from 17–31 to 7–9, and was the cheapest way mid-session. Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest.
+
 Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
-## Safe by default
+## What's new in 0.5.0
 
-- **Preview first:** `--dry-run` shows the exact prompt and command, and runs nothing.
-- **Only what it needs:** the folders, tools and commands you allow, never your home folder or `~/.ssh`.
-- **Limits you set:** `--max-cost` caps spending, and `--timeout` stops a stuck agent.
+Repeated work, without an agent waiting:
 
-More in [Safety and permissions](docs/guides/safety.md).
-
-## Install
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.sh | sh    # macOS, Linux
-```
-
-```powershell
-irm https://raw.githubusercontent.com/leondavi/auto/main/scripts/install.ps1 | iex           # Windows
-```
-
-Installers (`.dmg`, `.exe`, `.deb`, `.tar.gz`) are on the [latest release](https://github.com/leondavi/auto/releases/latest), each with a signed build attestation. Or build from source: `cargo install --git https://github.com/leondavi/auto`.
-
-## What's new in 0.4.0
-
-Cheaper everyday work, with the same checks:
-
-- **A chain step can continue the previous step's conversation** (`"session": "continue"`), so a fixer doesn't re-read what the investigator just read.
-- **Claude Code steps use the 5-minute prompt cache,** which made every way of working with auto about a quarter cheaper.
-- **`--batch N`** gives each agent a few files instead of one.
-- **A retry sees all of a long failing check,** saved where the agent can search it.
-- **A new dashboard** (chains as a pipeline, live findings, compare two runs) and **a richer `auto ui`** (a Runs tab, live notes, more run options).
+- **[Timers](CHANGELOG.md#050-2026-12-22):** `auto <flow> --every 15m --times 8 --max-cost 2` runs a flow again and again, within a count, a lifetime and one cost cap, approved once.
+- **[`auto timer status`, `wait`, `pause`, `resume`, `stop`](CHANGELOG.md#050-2026-12-22):** an agent sees runs done, failed and left, time and money left, and whether a timer was paused, stopped or flushed.
+- **[A Timers tab](CHANGELOG.md#050-2026-12-22)** on the dashboard, and timers in `auto ui` (`t` on the Runs tab).
+- **[A timer benchmark](docs/benchmarks/timers/README.md):** the main agent made 7–9 turns instead of 17–31, and agents now learn to hand repeated work to a timer.
 
 Everything else is in the [CHANGELOG](CHANGELOG.md).
 
 ## For AI agents, and contributing
 
-Agents use auto too: start at [agent_start_here.md](agent_start_here.md), or run `auto guide`.
+**Agents use auto too.** Start at [agent_start_here.md](agent_start_here.md), or run `auto guide` for the same text in your terminal. `auto teach` installs a skill that shows your agents how to write flows.
 
-auto is a single Rust binary. Clone it, run `./auto ui`, then `cargo test`. To add an agent CLI, see [Adding an agent](docs/architecture/adding-an-agent.md). Ideas and issues are welcome in [issues](https://github.com/leondavi/auto/issues). [MIT](LICENSE) licensed.
+**Contributions are welcome.** auto is a single Rust binary: clone it, run `./auto ui`, then `cargo test`. [CONTRIBUTING.md](CONTRIBUTING.md) explains the rest, and [Adding an agent](docs/architecture/adding-an-agent.md) shows how to support another agent CLI. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), report security issues as described in [SECURITY.md](SECURITY.md), and find help in [SUPPORT.md](SUPPORT.md) or the [issues](https://github.com/leondavi/auto/issues). [MIT](LICENSE) licensed.
+
+## See it run
+
+<p align="center">
+  <img src="assets/dashboard-demo.gif" alt="The auto dashboard: runs, costs, a run's details and timers" width="900">
+</p>
+
+<p align="center"><sub><code>auto dashboard</code> shows every run live in your browser: what's running, what it cost, why an attempt failed, and your timers.</sub></p>
+
+<br>
 
 <p align="center"><sub>Set the route once. auto drives the distance.</sub></p>

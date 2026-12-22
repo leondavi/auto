@@ -105,6 +105,8 @@ An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and d
 - `check`: optional shell command that must pass afterwards (tests, lint). Omit unless clearly useful.
 - `chain` (instead of `prompts`): run existing flows one after another, e.g. `"chain": ["draft_report", {"flow": "polish_docs", "check": "…"}]`; each link works on the previous one's `outputs` (else the same files) and every handover is checked. Use it to combine flows that already exist rather than duplicating them. A short follow-up link (investigate then fix) can take `"session": "continue"` to continue the previous link's conversation instead of starting a new agent.
 
+- Repeated work (every 15 minutes, until CI is green, once in an hour): a flow does one pass and never loops, sleeps or polls itself. Write the prompt for one pass over whatever is waiting; the user runs it on a timer, `auto <flow> --every 15m --times 8 --max-cost 2`, where `--if CMD` starts no agent unless a shell check finds work and `--until CMD` ends the timer early.
+
 A **prompt** is Markdown with front-matter and `{{placeholders}}`: `{{path}}` (first target), `{{files}}` (all targets as a list), `{{cwd}}`, and custom `{{key}}` filled by `--var key=value`.
 
 ```markdown
@@ -462,7 +464,11 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          `[\"read\", \"edit\"]`, `\"shell\"` only with `allow_commands`), the lowest `autonomy`, and read-only `dirs` \
          where the agent only reads.\n\
          5. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
-         6. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n",
+         6. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n\
+         7. If the job repeats or waits for something, don't loop or poll in your own conversation: \
+         show the user the timer's preview (`auto <flow> --every 15m --times 8 --max-cost 2 --dry-run`), \
+         start it with `--yes` only after they agree, and follow it with `auto timer status <flow> --json` \
+         or `auto timer wait <id>`. Never flush timers: that is the user's, at their own terminal.\n",
         dirs(DirKind::Flows),
         dirs(DirKind::Prompts),
         dirs(DirKind::Skills),

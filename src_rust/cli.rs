@@ -23,6 +23,7 @@ use crate::config::Autonomy;
         auto ui                                     the easiest start: browse, create, run\n  \
         auto meeting_action_items -p notes.md       run a flow on a file\n  \
         auto polish_docs -p 'docs/*.md' --each -j 4 one run per file, four at a time\n  \
+        auto triage --every 15m --times 8 --max-cost 2   run a flow again and again on a timer\n  \
         auto create \"summarize a PR for the changelog\"   let your agent draft a flow\n  \
         auto compare polish_docs -b claude,codex    same flow, several agents, side by side\n  \
         auto export --to claude                     use your flows as Claude Code slash commands\n  \
@@ -73,6 +74,8 @@ pub enum Command {
         flow: String,
         #[command(flatten)]
         args: FlowArgs,
+        #[command(flatten)]
+        timer: TimerArgs,
     },
     /// Detect installed agent CLIs.
     Scan {
@@ -321,6 +324,19 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         markdown: Option<PathBuf>,
     },
+    /// Timers: see, wait for, stop or flush flows that run on a timer
+    /// (start one with `auto <flow> --every 15m --times 4 --max-cost 2`).
+    #[command(after_help = "Examples:\n  \
+        auto triage --every 15m --times 8 --max-cost 2 --until 'test -f DONE'\n  \
+        auto timer list\n  \
+        auto timer status triage --json\n  \
+        auto timer wait <id> --next\n  \
+        auto timer stop <id>\n  \
+        auto timer flush")]
+    Timer {
+        #[command(subcommand)]
+        action: TimerCmd,
+    },
     /// Run a flow by name: `auto <flow> [--path FILE] ...`
     #[command(external_subcommand)]
     Flow(Vec<String>),
@@ -382,6 +398,106 @@ pub enum KatCmd {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// `auto timer <action>`.
+#[derive(Debug, Subcommand)]
+pub enum TimerCmd {
+    /// This folder's timers, active and ended (with why they ended).
+    #[command(alias = "ls")]
+    List {
+        /// Every folder's timers.
+        #[arg(long)]
+        all: bool,
+        /// Only active timers.
+        #[arg(long, conflicts_with = "ended")]
+        active: bool,
+        /// Only ended timers.
+        #[arg(long)]
+        ended: bool,
+        /// Print JSON (with the flush log).
+        #[arg(long)]
+        json: bool,
+    },
+    /// How the timers of a flow (or one timer, by id) are doing: runs done,
+    /// passed, failed, timed out and left; time and money left; the next
+    /// run; how each ended. Without a name: every timer of this folder.
+    Status {
+        /// A flow's name, or a timer's id (or a unique start or end of it).
+        name: Option<String>,
+        /// Every folder's timers.
+        #[arg(long)]
+        all: bool,
+        /// Every ended timer too (default: only the newest ended one of
+        /// each flow).
+        #[arg(long)]
+        ended: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One timer: its schedule, runs, spend, and how it ended.
+    Show {
+        /// The timer's id (or a unique start or end of it).
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wait until the timer ends (exit 0 when it ended as planned, 1
+    /// otherwise, 2 on --timeout).
+    Wait {
+        id: String,
+        /// Return after its next run instead (a tick `--if` skipped doesn't
+        /// count): exit 0 when the new runs passed, 1 when one failed, 3 when
+        /// the timer ended without a new run.
+        #[arg(long)]
+        next: bool,
+        /// With --next: the caller has seen N runs already (pass the `seen`
+        /// the last wait printed), so no run is missed between waits.
+        #[arg(long, value_name = "N")]
+        after: Option<usize>,
+        /// Give up after this many seconds.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop a timer after its current run. A timer of another folder
+    /// needs the user's confirmation in a terminal.
+    Stop {
+        id: String,
+        /// Interrupt the run in progress (it can be resumed with `auto resume`).
+        #[arg(long)]
+        now: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pause a timer: no run starts (a run in progress finishes) until it
+    /// is resumed. Its lifetime keeps counting. Same permission as stop.
+    Pause {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resume a paused timer (a run due meanwhile starts at once).
+    Resume {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop every active timer started in this folder (--all: everywhere).
+    /// The user confirms in a terminal; the timers stay listed as flushed.
+    Flush {
+        #[arg(long)]
+        all: bool,
+        /// Interrupt runs in progress.
+        #[arg(long)]
+        now: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Internal: the timer process itself.
+    #[command(hide = true)]
+    Serve { id: String },
 }
 
 /// `auto handover <action>`.
@@ -628,6 +744,59 @@ impl FlowArgs {
     }
 }
 
+/// Options that make a flow run a timer (`auto <flow> --every 15m …`).
+/// Kept apart from [`FlowArgs`], which `auto resume` shares: a resume
+/// never starts a timer. `--max-cost` stays in `FlowArgs`; with a timer it
+/// is the cap of all its runs.
+#[derive(Debug, Clone, Default, Args)]
+pub struct TimerArgs {
+    /// Start a timer instead of one run: run the flow again after this
+    /// long (e.g. 15m), counted from the end of each run. With --times,
+    /// --for, --until, --if; needs --max-cost (the whole timer's cap).
+    #[arg(long, value_name = "DUR", value_parser = parse_duration, help_heading = "Timer")]
+    pub every: Option<u64>,
+
+    /// Timer: wait this long before the first run (e.g. 30m).
+    #[arg(long, value_name = "DUR", value_parser = parse_duration, help_heading = "Timer")]
+    pub delay: Option<u64>,
+
+    /// Timer: the most runs it makes (default 1).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..), help_heading = "Timer")]
+    pub times: Option<u32>,
+
+    /// Timer: its lifetime (default: enough for every run plus an hour;
+    /// at most 24h).
+    #[arg(long = "for", value_name = "DUR", value_parser = parse_duration, help_heading = "Timer")]
+    pub lifetime: Option<u64>,
+
+    /// Timer: end it early once this command passes (checked before every
+    /// tick and right after each run).
+    #[arg(long, value_name = "CMD", help_heading = "Timer")]
+    pub until: Option<String>,
+
+    /// Timer: at each tick, run the flow only if this command passes
+    /// (otherwise no agent starts; the tick doesn't count as a run).
+    #[arg(long = "if", value_name = "CMD", help_heading = "Timer")]
+    pub if_cmd: Option<String>,
+
+    /// Timer: stop after this many failed runs in a row (default 2).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..), help_heading = "Timer")]
+    pub max_failures: Option<u32>,
+
+    /// Timer: approve it without a terminal (the user agreed to the
+    /// preview, which --dry-run prints). Not enough for `full` autonomy or
+    /// agent CLI arguments after `--`.
+    #[arg(short = 'y', long, help_heading = "Timer")]
+    pub yes: bool,
+}
+
+impl TimerArgs {
+    /// The run asks for a timer (`--every` or `--delay`).
+    pub fn requested(&self) -> bool {
+        self.every.is_some() || self.delay.is_some()
+    }
+}
+
 /// Parser used for `auto <flow> ...` (the external-subcommand form).
 #[derive(Debug, Parser)]
 #[command(name = "auto <flow>", no_binary_name = true)]
@@ -638,6 +807,8 @@ pub struct ExternalFlow {
     pub home: Option<PathBuf>,
     #[command(flatten)]
     pub args: FlowArgs,
+    #[command(flatten)]
+    pub timer: TimerArgs,
 }
 
 /// `auto note`'s positional words: `[RUN] TEXT`, or `[RUN]` with --list.
@@ -691,6 +862,10 @@ fn parse_usd(s: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| *v > 0.0 && v.is_finite())
         .ok_or_else(|| "expected an amount in US dollars, e.g. 2.50".to_string())
+}
+
+fn parse_duration(s: &str) -> Result<u64, String> {
+    crate::timer::duration::parse(s)
 }
 
 fn parse_autonomy(s: &str) -> Result<Autonomy, String> {

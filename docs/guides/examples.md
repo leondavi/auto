@@ -1,10 +1,11 @@
 # Examples
 
-Three real setups, from a two-minute first flow to jobs that would otherwise take an afternoon. Each one uses only the features described in [the flow format](../technical/flow-format.md) and [chains](chains.md).
+Four real setups, from a two-minute first flow to jobs that would otherwise take an afternoon or keep someone watching all day. Each one uses only the features described in [the flow format](../technical/flow-format.md) and [chains](chains.md).
 
 - [1. Your first flow, in two minutes](#1-your-first-flow-in-two-minutes)
 - [2. Migrate a whole test suite, file by file](#2-migrate-a-whole-test-suite-file-by-file-while-you-do-something-else)
 - [3. From bug report to a tested fix, with your approval in the middle](#3-from-bug-report-to-a-tested-fix-with-your-approval-in-the-middle)
+- [4. Triage new tickets all day, with no agent waiting](#4-triage-new-tickets-all-day-with-no-agent-waiting)
 
 More ideas: [Chains](chains.md) has recipes for validators, schema checks, approval gates and blind grading, and [the agent guide](../../agent_start_here.md#3-compose-most-workflows-are-a-chain-of-flows) lists more.
 
@@ -185,3 +186,46 @@ touch fixes/issue-812/APPROVED && auto resume 20261203-101544-4521007-c9e2 --rec
 `--recheck` re-runs the gate without paying for the diagnosis again, then runs the fix and the write-up. If you don't agree, edit the diagnosis (or the `diagnose` prompt) and resume. If the fix later fails its tests and runs out of retries, the chain stops at that link and `auto resume` picks up there. The diagnosis you approved is kept.
 
 Why this saves hours: nobody writes code against a wrong diagnosis, the test suite gates every fix, the routine write-up runs on a cheap model, and the whole thing is one command you can run again for the next bug. See [Chains](chains.md) for more patterns: validators, schema checks, scorers and blind grading.
+
+## 4. Triage new tickets all day, with no agent waiting
+
+**The job:** support tickets land in `inbox/` as files through the day. Each one needs a label (`kind/area`) in `triage/` soon after it arrives. An agent can watch the folder itself, but then it waits, looks again and re-reads its whole conversation on every look. A **timer** keeps that loop outside any agent.
+
+The flow does one pass: label whatever is waiting.
+
+```json
+{
+  "description": "Label every ticket in inbox/ that has no file in triage/",
+  "prompts": ["triage_new"],
+  "tools": ["read", "edit"],
+  "check": "sh tools/labels_ok.sh"
+}
+```
+
+A small script, `tools/pending.sh`, exits 0 when a ticket is waiting. The timer uses it so that no agent starts when there is nothing to do:
+
+```bash
+auto triage_new --every 15m --times 32 --for 8h --max-cost 3 \
+  --if 'sh tools/pending.sh' --until 'test -f inbox/CLOSED' --dry-run
+```
+
+```text
+◆ a timer for `triage_new` in /home/you/support
+  runs:       up to 32, 15m apart (first now); ends within 8h
+  each tick:  runs the flow only when `sh tools/pending.sh` passes (checked every 15m)
+  stops early: when `test -f inbox/CLOSED` passes · after 2 failed runs in a row · at $3 spent
+  worst case: 32 runs, about $3 in total (checked before each agent step)
+  agent:      triage_new → claude · autonomy edits · tools: read, edit
+! its runs may edit files in /home/you/support while you work there too; run it on a git worktree, or use a flow that only reads
+dry run: no timer was started
+```
+
+Run it again without `--dry-run` and confirm. Then go do something else:
+
+```bash
+auto timer status triage_new   # runs done, passed, failed and left; time and money left; the next run
+auto timer pause <id>          # hold it over lunch; auto timer resume <id> goes on
+auto timer stop <id>           # done early
+```
+
+Each tick with work is an ordinary run with its check, recorded and resumable. A tick with nothing waiting costs a shell command, not an agent. The timer ends after 32 runs, after 8 hours, at $3, after two failed runs in a row, or once `inbox/CLOSED` exists, whichever comes first. If the flow or its prompt changes meanwhile, it ends rather than run something you didn't approve. See [Timers](timers.md).
