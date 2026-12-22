@@ -56,7 +56,12 @@ pub fn list(ws: &Workspace, o: ListOpts) -> Result<()> {
         })
         .collect();
     if o.json {
-        let v = json!({ "kind": "timers", "timers": timers, "flushes": flushes });
+        let v = json!({
+            "kind": "timers",
+            "slots": super::slots(&ws.home),
+            "timers": timers,
+            "flushes": flushes,
+        });
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }
@@ -150,7 +155,11 @@ pub fn status(
         .map(|t| t.summary(now))
         .collect();
     if json_out {
-        let v = json!({ "kind": "timer_status", "timers": summaries });
+        let v = json!({
+            "kind": "timer_status",
+            "slots": super::slots(&ws.home),
+            "timers": summaries,
+        });
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }

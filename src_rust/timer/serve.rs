@@ -13,6 +13,8 @@
 //!   too, rather than spend with nobody able to see it.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -382,16 +384,18 @@ fn spent_detail(t: &Timer) -> String {
 }
 
 /// A probe command that can't run at all, rather than one that ran and
-/// said no: exit 126 or 127 (not executable, not found), or the shell
-/// itself unable to open a script (`sh missing.sh`: dash exits 2 with
-/// "cannot open"). A command's own exit 2 (`grep` on a file not there
-/// yet) is an answer, not a typo.
+/// said no: exit 126 or 127 (not executable, not found), the shell itself
+/// unable to open a script (`sh missing.sh`: dash exits 2 with "cannot
+/// open"), or on Windows `cmd`'s unknown command (exit 9009, "is not
+/// recognized"). A command's own exit 2 (`grep` on a file not there yet)
+/// is an answer, not a typo.
 fn cannot_run(exit_code: Option<i32>, output: &str) -> bool {
-    let shell_said = {
-        let low = output.to_lowercase();
-        low.contains("cannot open") || low.contains("can't open")
-    };
-    matches!(exit_code, Some(126 | 127)) || (exit_code == Some(2) && shell_said)
+    let low = output.to_lowercase();
+    let shell_said = low.contains("cannot open") || low.contains("can't open");
+    matches!(exit_code, Some(126 | 127 | 9009))
+        || (exit_code == Some(2) && shell_said)
+        || (exit_code == Some(1)
+            && low.contains("is not recognized as an internal or external command"))
 }
 
 /// The environment of `--if`/`--until` commands.
@@ -415,16 +419,30 @@ pub fn probe_env(t: &Timer) -> Vec<(String, String)> {
 /// error: a typo would otherwise fail silently for its whole lifetime.
 fn probe(home: &Path, t: &mut Timer, cmd: &str) -> Probed {
     let (env, cwd, command) = (probe_env(t), t.cwd.clone(), cmd.to_string());
+    let halt = Arc::new(AtomicBool::new(false));
+    let halted = Arc::clone(&halt);
     let job = std::thread::spawn(move || {
-        crate::exec::process::run_shell(&command, Path::new(&cwd), &env, Some(PROBE_TIMEOUT))
+        let stop = move || halted.load(Ordering::Relaxed);
+        crate::exec::process::run_shell_until(
+            &command,
+            Path::new(&cwd),
+            &env,
+            Some(PROBE_TIMEOUT),
+            &stop,
+        )
     });
     while !job.is_finished() {
-        // The command is left to its own timeout (60 s at most).
-        if let Some(ending) = must_end(home, t) {
-            return Probed::Halt(Next::End(ending));
-        }
-        if !beat(home, t) {
-            return Probed::Halt(Next::Closed);
+        let why = match must_end(home, t) {
+            Some(ending) => Some(Next::End(ending)),
+            None if !beat(home, t) => Some(Next::Closed),
+            None => None,
+        };
+        if let Some(next) = why {
+            // Stop the command (and what it started) before this process
+            // ends: a hung check would otherwise outlive the timer.
+            halt.store(true, Ordering::Relaxed);
+            let _ = job.join();
+            return Probed::Halt(next);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -495,5 +513,14 @@ mod tests {
         ));
         assert!(!cannot_run(Some(1), ""));
         assert!(!cannot_run(None, "timed out"));
+        // Windows: cmd's unknown command.
+        assert!(cannot_run(
+            Some(9009),
+            "'pendng' is not recognized as an internal or external command,"
+        ));
+        assert!(cannot_run(
+            Some(1),
+            "'pendng' is not recognized as an internal or external command,"
+        ));
     }
 }

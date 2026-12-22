@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.0"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.1"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.0"><b>Download v0.5.0</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.1"><b>Download v0.5.1</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -139,7 +139,7 @@ A timer always has a count, a lifetime (at most 24 hours), one cost cap for all 
 A flow isn't locked into auto. `auto export --to claude` turns your flows into Claude Code slash commands (Copilot, Gemini and Codex too), and one step runs a flow in GitHub Actions:
 
 ```yaml
-- uses: leondavi/auto@v0.5.0
+- uses: leondavi/auto@v0.5.1
   with:
     flow: unittest_to_pytest
     each: true
@@ -234,14 +234,14 @@ New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a
 
 Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
-## What's new in 0.5.0
+## What's new in 0.5.1
 
-Repeated work, without an agent waiting:
+Repeated work, without an agent waiting (timers arrived in 0.5.0; 0.5.1 makes them sturdier):
 
 - **[Timers](CHANGELOG.md#050-2026-12-22):** `auto <flow> --every 15m --times 8 --max-cost 2` runs a flow again and again, within a count, a lifetime and one cost cap, approved once.
 - **[`auto timer status`, `wait`, `pause`, `resume`, `stop`](CHANGELOG.md#050-2026-12-22):** an agent sees runs done, failed and left, time and money left, and whether a timer was paused, stopped or flushed.
 - **[A Timers tab](CHANGELOG.md#050-2026-12-22)** on the dashboard, and timers in `auto ui` (`t` on the Runs tab).
-- **[A timer benchmark](docs/benchmarks/timers/README.md):** the main agent made 7–9 turns instead of 17–31, and agents now learn to hand repeated work to a timer.
+- **[0.5.1](CHANGELOG.md#051-2026-12-22):** the 5-timer limit is shared by all your projects and auto now says so (`slots` in `auto timer list --json`); a stopped timer no longer leaves its check running; parallel starts can't pass the limit.
 
 Everything else is in the [CHANGELOG](CHANGELOG.md).
 

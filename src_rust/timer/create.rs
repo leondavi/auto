@@ -155,6 +155,57 @@ pub fn approve(
     }
 }
 
+/// Held while a timer is counted and its record written, so timers started
+/// at the same moment can't all pass the [`MAX_ACTIVE`] check
+/// (`<history>/timers/start.lock`; one left by a crashed start is taken
+/// over after [`START_LOCK_STALE`]).
+struct StartLock(std::path::PathBuf);
+
+/// How old a start lock may be before it counts as left behind.
+const START_LOCK_STALE: Duration = Duration::from_secs(30);
+
+impl StartLock {
+    fn take(home: &std::path::Path) -> Result<StartLock> {
+        let dir = super::dir(home);
+        history::create_private_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let path = dir.join("start.lock");
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(StartLock(path)),
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(e).with_context(|| format!("taking {}", path.display()))
+                }
+                Err(_) => {}
+            }
+            let stale = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().unwrap_or_default() > START_LOCK_STALE);
+            if stale {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            if Instant::now() > until {
+                bail!(
+                    "another timer is starting (its lock: {}); try again",
+                    path.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for StartLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Refuse when [`MAX_ACTIVE`] timers are active already.
 fn check_room(ws: &Workspace) -> Result<()> {
     let active: Vec<Timer> = super::all(&ws.home, true)
@@ -162,10 +213,15 @@ fn check_room(ws: &Workspace) -> Result<()> {
         .filter(Timer::active)
         .collect();
     if active.len() >= MAX_ACTIVE {
+        let which: Vec<String> = active
+            .iter()
+            .map(|t| format!("{} ({} in {})", t.id, t.flow, t.cwd))
+            .collect();
         bail!(
-            "{} timers are already active (the most at once): {} — stop one with `auto timer stop <id>`",
+            "{} timers are active already, the most at once. The limit counts every timer in this run-history folder ({}), which all your projects share unless AUTO_HISTORY_DIR points elsewhere; not only this project's. Active now: {}. Free a slot by stopping one from its own folder (`auto timer stop <id>`), or wait for one to end (`auto timer list --all --active` shows them)",
             active.len(),
-            active.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")
+            super::history_dir(&ws.home),
+            which.join("; ")
         );
     }
     Ok(())
@@ -196,7 +252,12 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
         }
     }
     let used = lock::used(&cat, flow, &a.then);
-    let p = preview::preview(ws, flow, &used, &a, &s);
+    let mut p = preview::preview(ws, flow, &used, &a, &s);
+    let slots = super::slots(&ws.home);
+    p.lines.push(format!(
+        "timers:     {} of {} active in this run-history folder (all your projects share it)",
+        slots.active, slots.max_active
+    ));
     if a.dry_run {
         return print_dry_run(flow, &a, &s, &p);
     }
@@ -206,7 +267,9 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
     let approved_by = approve(t.yes, p.needs_person, term::interactive(), || {
         term::ask("Start this timer?")
     })?;
-    // Someone may have started one while the person read the preview.
+    // Someone may have started one while the person read the preview, or
+    // be starting one right now: count and write under one lock.
+    let lock = StartLock::take(&ws.home)?;
     check_room(ws)?;
 
     let timer = new_record(ws, &cat, flow, &used, &a, s, approved_by, &cwd);
@@ -216,6 +279,7 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
             super::dir(&ws.home).display()
         );
     }
+    drop(lock);
     let started = match spawn(ws, &timer) {
         Ok(started) => started,
         Err(e) => {

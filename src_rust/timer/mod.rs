@@ -60,8 +60,37 @@ pub const MAX_LIFETIME: u64 = 24 * 3600;
 /// Shortest wait between runs (seconds); debug builds can lower it with
 /// `AUTO_TEST_TIMER_MIN_SECS` for tests.
 pub const MIN_EVERY: u64 = 60;
-/// Timers that may be active at once on this computer.
+/// Timers that may be active at once in one run-history folder. That
+/// folder is shared by every project of the user (the per-user history
+/// folder, unless `AUTO_HISTORY_DIR` points elsewhere), so the limit is
+/// for all of them together, not per project. Ended timers don't count.
 pub const MAX_ACTIVE: usize = 5;
+
+/// Where the limit is counted, and how full it is: for previews, errors
+/// and the `--json` of `list` and `status`, so an agent sees the limit
+/// before it hits it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Slots {
+    /// Timers active now in this run-history folder (every project's).
+    pub active: usize,
+    pub max_active: usize,
+    /// The run-history folder they are counted in.
+    pub history_dir: String,
+}
+
+/// The run-history folder timers are kept and counted in.
+pub fn history_dir(home: &Path) -> String {
+    crate::history::runs_dir(home).display().to_string()
+}
+
+/// [`Slots`] as they stand now.
+pub fn slots(home: &Path) -> Slots {
+    Slots {
+        active: all(home, true).iter().filter(|t| t.active()).count(),
+        max_active: MAX_ACTIVE,
+        history_dir: history_dir(home),
+    }
+}
 /// Ended timer records kept (older ones are pruned).
 pub const KEEP_ENDED: usize = 200;
 /// Flush log lines kept.

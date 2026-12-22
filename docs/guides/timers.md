@@ -14,6 +14,7 @@ A timer always has limits:
 | how long it lives | `--for DUR` | every run plus an hour (at most 24h) |
 | what all its runs may spend together | `--max-cost USD` | **required** |
 | failed runs in a row before it stops | `--max-failures N` | 2 |
+| timers active at once | (fixed) | **5 in all, across every project**: they are counted in your run-history folder, which all your projects share (unless `AUTO_HISTORY_DIR` points elsewhere). Ended timers don't count. |
 
 Durations are written like `90s`, `15m`, `1h30m`. Runs are at least a minute apart.
 
@@ -139,7 +140,9 @@ A timer replaces a loop you would otherwise keep yourself, polling or re-running
 4. While it works, `auto timer status <flow> --json` says how far it got: runs done, failed, timed out and left, time and money left, and whether it was paused, stopped or flushed. Run `auto timer wait <id>` (in Claude Code, as a background command), or `auto timer wait <id> --next` to react after each run. A tick that `--if` skips doesn't wake `--next`. Don't poll `auto timer show` in a loop: that is the cost the timer saves.
 5. When you are done early, run `auto timer stop <id>` from the folder you started it in.
 
-Nested timers are refused: an agent started by auto (`AUTO_DEPTH > 0`) or by a timer can't start one. At most 5 timers can be active per run history folder, which normally means per user on one computer.
+Nested timers are refused: an agent started by auto (`AUTO_DEPTH > 0`) or by a timer can't start one.
+
+**At most 5 timers are active at once, counting every project, not just yours.** They are counted in the run-history folder, and all of a user's projects share it (it moves only with `AUTO_HISTORY_DIR`). So other projects' timers can use up the slots. Before starting one, check `slots` in `auto timer list --json` or `auto timer status --json` (`active`, `max_active`, `history_dir`); the preview shows it too. When all 5 are taken, the refusal lists each active timer with its folder. Free a slot by stopping one of your own (from its folder), or ask the user about the others; don't stop another project's timer to make room.
 
 ## When a timer pays
 

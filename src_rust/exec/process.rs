@@ -94,6 +94,28 @@ pub fn run_shell(
     env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> Result<ProcessResult> {
+    shell(command, workdir, env, timeout, None)
+}
+
+/// [`run_shell`], stopped (with everything it started) as soon as `stop`
+/// says so: a timer's `--if`/`--until` command when the timer is stopped.
+pub fn run_shell_until(
+    command: &str,
+    workdir: &Path,
+    env: &[(String, String)],
+    timeout: Option<Duration>,
+    stop: StopCheck,
+) -> Result<ProcessResult> {
+    shell(command, workdir, env, timeout, Some(stop))
+}
+
+fn shell(
+    command: &str,
+    workdir: &Path,
+    env: &[(String, String)],
+    timeout: Option<Duration>,
+    stop: Option<StopCheck>,
+) -> Result<ProcessResult> {
     #[cfg(windows)]
     let mut cmd = {
         // cmd.exe has its own quoting rules: pass the command line verbatim
@@ -115,7 +137,7 @@ pub fn run_shell(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    spawn_and_wait(cmd, None, Output::Capture, timeout, None)
+    spawn_and_wait(cmd, None, Output::Capture, timeout, stop)
         .with_context(|| format!("running check `{command}`"))
 }
 

@@ -2,6 +2,15 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## 0.5.1 (2026-12-22)
+
+Fixes to timers from a review after 0.5.0, and a clearer limit on how many timers run at once.
+
+- **The limit is 5 timers for all your projects together, and auto now says so.** Timers are counted in your run-history folder, which every project shares (unless `AUTO_HISTORY_DIR` points elsewhere), so another project's timers can fill the slots. When all 5 are taken, the refusal names that folder and lists each active timer with its project folder, and says how to free one. The preview shows how many are in use, and `auto timer list --json` and `auto timer status --json` give `slots` (`active`, `max_active`, `history_dir`), so an agent can check before it starts one. The docs, the agent guide and the `auto teach` skill say it too.
+- **Fixed: a stopped timer left its `--if` or `--until` command running.** A stop, a flush, the end of the lifetime or a closed record during a check ended the timer but not the command, which then ran on past its 60-second limit (a hung `curl` or `gh … --watch` would never end). The command, and what it started, is now stopped with the timer.
+- **Fixed: timers started at the same moment could pass the limit.** Eight timers started in parallel all started. Counting the active timers and writing the new one now happen under one lock (one left by a crashed start is taken over after 30 seconds), so at most 5 start.
+- **Fixed on Windows: a mistyped `--if` or `--until` command wasn't caught.** `cmd` reports an unknown command as exit 9009 ("is not recognized"), which now ends the timer with an error, as a missing command already did on macOS and Linux.
+
 ## 0.5.0 (2026-12-22)
 
 Timers: repeated work without an agent waiting. An agent that has to check something again and again (an inbox, a CI run, a log) used to keep the loop in its own conversation and re-read all of it on every check. Now it hands the loop to auto, which runs the flow, checks it, waits and runs it again, within limits a person approved once. In a new [timer benchmark](docs/benchmarks/timers/README.md), the main agent made 7–9 turns instead of 17–31 and re-read about 95k tokens instead of 314–372k, and mid-session the timers were the cheapest way per job. In a fresh, small session the agent's own loop was still cheapest. Over 30 and 60 minutes (checks every 5 and 10 minutes) every agent kept checking on schedule and the agent's own loop stayed the cheapest with a small context, while the timers still cut the main agent's turns by about a third and what it re-read by a third to a half.

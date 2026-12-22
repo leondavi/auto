@@ -760,6 +760,9 @@ fn a_pause_during_a_check_holds_the_next_run() {
 #[test]
 fn a_stop_during_a_check_is_not_kept_waiting() {
     let f = Fixture::new("stop-probe");
+    // A unique marker, to find the check's process afterwards.
+    let marker = format!("leakcheck{}", std::process::id());
+    let probe = format!("sleep 29; true # {marker}");
     let id = f.start(
         &[
             "--every",
@@ -769,17 +772,28 @@ fn a_stop_during_a_check_is_not_kept_waiting() {
             "--max-cost",
             "1",
             "--if",
-            "sleep 30",
+            &probe,
         ],
         &[],
     );
     std::thread::sleep(Duration::from_millis(800));
     assert!(f.auto(&["timer", "stop", &id]).status.success());
-    let t = f.ended(&id, 8);
+    let t = f.ended(&id, 10);
     assert_eq!(
         reason(&t),
         "stopped",
         "the stop waited for the check: {t:#}"
+    );
+    // The check was stopped with the timer, not left running.
+    std::thread::sleep(Duration::from_millis(500));
+    let left = Command::new("pgrep")
+        .args(["-f", &marker])
+        .output()
+        .unwrap();
+    assert!(
+        left.stdout.is_empty(),
+        "a check outlived its timer: {}",
+        text(&left.stdout)
     );
 }
 
@@ -809,4 +823,94 @@ fn a_check_that_cannot_run_ends_the_timer() {
         "{t:#}"
     );
     assert_eq!(f.count(), 0);
+}
+
+#[test]
+fn the_limit_counts_every_projects_timers_and_says_so() {
+    let f = Fixture::new("slots");
+    // Four timers from one project, one from another: five in all.
+    for _ in 0..4 {
+        f.start(&["--delay", "1m", "--max-cost", "1"], &[]);
+    }
+    let out = f
+        .command_in(
+            "other",
+            &[
+                "triage",
+                "--delay",
+                "1m",
+                "--max-cost",
+                "1",
+                "--yes",
+                "--json",
+            ],
+        )
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // `slots` says so before anyone hits the limit.
+    let list: Value = serde_json::from_slice(&f.auto(&["timer", "list", "--json"]).stdout).unwrap();
+    assert_eq!(list["slots"]["active"], 5, "{list:#}");
+    assert_eq!(list["slots"]["max_active"], 5);
+    assert!(list["slots"]["history_dir"]
+        .as_str()
+        .unwrap()
+        .contains("history"));
+    // The sixth is refused, and the refusal says the limit is shared and
+    // which timers hold the slots (the other project's included).
+    let out = f.auto(&["triage", "--delay", "1m", "--max-cost", "1", "--yes"]);
+    assert!(!out.status.success());
+    let e = text(&out.stderr);
+    assert!(e.contains("all your projects share"), "{e}");
+    assert!(e.contains("/other"), "names the other project's timer: {e}");
+    assert!(e.contains("auto timer list --all --active"), "{e}");
+    // Stop them all (from their own folders).
+    let all: Value =
+        serde_json::from_slice(&f.auto(&["timer", "list", "--all", "--json"]).stdout).unwrap();
+    for t in all["timers"].as_array().unwrap() {
+        let dir = if t["cwd"].as_str().unwrap().ends_with("other") {
+            "other"
+        } else {
+            "work"
+        };
+        f.command_in(dir, &["timer", "stop", t["id"].as_str().unwrap()])
+            .output()
+            .unwrap();
+    }
+}
+
+#[test]
+fn timers_started_at_the_same_moment_respect_the_limit() {
+    let f = Fixture::new("race");
+    let starts: Vec<_> = (0..8)
+        .map(|_| {
+            f.command_in(
+                "work",
+                &[
+                    "triage",
+                    "--delay",
+                    "1m",
+                    "--max-cost",
+                    "1",
+                    "--yes",
+                    "--json",
+                ],
+            )
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+        })
+        .collect();
+    let started = starts
+        .into_iter()
+        .map(|c| c.wait_with_output().unwrap().status.success())
+        .filter(|ok| *ok)
+        .count();
+    let list: Value = serde_json::from_slice(&f.auto(&["timer", "list", "--json"]).stdout).unwrap();
+    assert_eq!(started, 5, "{list:#}");
+    assert_eq!(list["slots"]["active"], 5);
+    for t in list["timers"].as_array().unwrap() {
+        f.auto(&["timer", "stop", t["id"].as_str().unwrap()]);
+    }
 }
