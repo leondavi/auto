@@ -13,6 +13,7 @@
 //!   with what it costs).
 //! - History is read again when the tab is shown, every few seconds while
 //!   a run is going, and on `r`.
+//! - **Timers:** `t` switches the list to timers (`app/timers.rs`).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -261,6 +262,9 @@ impl LiveNote {
 impl App {
     /// The run selected on the Runs tab.
     pub fn selected_run(&self) -> Option<&super::resume::RunSummary> {
+        if self.timers.shown {
+            return None;
+        }
         self.history
             .runs
             .get(self.lists[Tab::Runs.index()].selected()?)
@@ -290,7 +294,11 @@ impl App {
 
     /// Keys of the Runs tab; true when used.
     pub(super) fn on_runs_key(&mut self, key: KeyEvent) -> bool {
+        if self.timers.shown {
+            return self.on_timers_key(key);
+        }
         match key.code {
+            KeyCode::Char('t') => self.toggle_timers(),
             KeyCode::Enter | KeyCode::Char('R') => self.continue_selected_run(),
             KeyCode::Char('n') => self.open_live_note(),
             KeyCode::Char('e') => self.open_check_log(),

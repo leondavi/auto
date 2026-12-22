@@ -39,7 +39,7 @@ The first time, auto offers to create a folder for your flows, with three starte
 | Tab | What you do there |
 |---|---|
 | **Flows** | Pick a flow and press `enter` to run it, step by step (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went (if it failed, press `R` to continue it, see below) and anything its agent can't do of what the flow asks. |
-| **Runs** | Every run, newest first, from the UI, a terminal or CI. See what each one did and cost, continue one that failed, or add a note to one in progress (see below). |
+| **Runs** | Every run, newest first, from the UI, a terminal or CI. See what each one did and cost, continue one that failed, or add a note to one in progress (see below). `t` shows your timers. |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. Press `t` to teach your agents to write auto flows (the same as `auto teach`). |
@@ -63,6 +63,8 @@ If that run failed or was interrupted, the UI offers to continue it (the same as
 
 **The Runs tab** lists every run, newest first: ✓ succeeded, ✗ failed, ◐ interrupted, ● running, with what each cost. Select one to see what it did: the files (or a chain's links) and how each went, why a failed one failed, and for a failed check its first failing line and where its whole output was saved (`e` opens it). It also shows tool calls the agent was refused (allow them with the flow's `allow_commands`), and the cost, marked *partial* when an agent reports none (a `+` after the cost in the list). Press `enter` on a run that failed to continue it, as above. On a run in progress, press `n` to write it a [live note](live-notes.md): `tab` switches between soft (after the agent's next tool call), now (its next tool call is refused, with your note as the reason) and hard (auto stops the agent and continues its conversation with your note; it asks first, with what that costs). `r` reads the history again; it is read again by itself while a run is going.
 
+Press `t` on the Runs tab to list your [timers](timers.md) instead: flows that run again and again on their own, with their runs, spend and next run, or why they ended. `p` pauses or resumes the selected timer, `x` stops it (after its run, or now), and `F` stops every active timer (this folder's, or all). Stop and flush ask first. `t` goes back to the runs.
+
 ## 3. Run your first flow
 
 Grab any meeting notes in Markdown, then either use the **Flows** tab, or type:
@@ -79,4 +81,5 @@ Want to see exactly what would be sent first? Add `--dry-run`.
 
 - **New flow:** open the **Create** tab, or run `auto create "what it should do"`. See [Creating flows](creating-flows.md).
 - **Many files at once:** `auto polish_docs --path 'docs/**/*.md' --each --jobs 4`. See [Automation and CI](automation-and-ci.md).
+- **Again and again:** `auto <flow> --every 15m --times 8 --max-cost 2` starts a timer: auto runs the flow every 15 minutes, eight times at most, for $2 at most in all. Add `--dry-run` to see what it would do first. See [Timers](timers.md).
 - **Inside your agent:** `auto export --to claude` and use `/meeting_action_items notes.md` in Claude Code. See [Flows inside your agents](flows-inside-agents.md).

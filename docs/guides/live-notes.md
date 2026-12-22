@@ -8,7 +8,7 @@ auto note "the fixtures are in tests/data, not tests/fixtures"
 
 The agent working on the run gets it while it works. Notes are one-way guidance attached to the work: the agent doesn't reply to them. A note's status is about delivery only: *waiting*, *delivered* or *not delivered*.
 
-Without a run id, `auto note` picks the run in progress that was started in this folder. Pass an id (or a unique start or end of one) to pick another: `auto note 20261203-141502 "…"`. A chain run, or one of its links, is fine: notes on a chain apply to its running and later links.
+Without a run id, `auto note` picks the run in progress that was started in this folder (a [timer](timers.md)'s runs are left out: note one by its id). Pass an id (or a unique start or end of one) to pick another: `auto note 20261203-141502 "…"`. A chain run, or one of its links, is fine: notes on a chain apply to its running and later links.
 
 **From `auto ui`:** on the **Runs** tab, select the run in progress and press `n`. Write the note, press `tab` to choose soft, now or hard, and `enter` to add it. A hard note asks first, with what it costs. The run's details then list its notes and where each stands.
 

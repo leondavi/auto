@@ -63,6 +63,11 @@ const ASSETS: &[(&str, &str, &str)] = &[
         include_str!("assets/views-run.js"),
     ),
     (
+        "/assets/views-timers.js",
+        "text/javascript; charset=utf-8",
+        include_str!("assets/views-timers.js"),
+    ),
+    (
         "/assets/views-handover.js",
         "text/javascript; charset=utf-8",
         include_str!("assets/views-handover.js"),
@@ -164,6 +169,12 @@ pub fn route(req: &Request, state: &State) -> Response {
                 "handover not found (the dashboard keeps the newest 200)",
             ),
         },
+        ["api", "timers"] => Response::json(200, &api::timers(state)),
+        ["api", "timers", id] => match (history::valid_id(id), api::timer(state, id)) {
+            (false, _) => Response::error(400, "bad_id", "invalid timer id"),
+            (true, Some(v)) => Response::json(200, &v),
+            (true, None) => Response::error(404, "not_found", "timer not found"),
+        },
         ["api", "flows"] => Response::json(200, &api::flows(&state.home)),
         ["api", "agents"] => Response::json(200, &api::agents(&state.home)),
         ["api", ..] => Response::error(404, "not_found", "unknown API route"),
@@ -250,6 +261,20 @@ mod tests {
                 assert_eq!(route(&get(&path), &s).status, 200, "{path}");
             }
         }
+    }
+
+    #[test]
+    fn serves_timers_read_only() {
+        let s = state();
+        let list = route(&get("/api/timers"), &s);
+        assert_eq!(list.status, 200);
+        assert!(String::from_utf8_lossy(&list.body).contains("\"timers\""));
+        assert_eq!(
+            route(&get("/api/timers/20261222-000000-0000000-0000"), &s).status,
+            404
+        );
+        assert_eq!(route(&get("/api/timers/a.json"), &s).status, 400);
+        assert_eq!(route(&get("/assets/views-timers.js"), &s).status, 200);
     }
 
     #[test]

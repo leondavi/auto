@@ -1,5 +1,5 @@
 //! Confirm dialogs (quit, reset, export, dashboard, first launch, continue
-//! a run): what
+//! a run, stop or flush timers): what
 //! they ask and which buttons they offer, defined once for drawing *and*
 //! for the keyboard.
 //!
@@ -112,6 +112,27 @@ impl App {
                 question: cost.clone(),
                 buttons: vec![("Stop and add it  y", k('y')), ("Back  esc", esc)],
                 default: 1,
+            },
+            Mode::ConfirmStopTimer(t) => Confirm {
+                title: "Stop a timer",
+                question: format!(
+                    "Stop timer {} (flow {}, {})? Its runs stay in the history.",
+                    t.id,
+                    t.flow,
+                    t.state_line()
+                ),
+                buttons: vec![("After its run  s", k('s')), ("Interrupt now  i", k('i')), ("Cancel  esc", esc)],
+                default: 0,
+            },
+            Mode::ConfirmFlushTimers { here, all } => Confirm {
+                title: "Flush timers",
+                question: format!(
+                    "Stop active timers: {} started in this folder, {} in all. A run in progress finishes first; the timers stay listed as flushed.",
+                    here.len(),
+                    all.len()
+                ),
+                buttons: vec![("This folder  f", k('f')), ("All  a", k('a')), ("Cancel  esc", esc)],
+                default: if here.is_empty() { 1 } else { 0 },
             },
             _ => return None,
         };

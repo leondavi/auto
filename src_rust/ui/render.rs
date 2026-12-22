@@ -47,6 +47,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     });
     match app.tab {
         Tab::Flows => panes::flows(frame, app, body),
+        Tab::Runs if app.timers.shown => runs::draw_timers(frame, app, body),
         Tab::Runs => runs::draw(frame, app, body),
         Tab::Create => create::draw(frame, app, body),
         Tab::Prompts => panes::prompts(frame, app, body),
@@ -113,6 +114,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         | Mode::ConfirmExport(_)
         | Mode::ConfirmTeach
         | Mode::ConfirmHardNote(..)
+        | Mode::ConfirmStopTimer(_)
+        | Mode::ConfirmFlushTimers { .. }
         | Mode::AddFolders(..)
         | Mode::ConfirmCreateHome => {
             // `mode` is taken out of `app` while drawing: put it back to ask.
@@ -154,7 +157,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.mode = mode;
 }
 
-/// The version as people say it: "0.4.0" (without a build note).
+/// The version as people say it: "0.5.0" (without a build note).
 fn version() -> &'static str {
     let v = env!("AUTO_VERSION");
     v.split_whitespace().next().unwrap_or(v)
@@ -327,6 +330,8 @@ struct Can {
     note: bool,
     /// Runs: the selected run saved a failed check's output.
     log: bool,
+    /// Runs: the list shows timers (`t`); `Some(active)` for the selected one.
+    timers: Option<bool>,
 }
 
 /// Status-bar hints per tab, most useful first: (key cap, action, key
@@ -349,6 +354,19 @@ fn hints(tab: Tab, can: Can) -> Vec<(&'static str, &'static str, Option<KeyEvent
             ]);
             v
         }
+        Tab::Runs if can.timers.is_some() => {
+            let mut v = Vec::new();
+            if can.timers == Some(true) {
+                v.push(("p", "pause", k('p')));
+                v.push(("x", "stop", k('x')));
+            }
+            v.extend([
+                ("F", "flush", k('F')),
+                ("t", "runs", k('t')),
+                ("r", "refresh", k('r')),
+            ]);
+            v
+        }
         Tab::Runs => {
             let mut v = Vec::new();
             if can.resume {
@@ -360,7 +378,11 @@ fn hints(tab: Tab, can: Can) -> Vec<(&'static str, &'static str, Option<KeyEvent
             if can.log {
                 v.push(("e", "check output", k('e')));
             }
-            v.extend([("r", "refresh", k('r')), ("w", "dashboard", k('w'))]);
+            v.extend([
+                ("t", "timers", k('t')),
+                ("r", "refresh", k('r')),
+                ("w", "dashboard", k('w')),
+            ]);
             v
         }
         Tab::Prompts | Tab::Skills => vec![
@@ -406,10 +428,18 @@ fn can(app: &App) -> Can {
                 .is_some_and(|r| r.resumable()),
             ..Can::default()
         },
+        Tab::Runs if app.timers.shown => Can {
+            timers: Some(
+                app.selected_timer()
+                    .is_some_and(crate::timer::Timer::active),
+            ),
+            ..Can::default()
+        },
         Tab::Runs => app.selected_run().map_or_else(Can::default, |r| Can {
             resume: r.resumable(),
             note: r.status == crate::history::Status::Running,
             log: r.facts.check_log().is_some(),
+            timers: None,
         }),
         _ => Can::default(),
     }

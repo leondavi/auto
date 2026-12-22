@@ -41,6 +41,16 @@ Flows can carry these defaults themselves (`retries`, `fallback`, `timeout`, `ch
 
 Reports include each unit's agent, attempts, time, the agent's final message, and **tokens and cost** when the agent CLI reports them (Claude Code, Gemini CLI and Codex do). The schema is in [Reports](../technical/reports.md). auto exits with a non-zero status when any unit fails.
 
+## Again and again: timers
+
+```bash
+auto triage_new --every 15m --times 32 --for 8h --max-cost 3 --retries 1 --if 'sh tools/pending.sh'
+```
+
+`--every` turns a run into a [timer](timers.md): auto runs the flow, waits, and runs it again, with no agent waiting in between. A timer always has a count (`--times`, default 1, at most 100), a lifetime (`--for`, at most 24h), one `--max-cost` for all its runs, and it stops after failed runs in a row (`--max-failures`, default 2). `--if CMD` skips a tick unless the command passes, so a quiet hour costs a shell command, not an agent; `--until CMD` ends the timer early. Each run is an ordinary run with the options above (`--retries`, `--fallback`, `--check`, `--each`…), recorded and resumable. Watch or hold timers with `auto timer status`, `pause`, `resume` and `stop`.
+
+A timer is a background process on the computer that started it, and it ends when that computer restarts. A CI job's machine goes away when the job ends, so in CI use the workflow's own schedule (`on: schedule`) instead.
+
 ## GitHub Actions
 
 ```yaml
@@ -52,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: leondavi/auto@v0.4.0
+      - uses: leondavi/auto@v0.5.0
         with:
           flow: polish_docs
           paths: docs/**/*.md

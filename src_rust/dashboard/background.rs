@@ -380,7 +380,7 @@ fn forget(path: &Path, pid: u32) {
 
 /// Detach the child from this terminal / console so it outlives it and
 /// doesn't receive its Ctrl+C or hang-up.
-fn detach(cmd: &mut Command) {
+pub(crate) fn detach(cmd: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

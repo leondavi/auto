@@ -13,10 +13,8 @@ use ratatui::widgets::ListState;
 use super::create::{self, CreateState};
 use super::dirs::{DirEditor, DirsOutcome};
 use super::mouse::Hits;
-use super::note::NoteEditor;
 use super::preflight::Refusal;
 pub use super::text::Input;
-use super::wizard::RunWizard;
 use super::Launch;
 use crate::catalog::{Catalog, LoadIssue};
 use crate::config::{Config, Workspace};
@@ -24,103 +22,22 @@ use crate::config::{Config, Workspace};
 mod chaining;
 mod confirm;
 mod dash;
+mod modes;
 mod resume;
 mod run;
 mod runs;
 mod save_place;
+mod timers;
 mod welcome;
 use crate::scan::{self, Detection};
 use crate::settings::{self, Kind, Setting};
+pub use modes::{Mode, Tab};
 pub use resume::{ago, ResumeOffer, RunHistory, RunSummary};
 pub use run::{run_vars, RunChoices};
 pub use runs::{LiveNote, RunFacts, MAX_RUNS};
 
 /// How long a toast message stays visible.
 const TOAST_TTL: Duration = Duration::from_secs(4);
-
-/// The top-level tabs, in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Flows,
-    Runs,
-    Create,
-    Prompts,
-    Skills,
-    Brands,
-    Settings,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 7] = [
-        Tab::Flows,
-        Tab::Runs,
-        Tab::Create,
-        Tab::Prompts,
-        Tab::Skills,
-        Tab::Brands,
-        Tab::Settings,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Tab::Flows => "Flows",
-            Tab::Runs => "Runs",
-            Tab::Create => "Create",
-            Tab::Prompts => "Prompts",
-            Tab::Skills => "Skills",
-            Tab::Brands => "Brands",
-            Tab::Settings => "Settings",
-        }
-    }
-
-    pub(super) fn index(self) -> usize {
-        Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
-    }
-}
-
-/// Modal state: what the keyboard currently controls.
-#[derive(Debug, Clone)]
-pub enum Mode {
-    Normal,
-    /// Editing the text value of the selected setting.
-    EditSetting(Input),
-    /// The Run wizard: what to work on, settings, review, then run the
-    /// selected flow (`ui/wizard`).
-    RunWizard(Box<RunWizard>),
-    /// Managing the folder list of a Directories setting.
-    EditDirs(Box<DirEditor>),
-    ConfirmReset,
-    ConfirmQuit,
-    /// First launch on macOS/Linux: may auto create `~/.auto`?
-    ConfirmCreateHome,
-    /// First launch on Windows: create a personal folder (path editable)
-    /// or keep using the repo folder.
-    ChooseHome(Input),
-    /// Export the named flow into the agents' native formats.
-    ConfirmExport(String),
-    /// Teach the agents to write flows (`auto teach`): where?
-    ConfirmTeach,
-    /// Start the dashboard: in the background, or while the UI is open?
-    DashboardStart,
-    /// A background dashboard is running: open it or stop it.
-    DashboardRunning(crate::dashboard::background::Info),
-    /// A run failed or was interrupted: continue it (`auto resume`)?
-    ResumeRun(Box<ResumeOffer>),
-    /// Typing the note to resume that run with.
-    ResumeNote(Box<ResumeOffer>, NoteEditor),
-    /// Writing a note for a run in progress (`auto note`; Runs tab, `n`).
-    LiveNote(Box<LiveNote>),
-    /// A hard note stops the agent: sure? (with what it costs)
-    ConfirmHardNote(Box<LiveNote>, String),
-    /// Building or editing a chain (`c` on the Flows tab).
-    ChainBuilder(Box<super::chain_builder::ChainBuilder>),
-    /// Create tab, Browse…: picking a folder to save the new flow in.
-    SaveFolder(Box<super::browser::FileBrowser>),
-    /// The flow (named) was saved where auto doesn't look from this home:
-    /// add that place's folders to the config?
-    AddFolders(Box<crate::authoring::Place>, String),
-    Help,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -185,6 +102,8 @@ pub struct App {
     focus: (Option<std::mem::Discriminant<Mode>>, usize),
     /// Recorded runs, read in the background (see `app/resume.rs`).
     pub history: RunHistory,
+    /// The Runs tab's timers list (`t`).
+    pub timers: timers::TimerPane,
     /// The run just launched (carried across it)…
     launched: Option<resume::Launched>,
     /// …and, back in the UI, the one to look for once history is read.
@@ -225,6 +144,7 @@ impl App {
             dashboard_checked: Instant::now(),
             focus: (None, 0),
             history: RunHistory::default(),
+            timers: timers::TimerPane::default(),
             launched: None,
             after_run: None,
         };
@@ -264,6 +184,7 @@ impl App {
     fn len_of(&self, tab: Tab) -> usize {
         match tab {
             Tab::Flows => self.catalog.flows.len() + self.broken_flows().len(),
+            Tab::Runs if self.timers.shown => self.timers.list.len(),
             Tab::Runs => self.history.runs.len().min(MAX_RUNS),
             Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
@@ -303,7 +224,11 @@ impl App {
         self.create.poll(&self.ws);
         self.poll_history();
         if self.tab == Tab::Runs && matches!(self.mode, Mode::Normal) {
-            self.refresh_runs_if_due(false);
+            if self.timers.shown {
+                self.refresh_timers_if_due();
+            } else {
+                self.refresh_runs_if_due(false);
+            }
         }
         if self.dashboard_checked.elapsed() >= Duration::from_secs(2) {
             self.refresh_dashboard();
@@ -423,6 +348,14 @@ impl App {
             Mode::ResumeNote(offer, input) => self.on_resume_note_key(offer, input, key),
             Mode::LiveNote(note) => self.on_live_note_key(note, key),
             Mode::ConfirmHardNote(note, cost) => self.on_hard_note_key(note, cost, key),
+            Mode::ConfirmStopTimer(t) => {
+                self.on_stop_timer_key(&t, key);
+                Mode::Normal
+            }
+            Mode::ConfirmFlushTimers { here, all } => {
+                self.on_flush_timers_key(&here, &all, key);
+                Mode::Normal
+            }
             Mode::ChainBuilder(b) => self.on_chain_key(b, key),
             Mode::SaveFolder(picker) => self.on_save_folder_key(picker, key),
             Mode::AddFolders(place, name) => {

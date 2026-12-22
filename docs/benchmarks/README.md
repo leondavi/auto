@@ -1,6 +1,6 @@
 # Benchmarks
 
-auto's benchmarks are real agent runs on real tasks. A hidden check, which the agents never see, grades every run. Every run is kept, and bad results sit next to good ones. Everything on this page was measured on **auto 0.4.0** with Claude Code 2.1.319: 991 runs. Every way of working got the same narrow tools: read, edit and shell (plus subagents for the subagent way; an investigator or reviewer that only reads gets read only), with no skills and no MCP servers loaded (`--tools`, `--strict-mcp-config`, `--disable-slash-commands`).
+auto's benchmarks are real agent runs on real tasks. A hidden check, which the agents never see, grades every run. Every run is kept, and bad results sit next to good ones. Everything on this page was measured on **auto 0.4.0** with Claude Code 2.1.319: 991 runs. The timer benchmark is newer: it ran on the 0.5.0 development build (timers) with Claude Code 2.1.353. Every way of working got the same narrow tools: read, edit and shell (plus subagents for the subagent way; an investigator or reviewer that only reads gets read only), with no skills and no MCP servers loaded (`--tools`, `--strict-mcp-config`, `--disable-slash-commands`).
 
 | Benchmark | The question | Runs |
 |---|---|---|
@@ -8,6 +8,7 @@ auto's benchmarks are real agent runs on real tasks. A hidden check, which the a
 | [Context](context/README.md) | On a bug fix, how do one agent, a subagent, an auto chain, a KAT chain and a chain that continues the conversation compare? Does a retry that continues its conversation pay off? | 270, Claude Opus at low effort |
 | [KAT](kat/README.md) | Do checked findings ([KAT](../architecture/kat.md)) stop the next agent redoing an investigation, without misleading it more often? | 291, Claude Haiku and Sonnet |
 | [Automation](automation/README.md) | When a batch or a chain breaks partway, what does finishing it cost: `auto resume`, starting over with auto, or a plain Claude Code session? | 100, Claude Haiku at its lowest effort |
+| [Timers](timers/README.md) | When work repeats on a clock, who should keep the loop: the agent, its subagents, or an auto [timer](../guides/timers.md)? What does each cost, and does it finish the job? | 60 runs (plus a 5-run pilot), Claude Haiku at its lowest effort |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/benchmark-longjobs-dark.svg">
@@ -28,12 +29,14 @@ auto's benchmarks are real agent runs on real tasks. A hidden check, which the a
 - **A retry continues where it left off.** With a check that failed the first attempt, retries that continued the conversation cost 31% less than retries that started over, and passed 15 of 15 (against 13 of 15).
 - **A split fix is cheapest when the fixer continues the conversation.** A chain whose fixer carries on from the investigator cost $0.137 a run: 28% less than a chain with a fresh second agent, and 26% less than a subagent.
 - **Checked findings save the next agent reading.** With KAT findings the fixer read 39k tokens, a third less than the 60k it read alone, and it was the cheapest way to hand off an investigation ($0.033 a run).
+- **Repeated work is lighter on a timer.** Watching an inbox for 12 minutes, the main agent made 7–9 turns with a timer against 17–31 keeping the loop itself, and re-read about 95k tokens against 314–372k. Mid-session (about 20k tokens of earlier context), the timers were the cheapest way per job ($0.017 with `--if`, against $0.0196 for the agent's own loop). Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest ($0.006–0.008 per job against $0.010–0.012 for a timer with `--if`).
 - **Batching small files pays.** On 40 config files, `--batch 10` cost 57% less than one agent per file, took a third of the time, and got every file right in every run.
 
 **Where it doesn't**
 
 - **Work one agent already does well doesn't get better.** On five everyday tasks, auto's checks, chains and one-agent-per-file runs were equivalent in quality to one agent alone, within ±5 points. Splitting the work cost about twice as much; a check alone cost nothing extra.
 - **A small job is cheapest with one agent.** One agent fixed a bug for $0.077 a run. Every split pays for a second agent's start-up.
+- **A short loop in a fresh session is cheapest in the agent.** With a small, fresh context and checks every minute, the agent's own loop cost $0.007 per job, against $0.0087 for a timer with `--if`.
 - **A planted wrong claim can fool a weak fixer.** A cheap Haiku fixer followed a deliberately misleading KAT packet in 2 of 9 runs, and never in prose. A strong fixer was never fooled.
 
 ## What it means for you
@@ -45,6 +48,7 @@ auto's benchmarks are real agent runs on real tasks. A hidden check, which the a
 | Many small files | `--batch`, not one agent per file. |
 | Work that must pass a check | Give the flow a `check` and `retries`: a retry continues the conversation. |
 | A run that broke partway | `auto resume <id>`. |
+| Work that repeats on a clock | A timer (`--every`, with `--if` when a shell check can tell whether there is work), not a loop in your agent's conversation. |
 | Investigate, then act | A chain whose fixer continues the conversation (`"session": "continue"`), or `"kat": true` on the investigating link when the findings must travel to another run or agent. Use a fixer strong enough to check what it's told. |
 | Any flow | Set `tools` to the least its agent needs. |
 
@@ -61,4 +65,4 @@ Each benchmark repeated last round's run list, plus its new arms: `auto_continue
 
 ## Run them yourself
 
-Each benchmark folder has its tasks, flows, harness (`run.sh`, POSIX sh and `jq`) and every run's results: [Work](work/README.md#run-it-yourself) · [Context](context/README.md#run-it-yourself) · [KAT](kat/README.md#run-it-yourself) · [Automation](automation/README.md#run-it-yourself).
+Each benchmark folder has its tasks, flows, harness (`run.sh`, POSIX sh and `jq`) and every run's results: [Work](work/README.md#run-it-yourself) · [Context](context/README.md#run-it-yourself) · [KAT](kat/README.md#run-it-yourself) · [Automation](automation/README.md#run-it-yourself) · [Timers](timers/README.md#running-it).

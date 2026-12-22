@@ -69,6 +69,7 @@ Changes are judged by file modification times, so a `git checkout` or `touch` co
 ## Rules
 
 - `auto resume` without an id looks only at runs started in this folder or a folder inside it. A run from another folder is resumed only by its id: resuming it runs an agent in that other project.
+- A [timer](timers.md)'s runs are left out of a bare `auto resume`, since the timer decides what runs next. Resume one by its id (`auto timer show <id>` lists them).
 - A run is resumed once. The resume is a new run, linked to the old one; resume the newest one, or pass `--again`.
 - A run whose process is still alive (for example suspended with Ctrl+Z) is never resumed under it. A run stopped with Ctrl+C can be resumed straight away. (A process that started after the run did is another program that was given the same process id, and doesn't count.)
 - `--path`, `--each` and `--then` can't be changed: run the flow again for a different set of files.

@@ -66,6 +66,8 @@ mod runs_tests;
 #[cfg(test)]
 mod save_place_tests;
 #[cfg(test)]
+mod timers_tests;
+#[cfg(test)]
 mod wizard_tests;
 
 use std::io::{self, IsTerminal, Write};

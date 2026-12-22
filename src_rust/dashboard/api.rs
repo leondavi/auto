@@ -371,6 +371,30 @@ const QUESTIONS_MS: u64 = 15 * MIN;
 /// Process facts older than this are stale: run `auto handover check`.
 const STALE_MS: u64 = 60 * MIN;
 
+/// `GET /api/timers`: every timer's summary, newest first, as it stands
+/// now (a dead timer is shown closed but not written: the dashboard never
+/// writes), plus the flush log.
+pub fn timers(state: &State) -> Value {
+    // Summaries, not whole records: no run list, fingerprint or arguments
+    // on every poll (`/api/timers/<id>` has the record).
+    let now = history::now_ms();
+    let timers: Vec<crate::timer::Summary> = crate::timer::all(&state.home, false)
+        .iter()
+        .map(|t| t.summary(now))
+        .collect();
+    json!({
+        "now": now,
+        "timers": timers,
+        "flushes": crate::timer::flushes(&state.home),
+    })
+}
+
+/// `GET /api/timers/<id>`: one timer.
+pub fn timer(state: &State, id: &str) -> Option<Value> {
+    let t = crate::timer::read(&state.home, id)?;
+    serde_json::to_value(crate::timer::settle(&state.home, t, false)).ok()
+}
+
 /// `GET /api/handovers`: every handover, newest first, as summaries.
 pub fn handovers(state: &State) -> Value {
     let now = history::now_ms();

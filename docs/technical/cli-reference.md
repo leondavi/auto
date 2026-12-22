@@ -23,6 +23,14 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto resume [ID] [--note TEXT] [--recheck] [--continue] [--from N] [--as-is] [--again] [options]` | Continue a failed or interrupted run, keeping the work that succeeded. **A flow run:** units that succeeded are kept (not run or paid for again); failed units run again, told why they failed; units an interrupted run never finished run too. **A chain:** continues from the link that broke. `--note` adds an instruction to the run's own note. `--recheck`: you fixed the files by hand, so check them again without running an agent. `--continue` (flow runs): reopen each failed unit's own agent conversation (Claude Code: a copy of it). `--from` and `--as-is` are for chains. Options such as `--brand`, `--var`, `--jobs` or `--max-cost` override the original run's; `--max-cost` covers what the resume spends. Without an id: the newest unfinished run started in this folder (or a folder inside it); a run from another folder needs its id. See [Resuming a failed run](../guides/resuming.md). |
 | `auto note [RUN] "TEXT" [--now\|--hard [--yes]] [--file PATH] [--json]` | Add a note to a run in progress: guidance the agent gets while it works. Soft (the default): after its next tool call, or before it finishes (Claude Code), or at the next natural pause (other agents: the next step, file, link or retry). `--now`: its next tool call is refused with the note as the reason (Claude Code). `--hard`: auto stops the agent and continues the same conversation with the note; it shows the cost first and asks, or needs `--yes` without a terminal. `--file`: only the unit of an `--each` run working on that file. Without an id: the run in progress started in this folder. See [Live notes](../guides/live-notes.md). |
 | `auto note --list [RUN] [--json]` | A run's notes: level, status (waiting · delivered · not delivered), and where and how each was delivered. |
+| `auto <flow> --every DUR [--times N] [--for DUR] [--until CMD] [--if CMD] --max-cost USD [--yes]` | Start a **timer**: auto runs the flow, waits, and runs it again — at most `--times` runs (default 1), within `--for`, under one cap for all runs, stopping after failed runs in a row. Needs approval (a terminal, or `--yes`). See [Timers](../guides/timers.md). |
+| `auto timer list [--all] [--active\|--ended] [--json]` | This folder's timers (or every folder's), active and ended, with why each ended, and the flush log. |
+| `auto timer status [FLOW\|ID] [--all] [--ended] [--json]` | How the timers of a flow (or one timer) are doing: runs done, passed, failed, timed out and left; time and money left; next run; paused, stopped or flushed, and by whom. |
+| `auto timer show <ID> [--json]` | One timer's whole record: schedule, every run, spend, next run, how it ended. |
+| `auto timer pause <ID>` / `auto timer resume <ID>` | Hold its runs (a run in progress finishes; the lifetime keeps counting) / let it go on. Same permission as `stop`. |
+| `auto timer wait <ID> [--next \| --after N] [--timeout SECS] [--json]` | Wait until it ends (exit 0 `done`/`until`, 1 otherwise), or with `--next` until a run you haven't seen ends (`--after N`: you've seen N; exit 0 when the new runs passed, 1 when one failed, 3 when the timer ended with no new run). Exit 2 on timeout. JSON: the summary, `new_runs`, `seen`. |
+| `auto timer stop <ID> [--now]` | Stop it after its current run (`--now`: interrupt it). From its own folder (or one inside it) no approval is needed; from anywhere else a person confirms in a terminal. |
+| `auto timer flush [--all] [--now]` | Stop every active timer started in this folder (or all). A person confirms in a terminal; no `--yes`. |
 | `auto dashboard [--port N] [--no-open]` | Web dashboard of every run, live (also `auto web`, or `w` in the UI). In a terminal it asks whether to run in the background; scripts get the foreground server. |
 | `auto dashboard --background` / `--foreground` | Skip the question. A background dashboard keeps serving for up to 4 hours, even after the terminal closes. |
 | `auto dashboard --status` / `--stop` | Where the background dashboard is and how long it has left / stop it now. |
@@ -69,5 +77,23 @@ When auto won't find the new flow from the current home, it says how it will:
 | `--report <FILE>` | JSON report to a file. |
 | `--markdown <FILE>` | Append a Markdown summary (e.g. `$GITHUB_STEP_SUMMARY`). |
 | `-- <args>` | Pass remaining arguments to the agent CLI. |
+
+### Timer options
+
+Given `--every` or `--delay`, the run starts a [timer](../guides/timers.md) instead of running once.
+
+| Option | Meaning |
+|---|---|
+| `--every <DUR>` | Run again this long after each run ends (`90s`, `15m`, `1h30m`; at least 1 minute). Needs `--times N` or `--if CMD` (with one run it would repeat nothing). |
+| `--delay <DUR>` | Wait this long before the first run (default: now). |
+| `--times <N>` | Most runs (default 1, at most 100). Several runs need `--every`. |
+| `--for <DUR>` | Lifetime (default: every run plus an hour; at most 24h). |
+| `--until <CMD>` | End early once this command passes; checked before every tick and right after each run. |
+| `--if <CMD>` | At each tick, run the flow only if this command passes (no agent otherwise; needs `--every`). |
+| `--max-failures <N>` | Failed runs in a row before it stops (default 2). |
+| `--max-cost <USD>` | With a timer: required, and the cap of all its runs together. |
+| `-y, --yes` | Approve without a terminal (the user agreed to the preview `--dry-run` prints). Not enough for a flow with `full` autonomy or for arguments to the agent CLI (after `--`): those need a person at a terminal. |
+
+`--report`, `--markdown` and `--raise-cost` are refused with a timer; read its runs with `auto timer show <id> --json`.
 
 Exit status: `0` when every run succeeded, `1` otherwise (the report is still written).

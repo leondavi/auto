@@ -25,7 +25,7 @@ Fill every section; replace every `<placeholder>`.
 - **Open tasks** — numbered: `- [ ] T1: …` (or `None`).
 - **How to verify** — commands with the result you got: `` - `cargo test` — expect: exit 0 — result: exit 0 ``. If you can't run one (no permission), write `result: not run (why)`; the target runs it.
 - **Running processes** — for each live job: `### name` and `pid`, `command`, `log`, `status`, `stop`, `expect: running|finished`, `quiet_ok`, `done when`, `then`. A job started in your own shell may stop when your session ends: restart it with `auto handover detach --name NAME --log FILE -- <command>`.
-- **Gotchas** — what would surprise the next agent (or `None`).
+- **Gotchas** — what would surprise the next agent (or `None`). Name every active auto timer you started (`auto timer list --json`): its id, what it runs, and `auto timer stop <id>` (from the folder it started in). It keeps running after your session.
 - No secrets, keys or tokens.
 
 ## The acceptance (target)
