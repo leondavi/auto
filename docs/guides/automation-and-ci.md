@@ -77,4 +77,4 @@ jobs:
       - uses: peter-evans/create-pull-request@v7   # optional: propose the edits as a PR
 ```
 
-The action installs auto (and the agent CLIs you list), runs the flow from your repository's `flows/` folder, writes a results table to the job summary, and exposes `ok` and `report` outputs. All inputs are listed at the top of [`action.yml`](../../action.yml).
+The action installs auto (and the agent CLIs you list), runs the flow from your repository's `flows/` folder, writes a results table to the job summary, and exposes `ok` and `report` outputs. All inputs are listed at the top of [`action.yml`](../../action.yml). It runs on Linux and macOS runners, not Windows. The auto it installs is the version you pin the action to (`@v0.5.1` installs auto v0.5.1, checked against the release's `SHA256SUMS`); set `auto-version: latest` for the newest release instead.

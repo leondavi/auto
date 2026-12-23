@@ -706,3 +706,6 @@ mod usage_limit_scope_tests {
         assert!(usage_limit(stdout, "", Some("tests failed")).is_none());
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests;
