@@ -269,3 +269,31 @@ pub fn plain(s: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
+
+/// How long ago `then_ms` was at `now_ms`, as people say it: "just now",
+/// "5 min ago", "3 h ago", "2 d ago" (the UI, `auto note --list`, timers).
+pub fn ago(then_ms: u64, now_ms: u64) -> String {
+    let mins = now_ms.saturating_sub(then_ms) / 60_000;
+    match mins {
+        0 => "just now".into(),
+        1..=59 => format!("{mins} min ago"),
+        60..=2879 => format!("{} h ago", mins / 60),
+        _ => format!("{} d ago", mins / 1440),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ago_reads_like_a_person_would_say_it() {
+        let min = 60_000;
+        let at = 1_000_000_000_000;
+        assert_eq!(super::ago(at, at + 59_000), "just now");
+        assert_eq!(super::ago(at, at + 5 * min), "5 min ago");
+        assert_eq!(super::ago(at, at + 3 * 60 * min), "3 h ago");
+        assert_eq!(super::ago(at, at + 47 * 60 * min), "47 h ago");
+        assert_eq!(super::ago(at, at + 3 * 1440 * min), "3 d ago");
+        // A clock that went back is not "in the future".
+        assert_eq!(super::ago(at + min, at), "just now");
+    }
+}

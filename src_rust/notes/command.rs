@@ -548,7 +548,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
             term::accent(&format!("#{}", n.id)),
             n.level.label(),
             status_mark(n.status),
-            term::muted(&ago(n.added_at, now))
+            term::muted(&term::ago(n.added_at, now))
         );
         for line in n.text.lines() {
             println!("    {line}");
@@ -559,7 +559,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
                 term::muted("→"),
                 unit_name(&units, d.link, d.unit),
                 d.how,
-                term::muted(&ago(d.at, now))
+                term::muted(&term::ago(d.at, now))
             );
         }
     }
@@ -585,15 +585,6 @@ fn unit_name(units: &[UnitState], link: Option<usize>, unit: usize) -> String {
         (Some(l), None) => l,
         (None, Some(i)) => format!("link {}", i + 1),
         (None, None) => format!("unit {}", unit + 1),
-    }
-}
-
-fn ago(then: u64, now: u64) -> String {
-    let s = now.saturating_sub(then) / 1000;
-    match s {
-        0..=59 => format!("{s}s ago"),
-        60..=3599 => format!("{}m ago", s / 60),
-        _ => format!("{}h ago", s / 3600),
     }
 }
 

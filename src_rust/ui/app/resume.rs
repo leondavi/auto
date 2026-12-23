@@ -241,16 +241,8 @@ fn first_line(s: &str) -> &str {
         .unwrap_or("")
 }
 
-/// "just now", "5 min ago", "3 h ago", "2 d ago".
-pub fn ago(then_ms: u64, now_ms: u64) -> String {
-    let mins = now_ms.saturating_sub(then_ms) / 60_000;
-    match mins {
-        0 => "just now".into(),
-        1..=59 => format!("{mins} min ago"),
-        60..=2879 => format!("{} h ago", mins / 60),
-        _ => format!("{} d ago", mins / 1440),
-    }
-}
+/// "just now", "5 min ago", "3 h ago", "2 d ago" (shared with the CLI).
+pub use crate::term::ago;
 
 /// Recorded runs as last read, and a read in progress.
 #[derive(Default)]
