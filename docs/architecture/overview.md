@@ -8,11 +8,11 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
  auto <flow> -p notes.md            auto ui            action.yml
           │                            │                    │
           ▼                            ▼                    ▼
-       cli.rs ──► actions.rs ◄──── ui/ (Launch) ◄─── auto run … --report
+       cli/   ──► actions.rs ◄──── ui/ (Launch) ◄─── auto run … --report
                        │
           ┌────────────┼──────────────────────────────┐
           ▼            ▼                              ▼
-     catalog/      compose.rs                      exec/
+     catalog/      compose/                        exec/
   flows, prompts,  flow + options →            units · parallel pool ·
   skills from all  brand-neutral               retries · fallback ·
   folders          AgentRequest(s)             timeout · check · report
@@ -33,7 +33,7 @@ auto is a single Rust binary (`src_rust/`, no runtime dependencies) with one sha
 | `config.rs` | `auto.config.json`, defaults, folder lists, finding the auto home (`--home`, `$AUTO_HOME`, nearest `auto.config.json`, `~/.auto`). |
 | `settings.rs` | Dotted setting keys (`brands.claude.model`) shared by `auto config` and the UI, so both follow the same rules. |
 | `catalog/` | Discovers flows, prompts and skills across all configured folders (first folder wins on duplicate names); front-matter parsing. |
-| `compose.rs` | Turns a flow + options into a `Plan`: resolved targets, rendered `{{placeholders}}`, skills preamble, one `AgentRequest` per step. |
+| `compose/` | Turns a flow + options into a `Plan`: resolved targets, rendered `{{placeholders}}`, skills preamble, one `AgentRequest` per step. |
 | `brands/` | The `Brand` trait and one folder per agent. An adapter only maps an `AgentRequest` to that CLI's flags (`mod.rs`) and native command format (`export.rs`). |
 | `exec/` | The engine: splits work into units, runs them on a thread pool, retries with back-off, falls back to other brands, enforces timeouts, runs checks, and builds the `Report`. |
 | `usage.rs` | Reads the final message, tokens and cost from each CLI's JSON output. |
