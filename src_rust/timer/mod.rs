@@ -48,7 +48,7 @@ pub use record::{
 };
 pub use store::{
     all, dir, find, flushes, log_flush, log_path, pause_path, pause_request, prune, read,
-    request_pause, request_resume, request_stop, settle, stop_path, stop_request, write,
+    request_pause, request_resume, request_stop, settle, stop_path, stop_request, write, Cache,
 };
 #[cfg(test)]
 pub use store::{liveness, Liveness};
