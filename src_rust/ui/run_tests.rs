@@ -195,7 +195,8 @@ fn run_with_arrows_and_enter_alone() {
     press(&mut app, KeyCode::Enter); // Next
     assert_eq!(wizard(&app).step, Step::Review);
     let text = screen(&mut app, 120, 36);
-    assert!(text.contains("←→ choose a button · enter press"), "{text}");
+    assert!(text.contains(" ←→  choose a button"), "{text}");
+    assert!(text.contains(" enter  press"), "{text}");
     assert_eq!(
         fg_of(&mut app, 120, 36, "▶ Run"),
         Some(theme::BG),
@@ -331,7 +332,7 @@ fn details_keep_their_indent_when_wrapped() {
         flush.is_none(),
         "a row starts at the border: {flush:?}\n{text}"
     );
-    assert!(text.contains("│ wx: supervised processes"), "{text}");
+    assert!(text.contains("│ with wx: supervised processes"), "{text}");
     // The source row keeps its column (a long path is shortened with `…`
     // where the temporary folder's path is long, as on macOS).
     assert!(text.lines().any(|l| l.contains("source    ")), "{text}");

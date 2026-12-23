@@ -24,6 +24,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.hits.clear();
     let area = frame.area();
     frame.render_widget(Block::new().style(theme::base()), area);
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        too_small(frame, area);
+        if theme::no_color() {
+            theme::strip_colors(frame.buffer_mut());
+        }
+        return;
+    }
 
     // A taller screen gets a row of air above the header.
     let air = u16::from(area.height >= 32);
@@ -164,6 +171,37 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 }
 
+/// The smallest screen the UI draws on; below it, it asks for more room.
+pub const MIN_WIDTH: u16 = 44;
+pub const MIN_HEIGHT: u16 = 12;
+
+/// A screen too small to be useful: say so, with the size, and how to
+/// get out. The keys still work (the state is drawn again once it fits).
+fn too_small(frame: &mut Frame, area: Rect) {
+    let lines = vec![
+        Line::from(theme::gradient("◆ auto", Modifier::BOLD)),
+        Line::from(""),
+        Line::styled("Make the window a little bigger", theme::accent_light()),
+        Line::styled(
+            format!(
+                "{}×{} now, {MIN_WIDTH}×{MIN_HEIGHT} needed",
+                area.width, area.height
+            ),
+            theme::muted(),
+        ),
+        Line::from(""),
+        Line::styled("ctrl+c quits", theme::faint()),
+    ];
+    let height = (lines.len() as u16).min(area.height);
+    let rect = centered(area, area.width, height);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(ratatui::layout::Alignment::Center)
+            .wrap(ratatui::widgets::Wrap { trim: true }),
+        rect,
+    );
+}
+
 /// The version as people say it: "0.5.1" (without a build note).
 fn version() -> &'static str {
     let v = env!("AUTO_VERSION");
@@ -209,7 +247,7 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-/// "● claude · edits  ": the default agent (green when installed, red when
+/// "● claude · may edit  ": the default agent (green when installed, red when
 /// not, hollow while the scan runs) and the default autonomy.
 fn agent_chip(app: &App) -> Vec<Span<'static>> {
     let brand = app.ws.config.default_brand.clone();
@@ -227,9 +265,18 @@ fn agent_chip(app: &App) -> Vec<Span<'static>> {
         Span::styled(dot, dot_style),
         Span::styled(format!(" {brand}"), theme::accent_light()),
         Span::styled(" · ", theme::faint()),
-        Span::styled(app.ws.config.autonomy.label(), theme::silver()),
+        Span::styled(autonomy_words(app.ws.config.autonomy), theme::silver()),
         Span::raw("   "),
     ]
+}
+
+/// The default autonomy as the header says it, in plain words.
+fn autonomy_words(a: crate::config::Autonomy) -> &'static str {
+    match a {
+        crate::config::Autonomy::Plan => "read-only",
+        crate::config::Autonomy::Edits => "may edit",
+        crate::config::Autonomy::Full => "full access",
+    }
 }
 
 /// The dashboard chip: is it live, and for how long? Clicking it is the
@@ -259,7 +306,9 @@ fn dashboard_chip(app: &App) -> Vec<Span<'static>> {
 }
 
 /// The tab bar: " 1 Flows 3 " for each tab, the active one bold in the
-/// accent with a gradient rule under it; counts only where all fit.
+/// accent with a gradient rule under it; counts only where all fit, and
+/// tighter labels on a narrow screen (at the narrowest, only the active
+/// tab is named).
 fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let counts: Vec<Option<usize>> = Tab::ALL
         .iter()
@@ -271,33 +320,54 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
             _ => None,
         })
         .collect();
-    let label = |i: usize, with_count: bool| -> (String, String, String) {
-        let count = counts[i]
-            .filter(|_| with_count)
-            .map(|n| format!(" {n}"))
-            .unwrap_or_default();
-        (
-            format!(" {} ", i + 1),
-            Tab::ALL[i].title().to_string(),
-            format!("{count} "),
-        )
+    // Roomiest first: with counts, without, tight, then only the active
+    // tab named (the others by number).
+    let label = |i: usize, level: u8| -> (String, String, String) {
+        let active = Tab::ALL[i] == app.tab;
+        let n = i + 1;
+        match level {
+            0 | 1 => {
+                let count = counts[i]
+                    .filter(|_| level == 0)
+                    .map(|c| format!(" {c}"))
+                    .unwrap_or_default();
+                (
+                    format!(" {n} "),
+                    Tab::ALL[i].title().to_string(),
+                    format!("{count} "),
+                )
+            }
+            2 => (
+                format!("{n} "),
+                Tab::ALL[i].title().to_string(),
+                String::new(),
+            ),
+            _ if active => (
+                format!("{n} "),
+                Tab::ALL[i].title().to_string(),
+                String::new(),
+            ),
+            _ => (format!(" {n} "), String::new(), String::new()),
+        }
     };
-    let width_of = |with_count: bool| -> usize {
+    let width_of = |level: u8| -> usize {
         (0..Tab::ALL.len())
             .map(|i| {
-                let (a, b, c) = label(i, with_count);
+                let (a, b, c) = label(i, level);
                 a.chars().count() + b.chars().count() + c.chars().count() + 1
             })
             .sum::<usize>()
-            + 2
+            + 1 // the margin, less the last tab's gap
     };
-    let with_count = width_of(true) <= area.width as usize;
+    let level = (0..3u8)
+        .find(|l| width_of(*l) <= area.width as usize)
+        .unwrap_or(3);
 
     let mut top = vec![Span::raw("  ")];
     let mut bottom = vec![Span::styled("──", theme::rule())];
     let mut x = area.x + 2;
     for (i, tab) in Tab::ALL.iter().enumerate() {
-        let (num, name, count) = label(i, with_count);
+        let (num, name, count) = label(i, level);
         let width = num.chars().count() + name.chars().count() + count.chars().count();
         let active = *tab == app.tab;
         if active {

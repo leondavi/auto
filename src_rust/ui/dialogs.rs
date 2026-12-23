@@ -121,7 +121,10 @@ pub fn input_with(
     );
     frame.set_cursor_position((field_inner.x + (input.cursor - skip) as u16, field_inner.y));
 
-    frame.render_widget(Paragraph::new(" ctrl+u clear").style(theme::faint()), keys);
+    frame.render_widget(
+        Paragraph::new(super::status::key_hints(&[("ctrl+u", "clear")], keys.width)),
+        keys,
+    );
     buttons(
         frame,
         hits,
