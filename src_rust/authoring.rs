@@ -63,6 +63,19 @@ pub struct FlowDraft {
     /// The only tools the flow's agent loads (see [`crate::catalog::Tool`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    /// Shell commands the agent may run headlessly.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow_commands: Vec<String>,
+    /// Files the run must produce.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
+    /// The run fails when no target changed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub must_edit: bool,
+    /// Variable declarations, as written in a flow file (checked when the
+    /// saved file is loaded, see [`problems`]).
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub vars: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Everything the agent proposes to create.
@@ -82,32 +95,33 @@ pub struct Proposal {
 /// The format reference shared by the drafting prompt and the taught skill.
 pub const FORMAT: &str = r#"## auto's format
 
-An auto **flow** is a JSON file `flows/<name>.json` naming prompts, skills and default target files:
+An auto **flow** is a JSON file `flows/<name>.json` (the file name is the command name):
 
 ```json
 {
-  "description": "One line: what the flow does",
+  "description": "One line: what the flow does, and to what",
   "prompts": ["prompt_name"],
   "skills": ["skill-name"],
-  "files": ["docs/**/*.md"],
-  "mode": "combined",
+  "files": ["src/**/*.py"],
   "autonomy": "edits",
   "tools": ["read", "edit"],
-  "check": "npm test"
+  "must_edit": true,
+  "check": "./lint.sh"
 }
 ```
 
-- `prompts` (required): names of files `prompts/<name>.md`, run in order. `mode: "sequential"` runs each prompt as its own pass (good for multi-pass work: draft → review → polish); `"combined"` (default) sends them together.
-- `skills`: names of `skills/<name>/SKILL.md` — reusable conventions/know-how loaded before the prompts.
-- `files`: default targets (paths or globs); users override with `--path`. Leave empty when the user should always choose.
-- `autonomy`: `plan` (read-only, e.g. reviews), `edits` (default; may edit files), `full` (may run any tool).
-- `tools`: always set it, to the least the agent needs (least privilege): any of `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own installed skills; the flow's `skills` arrive either way), `mcp`. A review needs `["read"]`, an edit `["read", "edit"]`; add `"shell"` only when the agent must run commands (list them in `allow_commands`), and the rest only when the task truly needs them. Without it the agent loads every tool, skill and MCP server it has, which costs context on every turn.
-- `check`: optional shell command that must pass afterwards (tests, lint). Omit unless clearly useful.
-- `chain` (instead of `prompts`): run existing flows one after another, e.g. `"chain": ["draft_report", {"flow": "polish_docs", "check": "…"}]`; each link works on the previous one's `outputs` (else the same files) and every handover is checked. Use it to combine flows that already exist rather than duplicating them. A short follow-up link (investigate then fix) can take `"session": "continue"` to continue the previous link's conversation instead of starting a new agent.
+- `prompts` (required): names of `prompts/<name>.md`. `"mode": "sequential"` runs each prompt as its own pass (draft → review → polish); `"combined"` (default) sends them together.
+- `skills`: names of `skills/<name>/SKILL.md`: durable conventions loaded before the prompts.
+- `files`: default targets (paths or globs); `--path` replaces them. Leave empty when the user should always choose.
+- `autonomy`: `plan` (read-only), `edits` (default; may edit files) or `full` (any tool; avoid). No other values.
+- `tools`: always set it, to the least the agent needs: any of `read`, `edit`, `shell`, `web`, `agents`, `skills` (the agent CLI's own skills; the flow's `skills` arrive either way), `mcp`. A review `["read"]`, an edit `["read", "edit"]`; add `"shell"` only with `allow_commands`. Without it the agent loads every tool and MCP server it has, which costs context on every turn.
+- `allow_commands`: the only shell commands the agent may run in a headless run, e.g. `["python3 -m pytest *"]`; under `edits` every other command is refused. Keep them narrow: `git -C * log *`, not `git *`.
+- Say how auto knows the work was done; a flow that changes something needs at least one: `"must_edit": true` (it edits its targets in place: a run that changes none fails), `"outputs": ["{{out}}"]` (it creates files: this run must have written them), `check` (a shell command run in the work folder afterwards that must exit 0: tests, a linter, a schema check; it can use the prompt placeholders). Don't add `must_edit` to a flow that only writes a new file.
+- `vars`: values for `{{name}}` in prompts and checks, passed as `--var name=value`: `"vars": {"out": {"required": true, "path": true, "description": "where to write the report"}}`. `"default": "{{path}}.review.md"` instead of `required`; `"path": true` for a file or folder (made absolute), `"path": false` for a value that only looks like one (`origin/main`).
+- `chain` (instead of `prompts`): run existing flows one after another, e.g. `"chain": ["review_code", {"flow": "fix_code", "check": "npm test"}]`. Each link works on the previous one's `outputs` (else the same files), and every handover is checked. A link that declares `outputs` hands over only those: the next link's `{{path}}` is that file (a fixer given a review can still edit the code it names; check the fix with tests, not `must_edit`). Use a chain to combine flows that already exist rather than duplicating them. A short follow-up link (investigate then fix) can take `"session": "continue"` to continue the previous link's conversation.
+- Repeated work (every 15 minutes, until CI is green, once in an hour): a flow does one pass and never loops, sleeps or polls itself. Write the prompt for one pass over whatever is waiting; it runs on a timer, `auto <flow> --every 15m --times 8 --max-cost 2`, where `--if CMD` starts no agent unless a shell check finds work and `--until CMD` ends the timer early.
 
-- Repeated work (every 15 minutes, until CI is green, once in an hour): a flow does one pass and never loops, sleeps or polls itself. Write the prompt for one pass over whatever is waiting; the user runs it on a timer, `auto <flow> --every 15m --times 8 --max-cost 2`, where `--if CMD` starts no agent unless a shell check finds work and `--until CMD` ends the timer early.
-
-A **prompt** is Markdown with front-matter and `{{placeholders}}`: `{{path}}` (first target), `{{files}}` (all targets as a list), `{{cwd}}`, and custom `{{key}}` filled by `--var key=value`.
+A **prompt** is Markdown with front-matter and `{{placeholders}}`: `{{path}}` (first target), `{{files}}` (all targets as a list), `{{cwd}}`, `{{flow}}`, `{{skill_dir:<skill>}}` (a skill's folder, for its scripts) and each var's `{{name}}`. No others exist (no `{{basename}}`, `{{date}}`): pass anything else with `--var`.
 
 ```markdown
 ---
@@ -116,7 +130,9 @@ description: One line shown in listings
 Clear, specific instructions for the agent working on {{path}}. Say what to change, what to keep, and how to report back.
 ```
 
-A **skill** is Markdown with front-matter (`name`, `description`) holding durable conventions a prompt relies on — style rules, checklists, house standards. Keep tasks in prompts and conventions in skills.
+auto appends the failure protocol itself (the agent ends with `AUTO_FAILED: <reason>` when it can't do the task), so prompts needn't.
+
+A **skill** is Markdown with front-matter (`name`, `description`) holding durable conventions a prompt relies on: style rules, checklists, house standards. Keep tasks in prompts and conventions in skills.
 
 Names: lowercase letters, digits, `_` or `-` (flows and prompts usually `snake_case`, skills `kebab-case`). Reuse existing prompts and skills when they fit instead of duplicating them."#;
 
@@ -178,7 +194,8 @@ fn drafting_prompt(
     }
     p.push_str(
         "\n## Your answer\n\nDo not create or edit any files. Reply with ONLY one JSON object:\n\
-         {\"flow\": {\"name\": …, \"description\": …, \"prompts\": […], \"skills\": […], \"files\": […], \"mode\": …, \"tools\": […]},\n \
+         {\"flow\": {\"name\": …, \"description\": …, \"prompts\": […], \"skills\": […], \"files\": […], \"tools\": […], \
+         and when needed \"mode\", \"autonomy\", \"allow_commands\", \"outputs\", \"must_edit\", \"vars\", \"check\"},\n \
          \"prompts\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
          \"skills\": [{\"name\": …, \"description\": …, \"body\": \"markdown without front-matter\"}],\n \
          \"notes\": \"2–3 sentences for the user: what the flow does and how to run it\"}\n\
@@ -444,39 +461,58 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
             .unwrap_or_default()
     };
     let body = format!(
-        "# Authoring auto flows\n\n\
-         Use this skill when the user asks to create, improve or automate a repeatable task \
-         \"as an auto flow\" (auto runs saved agent flows with one short command).\n\n\
+        "# Authoring and running auto flows\n\n\
+         Use this skill when the user asks to create, improve, run, repeat or hand over agent work \
+         with auto (auto runs saved agent flows with one short command). `auto guide` prints the \
+         full agent guide, with recipes; read it before anything this page doesn't cover.\n\n\
          ## Where flows live\n\n\
          - Flows: `{}`\n- Prompts: `{}`\n- Skills: `{}`\n\n\
-         Run `auto list --json` to see what exists and `auto config keys` for all configured folders. \
-         For running flows, reading results and the safety rules, run `auto guide`.\n\n\
+         Run `auto list --json` to see what exists and `auto config keys` for all configured folders.\n\n\
+         ## Pick the part\n\n\
+         | The user wants | Use |\n\
+         |---|---|\n\
+         | one job done now | `auto <flow> --path <file> --json` (an existing flow, or a new one) |\n\
+         | the same job on many files | `--each` (`-j 4` in parallel), or `--batch 10` for small files |\n\
+         | a test, lint, schema check or score to decide pass/fail | a `check` on the flow, or `--check CMD` |\n\
+         | steps with different models or tools, or a person approving between them | a chain; the gate is a link `check` such as `test -f {{{{out}}}}/APPROVED`, approved with `touch <out>/APPROVED && auto resume <id> --recheck` |\n\
+         | the job again later, every N minutes, or once something is ready | a timer (`--every`, `--times`, `--if`, `--until`) |\n\
+         | another agent to take over your work | `auto handover new --to <brand>`, fill the brief yourself, `auto handover check` |\n\n\
+         Compose before you build around auto: most needs are a chain of small flows plus checks. If \
+         something seems missing, look for a recipe in `auto guide` section 3; tell the user before \
+         you propose a new auto feature or write a large wrapper script.\n\n\
          {FORMAT}\n\n\
          ## How to work\n\n\
          1. Ask what the flow should do and what it runs on, if unclear.\n\
-         2. Reuse existing prompts and skills; write new ones only when needed.\n\
-            Compose before you build around auto: a multi-step job is a chain of small flows; a validator, \
-         schema check, scorer, post-step or approval gate is a `check` (a gate: the check fails until \
-         a marker file exists, then `auto resume <id> --recheck`); a deterministic step is a link whose \
-         agent runs your script via `allow_commands`. `auto guide` section 3 has the recipes.\n\
-         3. Show the user the files you plan to write and get approval before writing.\n\
-         4. Give the flow the least privilege that does the job: the narrowest `tools` (a review `[\"read\"]`, an edit \
-         `[\"read\", \"edit\"]`, `\"shell\"` only with `allow_commands`), the lowest `autonomy`, and read-only `dirs` \
-         where the agent only reads.\n\
-         5. Validate with `auto show <flow>` and try `auto <flow> --path <file> --dry-run`.\n\
-         6. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n\
-         7. If the job repeats or waits for something, don't loop or poll in your own conversation: \
-         show the user the timer's preview (`auto <flow> --every 15m --times 8 --max-cost 2 --dry-run`), \
-         start it with `--yes` only after they agree, and follow it with `auto timer status <flow> --json` \
-         or `auto timer wait <id>`. At most 5 timers run at once across all the user's projects (they \
-         share one run-history folder): check `slots` in `auto timer list --json` first. Never flush \
-         timers: that is the user's, at their own terminal.\n",
+         2. Reuse existing flows, prompts and skills; write new ones only when needed.\n\
+         3. Show the user the files you plan to write and get approval before writing. Never overwrite an \
+         existing flow, prompt or skill without it.\n\
+         4. Give the flow the least privilege that does the job: the narrowest `tools`, the lowest `autonomy`, \
+         narrow `allow_commands`, and read-only `dirs` where the agent only reads.\n\
+         5. Validate with `auto show <flow>` (every reference ticked, warnings read) and \
+         `auto <flow> --path <file> --dry-run`.\n\
+         6. Tell the user the one command that runs it: `auto <flow> --path <file>`.\n\n\
+         ## Running it\n\n\
+         - A run starts another agent that costs money and may edit files: `--dry-run` first, and get the \
+         user's go-ahead before big `--each` runs or `full` autonomy. Cap chains and big runs with `--max-cost`.\n\
+         - `--json` prints the report: `ok`, `units[].reason` for each failed unit, and \
+         `units[].attempts[-1].steps[-1].output` (what the agent said). Exit status 0 means every unit passed.\n\
+         - A failed run: continue it, don't start over. `auto resume <id>` (the report's `run_id`) runs only \
+         the failed units again, told why; add `--note \"…\"` to correct them, or `--recheck` after you fixed \
+         the files yourself. Don't switch `--brand` or `--model` to a costlier agent without asking.\n\
+         - Never run `auto ui`, a plain `auto dashboard`, or `auto timer wait <id>` in the foreground: they wait \
+         for a person or for hours (use `--next`, `--timeout SECS`, or a background command).\n\
+         - Repeated or waiting work goes on a timer, not in your conversation (no `sleep` loops): show the \
+         user the preview (`auto <flow> --every 15m --times 8 --max-cost 2 --dry-run`), start it with `--yes` \
+         only after they agree, and follow it with `auto timer status <flow> --json` or `auto timer wait <id>`. \
+         At most 5 timers run at once across all the user's projects (they share one run-history folder): \
+         check `slots` in `auto timer list --json` first. Stop your own with `auto timer stop <id>`; never \
+         flush timers: that is the user's, at their own terminal.\n",
         dirs(DirKind::Flows),
         dirs(DirKind::Prompts),
         dirs(DirKind::Skills),
     );
     (
-        "Create and improve auto flows (saved agent automations run with one command)".into(),
+        "Create, improve and run auto flows (saved agent automations run with one command): checks, chains, approval gates, timers, handovers".into(),
         body,
     )
 }
@@ -612,6 +648,35 @@ mod tests {
         assert!(place.config_file().is_none());
         let written = new_template_to(&ws, "by_hand", &place).unwrap();
         assert_eq!(written.len(), 2);
+    }
+
+    #[test]
+    fn a_proposal_keeps_how_the_run_is_checked() {
+        let (ws, root) = ws("checked");
+        let reply = r#"{"flow": {"name": "review_to_file", "description": "d", "prompts": ["existing"],
+            "tools": ["read", "edit", "shell"], "allow_commands": ["python3 -I *lint.py *"],
+            "outputs": ["{{out}}"], "must_edit": false,
+            "vars": {"out": {"default": "{{path}}.review.md", "path": true}}},
+            "prompts": [], "skills": [], "notes": ""}"#;
+        let p = parse_proposal(reply).unwrap();
+        assert!(problems(&ws, &p).is_empty(), "{:?}", problems(&ws, &p));
+        save_to(&ws, &p, &Place::home(&ws)).unwrap();
+        let flow = Catalog::load(&ws).flow("review_to_file").cloned().unwrap();
+        assert_eq!(flow.outputs, ["{{out}}"]);
+        assert_eq!(flow.allow_commands, ["python3 -I *lint.py *"]);
+        assert_eq!(flow.vars.len(), 1);
+        assert!(!flow.must_edit);
+        let saved = fs::read_to_string(root.join("flows/review_to_file.json")).unwrap();
+        assert!(!saved.contains("must_edit"), "{saved}");
+        // A var declaration that wouldn't load is named before saving.
+        let mut bad = p.clone();
+        bad.flow.name = "bad_vars".into();
+        bad.flow
+            .vars
+            .insert("out".into(), serde_json::json!({"required": "yes"}));
+        assert!(problems(&ws, &bad)
+            .join(" | ")
+            .contains("the flow would not load"));
     }
 
     #[test]

@@ -135,7 +135,7 @@ A terminal is how auto asks for a person. It can't prove one answered: a program
 A timer replaces a loop you would otherwise keep yourself, polling or re-running a flow:
 
 1. Write or pick the flow. Give it narrow `tools`, a `check`, and an `--until` or `--if` condition when there is one.
-2. Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
+2. Check that a slot is free (`slots` in `auto timer list --json`: 5 for all the user's projects, see below). Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
 3. Start it with `--yes --json` and keep the `id`.
 4. While it works, `auto timer status <flow> --json` says how far it got: runs done, failed, timed out and left, time and money left, and whether it was paused, stopped or flushed. Run `auto timer wait <id>` (in Claude Code, as a background command), or `auto timer wait <id> --next` to react after each run. A tick that `--if` skips doesn't wake `--next`. Don't poll `auto timer show` in a loop: that is the cost the timer saves.
 5. When you are done early, run `auto timer stop <id>` from the folder you started it in.
