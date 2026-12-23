@@ -74,13 +74,16 @@ pub fn serve(ws: &Workspace, id: &str) -> Result<()> {
     if !t.active() || t.approved_by.is_none() {
         return Ok(());
     }
-    // Never two processes for one timer.
-    if let Some(pid) = t.pid.filter(|p| *p != std::process::id()) {
-        let fresh = history::now_ms().saturating_sub(t.heartbeat_at) < HEARTBEAT_MS * 6;
-        if fresh && crate::dashboard::background::alive(pid) {
-            log(&format!("timer {id} is already served by process {pid}"));
-            return Ok(());
-        }
+    // Only a record nobody has served yet: never two processes for one
+    // timer, and never one brought back after its process died or the
+    // computer restarted (that would outlive a reboot).
+    if served_before(&t) {
+        log(&format!(
+            "timer {id} was already served (process {}); a timer is never started twice",
+            t.pid
+                .map_or_else(|| "unknown".to_string(), |p| p.to_string())
+        ));
+        return Ok(());
     }
     t.pid = Some(std::process::id());
     t.boot = super::boot::boot_time();
@@ -94,6 +97,13 @@ pub fn serve(ws: &Workspace, id: &str) -> Result<()> {
     };
     end(&home, &mut t, ending);
     Ok(())
+}
+
+/// Has a timer process ever served this record? A new record (written by
+/// [`super::create`] just before it starts the process) has no process id,
+/// boot time or heartbeat yet.
+pub(super) fn served_before(t: &Timer) -> bool {
+    t.pid.is_some() || t.boot.is_some() || t.heartbeat_at != 0
 }
 
 /// Write the record unless a reader closed it meanwhile. False: stop now

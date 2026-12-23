@@ -116,13 +116,13 @@ while auto timer wait "$id" --after "$seen" --json > last.json; do   # exit 3 (e
 done
 ```
 
-**Pause and resume.** `auto timer pause <id>` stops new runs (a run in progress finishes); `auto timer resume <id>` lets the timer go on, and a run that came due meanwhile starts at once. A pause doesn't stretch the lifetime: a timer paused past its lifetime ends `expired`, and a stop still ends a paused timer. Both follow the same permission rule as `stop`.
+**Pause and resume.** `auto timer pause <id>` stops new runs (a run in progress finishes); `auto timer resume <id>` lets the timer go on, and a run that came due meanwhile starts at once. A pause doesn't stretch the lifetime: a timer paused past its lifetime ends `expired`, and a stop still ends a paused timer. Both follow the same permission rule as `stop`, with one exception: a timer a person paused (in a terminal or in `auto ui`) can only be resumed by a person, who confirms in a terminal or presses `p` in `auto ui`. Without a terminal, `auto timer resume` refuses and says what the user should run.
 
 | Who | May |
 |---|---|
 | anyone, agents included | list, show, wait |
-| anyone, from the timer's own folder (or a folder inside it) | stop, pause or resume it, without being asked: none of these goes past what was approved |
-| a person, in a terminal or in `auto ui` | stop, pause or resume it from anywhere else (a folder above it included), and flush |
+| anyone, from the timer's own folder (or a folder inside it) | stop, pause or resume it, without being asked: none of these goes past what was approved. Resuming a timer that a person paused is the exception |
+| a person, in a terminal or in `auto ui` | stop, pause or resume it from anywhere else (a folder above it included), resume a timer a person paused, and flush |
 
 Flushing has no `--yes`, and an agent started by auto can't ask for it. Without a terminal, `auto timer flush` refuses and says what the user should run in a terminal of their own.
 

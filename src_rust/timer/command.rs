@@ -503,6 +503,45 @@ pub fn stop(ws: &Workspace, id: &str, now: bool, json_out: bool) -> Result<()> {
     Ok(())
 }
 
+/// Who paused `t` (the pause asked for, or the one it is in), if anyone.
+pub fn paused_by(home: &Path, t: &Timer) -> Option<By> {
+    super::pause_request(home, &t.id).map(|p| p.by).or_else(|| {
+        t.pauses
+            .last()
+            .filter(|p| p.resumed_at.is_none())
+            .map(|p| p.by)
+    })
+}
+
+/// May this caller resume `t`? A pause a person made (at a terminal or in
+/// `auto ui`) is theirs to lift: only a person who confirms in a terminal
+/// may resume it, from any folder. Otherwise as for a stop
+/// ([`stop_permission`]).
+pub fn resume_permission(
+    t: &Timer,
+    paused_by: Option<By>,
+    here: &Path,
+    interactive: bool,
+    ask: impl FnOnce() -> bool,
+) -> Result<By> {
+    let Some(person @ (By::Terminal | By::Ui)) = paused_by else {
+        return stop_permission(t, here, interactive, ask);
+    };
+    if !interactive {
+        bail!(
+            "timer {} was paused by {}: resuming it needs a person too. Ask the user to run `auto timer resume {}` in a terminal of their own (or to resume it in auto ui: Runs tab, t, then p)",
+            t.id,
+            person.who(),
+            t.id
+        );
+    }
+    if ask() {
+        Ok(By::Terminal)
+    } else {
+        bail!("the timer was not resumed")
+    }
+}
+
 /// Pause or resume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
@@ -554,12 +593,22 @@ pub fn hold(ws: &Workspace, id: &str, hold: Hold, json_out: bool) -> Result<()> 
         Hold::Pause => "Pause",
         Hold::Resume => "Resume",
     };
-    let by = stop_permission(&t, &here(), term::interactive(), || {
+    let ask = || {
         term::ask(&format!(
             "{verb} timer {} (flow {}, started in {})?",
             t.id, t.flow, t.cwd
         ))
-    })?;
+    };
+    let by = match hold {
+        Hold::Pause => stop_permission(&t, &here(), term::interactive(), ask)?,
+        Hold::Resume => resume_permission(
+            &t,
+            paused_by(&ws.home, &t),
+            &here(),
+            term::interactive(),
+            ask,
+        )?,
+    };
     let after = hold_with(&ws.home, &t, hold, by, true)?;
     if json_out {
         println!(

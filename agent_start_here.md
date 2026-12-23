@@ -173,7 +173,7 @@ If something you need is on that list or has no recipe, tell the user. Don't bui
 ## 4. Rules for agents
 
 - **Runs cost money and change files.** A flow starts *another* agent that may edit files. Use `--dry-run` first, and get the user's go-ahead before real runs on many files (`--each` over a big glob) or with `--autonomy full`.
-- **Repeated or waiting work goes on a timer, not in your conversation.** Don't `sleep` and re-run a flow, or poll a file, yourself: each look re-reads your whole context. Show the user the timer's `--dry-run` preview, start it with `--yes` only after their go-ahead, then follow it with `auto timer status <flow> --json` or `auto timer wait <id>` (in the background). Stop, pause or resume your own timers from the folder you started them in; never flush timers (that is the user's, at their own terminal or in `auto ui`).
+- **Repeated or waiting work goes on a timer, not in your conversation.** Don't `sleep` and re-run a flow, or poll a file, yourself: each look re-reads your whole context. Show the user the timer's `--dry-run` preview, start it with `--yes` only after their go-ahead, then follow it with `auto timer status <flow> --json` or `auto timer wait <id>` (in the background). Stop, pause or resume your own timers from the folder you started them in (a timer the user paused is theirs to resume); never flush timers (that is the user's, at their own terminal or in `auto ui`).
 - **Don't start interactive or never-ending commands:**
   - `auto ui` needs a human at the keyboard;
   - `auto dashboard` serves until stopped — tell the user to run it themselves. Only if they ask, use `auto dashboard --background --no-open`: it returns at once, serves for up to 4 hours, and `auto dashboard --stop` ends it;

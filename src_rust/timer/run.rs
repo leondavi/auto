@@ -363,10 +363,9 @@ fn from_history(
     status: Option<std::process::ExitStatus>,
     last_line: Option<String>,
 ) -> TimerRun {
-    let tag = t.tag();
-    let rec = history::all_runs(home)
+    let rec = super::store::runs_of(home, t)
         .into_iter()
-        .find(|r| r.parent.is_none() && r.pid == Some(pid) && r.tags.contains(&tag));
+        .find(|r| r.parent.is_none() && r.pid == Some(pid));
     let status = status.map_or(String::new(), |s| format!(" ({s})"));
     let why = match last_line {
         Some(line) => format!("the run ended without a report{status}: {line}"),
