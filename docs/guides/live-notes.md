@@ -8,7 +8,7 @@ auto note "the fixtures are in tests/data, not tests/fixtures"
 
 The agent working on the run gets it while it works. Notes are one-way guidance attached to the work: the agent doesn't reply to them. A note's status is about delivery only: *waiting*, *delivered* or *not delivered*.
 
-Without a run id, `auto note` picks the run in progress that was started in this folder (a [timer](timers.md)'s runs are left out: note one by its id). Pass an id (or a unique start or end of one) to pick another: `auto note 20261203-141502 "…"`. A chain run, or one of its links, is fine: notes on a chain apply to its running and later links.
+Without a run id, `auto note` picks the run in progress that was started in this folder or a folder inside it, the same rule `auto resume` uses (a [timer](timers.md)'s runs are left out: note one by its id). When none is, it lists the runs going elsewhere with their ids. Pass an id (or a unique start or end of one) to pick another: `auto note 20261203-141502 "…"`. A chain run, or one of its links, is fine: notes on a chain apply to its running and later links.
 
 **From `auto ui`:** on the **Runs** tab, select the run in progress and press `n`. Write the note, press `tab` to choose soft, now or hard, and `enter` to add it. A hard note asks first, with what it costs. The run's details then list its notes and where each stands.
 
@@ -37,7 +37,7 @@ auto note --hard --yes "stop the full test run; run only tests/test_api.py"
 | Codex | At the next natural pause | Refused | Stopped, then the conversation continues when its id was recorded; otherwise the step starts again |
 | Custom agents | At the next natural pause | Refused | Stopped, then the step starts again |
 
-**Natural pauses** reach every agent: when auto starts a step, a unit of an `--each` run, a chain link or a retry, it adds the notes so far to that prompt under "Notes from the person running auto". A new conversation (a retry, the next file, the next link) gets all the notes that apply to it, not only the new ones.
+**Natural pauses** reach every agent: when auto starts a step, a unit of an `--each` run, a chain link or a retry, it adds the notes so far to that prompt under "Notes from the person running auto". A new conversation (a retry, the next file, the next link) gets all the notes that apply to it, not only the new ones. When an agent without hooks is on the run's last file and last link, `auto note` says the note reaches it only at another step or a retry, and that `--hard` delivers it now. A run that ends with notes no agent got says how many in its summary.
 
 **Claude Code between tool calls:** auto gives each Claude Code run its own hooks with `--settings` (your settings files are never changed). The hooks call `auto` itself, so nothing depends on a shell script, and they also work on Windows. If a flow or the command line already passes its own `--settings` to Claude Code, auto adds none and warns: notes then reach that run only at natural pauses. The prompt also tells the agent that notes may arrive this way, so it treats them as coming from you.
 

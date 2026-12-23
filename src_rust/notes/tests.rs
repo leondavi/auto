@@ -116,6 +116,47 @@ fn a_stale_lock_is_taken_over() {
     assert!(store.update(Duration::from_millis(100), |_| ()).is_ok());
 }
 
+#[cfg(unix)]
+#[test]
+fn cleanup_leaves_the_notes_of_a_quiet_run_whose_process_is_alive() {
+    let dir = runs_dir("quiet");
+    let quiet = crate::history::now_ms() - 3_600_000;
+    let record = |id: &str, pid: u32| {
+        let r = crate::history::RunRecord {
+            id: id.into(),
+            kind: "flow".into(),
+            status: Some(crate::history::Status::Running),
+            pid: Some(pid),
+            started_at: quiet,
+            updated_at: quiet,
+            ..Default::default()
+        };
+        fs::write(
+            dir.join(format!("{id}.json")),
+            serde_json::to_string(&r).unwrap(),
+        )
+        .unwrap();
+        assert!(deliver::open_run(&dir, id, None));
+        let store = Store::new(&dir, id).unwrap();
+        add(&store, soft("use tabs"));
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+        fs::File::options()
+            .write(true)
+            .open(store.path())
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+        store
+    };
+    // Suspended with Ctrl+Z: quiet, but its process (here, the one running
+    // these tests) is there. Another run's process is gone.
+    let suspended = record("r1", std::os::unix::process::parent_id());
+    let gone = record("r2", u32::MAX - 1);
+    store::prune(&dir);
+    assert!(suspended.exists(), "still in use");
+    assert!(!gone.exists(), "settled into its record");
+}
+
 #[test]
 fn notes_target_units_and_files() {
     let a = UnitState {

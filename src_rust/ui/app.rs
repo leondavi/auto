@@ -678,6 +678,13 @@ impl App {
     }
 
     fn save(&mut self) {
+        // Keep what was changed elsewhere since this window loaded the
+        // settings (`auto config set`, another window): only the changes
+        // made here are written over the file as it is now.
+        if let Ok(disk) = Workspace::load(Some(&self.ws.home)) {
+            self.ws.config =
+                crate::config::merge_changes(&disk.config, &self.saved, &self.ws.config);
+        }
         match self.ws.save() {
             Ok(()) => {
                 self.saved = self.ws.config.clone();

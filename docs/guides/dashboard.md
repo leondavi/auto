@@ -161,7 +161,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
   - Tokens and cost are exactly what each agent CLI reported. When an agent reports nothing, you see "—", never $0.00.
   - A compare run's cost includes its judge.
   - The only estimate is a live run's time left, and it says so.
-- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500. The folder is shown at the bottom of the page:
+- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500, plus failed or interrupted runs you could still resume for 14 days (at most 1,000 in all). Other JSON files in an old `<auto home>/runs` folder (a project's own `runs/`) are not listed. The folder is shown at the bottom of the page:
   - **macOS:** `~/Library/Application Support/auto/runs`
   - **Linux:** `~/.local/state/auto/runs`
   - **Windows:** `%LOCALAPPDATA%\auto\runs`
