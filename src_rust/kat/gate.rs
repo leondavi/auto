@@ -400,6 +400,19 @@ pub fn rendered_bytes(a: &Admitted) -> usize {
         + whole
 }
 
+/// What the gate counts besides the agent's own words: the section's
+/// framing (title, what it is, the fence) and the room kept for the "new
+/// commits" line. Each quote costs [`QUOTE_RESERVE`] more.
+pub fn framing_bytes() -> usize {
+    rendered_bytes(&Admitted {
+        verdict: "accepted".into(),
+        ..Admitted::default()
+    })
+}
+
+/// Room kept per quote for its freshness label (see [`framing_bytes`]).
+pub const QUOTE_RESERVE: usize = DELIVERY_RESERVE_PER_QUOTE;
+
 /// Room kept, in a trimmed packet, for the line that says where the whole
 /// packet is (a history path).
 const WHOLE_RESERVE: usize = 320;

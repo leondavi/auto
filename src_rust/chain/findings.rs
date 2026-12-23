@@ -76,15 +76,12 @@ pub fn prepare(
     let mut texts = Vec::new();
     let mut problems = Vec::new();
     for packet in &packets {
-        match delivered(&packet.file) {
+        // Only the packet from the link right before is "the previous step";
+        // earlier ones passed through links that changed nothing.
+        let from = (kat::deliver_to(packet.link) != i)
+            .then(|| (packet.link + 1, flows[packet.link].name.as_str()));
+        match delivered(&packet.file, from) {
             Ok((text, whole)) => {
-                // Only the packet from the link right before is "the previous
-                // step"; earlier ones passed through links that changed nothing.
-                let text = if kat::deliver_to(packet.link) == i {
-                    text
-                } else {
-                    render::retitle(&text, packet.link + 1, &flows[packet.link].name)
-                };
                 texts.push(text);
                 // The prompt points at the whole packet: its folder (this
                 // handover's own, nothing else) must be readable by the agent.
@@ -110,11 +107,16 @@ pub fn prepare(
 /// A saved packet, looked at again and rendered for the next prompt.
 #[cfg(all(test, unix))]
 pub fn deliver(file: &Path) -> Result<String, String> {
-    delivered(file).map(|(text, _)| text)
+    delivered(file, None).map(|(text, _)| text)
 }
 
-/// [`deliver`], plus the whole packet's file when the packet was trimmed.
-fn delivered(file: &Path) -> Result<(String, Option<std::path::PathBuf>), String> {
+/// [`deliver`], plus the whole packet's file when the packet was trimmed;
+/// `from` titles a packet that passed through links that changed nothing.
+/// Never over the packet's budget.
+fn delivered(
+    file: &Path,
+    from: Option<(usize, &str)>,
+) -> Result<(String, Option<std::path::PathBuf>), String> {
     let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let admitted: gate::Admitted =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -123,7 +125,7 @@ fn delivered(file: &Path) -> Result<(String, Option<std::path::PathBuf>), String
     let whole = file.with_file_name(WHOLE_FILE);
     let whole = (admitted.verdict == "trimmed" && whole.is_file()).then_some(whole);
     let shown = whole.as_ref().map(|w| w.display().to_string());
-    let text = render::delivered_with(&admitted, &verdicts, Some(moved), shown.as_deref());
+    let text = render::delivered_within(&admitted, &verdicts, Some(moved), shown.as_deref(), from);
     Ok((text, whole))
 }
 

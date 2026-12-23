@@ -117,11 +117,9 @@ pub fn release(state: &mut State, repo: &Path, o: &CheckOpts) -> Vec<StepResult>
         .collect();
     for f in changed
         .iter()
-        .filter(|f| !logs.iter().any(|l| l == *f || f.ends_with(l.as_str())))
+        .filter(|f| !logs.iter().any(|l| covers(repo, l, f, &changed)))
     {
-        let mentioned = listed
-            .iter()
-            .any(|l| l == f || f.ends_with(l.as_str()) || l.ends_with(f.as_str()));
+        let mentioned = listed.iter().any(|l| covers(repo, l, f, &changed));
         if !mentioned {
             p.push(format!(
                 "{f} changed but isn't listed under \"Changed files\""
@@ -407,6 +405,40 @@ fn verify_step(
     step(id, label, p, w)
 }
 
+/// Does a path the brief names (`listed`) cover the changed file `changed`
+/// (relative to the repository; `all` is every changed file)? Compared by
+/// whole components, so `a.rs` never covers `src/data.rs`: the same path
+/// (relative to the repository, or absolute), the end of exactly one
+/// changed file's path (`check.rs` for `src/handover/check.rs`, but not
+/// `mod.rs` when two `mod.rs` changed), or a folder holding it
+/// (`src/handover/`, or a folder named without its slash).
+fn covers(repo: &Path, listed: &str, changed: &str, all: &[String]) -> bool {
+    let listed = listed.trim();
+    let clean = |p: &str| -> std::path::PathBuf {
+        Path::new(p)
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .collect()
+    };
+    let (l, f) = (clean(listed), clean(changed));
+    if l.as_os_str().is_empty() || f.as_os_str().is_empty() {
+        return false;
+    }
+    let l = l.strip_prefix(repo).map(Path::to_path_buf).unwrap_or(l);
+    if f == l || l.ends_with(&f) {
+        return true;
+    }
+    if l.is_relative() && f.ends_with(&l) {
+        let ends = all.iter().filter(|c| clean(c).ends_with(&l)).count();
+        if ends == 1 {
+            return true;
+        }
+    }
+    // A folder: everything under it.
+    let folder = listed.ends_with('/') || listed.ends_with('\\') || repo.join(&l).is_dir();
+    folder && f.starts_with(&l)
+}
+
 /// May this brief command run? A pattern (`cargo test*`) only covers plain
 /// commands: anything that could chain or redirect (`;`, `&&`, `|`, `$( )`,
 /// backticks, `<`, `>`, newlines) must match a pattern exactly, because the
@@ -472,4 +504,34 @@ pub fn render(steps: &[StepResult]) -> String {
         out.push_str(&format!("{n} problem(s): {}\n", failed.join("; ")));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers;
+    use std::path::Path;
+
+    #[test]
+    fn a_listed_path_covers_whole_components_and_folders() {
+        let repo = Path::new("/nonexistent-repo");
+        let all: Vec<String> = ["src/data.rs", "src/a/mod.rs", "src/b/mod.rs", "docs/x.md"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let c = |l: &str, f: &str| covers(repo, l, f, &all);
+        // The same file, however it is written.
+        assert!(c("src/data.rs", "src/data.rs"));
+        assert!(c("./src/data.rs", "src/data.rs"));
+        assert!(c("/nonexistent-repo/src/data.rs", "src/data.rs"));
+        // The end of one changed file's path, by whole components.
+        assert!(c("data.rs", "src/data.rs"));
+        assert!(!c("a.rs", "src/data.rs"), "a.rs is not data.rs");
+        // Ambiguous: two mod.rs changed, a bare name covers neither.
+        assert!(!c("mod.rs", "src/a/mod.rs"));
+        assert!(c("a/mod.rs", "src/a/mod.rs"));
+        // A folder covers what is in it.
+        assert!(c("src/", "src/a/mod.rs"));
+        assert!(c("docs/", "docs/x.md"));
+        assert!(!c("doc/", "docs/x.md"));
+    }
 }

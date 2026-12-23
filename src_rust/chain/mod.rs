@@ -24,6 +24,7 @@
 
 mod check;
 pub use check::snapshot_dir;
+mod cost;
 mod findings;
 #[cfg(all(test, unix))]
 mod kat_tests;
@@ -94,8 +95,14 @@ pub fn links_json(flow: &Flow, cat: &Catalog) -> serde_json::Value {
         .chain
         .iter()
         .map(LinkRef::spec)
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let target = cat.flow(&l.flow);
+            let kat = l.kat.clone().or_else(|| target.and_then(|f| f.kat.clone()));
+            // The last link hands findings to nobody, so it is never asked
+            // for any, whatever its "kat" says.
+            let last = i + 1 == flow.chain.len();
+            let kat_ignored = last && kat.as_ref().is_some_and(crate::kat::KatSpec::enabled);
             serde_json::json!({
                 "flow": l.flow,
                 "found": target.is_some(),
@@ -106,7 +113,8 @@ pub fn links_json(flow: &Flow, cat: &Catalog) -> serde_json::Value {
                 "model": l.model,
                 "dirs": l.dirs,
                 // What the link really does: its own "kat", else its flow's.
-                "kat": l.kat.clone().or_else(|| target.and_then(|f| f.kat.clone())),
+                "kat": kat,
+                "kat_ignored": kat_ignored,
                 "hands_over": target.map(|f| if f.outputs.is_empty() { "its target files".to_string() } else { f.outputs.join(", ") }),
             })
         })
@@ -252,6 +260,15 @@ pub fn preflight(
         None => args.paths.clone(),
     };
     check::plan_ahead(ws, cat, chain, &flows, args, index, &first, input.is_some())?;
+    // What `execute` would refuse anyway, refused before a resume restores
+    // any file.
+    if args.per_unit() {
+        bail!("--each and --batch aren't supported for chains yet — run the chain once per file instead");
+    }
+    cost::Costs::new(args, &flows)?;
+    if !args.dry_run {
+        exec::check_depth()?;
+    }
     Ok(())
 }
 
@@ -275,13 +292,19 @@ pub struct Outcome {
     pub id: Option<String>,
     pub ok: bool,
     pub error: Option<String>,
+    /// Where it broke, without the reason (`broken at link 2 of 3 (fix)`):
+    /// what the command's own error says, since the summary printed just
+    /// before already gave the reason.
+    pub headline: Option<String>,
 }
 
 impl Outcome {
     pub fn result(self) -> Result<()> {
-        match self.error {
-            Some(e) if !self.ok => bail!("chain {e}"),
-            _ => Ok(()),
+        match (self.headline, self.error) {
+            _ if self.ok => Ok(()),
+            (Some(h), _) => bail!("chain {h}"),
+            (None, Some(e)) => bail!("chain {e}"),
+            (None, None) => Ok(()),
         }
     }
 }
@@ -324,6 +347,7 @@ pub fn execute(
             id: None,
             ok: true,
             error: None,
+            headline: None,
         });
     }
     for w in &ahead.warnings {
@@ -332,13 +356,8 @@ pub fn execute(
         }
     }
     exec::check_depth()?;
-    // One cost cap for the whole chain (what *this* run spends).
-    // Without a chain cap, the strictest cap of its links applies.
-    let link_cap = flows
-        .iter()
-        .filter_map(|f| f.max_cost)
-        .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))));
-    let budget = exec::budget::from_options(args.max_cost, link_cap, args.raise_cost, args.json)?;
+    // The chain's cap (what *this* run spends), and each link's own.
+    let costs = cost::Costs::new(args, &flows)?;
 
     let started = Instant::now();
     let mut links: Vec<ChainLink> = chain
@@ -414,6 +433,20 @@ pub fn execute(
     let mut paths = first_input;
     let mut broken_at = None;
     let mut reports: Vec<Option<Report>> = vec![None; links.len()];
+    // A resume's reused links keep the copies of what they handed over in
+    // this run's own history folder, so a later resume of this run can still
+    // restore them after the earlier run is pruned.
+    if let Some(id) = chain_id.as_deref() {
+        for (i, link) in links.iter_mut().enumerate().take(start.index) {
+            if let Some(copy) = link
+                .snapshot
+                .as_deref()
+                .and_then(|from| check::carry_snapshot(&ws.home, id, i, Path::new(from)))
+            {
+                link.snapshot = Some(copy);
+            }
+        }
+    }
     // KAT, hand over hand: the last accepted packet stays held while the
     // next link prepares its own (a resume picks up the held one).
     let mut held = findings::resumed(&mut links, start.index, &ws.home, chain_id.as_deref());
@@ -441,8 +474,9 @@ pub fn execute(
         sync(&recorder, &links);
         let link_started = Instant::now();
         let link_started_at = std::time::SystemTime::now();
+        let link_budget = costs.for_link(i);
         let ctx = LinkRun {
-            budget: budget.clone(),
+            budget: link_budget.clone(),
             ws,
             cat,
             args,
@@ -450,7 +484,6 @@ pub fn execute(
             chain_id: chain_id.as_deref(),
             chain_recorder: recorder.as_ref(),
             index: i,
-            last: i + 1 == links.len(),
             kat_budget: findings::budget(chain, &flows, i),
             continues: spec.session == Some(crate::catalog::flow::LinkSession::Continue),
             thread: thread.as_ref(),
@@ -483,11 +516,12 @@ pub fn execute(
             .as_ref()
             .map(|r| r.totals.usage)
             .unwrap_or_default();
+        costs.spent(link_budget.as_ref(), &links[i].usage);
 
         let next = flows.get(i + 1).copied();
-        // Re-checked by hand: the last link also owes the chain's `--check`
-        // (normally run by its agent's run).
-        let final_check = (recheck && i + 1 == links.len())
+        // The chain's `--check` is its final gate: on what the last link
+        // hands over, like a link's own `check` (and a recheck).
+        let final_check = (i + 1 == links.len())
             .then_some(args.check.as_deref())
             .flatten();
         let checks: Vec<&str> = spec
@@ -503,7 +537,9 @@ pub fn execute(
             if verdict.problems.is_empty() {
                 let c = exec::flow_check(cmd, plan, args.timeout);
                 if !c.ok {
-                    verdict.status = "failed";
+                    // No agent ran: the files were refused, as by a link's
+                    // own check (and can be re-checked again).
+                    verdict.status = "broken";
                     verdict.problems.push(format!(
                         "{} failed: check `{}` failed{}",
                         flow.name,
@@ -584,14 +620,6 @@ pub fn execute(
                             .unwrap_or_else(|| "the whole packet".into())
                     ));
                 }
-                if record.verdict == "none" && !args.json {
-                    crate::term::warn(&format!(
-                        "link {} hands no findings to link {}: {}",
-                        i + 1,
-                        i + 2,
-                        crate::term::plain(&record.notes.join("; "))
-                    ));
-                }
                 match (record.verdict.as_str(), &record.file) {
                     ("accepted" | "trimmed", Some(file)) => held.step(crate::kat::Held {
                         link: i,
@@ -646,15 +674,17 @@ pub fn execute(
 
     let ok = broken_at.is_none();
     let usage = total_usage(&links);
-    let error = broken_at.map(|i| {
+    let headline = broken_at.map(|i| {
         format!(
-            "broken at link {} of {} ({}): {}",
+            "broken at link {} of {} ({})",
             i + 1,
             links.len(),
-            links[i].flow,
-            links[i].problems.join("; ")
+            links[i].flow
         )
     });
+    let error = broken_at
+        .zip(headline.as_ref())
+        .map(|(i, h)| format!("{h}: {}", links[i].problems.join("; ")));
     if let Some(rec) = &recorder {
         let final_links = links.clone();
         rec.edit(|r| {
@@ -684,6 +714,8 @@ pub fn execute(
         id: chain_id,
         ok,
         error,
+        // With --json nothing was printed: the error keeps the reason.
+        headline: headline.filter(|_| !args.json),
     })
 }
 
@@ -768,7 +800,6 @@ struct LinkRun<'a> {
     /// agent starts.
     chain_recorder: Option<&'a Recorder>,
     index: usize,
-    last: bool,
     /// KAT: this link hands findings on, with this byte budget.
     kat_budget: Option<usize>,
     /// The link asks to continue the previous link's conversation
@@ -863,7 +894,9 @@ impl LinkRun<'_> {
             retries: args.retries,
             fallback: args.fallback.clone(),
             timeout: args.timeout.map(std::time::Duration::from_secs),
-            check: if self.last { args.check.clone() } else { None },
+            // The chain's `--check` runs on what the last link hands over,
+            // after it (see `execute`), not on what it received.
+            check: None,
             capture: args.json || args.report.is_some() || args.markdown.is_some(),
             quiet: args.json,
             budget: self.budget.clone(),

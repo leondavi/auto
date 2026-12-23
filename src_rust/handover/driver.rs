@@ -27,6 +27,8 @@ use crate::history::{self, Origin, Recorder, RunMeta, RunRecord};
 use crate::term;
 
 pub fn drive(ws: &Workspace, d: HandoverDrive) -> Result<()> {
+    // It starts agents, which may start auto: the same nesting limit as a run.
+    exec::check_depth()?;
     let repo = state::repo_here();
     if !git::is_repo(&repo) {
         bail!("agent handover works inside a git repository");
@@ -302,6 +304,7 @@ fn run_step(
     vars: Vec<(String, String)>,
     d: &HandoverDrive,
 ) -> Result<bool> {
+    exec::check_depth()?;
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(flow_name)?;
     let base = RunOptions {
@@ -409,6 +412,8 @@ fn print_check(ws: &Workspace, id: &str, stage: &str) {
 fn run_interactive(exe: &Path, args: &[String], cwd: &Path) -> Result<()> {
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(cwd);
+    // An agent auto opens is one level deeper, like one a run starts.
+    cmd.env("AUTO_DEPTH", (exec::depth() + 1).to_string());
     if let Some(path) = exec::path_with_auto() {
         cmd.env("PATH", path);
     }
