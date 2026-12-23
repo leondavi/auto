@@ -291,8 +291,10 @@ pub struct Totals {
 
 /// The agents (ids) of steps that ran to an exit in `units` without
 /// reporting a cost (Copilot, custom agents; Gemini and Codex report
-/// tokens only), in the order they first appear. Kept units ran in an
-/// earlier run.
+/// tokens only), or that timed out before they could (Claude Code prints
+/// its cost when it ends), in the order they first appear. Kept units ran
+/// in an earlier run. A step a note stopped is left out: the step that
+/// continued it reports the conversation's cost, its part included.
 pub fn uncosted<'a>(units: impl IntoIterator<Item = &'a UnitReport>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for a in units
@@ -300,10 +302,11 @@ pub fn uncosted<'a>(units: impl IntoIterator<Item = &'a UnitReport>) -> Vec<Stri
         .filter(|u| !u.reused)
         .flat_map(|u| &u.attempts)
     {
-        let unpriced = a
-            .steps
-            .iter()
-            .any(|s| s.exit_code.is_some() && s.usage.cost_usd.is_none());
+        let unpriced = a.steps.iter().any(|s| {
+            (s.exit_code.is_some() || s.timed_out)
+                && s.usage.cost_usd.is_none()
+                && !s.stopped_for_note
+        });
         if unpriced && !out.contains(&a.brand) {
             out.push(a.brand.clone());
         }
@@ -311,12 +314,33 @@ pub fn uncosted<'a>(units: impl IntoIterator<Item = &'a UnitReport>) -> Vec<Stri
     out
 }
 
-/// " (partial: copilot reports no cost)", or nothing.
+/// " (partial: copilot reports no cost)", or nothing. An agent that does
+/// report its cost is in the list because a step of it didn't get to
+/// (it timed out): " (partial: claude didn't report every step's cost)".
 pub fn partial_text(brands: &[String]) -> String {
-    match brands {
-        [] => String::new(),
-        [one] => format!(" (partial: {one} reports no cost)"),
-        many => format!(" (partial: {} report no cost)", many.join(", ")),
+    let config = crate::config::Config::default();
+    let (some, none): (Vec<&String>, Vec<&String>) = brands
+        .iter()
+        .partition(|b| crate::brands::find(&config, b).is_some_and(|brand| brand.reports_cost()));
+    let join = |list: &[&String]| {
+        list.iter()
+            .map(|b| b.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    match none.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("{one} reports no cost")),
+        many => parts.push(format!("{} report no cost", join(many))),
+    }
+    if !some.is_empty() {
+        parts.push(format!("{} didn't report every step's cost", join(&some)));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" (partial: {})", parts.join("; "))
     }
 }
 
@@ -752,6 +776,20 @@ mod tests {
         assert!(json["units"][1]["attempts"][0]["steps"][0]
             .get("model")
             .is_none());
+        // A Claude Code step that timed out before it printed its cost.
+        let mut timed_out = ran("claude", None, None);
+        timed_out.attempts[0].steps[0].exit_code = None;
+        timed_out.attempts[0].steps[0].timed_out = true;
+        let r = Report::new(
+            "f",
+            vec![ran("claude", None, Some(0.5)), timed_out],
+            Duration::ZERO,
+        );
+        assert!(r.totals.cost_partial);
+        assert_eq!(
+            r.usage_line(),
+            "20 / ? tokens · $0.5000 (partial: claude didn't report every step's cost)"
+        );
         // Every step priced, or none: nothing partial to say.
         for units in [
             vec![ran("claude", None, Some(0.1))],

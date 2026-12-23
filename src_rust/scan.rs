@@ -117,8 +117,17 @@ pub fn locate(binary: &str) -> Option<PathBuf> {
     let expanded = expand_tilde(binary);
     if binary.contains(['/', '\\']) {
         // An explicit path: accept it as given, or with a Windows extension.
+        // A relative one is made absolute here, against the folder auto
+        // runs in: the agent runs in its work folder, where `./bin/agent`
+        // would name another file (or none).
+        let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         return std::iter::once(expanded.clone())
-            .chain(candidates(binary).into_iter().map(PathBuf::from))
+            .chain(
+                candidates(&expanded.to_string_lossy())
+                    .into_iter()
+                    .map(PathBuf::from),
+            )
+            .map(absolute)
             .find(|p| is_executable(p));
     }
     if let Ok(found) = which::which(binary) {
@@ -194,5 +203,14 @@ mod tests {
     fn locates_a_standard_binary() {
         assert!(locate("sh").is_some());
         assert!(locate("definitely-not-a-real-agent-cli").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_is_made_absolute() {
+        // `cargo test` runs in the crate's folder, where this script is.
+        let found = locate("./scripts/install.sh").expect("found");
+        assert!(found.is_absolute(), "{}", found.display());
+        assert!(found.ends_with("scripts/install.sh"));
     }
 }

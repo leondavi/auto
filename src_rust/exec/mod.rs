@@ -274,7 +274,7 @@ struct Try<'a> {
 
 /// Run `flow` and return the report (never fails just because an agent
 /// failed — that is recorded in the report).
-#[allow(dead_code)] // convenience for callers without an observer (tests)
+#[cfg(all(test, unix))]
 pub fn run(
     ws: &Workspace,
     cat: &Catalog,
@@ -295,6 +295,8 @@ pub fn run_observed(
     observer: &dyn Observer,
 ) -> Result<Report> {
     let started = Instant::now();
+    // Every unit's plan names the same large files, looked for once.
+    let _large = compose::LargeFilesOnce::begin();
     let Planned { units, total } = match &x.units {
         Some(p) => p.clone(),
         None => {
@@ -682,13 +684,10 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             let ok = result.ok;
             // A changed read-only folder can't be undone by trying again.
             let sealed_broken = !result.read_only_changed.is_empty();
-            // Nor can an agent CLI that refuses to start in this folder: on
-            // to the fallback agent, if there is one.
-            let cant_start = result.steps.iter().any(|s| {
-                s.error
-                    .as_deref()
-                    .is_some_and(|e| e.starts_with(brands::CANT_START))
-            });
+            // An agent whose CLI can't be started at all, or refuses to
+            // start in this folder, fails the same way on every retry: on to
+            // the fallback agent, if there is one.
+            let cant_start = result.steps.iter().any(cant_start);
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
@@ -849,15 +848,14 @@ fn run_attempt(
     let attempt = t.attempt;
     let started = Instant::now();
     let structured = ctx.output == Output::Capture && brand.supports_structured();
-    let mut env = env_for(plan);
-    env.extend(identity_env(brand.id()));
-    if let Some(n) = &ctx.notes {
-        env.extend(n.env());
-    }
     let scratch = match Scratch::new() {
         Ok(s) => s,
         Err(e) => return failed_attempt(brand.id(), attempt, format!("{e:#}")),
     };
+    let mut env = env_for(plan, Some(&scratch));
+    if let Some(n) = &ctx.notes {
+        env.extend(n.env());
+    }
     // New output folders (granted to the agent while planning) are created
     // now, so a dry run never touches the disk.
     for dir in &plan.create_dirs {
@@ -893,6 +891,15 @@ fn run_attempt(
             ),
             None => step.request.prompt.clone(),
         };
+        // A cost cap is checked before every paid step (before notes are
+        // handed over: a step the cap refuses never gets them).
+        if let Err(why) = admit(ctx) {
+            // Keep the steps that already ran: their cost is real.
+            return Attempt {
+                steps,
+                ..failed_attempt(brand.id(), attempt, why)
+            };
+        }
         // A natural pause: notes added so far go with the prompt.
         let mut prompt = base_prompt.clone();
         if let Some(n) = &ctx.notes {
@@ -924,18 +931,11 @@ fn run_attempt(
                 }
             }
         }
-        // A cost cap is checked before every paid step.
-        if let Err(why) = admit(ctx) {
-            // Keep the steps that already ran: their cost is real.
-            return Attempt {
-                steps,
-                ..failed_attempt(brand.id(), attempt, why)
-            };
-        }
         let agent = Agent {
             brand,
             executable,
             env: &env,
+            unset: identity_env(brand.id()),
             workdir: &plan.workdir,
         };
         req.max_budget_usd = in_step_cap(ctx, brand);
@@ -953,7 +953,7 @@ fn run_attempt(
                 .as_ref()
                 .filter(|_| report.usage.cost_usd.is_some() || !report.stopped_for_note)
             {
-                b.add(&report.usage, brand.id());
+                count_cost(b, brand, &report, req.max_budget_usd);
             }
             let cost_stop = report.stopped_for_cost;
             let reopen = live::reopen(brand, &report);
@@ -1036,7 +1036,7 @@ fn run_attempt(
             );
         }
         if let Some(b) = &ctx.budget {
-            b.add(&report.usage, brand.id());
+            count_cost(b, brand, &report, req.max_budget_usd);
         }
         let ok = report.ok;
         steps.push(report);
@@ -1175,6 +1175,8 @@ struct Agent<'a> {
     brand: &'a dyn Brand,
     executable: &'a std::path::Path,
     env: &'a [(String, String)],
+    /// Variables removed from the agent's environment.
+    unset: &'static [&'static str],
     workdir: &'a std::path::Path,
 }
 
@@ -1194,6 +1196,45 @@ fn admit(ctx: &Ctx) -> std::result::Result<(), String> {
         Some(b) => b.admit(&ctx.print_lock),
         None => Ok(()),
     }
+}
+
+/// Count a finished step's cost against the run's cap. A step of an agent
+/// that reports its cost but was stopped before it could (timed out, or
+/// killed by a signal) cost an unknown amount up to the in-step cap it was
+/// given (`given`): it is counted as that much, so a retry isn't handed
+/// the whole cap again as if nothing had been spent. A CLI that never got
+/// to start, or ended by itself without a cost, spent nothing to count.
+fn count_cost(b: &budget::Budget, brand: &dyn Brand, report: &StepReport, given: Option<f64>) {
+    if report.usage.cost_usd.is_some() || !brand.reports_cost() {
+        b.add(&report.usage, brand.id());
+        return;
+    }
+    let killed = report.timed_out || (report.exit_code.is_none() && !not_started(report));
+    if killed && !report.stopped_for_note {
+        b.charge_unreported(brand.id(), given, report.timed_out);
+    }
+}
+
+/// How a step whose agent's CLI couldn't be started says so.
+const NOT_STARTED: &str = "could not start the agent:";
+
+/// The step's agent can't run here: its CLI couldn't be started, or it
+/// refused to start in this folder ([`brands::CANT_START`]). A setup
+/// problem every retry would hit, not the task.
+fn cant_start(s: &StepReport) -> bool {
+    not_started(s)
+        || s.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(brands::CANT_START))
+}
+
+/// The step never ran: its agent's CLI couldn't be started.
+fn not_started(s: &StepReport) -> bool {
+    s.exit_code.is_none()
+        && !s.timed_out
+        && s.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(NOT_STARTED))
 }
 
 /// What is left of the run's cost cap, for an agent CLI that can stop
@@ -1218,18 +1259,19 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
         .filter(|n| n.allowed())
         .map(|n| move || n.stop_requested(unit));
     let stop: Option<process::StopCheck> = stop.as_ref().map(|f| f as process::StopCheck);
-    let result = process::run_stoppable(
+    let result = process::run_unset(
         a.executable,
         &inv,
         a.workdir,
         a.env,
+        a.unset,
         ctx.output,
         ctx.timeout,
         stop,
     );
     match result {
         Ok(r) => {
-            let mut rep = step_report(a.brand, label, r, ctx.output);
+            let mut rep = step_report(a.brand, label, r);
             // Reported id first (a fork gets a new one), else the one we chose.
             let id = rep.session.take().or(assigned);
             rep.resume = id.as_ref().and_then(|id| {
@@ -1241,7 +1283,7 @@ fn run_step(ctx: &Ctx, a: &Agent, req: &AgentRequest, label: &str, unit: usize) 
         }
         Err(e) => StepReport {
             label: label.to_string(),
-            error: Some(format!("{e:#}")),
+            error: Some(format!("{NOT_STARTED} {e:#}")),
             model: req.model.clone(),
             ..StepReport::default()
         },
@@ -1311,8 +1353,8 @@ fn warn_once(ctx: &Ctx, w: String) {
     }
 }
 
-fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output) -> StepReport {
-    let parsed = (output != Output::Stream).then(|| brand.parse_output(&r.stdout));
+fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult) -> StepReport {
+    let parsed = Some(brand.parse_output(&r.stdout));
     // The agent can fail a step itself: "AUTO_FAILED: <reason>".
     let declared = parsed.as_ref().and_then(|p| declared_failure(&p.text));
     // The CLI's result says it ended in an error (Claude Code's `is_error`:
@@ -1403,55 +1445,91 @@ pub fn handover_check(
         .map(|f| f.display().to_string())
         .unwrap_or_default();
     plan.vars.insert("path".into(), first);
-    verify::run_check(cmd, &plan, &env_for(&plan), timeout)
+    let scratch = Scratch::new().ok();
+    verify::run_check(cmd, &plan, &env_for(&plan, scratch.as_ref()), timeout)
 }
 
 /// Run a flow's own `check` exactly as its agent's run would (on the
 /// run's own targets), e.g. when a chain link is re-checked by hand.
 pub fn flow_check(cmd: &str, plan: &Plan, timeout: Option<u64>) -> report::CheckReport {
-    verify::run_check(cmd, plan, &env_for(plan), timeout.map(Duration::from_secs))
+    let scratch = Scratch::new().ok();
+    verify::run_check(
+        cmd,
+        plan,
+        &env_for(plan, scratch.as_ref()),
+        timeout.map(Duration::from_secs),
+    )
 }
 
-/// Environment for agents and checks: the flow, its targets, the auto
-/// home, and every flow variable as `AUTO_VAR_<NAME>` (upper-cased, other
-/// characters → `_`).
-/// Agents run `auto …` themselves (e.g. `auto handover check`). When no
-/// `auto` is on the PATH, this one's folder is appended (last, so it never
-/// shadows the user's own `python`, `node`, …). `None`: leave PATH alone.
+/// Agents run `auto …` themselves (e.g. `auto handover check`), and must
+/// get this auto, not another one on the PATH (an older install, or an
+/// unrelated tool of the same name). With `shim`, a folder holding only a
+/// link to this auto (see [`auto_shim`]), that folder goes first on the
+/// PATH: it can shadow nothing else, unlike putting auto's own folder
+/// (`/opt/homebrew/bin`, say) before the user's `python` or `node` shims.
+/// Without one, this auto's folder is appended when no `auto` is on the
+/// PATH. `None`: leave PATH alone.
 pub fn path_with_auto() -> Option<String> {
-    if crate::scan::locate("auto").is_some() {
-        return None;
-    }
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    path_for_agents(None)
+}
+
+fn path_for_agents(shim: Option<&std::path::Path>) -> Option<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
-    dirs.push(dir);
+    match shim {
+        Some(dir) => dirs.insert(0, dir.to_path_buf()),
+        None => {
+            if which::which("auto").is_ok() {
+                return None;
+            }
+            dirs.push(std::env::current_exe().ok()?.parent()?.to_path_buf());
+        }
+    }
     std::env::join_paths(dirs)
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// A `bin` folder in `scratch` holding only `auto`, a link to this auto
+/// (a symbolic link; a hard link on Windows, which needs no privilege).
+/// `None` when it can't be made.
+fn auto_shim(scratch: &Scratch) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = scratch.0.join("bin");
+    std::fs::create_dir(&dir).ok()?;
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&exe, dir.join("auto"));
+    #[cfg(windows)]
+    let made = std::fs::hard_link(&exe, dir.join("auto.exe"));
+    #[cfg(not(any(unix, windows)))]
+    let made: std::io::Result<()> = Err(std::io::ErrorKind::Unsupported.into());
+    made.ok().map(|()| dir)
+}
+
 /// Variables a parent agent (auto run from inside Claude Code) passes down
-/// that would make a different agent look like that parent.
-fn identity_env(brand: &str) -> Vec<(String, String)> {
+/// that would make a different agent look like that parent: removed from
+/// that agent's environment.
+fn identity_env(brand: &str) -> &'static [&'static str] {
     if brand == "claude" {
-        return vec![];
+        return &[];
     }
-    [
+    &[
         "CLAUDE_CODE_SESSION_ID",
         "CLAUDE_PID",
         "CLAUDECODE",
         "AI_AGENT",
     ]
-    .iter()
-    .map(|k| (k.to_string(), String::new()))
-    .collect()
 }
 
 /// The longest `AUTO_TARGETS` value (bytes); see [`env_for`].
 const TARGETS_ENV_MAX: usize = 64 * 1024;
 
-pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
+/// Environment for agents and checks: the flow, its targets, the auto
+/// home, the PATH (see [`path_with_auto`]) and every flow variable as
+/// `AUTO_VAR_<NAME>` (upper-cased, other characters → `_`). `scratch`,
+/// the attempt's private folder, holds the full target list when it is
+/// too long for one variable, and the link to this auto.
+pub(crate) fn env_for(plan: &Plan, scratch: Option<&Scratch>) -> Vec<(String, String)> {
     let targets: Vec<String> = plan
         .targets
         .iter()
@@ -1460,14 +1538,12 @@ pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
     let all = targets.join("\n");
     // One environment string is capped (128 KiB on Linux): past that the
     // agent couldn't even start. The whole list goes in a file named by
-    // AUTO_TARGETS_FILE, and AUTO_TARGETS keeps the targets that fit.
+    // AUTO_TARGETS_FILE (in the private scratch folder, never a guessable
+    // path in a shared temp folder), and AUTO_TARGETS keeps the targets
+    // that fit.
     let mut file_env = None;
     let listed = if all.len() > TARGETS_ENV_MAX {
-        let file = std::env::temp_dir().join(format!(
-            "auto-targets-{}.txt",
-            crate::history::fnv_hex(all.as_bytes())
-        ));
-        if std::fs::write(&file, &all).is_ok() {
+        if let Some(file) = scratch.and_then(|s| s.write("targets.txt", &all).ok()) {
             file_env = Some(("AUTO_TARGETS_FILE".to_string(), file.display().to_string()));
         }
         let mut cut = 0;
@@ -1488,7 +1564,8 @@ pub(crate) fn env_for(plan: &Plan) -> Vec<(String, String)> {
         child_depth(),
     ];
     env.extend(file_env);
-    if let Some(path) = path_with_auto() {
+    let shim = scratch.and_then(auto_shim);
+    if let Some(path) = path_for_agents(shim.as_deref()) {
         env.push(("PATH".to_string(), path));
     }
     for (name, value) in &plan.user_vars {
@@ -1785,7 +1862,7 @@ pub fn unenforced_warning(plan: &Plan) -> Option<String> {
 
 /// A per-attempt scratch folder for files handed to the agent; removed on
 /// drop. Unique per attempt so parallel units never collide.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 static SCRATCH_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -1822,7 +1899,7 @@ impl Scratch {
     /// shared (`/tmp` on Linux): a folder or symlink someone else created
     /// there first is never reused, or they could swap the skills file the
     /// agent reads, or point it at one of the user's own files.
-    fn new() -> Result<Scratch> {
+    pub(crate) fn new() -> Result<Scratch> {
         private_temp_dir("auto").map(Scratch)
     }
 

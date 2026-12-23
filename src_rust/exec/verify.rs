@@ -426,12 +426,49 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+/// The first value a check's placeholders would put in the command that
+/// holds a `%`. cmd.exe (Windows) expands `%NAME%` even inside the quotes
+/// around a value, and has no escape for it there, so such a value could
+/// turn into another one (or into the contents of a variable).
+pub(super) fn percent_value(cmd: &str, plan: &Plan) -> Option<String> {
+    let mut found = None;
+    for key in crate::compose::unresolved(cmd, &std::collections::BTreeMap::new()) {
+        let values: Vec<String> = if key == "files" {
+            plan.targets
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect()
+        } else {
+            plan.vars.get(&key).cloned().into_iter().collect()
+        };
+        if let Some(v) = values.into_iter().find(|v| v.contains('%')) {
+            found = Some(v);
+            break;
+        }
+    }
+    found
+}
+
 pub(super) fn run_check(
     cmd: &str,
     plan: &Plan,
     env: &[(String, String)],
     timeout: Option<Duration>,
 ) -> CheckReport {
+    if cfg!(windows) {
+        if let Some(value) = percent_value(cmd, plan) {
+            return CheckReport {
+                command: render_shell(cmd, plan),
+                ok: false,
+                output: format!(
+                    "the check was not run: `{value}` goes into it, and cmd.exe would expand the % in it \
+                     (there is no way to keep it literal there) — rename the file or change the value, \
+                     or read it from the environment in the check (%AUTO_TARGETS%, %AUTO_VAR_<NAME>%)"
+                ),
+                ..CheckReport::default()
+            };
+        }
+    }
     let cmd = &render_shell(cmd, plan);
     match process::run_shell(cmd, &plan.workdir, env, timeout) {
         Ok(r) => {
