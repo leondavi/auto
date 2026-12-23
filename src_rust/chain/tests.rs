@@ -684,3 +684,192 @@ fn a_continue_link_s_fresh_retry_gets_its_own_prompt() {
         .unwrap()
         .starts_with(crate::compose::CONTINUED));
 }
+
+#[test]
+fn the_chains_check_judges_what_the_last_link_hands_over() {
+    // polish edits notes.md, then draft writes r.md: the chain's --check
+    // must see r.md (what the chain produced), not notes.md (its input).
+    let (ws, root) = fixture("final-check");
+    let cat = Catalog::load(&ws);
+    let chain = chain_of(&cat, "polish", &["draft"]);
+    let args = FlowArgs {
+        check: Some("grep -q drafted {{path}} && test \"$AUTO_TARGETS\" = {{files}}".into()),
+        ..args(&root, "r.md")
+    };
+    let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    assert!(out.ok, "{:?}", out.error);
+    let links = history::get(&ws.home, out.id.as_deref().unwrap())
+        .unwrap()
+        .chain;
+    assert_eq!(links[1].check_ok, Some(true));
+    // A failing chain check refuses the handover (it doesn't fail the
+    // flow): broken, so `auto resume --recheck` can judge a fix by hand.
+    let args = FlowArgs {
+        check: Some("grep -q approved {{path}}".into()),
+        ..args.clone()
+    };
+    let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    assert!(!out.ok);
+    let why = out.error.unwrap();
+    assert!(why.contains("handover check `grep -q approved"), "{why}");
+    assert!(why.contains("r.md"), "{why}");
+    let links = history::get(&ws.home, out.id.as_deref().unwrap())
+        .unwrap()
+        .chain;
+    assert_eq!(links[1].status, "broken");
+}
+
+/// A chain `draft → review` whose `review` link edits `r.md` in place and
+/// fails while `<root>/fail` exists; run once, so it is broken at link 2.
+/// Returns the home, its root and the broken run's id.
+fn broken_review(name: &str) -> (Workspace, PathBuf, String) {
+    let (mut ws, root) = fixture(name);
+    let r = root.display();
+    ws.config.custom_brands.push(CustomBrand {
+        id: "keep".into(),
+        binary: "sh".into(),
+        args: vec![
+            "-c".into(),
+            format!("cat > /dev/null; printf '%s\\n' \"$AUTO_TARGETS\" | while read f; do echo edited >> \"$f\"; done; test ! -e '{r}/fail'"),
+        ],
+        version_args: vec![],
+    });
+    ws.save().unwrap();
+    fs::write(
+        root.join("flows/review.json"),
+        r#"{"prompts":["p"],"brand":"keep","must_edit":true}"#,
+    )
+    .unwrap();
+    fs::write(root.join("fail"), "").unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = chain_of(&cat, "draft", &["review"]);
+    let first = execute(
+        &ws,
+        &cat,
+        &chain,
+        &args(&root, "r.md"),
+        Origin::Cli,
+        Start::default(),
+    )
+    .unwrap();
+    assert!(!first.ok);
+    let id = first.id.unwrap();
+    // Run where it is now (another test may move this process elsewhere).
+    history::annotate(&ws.home, &id, |r| r.cwd.clear());
+    (ws, root, id)
+}
+
+#[test]
+fn a_resume_it_would_refuse_touches_no_file() {
+    let (ws, root, id) = broken_review("refuse-early");
+    let out = root.join("work/r.md");
+    assert_eq!(fs::read_to_string(&out).unwrap(), "drafted\nedited\n");
+    // --raise-cost without a cap anywhere: refused before the restore.
+    let err = crate::resume::resume(
+        &ws,
+        crate::resume::ResumeOptions {
+            id: Some(id.clone()),
+            overrides: FlowArgs {
+                raise_cost: Some(1.0),
+                json: true,
+                ..FlowArgs::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("--raise-cost"), "{err:#}");
+    assert_eq!(
+        fs::read_to_string(&out).unwrap(),
+        "drafted\nedited\n",
+        "the link's input was restored though the resume was refused"
+    );
+    assert!(history::get(&ws.home, &id).unwrap().resumed_by.is_none());
+}
+
+#[test]
+fn a_second_resume_restores_from_its_own_copy() {
+    let (ws, root, first) = broken_review("restore-twice");
+    let out = root.join("work/r.md");
+    // The first resume restores r.md, review edits it and fails again.
+    assert!(resume_run(&ws, &first, None).is_err());
+    let second = history::get(&ws.home, &first).unwrap().resumed_by.unwrap();
+    history::annotate(&ws.home, &second, |r| r.cwd.clear());
+    assert_eq!(fs::read_to_string(&out).unwrap(), "drafted\nedited\n");
+    // The first run's history folder goes (pruned, say).
+    let old = history::runs_dir(&ws.home).join(format!("{first}{}", history::SNAPSHOT_SUFFIX));
+    fs::remove_dir_all(&old).unwrap();
+    // The second resume still restores what link 1 handed over.
+    fs::remove_file(root.join("fail")).unwrap();
+    resume_run(&ws, &second, None).unwrap();
+    assert_eq!(fs::read_to_string(&out).unwrap(), "drafted\nedited\n");
+    let snapshot = history::get(&ws.home, &second).unwrap().chain[0]
+        .snapshot
+        .clone()
+        .unwrap();
+    assert!(snapshot.contains(&second), "{snapshot}");
+}
+
+/// The cost cap each Claude step was given (`--max-budget-usd`), in order.
+#[cfg(unix)]
+fn step_caps(root: &std::path::Path) -> Vec<Option<String>> {
+    fs::read_to_string(root.join("calls.log"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            l.split("--max-budget-usd ")
+                .nth(1)
+                .map(|c| c.split(' ').next().unwrap_or_default().to_string())
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn each_link_keeps_its_own_cost_cap() {
+    let (ws, root) = claude_fixture("link-caps", r#"{"chain":["cheap","dear"]}"#);
+    fs::write(
+        root.join("flows/cheap.json"),
+        r#"{"prompts":["p"],"tools":["read"],"max_cost":0.5}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/dear.json"),
+        r#"{"prompts":["p"],"tools":["read"],"max_cost":5}"#,
+    )
+    .unwrap();
+    // No chain cap: each link has its own, not the smallest one's.
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    assert_eq!(
+        step_caps(&root),
+        [Some("0.5000".to_string()), Some("5.0000".to_string())]
+    );
+    // A chain cap: a link's own cap, but never more than what is left of it.
+    fs::remove_file(root.join("calls.log")).unwrap();
+    let cat = Catalog::load(&ws);
+    let chain = Chain::from_run(cat.flow("pair").unwrap(), &[]).unwrap();
+    let args = FlowArgs {
+        paths: vec![root.join("work/notes.md").display().to_string()],
+        max_cost: Some(1.0),
+        json: true,
+        ..FlowArgs::default()
+    };
+    let out = execute(&ws, &cat, &chain, &args, Origin::Cli, Start::default()).unwrap();
+    assert!(out.ok, "{:?}", out.error);
+    assert_eq!(
+        step_caps(&root),
+        [Some("0.5000".to_string()), Some("0.9900".to_string())]
+    );
+    // A link without a cap: the chain has none either, and that link runs
+    // uncapped, as it would on its own.
+    fs::write(
+        root.join("flows/dear.json"),
+        r#"{"prompts":["p"],"tools":["read"]}"#,
+    )
+    .unwrap();
+    fs::remove_file(root.join("calls.log")).unwrap();
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    assert_eq!(step_caps(&root), [Some("0.5000".to_string()), None]);
+}

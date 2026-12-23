@@ -280,3 +280,34 @@ pub fn snapshot_name(k: usize, file: &Path) -> String {
         .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
     format!("{k}-{name}")
 }
+
+/// Copy the handover snapshot of link `index` from an earlier run's folder
+/// (`from`) into this run's own. Only the snapshot's files (`<k>-<name>`);
+/// KAT's files are carried by [`super::findings`]. The new folder, or
+/// `None` when there was nothing to copy.
+pub fn carry_snapshot(home: &Path, chain_id: &str, index: usize, from: &Path) -> Option<String> {
+    let to = snapshot_dir(home, chain_id, index);
+    if to == from {
+        return Some(to.display().to_string());
+    }
+    let files: Vec<PathBuf> = fs::read_dir(from)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split_once('-'))
+                .is_some_and(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    fs::create_dir_all(&to).ok()?;
+    for f in &files {
+        fs::copy(f, to.join(f.file_name()?)).ok()?;
+    }
+    Some(to.display().to_string())
+}

@@ -92,7 +92,9 @@ pub struct Found {
 pub struct Text {
     pub norm: String,
     flat: String,
-    at: Vec<usize>,
+    /// Where each byte of `flat` is in `norm`: 4 bytes each, not 8, since a
+    /// text is at most [`MAX_READ`] (a large log costs half the memory).
+    at: Vec<u32>,
 }
 
 impl Text {
@@ -116,7 +118,7 @@ pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>)
 fn find_flat(
     norm: &str,
     flat: &str,
-    at_norm: &[usize],
+    at_norm: &[u32],
     exact: &str,
     prefix: Option<&str>,
     suffix: Option<&str>,
@@ -144,8 +146,8 @@ fn find_flat(
     } else {
         (narrowed, false)
     };
-    let at = at_norm[chosen[0]];
-    let end = at_norm[chosen[0] + needle.len() - 1] + 1;
+    let at = at_norm[chosen[0]] as usize;
+    let end = at_norm[chosen[0] + needle.len() - 1] as usize + 1;
     Some(Found {
         lines: (line_at(norm, at), line_at(norm, end.saturating_sub(1))),
         count: chosen.len(),
@@ -158,7 +160,9 @@ fn find_flat(
 /// already trimmed, so a blank line between two others must not leave two
 /// spaces a quote can't match). With it, where each of its bytes is in
 /// `norm`, for line numbers and spans.
-fn flatten(norm: &str) -> (String, Vec<usize>) {
+fn flatten(norm: &str) -> (String, Vec<u32>) {
+    // Offsets past u32 (a text over 4 GB, never read by the gate) saturate.
+    let off = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
     let mut flat = String::with_capacity(norm.len());
     let mut at = Vec::with_capacity(norm.len());
     let mut gap = false;
@@ -169,11 +173,11 @@ fn flatten(norm: &str) -> (String, Vec<usize>) {
         }
         if gap && !flat.is_empty() {
             flat.push(' ');
-            at.push(i - 1);
+            at.push(off(i - 1));
         }
         gap = false;
         flat.push(c);
-        at.extend(i..i + c.len_utf8());
+        at.extend((i..i + c.len_utf8()).map(off));
     }
     (flat, at)
 }

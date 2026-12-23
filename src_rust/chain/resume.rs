@@ -28,6 +28,8 @@ use crate::catalog::{Catalog, LinkSpec};
 use crate::cli::FlowArgs;
 use crate::config::{Autonomy, Workspace};
 use crate::dirspec::DirSpec;
+use crate::exec::report::UnitReport;
+use crate::exec::FailedOn;
 use crate::history::{self, ChainLink, FileStamp, Origin, RunRecord, Status};
 use crate::resume::{Lock, ResumeOptions};
 use crate::term;
@@ -97,9 +99,9 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
             index + 1
         );
     }
-    if o.recheck && record.chain[index].status != "broken" {
+    if o.recheck && !can_recheck(&ws, &record.chain[index]) {
         bail!(
-            "--recheck re-checks a refused handover, but link {} is {}",
+            "--recheck re-checks a refused handover, or a link whose agent did its work but failed its flow's check or the findings (KAT) gate; link {} is {} for another reason — resume without --recheck to run its agent again",
             index + 1,
             record.chain[index].status
         );
@@ -174,6 +176,42 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
         history::annotate(&ws.home, &id, |r| r.resumed_by = Some(new.clone()));
     }
     outcome.result()
+}
+
+/// Can `--recheck` judge this link again without its agent? A refused
+/// handover (`broken`), or a link that failed only on what a recheck runs
+/// again: its flow's own check, or the findings (KAT) gate.
+fn can_recheck(ws: &Workspace, link: &ChainLink) -> bool {
+    match link.status.as_str() {
+        "broken" => true,
+        "failed" => link
+            .run_id
+            .as_deref()
+            .and_then(|id| history::get(&ws.home, id))
+            .and_then(|run| run.units.into_iter().next())
+            .and_then(|u| serde_json::from_value::<UnitReport>(u).ok())
+            .is_some_and(|u| recheckable(&u)),
+        _ => false,
+    }
+}
+
+/// A link's unit whose agent did its work and that failed only on its
+/// flow's own check or on the findings (KAT) gate.
+pub(crate) fn recheckable(unit: &UnitReport) -> bool {
+    let Some(last) = unit.decisive_attempt() else {
+        return false;
+    };
+    if !last.read_only_changed.is_empty() {
+        return false;
+    }
+    match FailedOn::of(Some(unit)) {
+        FailedOn::Check => true,
+        FailedOn::Agent => last
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(crate::exec::FINDINGS_REFUSED)),
+        FailedOn::Outputs | FailedOn::Unchanged => false,
+    }
 }
 
 /// Chain runs a resume doesn't take: one still running, one that completed

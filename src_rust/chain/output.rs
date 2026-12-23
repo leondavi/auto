@@ -344,7 +344,13 @@ fn summary(r: &ChainReport) {
                 };
                 eprintln!("\n  fix it, then continue from link {n}{kept}:");
                 eprintln!("    {}", term::accent(cmd));
-                if link.status == "broken" {
+                let recheckable = link.status == "broken"
+                    || r.links[n - 1]
+                        .report
+                        .as_ref()
+                        .and_then(|rep| rep.units.first())
+                        .is_some_and(super::resume::recheckable);
+                if recheckable {
                     eprintln!("  {}", term::muted("or, if you fixed the files by hand, check them without re-running the agent:"));
                     eprintln!("    {}", term::accent(&format!("{cmd} --recheck")));
                 }
@@ -471,12 +477,29 @@ pub fn dry_run_json(
             links.push(serde_json::Value::Null);
             continue;
         };
-        // The run's own --check applies after the last link only.
-        let extra = (i + 1 == chain.links.len())
-            .then_some(args.check.as_deref())
-            .flatten();
-        let checks = exec::checks_of(flows[i].check.as_deref(), extra);
+        let checks = exec::checks_of(flows[i].check.as_deref(), None);
         let mut value = exec::dry_run_json(ws, plan, &checks)?;
+        // The run's own --check applies after the last link only, on what
+        // that link hands over (its placeholders filled in with those files).
+        if let Some(check) = (i + 1 == chain.links.len())
+            .then_some(args.check.as_deref())
+            .flatten()
+        {
+            let mut handed = plan.clone();
+            handed.targets = super::check::handover_of(plan);
+            if let Some(first) = handed.targets.first() {
+                handed
+                    .vars
+                    .insert("path".into(), first.display().to_string());
+            }
+            let rendered = exec::dry_run_json(ws, &handed, &[check.to_string()])?;
+            if let (Some(list), Some(c)) = (
+                value["checks"].as_array_mut(),
+                rendered["checks"].get(0).cloned(),
+            ) {
+                list.push(c);
+            }
+        }
         value["handover_check"] = serde_json::json!(link.check);
         value["kat"] = serde_json::json!(super::findings::budget(chain, flows, i));
         links.push(value);

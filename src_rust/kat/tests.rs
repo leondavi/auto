@@ -527,3 +527,69 @@ fn a_cut_list_names_what_it_lost() {
         "{notes:?}"
     );
 }
+
+#[test]
+fn a_delivered_section_never_exceeds_the_packets_budget() {
+    // Twenty quotes, each of whose lines changed since: the was/now pairs
+    // the gate kept no room for would push the section over its budget.
+    let long = |what: &str, i: usize| format!("{what} {i} {}", "y".repeat(150));
+    let claims: Vec<gate::CheckedClaim> = (0..20)
+        .map(|i| gate::CheckedClaim {
+            claim: format!("claim {i}"),
+            evidence: vec![gate::Checked {
+                path: "log.txt".into(),
+                file: "/nowhere/log.txt".into(),
+                exact: Some(format!("quoted text {i}")),
+                lines: Some((i + 1, i + 1)),
+                matches: 1,
+                quoted: long("was", i),
+                ..gate::Checked::default()
+            }],
+        })
+        .collect();
+    let a = gate::Admitted {
+        header: crate::catalog::header::KAT.into(),
+        verdict: "accepted".into(),
+        max_bytes: 4096,
+        summary: "Many lines changed.".into(),
+        claims,
+        ..gate::Admitted::default()
+    };
+    let verdicts: Vec<Vec<Verdict>> = (0..20)
+        .map(|i| {
+            vec![Verdict::Changed {
+                now: long("now", i),
+            }]
+        })
+        .collect();
+    let full = render::delivered_with(&a, &verdicts, Some(true), None);
+    assert!(
+        full.len() > 4096,
+        "the case must be over budget: {}",
+        full.len()
+    );
+    for from in [None, Some((1, "investigate"))] {
+        let text = render::delivered_within(&a, &verdicts, Some(true), None, from);
+        assert!(text.len() <= 4096, "{} > 4096:\n{text}", text.len());
+        // Still one fenced block, ending in its fence.
+        assert!(text.trim_end().ends_with("```"), "{text}");
+        assert!(text.contains("claim 0"));
+    }
+    // A section within budget is delivered whole.
+    let small = gate::Admitted {
+        claims: a.claims[..1].to_vec(),
+        ..a.clone()
+    };
+    assert_eq!(
+        render::delivered_within(&small, &verdicts[..1], Some(true), None, None),
+        render::delivered_with(&small, &verdicts[..1], Some(true), None)
+    );
+}
+
+#[test]
+fn the_producer_is_told_the_room_its_own_words_have() {
+    let text = render::producer(12 * 1024);
+    let room = 12 * 1024 - gate::framing_bytes();
+    assert!(text.contains(&gate::size(room)), "{text}");
+    assert!(gate::framing_bytes() > 0 && gate::framing_bytes() < 2048);
+}
