@@ -329,12 +329,20 @@ fn a_chain_run_is_capped_like_a_chain() {
         per_run_cap(&used)
     };
     let (a, b) = (flow(Some(1.0), false), flow(Some(0.5), false));
-    // A chain's own cap wins; without one, the strictest link's applies.
+    // A chain's own cap wins; without one, the links' caps add up, and a
+    // link with no cap leaves the chain uncapped.
     assert_eq!(
         cap_of(&[flow(Some(3.0), true), a.clone(), b.clone()]),
         Some(3.0)
     );
-    assert_eq!(cap_of(&[flow(None, true), a, b]), Some(0.5));
+    assert_eq!(cap_of(&[flow(None, true), a.clone(), b.clone()]), Some(1.5));
+    assert_eq!(
+        cap_of(&[flow(None, true), a.clone(), flow(None, false)]),
+        None
+    );
+    // `--then`: the flow itself is the first link.
+    assert_eq!(cap_of(&[a.clone(), b]), Some(1.5));
+    assert_eq!(cap_of(&[a]), Some(1.0));
     assert_eq!(cap_of(&[flow(None, false)]), None);
 }
 #[test]

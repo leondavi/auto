@@ -48,18 +48,22 @@ pub fn used<'a>(cat: &'a Catalog, flow: &'a Flow, then: &[String]) -> Vec<Used<'
     out
 }
 
-/// The cap one run may spend at most by the flows themselves: a chain's
-/// own `max_cost`, else the strictest of its links (as a chain run
-/// decides it), or the flow's own. The timer passes the lower of this
-/// and what is left of its own cap.
+/// The cap one run may spend at most by the flows themselves, decided as
+/// a chain run decides it (`chain::cost`): a chain's own `max_cost`, else
+/// the sum of its links' caps when every link has one (no cap when one
+/// has none), or the flow's own. The timer passes the lower of this and
+/// what is left of its own cap.
 pub fn per_run_cap(used: &[Used]) -> Option<f64> {
     let first = used.first()?.flow;
     if first.is_chain() && first.max_cost.is_some() {
         return first.max_cost;
     }
-    used.iter()
-        .filter_map(|u| u.flow.max_cost)
-        .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))))
+    // A chain file's links follow it; with `--then`, the flow is a link too.
+    let links = if first.is_chain() { &used[1..] } else { used };
+    if links.is_empty() {
+        return None;
+    }
+    links.iter().map(|u| u.flow.max_cost).sum()
 }
 
 /// Resolve `name` (and `then`) in `ws` now and lock what it uses.
