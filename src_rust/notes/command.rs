@@ -233,7 +233,7 @@ fn find<'r>(runs: &'r [RunHead], query: Option<&str>, any: bool) -> Result<&'r R
                     .collect();
                 if elsewhere.is_empty() {
                     bail!(
-                        "no run is running in this folder — pass a run id (see `auto dashboard`); to continue a run that stopped, use `auto resume ID --note \"…\"`"
+                        "no run is running in this folder — pass a run id (`auto runs --status running` lists them); to continue a run that stopped, use `auto resume ID --note \"…\"`"
                     );
                 }
                 bail!(
@@ -252,7 +252,14 @@ fn find<'r>(runs: &'r [RunHead], query: Option<&str>, any: bool) -> Result<&'r R
             ),
         };
     };
-    pick::by_query(runs, q)
+    pick::by_query(runs, q).map_err(|e| match e.downcast::<crate::term::Hinted>() {
+        // No run of that id: maybe it is the note's first word.
+        Ok(h) => crate::term::hinted(
+            &h.message,
+            &format!("`auto runs` lists run ids; if '{q}' is the start of your note, quote the note: auto note \"{q} …\""),
+        ),
+        Err(e) => e,
+    })
 }
 
 /// Running, and its process still there.
@@ -447,7 +454,7 @@ fn last_step_usage(home: &Path, r: &RunRecord) -> Option<Usage> {
 fn report_added(added: &Added, json_out: bool) -> Result<()> {
     let (r, note, how) = (&added.run, &added.note, &added.delivery);
     if json_out {
-        let v = json!({ "run": r.id, "note": note, "delivery": how });
+        let v = json!({ "kind": "note", "run": r.id, "note": note, "delivery": how });
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }
@@ -525,7 +532,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
     if json_out {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({ "run": r.id, "notes": notes }))?
+            serde_json::to_string_pretty(&json!({ "kind": "notes", "run": r.id, "notes": notes }))?
         );
         return Ok(());
     }

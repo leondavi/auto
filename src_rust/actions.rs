@@ -4,7 +4,7 @@
 //! into calls on the backbone modules and prints the result.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -84,9 +84,11 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         saved_chain: None,
     };
     let base = run_options(&args);
+    warn_ignored(&args, flow.max_cost.is_some());
 
     if args.dry_run {
-        let mut plan = compose::plan(ws, &cat, flow, &base)?;
+        let mut plan =
+            compose::plan(ws, &cat, flow, &base).map_err(|e| explain_missing(e, &args.paths))?;
         let fallback = exec::fallback_gaps(ws, &cat, flow, &base, &args.fallback);
         plan.warnings.extend(fallback);
         if args.json {
@@ -99,6 +101,9 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     }
 
     exec::check_depth()?;
+    // What the command line must give (a target, a variable) is checked
+    // before the run is recorded: a mistake there is no failed run.
+    compose::plan(ws, &cat, flow, &base).map_err(|e| explain_missing(e, &args.paths))?;
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     // What the end of the run needs, before `args` is taken apart.
     let ending = FlowArgs {
@@ -174,6 +179,34 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     conclude(report, recorder.as_ref(), flow, &ending)
 }
 
+/// Options given that do nothing in this run: say so instead of ignoring
+/// them silently.
+fn warn_ignored(args: &FlowArgs, flow_cap: bool) {
+    if args.jobs.is_some_and(|j| j > 1) && !args.per_unit() {
+        term::warn("--jobs does nothing without --each or --batch: this is one run (add --each to run one per file)");
+    }
+    if args.raise_cost.is_some() && args.max_cost.is_none() && !flow_cap {
+        term::warn("--raise-cost does nothing without a cap: add --max-cost USD");
+    }
+}
+
+/// A missing target when `--path` was given means its patterns matched
+/// nothing: say that, not "pass --path".
+pub fn explain_missing(err: anyhow::Error, paths: &[String]) -> anyhow::Error {
+    let no_target = matches!(
+        err.downcast_ref::<compose::Missing>(),
+        Some(compose::Missing::Target { .. })
+    );
+    if no_target && !paths.is_empty() {
+        let given: Vec<String> = paths.iter().map(|p| format!("'{p}'")).collect();
+        return term::hinted(
+            &format!("--path {} matched no files", given.join(", ")),
+            "check the path or glob from this folder (quote globs: -p 'docs/*.md')",
+        );
+    }
+    err
+}
+
 /// The end of a flow run (or a resumed one): print the report, write the
 /// report files, say how to continue a failed run, and fail the command
 /// when any unit failed.
@@ -197,7 +230,7 @@ pub fn conclude(
         report.resume = report.run_id.as_ref().map(|id| format!("auto resume {id}"));
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        term::json(&report)?;
     } else {
         report.print_summary();
         undelivered_notes(&report);
@@ -367,7 +400,7 @@ pub fn compare(
         rec.complete(failed.is_empty(), error, serde_json::to_value(&cmp).ok());
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&cmp)?);
+        term::json(&cmp)?;
     } else {
         cmp.print();
     }
@@ -386,6 +419,26 @@ pub fn compare(
     written
 }
 
+/// The `auto export` command that rewrites what `--check` found stale:
+/// the same flows, agents and place, with `--force`.
+fn refresh_command(flows: &[String], opts: &ExportOptions) -> String {
+    let mut line = String::from("auto export");
+    for f in flows {
+        line.push(' ');
+        line.push_str(f);
+    }
+    if !(opts.brands.len() == 1 && opts.brands[0] == "all") {
+        line.push_str(&format!(" --to {}", opts.brands.join(",")));
+    }
+    if opts.user {
+        line.push_str(" --user");
+    } else if std::env::current_dir().ok().as_deref() != Some(opts.out.as_path()) {
+        line.push_str(&format!(" --out {}", opts.out.display()));
+    }
+    line.push_str(" --force");
+    line
+}
+
 /// `auto export`.
 pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool) -> Result<()> {
     let written = export::export(ws, flows, &opts)?;
@@ -396,18 +449,26 @@ pub fn export(ws: &Workspace, flows: &[String], opts: ExportOptions, json: bool)
             .cloned()
             .collect();
         if json {
-            println!("{}", serde_json::to_string_pretty(&written)?);
+            term::json(&written)?;
         } else {
             export::print(&stale, false);
         }
         if !stale.is_empty() {
-            bail!("{} exported file(s) are missing or out of date — run `auto export --force` to refresh them", stale.len());
+            return Err(term::hinted(
+                &format!(
+                    "{} exported file(s) are missing or out of date",
+                    stale.len()
+                ),
+                &format!("refresh them: {}", refresh_command(flows, &opts)),
+            ));
         }
-        term::success("exported commands and skills are up to date");
+        if !json {
+            term::success("exported commands and skills are up to date");
+        }
         return Ok(());
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&written)?);
+        term::json(&written)?;
     } else {
         export::print(&written, opts.dry_run);
         if !opts.dry_run {
@@ -473,7 +534,25 @@ pub fn create(
     let place = place::from_arg(ws, to)?;
     let brand = brand.map_or_else(|| ws.config.default_brand.clone(), str::to_string);
     crate::commands::check_brand(ws, Some(&brand))?;
-    let interactive = io::stdin().is_terminal();
+    // Everything that can be refused before the agent drafts (and is paid).
+    if let Some(n) = name {
+        if !authoring::valid_name(n) {
+            bail!("--name '{n}': use only a-z, 0-9, _ or - in flow names");
+        }
+        if let Some(why) = authoring::reserved(n) {
+            bail!("--name {why}");
+        }
+        if Catalog::load(ws).flow(n).is_some() {
+            bail!("--name: a flow named '{n}' already exists");
+        }
+    }
+    let interactive = term::interactive();
+    if !yes && !interactive {
+        return Err(term::hinted(
+            "`auto create` asks you to approve the draft, and there is no terminal to ask in (nothing was drafted)",
+            "run it in a terminal, or pass --yes to save the draft without asking",
+        ));
+    }
     let mut feedback: Option<String> = None;
     let mut previous: Option<Proposal> = None;
     loop {
@@ -501,12 +580,12 @@ pub fn create(
         }
         if yes {
             if !issues.is_empty() {
-                bail!("the proposal has problems; run without --yes to revise it");
+                return Err(term::hinted(
+                    &format!("the draft can't be saved: {}", issues.join("; ")),
+                    "run `auto create` again with a clearer description or --name, or run it in a terminal without --yes to revise the draft",
+                ));
             }
             return save(ws, &proposal, &place);
-        }
-        if !interactive {
-            bail!("approval needed — run in a terminal, or pass --yes to save without asking");
         }
         let choice = ask(if issues.is_empty() {
             "Save it? [y]es · [r]evise · [n]o"
@@ -586,8 +665,8 @@ fn show_proposal(place: &Place, p: &Proposal) {
 }
 
 fn ask(question: &str) -> Result<String> {
-    print!("\n{} {question} ", term::accent("?"));
-    io::stdout().flush()?;
+    eprint!("\n{} {question} ", term::accent("?"));
+    io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;
     Ok(answer.trim().to_lowercase())

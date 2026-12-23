@@ -33,6 +33,14 @@ pub fn drive(ws: &Workspace, d: HandoverDrive) -> Result<()> {
     if !git::is_repo(&repo) {
         bail!("agent handover works inside a git repository");
     }
+    // Without --task the target opens interactively, on this terminal:
+    // with none (an agent's shell, a script), say so before anything runs.
+    if d.task.is_none() && !term::interactive() {
+        return Err(term::hinted(
+            "without --task the target agent opens interactively, and there is no terminal here",
+            "add --task \"<the next step>\" to run the target headless (it reports back when it is done)",
+        ));
+    }
     // Check every agent named before anything is created.
     for b in [d.to.as_deref(), d.writer.as_deref()].into_iter().flatten() {
         crate::commands::check_brand(ws, Some(b))?;

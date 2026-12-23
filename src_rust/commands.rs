@@ -1,8 +1,6 @@
 //! Implementations of the plain (non-UI) commands: list, show, scan,
 //! config and init. Each prints styled output via [`crate::term`].
 
-use std::io::{self, BufRead, IsTerminal, Write};
-
 use anyhow::{bail, Result};
 
 use crate::brands;
@@ -55,6 +53,7 @@ pub fn list_json(ws: &Workspace, what: ListWhat) -> Result<()> {
     let cat = Catalog::load(ws);
     let show = |w: ListWhat| what == ListWhat::All || what == w;
     let mut out = serde_json::Map::new();
+    out.insert("kind".into(), serde_json::json!("catalog"));
     out.insert(
         "home".into(),
         serde_json::json!(ws.home.display().to_string()),
@@ -131,7 +130,7 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
     let mut v = serde_json::json!({
         "name": f.name,
         "description": f.description,
-        "command": format!("auto {} --path <file>", f.name),
+        "command": run_line(f, cat),
         "prompts": f.prompts.iter().map(|p| p.label()).collect::<Vec<_>>(),
         "skills": f.skills,
         "files": f.files,
@@ -175,6 +174,29 @@ fn flow_json(f: &Flow, full: bool, cat: &Catalog) -> serde_json::Value {
         v["skill_texts"] = serde_json::Value::Array(skills);
     }
     v
+}
+
+/// The command line that runs `f`: `auto run <name>` when the name is
+/// also a built-in command, its required variables, and `--path` when its
+/// prompts need a target it doesn't have by default.
+fn run_line(f: &Flow, cat: &Catalog) -> String {
+    let mut line = crate::cli::run_command(&f.name);
+    let required: Vec<String> = if f.is_chain() {
+        crate::chain::required_vars(f, cat)
+    } else {
+        f.vars
+            .iter()
+            .filter(|v| v.required && v.default.is_none())
+            .map(|v| v.name.clone())
+            .collect()
+    };
+    if f.files.is_empty() {
+        line.push_str(" --path <file>");
+    }
+    for v in required {
+        line.push_str(&format!(" --var {v}=<{v}>"));
+    }
+    line
 }
 
 /// `auto show <flow>`
@@ -410,7 +432,11 @@ pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
 pub fn config(ws: &mut Workspace, action: Option<ConfigAction>) -> Result<()> {
     match action.unwrap_or(ConfigAction::Show) {
         ConfigAction::Show => {
-            term::dim(&format!("# {}", ws.config_path().display()));
+            // The path on stderr: stdout is the JSON alone (`| jq` works).
+            eprintln!(
+                "{}",
+                term::muted(&format!("# {}", ws.config_path().display()))
+            );
             println!("{}", serde_json::to_string_pretty(&ws.config)?);
         }
         ConfigAction::Path => println!("{}", ws.config_path().display()),
@@ -474,16 +500,10 @@ pub fn init(ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
-/// Ask a yes/no question on the terminal. Non-interactive stdin answers no.
+/// Ask a yes/no question on the terminal (on stderr, so stdout stays
+/// clean for JSON). Without a terminal: an error naming `--yes`.
 pub fn confirm(question: &str) -> Result<bool> {
-    if !io::stdin().is_terminal() {
-        bail!("refusing to continue without confirmation (pass --yes)");
-    }
-    print!("{} {} [y/N] ", term::accent("?"), question);
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    io::stdin().lock().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    term::confirm(question, "--yes")
 }
 
 /// `auto show <chain>`: its links, what each hands over, and its checks.

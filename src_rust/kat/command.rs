@@ -35,7 +35,11 @@ pub fn check(file: &Path, roots: &[PathBuf], max_bytes: Option<usize>, json: boo
     match gate::admit(&raw, &ctx) {
         Ok(admitted) => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&admitted)?);
+                let mut v = serde_json::to_value(&admitted)?;
+                if let Some(map) = v.as_object_mut() {
+                    map.shift_insert(0, "kind".into(), json!("kat_check"));
+                }
+                term::json(&v)?;
             } else {
                 print_admitted(&admitted, &[]);
             }
@@ -43,9 +47,8 @@ pub fn check(file: &Path, roots: &[PathBuf], max_bytes: Option<usize>, json: boo
         }
         Err(refused) => {
             if json {
-                let out =
-                    json!({"verdict": "refused", "reason": refused.reason, "notes": refused.notes});
-                println!("{}", serde_json::to_string_pretty(&out)?);
+                let out = json!({"kind": "kat_check", "verdict": "refused", "reason": refused.reason, "notes": refused.notes});
+                term::json(&out)?;
             } else {
                 println!(
                     "{} kat/1 refused: {}",

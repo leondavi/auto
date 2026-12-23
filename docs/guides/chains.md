@@ -251,7 +251,7 @@ Spend is counted once, from the flow runs themselves.
 `--json` prints a chain report with the same shape as a flow report (`ok`, `totals`), plus:
 
 - `kind: "chain"`;
-- `chain_id`;
+- `id` (also as `chain_id`, its older name);
 - `broken_at`, `reason` and `resume`;
 - `links`: each link's status, the files it handed over, its problems, and its own flow report.
 

@@ -27,7 +27,7 @@ A failed run ends by saying how to continue:
     auto resume 20261203-141502-3301122-8a1f --recheck
 ```
 
-`--json` and `--report` carry the same thing as `run_id` and `resume`, so an agent or a CI job can act on it.
+`--json` and `--report` carry the same thing as `id` and `resume`, so an agent or a CI job can act on it. `auto runs --status error` lists the failed runs with their ids, and `auto resume <id> --dry-run --json` says what a resume would keep and run again (`kind: "resume_dry_run"`).
 
 In `auto ui`, the **Runs** tab lists every run with why it failed (a failed check's first failing line, and its saved output: `e` opens it); `enter` on a failed run offers the ways below as buttons: resume, with a note, recheck, or continue the conversations.
 

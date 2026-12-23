@@ -142,7 +142,7 @@ pub fn check(
         let mut v = summary(&st, &repo);
         v["ok"] = json!(ok);
         v["recorded"] = json!(recorded);
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
     } else {
         println!(
             "{} handover {} · {}",

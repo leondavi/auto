@@ -193,7 +193,7 @@ pub(crate) fn find<'r>(records: &'r [RunHead], query: Option<&str>) -> Result<&'
             .map(|r| format!("  auto resume {}   ({} in {})", r.id, r.flow, r.cwd))
             .collect();
         if elsewhere.is_empty() {
-            bail!("no failed or interrupted run to resume here (see `auto dashboard`, or pass a run id)");
+            bail!("no failed or interrupted run to resume here (`auto runs --status error` lists them; pass a run id)");
         }
         bail!(
             "no failed or interrupted run was started in {} — runs from other folders are resumed only by their id:\n{}",

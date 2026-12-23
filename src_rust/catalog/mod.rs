@@ -104,10 +104,19 @@ impl Catalog {
         if let Some(flow) = self.flow(name) {
             return Ok(flow);
         }
+        if let Some(issue) = self.issue_for(name) {
+            return Err(crate::term::hinted(
+                &format!("flow '{name}' can't be loaded: {}", issue.message),
+                &format!("fix the file, then check it with `auto show {name}`"),
+            ));
+        }
         let names: Vec<&str> = self.flows.iter().map(|f| f.name.as_str()).collect();
         match closest(name, &names) {
             Some(hint) => bail!("no flow named '{name}' — did you mean '{hint}'?"),
-            None => bail!("no flow named '{name}' (run `auto list` to see available flows)"),
+            None => Err(crate::term::hinted(
+                &format!("no flow named '{name}'"),
+                "run `auto list` to see the flows (`auto list --json` for agents)",
+            )),
         }
     }
 
@@ -208,6 +217,19 @@ impl Catalog {
                 Err(e) => self.issue(&file, e.to_string()),
             }
         }
+    }
+
+    /// The load problem of a flow file named `<name>.json`, if it was
+    /// skipped (it doesn't parse, or its name is unsafe).
+    pub fn issue_for(&self, name: &str) -> Option<&LoadIssue> {
+        self.issues.iter().find(|i| {
+            i.path.extension().is_some_and(|e| e == "json")
+                && i.path.file_stem().is_some_and(|s| s == name)
+                && i.path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|d| d != "prompts" && d != "skills")
+        })
     }
 
     fn issue(&mut self, path: &Path, message: String) {

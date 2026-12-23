@@ -1191,7 +1191,9 @@ pub fn resumable_runs(home: &Path) -> Vec<RunRecord> {
     })
 }
 
-/// Every recorded run, newest first, with its effective status.
+/// Every recorded run, newest first, with its effective status (listings
+/// read the light [`pick::heads`] instead).
+#[cfg(test)]
 pub fn all_runs(home: &Path) -> Vec<RunRecord> {
     runs_where(home, |_| true)
 }

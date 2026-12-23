@@ -43,6 +43,7 @@ mod ids;
 mod kat;
 mod notes;
 mod resume;
+mod runs;
 mod scaffold;
 mod scan;
 mod settings;
@@ -67,14 +68,65 @@ fn main() -> ExitCode {
         return code;
     }
     quiet_on_closed_output();
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| usage_error(e));
+    let json = cli.wants_json();
     match dispatch(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            term::error(&format!("{err:#}"));
+            report_error(&err, json);
             ExitCode::FAILURE
         }
     }
+}
+
+/// An error, for people on stderr (with its hint on the next line) and,
+/// when the command was asked for JSON and printed none yet, as one
+/// `{"kind": "error", "error": …, "hint": …}` object on stdout. The exit
+/// status stays 1 either way.
+fn report_error(err: &anyhow::Error, json: bool) {
+    let hint = term::hint_of(err);
+    term::error(&format!("{err:#}"));
+    if let Some(h) = &hint {
+        term::hint(h);
+    }
+    if json && !term::json_printed() {
+        let v = serde_json::json!({
+            "kind": "error",
+            "error": format!("{err:#}"),
+            "hint": hint,
+            "exit": 1,
+        });
+        let _ = term::json(&v);
+    }
+}
+
+/// A command line clap can't parse (exit 2, its message on stderr). Asked
+/// for `--json`, stdout also gets one `{"kind": "error", "exit": 2, …}`
+/// object, so a parser never meets an empty stdout. Help and version
+/// requests aren't errors.
+fn usage_error(e: clap::Error) -> ! {
+    use clap::error::ErrorKind;
+    let json = std::env::args()
+        .take_while(|a| a != "--")
+        .any(|a| a == "--json");
+    let shown = matches!(
+        e.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    if json && !shown {
+        let text = e.render().to_string();
+        let first = text.lines().next().unwrap_or("").trim();
+        let message = first.strip_prefix("error: ").unwrap_or(first);
+        let _ = term::json(&serde_json::json!({
+            "kind": "error",
+            "error": message,
+            "hint": "the command line didn't parse: see `auto <command> --help`",
+            "exit": 2,
+        }));
+    }
+    e.exit()
 }
 
 /// Exit code of a process whose reader went away (128 + SIGPIPE), what
@@ -107,7 +159,29 @@ fn output_closed(info: &std::panic::PanicHookInfo) -> bool {
     msg.starts_with("failed printing to stdout") || msg.starts_with("failed printing to stderr")
 }
 
-fn dispatch(cli: Cli) -> Result<()> {
+fn dispatch(mut cli: Cli) -> Result<()> {
+    let json = cli.wants_json();
+    // `auto <flow> …` is parsed here, before anything is loaded, so that
+    // `--home` after the flow name picks the home everything below uses.
+    let external = match &cli.command {
+        Some(Command::Flow(raw)) => {
+            let parsed = ExternalFlow::try_parse_from(raw).unwrap_or_else(|e| usage_error(e));
+            if parsed.home.is_some() {
+                cli.home = parsed.home.clone();
+            }
+            Some(parsed)
+        }
+        _ => None,
+    };
+    if let Some(home) = cli.home.as_deref() {
+        let personal = config::default_user_home().is_some_and(|u| u == home);
+        if !home.exists() && !personal && !creates_home_dir(&cli) {
+            term::warn(&format!(
+                "--home {} does not exist: using defaults (and any flows in your user home)",
+                home.display()
+            ));
+        }
+    }
     // A config that does not parse must not lock the user out of the
     // commands that fix it: `config reset`, `config path`, and the UI.
     let (mut ws, load_error) = Workspace::load_or_defaults(cli.home.as_deref());
@@ -128,27 +202,23 @@ fn dispatch(cli: Cli) -> Result<()> {
             "{err:#} — using defaults until it is fixed or reset"
         ));
     }
-    // Commands that never read flows must not create ~/.auto as a side effect.
-    // Commands that never read flows don't create ~/.auto; the UI asks the
-    // user first (see ui::app).
-    let needs_home = !cli.scan
-        && !cli.ui
-        && !matches!(
-            cli.command,
-            Some(Command::Guide)
-                | Some(Command::Scan { .. })
-                | Some(Command::Ui)
-                | Some(Command::Dashboard { .. })
+    // The personal home (~/.auto, with starter flows) is created only by
+    // commands a person uses to get going; read-only and agent-facing
+    // commands, and anything asked for JSON, never create it. The UI asks
+    // first (see ui::app). The welcome goes to stderr.
+    if !json && seeds_home(&cli) && scaffold::ensure_user_home(&mut ws)? {
+        eprintln!(
+            "{} welcome! created {} with three starter flows — yours to edit",
+            term::green("✓"),
+            ws.home.display()
         );
-    if needs_home && scaffold::ensure_user_home(&mut ws)? {
-        term::success(&format!(
-            "welcome! created {} with three starter flows — yours to edit",
-            ws.home.display()
-        ));
-        term::dim(&format!(
-            "  Remove it any time (`rm -rf {}`); repositories can carry their own home with an auto.config.json.",
-            ws.home.display()
-        ));
+        eprintln!(
+            "{}",
+            term::muted(&format!(
+                "  Remove it any time (`rm -rf {}`); repositories can carry their own home with an auto.config.json.",
+                ws.home.display()
+            ))
+        );
     }
 
     if cli.scan {
@@ -222,6 +292,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                     handover::new(&ws, to.as_deref(), since.as_deref(), json).map(|_| ())
                 }
                 Some(H::Check {
+                    name,
                     id,
                     stage,
                     run,
@@ -236,14 +307,26 @@ fn dispatch(cli: Cli) -> Result<()> {
                         require_commit,
                         required: vec![],
                     };
+                    let id = name.or(id);
                     handover::check(&ws, id.as_deref(), stage.as_deref(), &opts, waive, json)
                         .map(|_| ())
                 }
-                Some(H::Status { id, all, json }) => handover::status(id.as_deref(), all, json),
-                Some(H::Next { id, side, json }) => {
-                    handover::next(id.as_deref(), side.as_deref(), json)
+                Some(H::Status {
+                    name,
+                    id,
+                    all,
+                    json,
+                }) => handover::status(name.or(id).as_deref(), all, json),
+                Some(H::Next {
+                    name,
+                    id,
+                    side,
+                    json,
+                }) => handover::next(name.or(id).as_deref(), side.as_deref(), json),
+                Some(H::Cancel { name, id }) => {
+                    let id = name.or(id).expect("clap requires one");
+                    handover::cancel(&ws, &id)
                 }
-                Some(H::Cancel { id }) => handover::cancel(&ws, &id),
                 Some(H::Detach { name, log, command }) => {
                     print!(
                         "{}",
@@ -315,10 +398,22 @@ fn dispatch(cli: Cli) -> Result<()> {
                 _ if status => How::Status,
                 _ if background => How::Background,
                 _ if foreground => How::Foreground,
+                _ if !term::interactive() => {
+                    return Err(term::hinted(
+                        "`auto dashboard` serves until it is stopped, and there is no terminal to ask whether to run it in the background",
+                        "pass --background (returns at once, serves up to 4 hours; stop it with `auto dashboard --stop`) or --foreground (serves here until killed)",
+                    ));
+                }
                 _ => How::Ask,
             };
             dashboard::background::command(&ws, how, port, !no_open)
         }
+        Some(Command::Runs {
+            here,
+            status,
+            limit,
+            json,
+        }) => runs::list(&ws, here, status, limit, json),
         Some(Command::Scan { apply }) => commands::scan(&mut ws, apply),
         Some(Command::Ui) => open_ui(ws),
         Some(Command::Config { action }) => commands::config(&mut ws, action),
@@ -414,15 +509,93 @@ fn dispatch(cli: Cli) -> Result<()> {
                 markdown.as_deref(),
             )
         }
-        Some(Command::Flow(raw)) => {
-            let parsed = ExternalFlow::try_parse_from(raw).unwrap_or_else(|e| e.exit());
-            // `--home` may also follow the flow name: `auto <flow> --home DIR`.
-            if let Some(home) = parsed.home.as_deref() {
-                ws = Workspace::load(Some(home))?;
+        Some(Command::Flow(_)) => {
+            let parsed = external.expect("parsed above");
+            refuse_command_typo(&ws, &parsed.flow)?;
+            if let Some(word) = parsed.stray.first() {
+                return Err(term::hinted(
+                    &format!("unexpected word '{word}' after the flow name"),
+                    &format!(
+                        "targets go after -p: {} -p {word}{}",
+                        cli::run_command(&parsed.flow),
+                        if parsed.stray.len() > 1 {
+                            " -p …"
+                        } else {
+                            ""
+                        }
+                    ),
+                ));
             }
             run_or_time(&ws, &parsed.flow, parsed.args, parsed.timer)
         }
     }
+}
+
+/// Commands that create the personal home (`~/.auto` with its starter
+/// flows) when it doesn't exist yet: the ones a person starts with, and
+/// the ones that write flows. Never with `--json` (see `dispatch`).
+fn seeds_home(cli: &Cli) -> bool {
+    if cli.scan || cli.ui {
+        return false;
+    }
+    if cli.list {
+        return true;
+    }
+    matches!(
+        cli.command,
+        None | Some(
+            Command::List { .. }
+                | Command::Show { .. }
+                | Command::Run { .. }
+                | Command::Flow(_)
+                | Command::Init
+                | Command::Create { .. }
+                | Command::New { .. }
+                | Command::Export { .. }
+                | Command::Teach { .. }
+                | Command::Compare { .. }
+        )
+    )
+}
+
+/// Commands for which a `--home` folder that doesn't exist yet is normal
+/// (they create it).
+fn creates_home_dir(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Some(Command::Init | Command::New { .. } | Command::Create { .. })
+            | Some(Command::Config {
+                action: Some(ConfigAction::Set { .. } | ConfigAction::Reset { .. })
+            })
+    )
+}
+
+/// `auto lsit`: no flow of that name, but close to a command. Say so,
+/// instead of only "no flow named 'lsit'".
+fn refuse_command_typo(ws: &Workspace, name: &str) -> Result<()> {
+    let cat = catalog::Catalog::load(ws);
+    if cat.flow(name).is_some() || cat.issue_for(name).is_some() {
+        return Ok(());
+    }
+    // A flow close to the name gets the flow's "did you mean" instead.
+    let flows: Vec<&str> = cat.flows.iter().map(|f| f.name.as_str()).collect();
+    if catalog::closest(name, &flows).is_some() {
+        return Ok(());
+    }
+    // Commands that start with the same letter: a slip, not another word.
+    let builtins = cli::builtin_names();
+    let names: Vec<&str> = builtins
+        .iter()
+        .map(String::as_str)
+        .filter(|c| c.chars().next() == name.chars().next())
+        .collect();
+    if let Some(cmd) = catalog::closest(name, &names) {
+        return Err(term::hinted(
+            &format!("no flow named '{name}', and no such command"),
+            &format!("did you mean `auto {cmd}`? (`auto --help` lists the commands, `auto list` the flows)"),
+        ));
+    }
+    Ok(())
 }
 
 /// `auto <flow> …`: one run, or a timer when `--every`/`--delay` is given.

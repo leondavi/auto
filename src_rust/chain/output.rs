@@ -265,7 +265,7 @@ impl Printer {
     /// The final summary, and the report files.
     pub fn finish(&self, r: &ChainReport, args: &FlowArgs) -> Result<()> {
         if args.json {
-            println!("{}", serde_json::to_string_pretty(r)?);
+            term::json(r)?;
         } else {
             summary(r);
         }

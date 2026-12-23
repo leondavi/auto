@@ -205,6 +205,12 @@ pub enum Command {
     /// the link that broke. Without an id: the newest unfinished run started
     /// in this folder (or a folder inside it); a run from another folder
     /// needs its id.
+    #[command(
+        mut_arg("paths", |a| a.hide(true)),
+        mut_arg("each", |a| a.hide(true)),
+        mut_arg("batch", |a| a.hide(true)),
+        mut_arg("then", |a| a.hide(true))
+    )]
     Resume {
         /// The run's id (or a unique start or end of it).
         id: Option<String>,
@@ -230,6 +236,26 @@ pub enum Command {
         /// --var, --max-cost …); the rest come from the original run.
         #[command(flatten)]
         overrides: FlowArgs,
+    },
+    /// List recorded runs, newest first: id, flow, status, when, where and
+    /// cost. Use an id with `auto resume`, `auto note` or the dashboard.
+    #[command(after_help = "Examples:\n  \
+        auto runs\n  \
+        auto runs --here --status error\n  \
+        auto runs --json --limit 5")]
+    Runs {
+        /// Only runs started in this folder (or a folder inside it).
+        #[arg(long)]
+        here: bool,
+        /// Only runs with this status.
+        #[arg(long, value_enum, value_name = "STATUS")]
+        status: Option<RunStatus>,
+        /// At most this many runs (default 20; 0 = all).
+        #[arg(long, value_name = "N", default_value_t = 20)]
+        limit: usize,
+        /// Print JSON (`kind: "runs"`).
+        #[arg(long)]
+        json: bool,
     },
     /// Add a note to a run in progress: guidance the agent gets while it
     /// works. Soft (the default): after its next tool call. --now: its next
@@ -348,6 +374,15 @@ pub enum Command {
     Flow(Vec<String>),
 }
 
+/// A run's status, for `auto runs --status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RunStatus {
+    Running,
+    Done,
+    Error,
+    Interrupted,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ListWhat {
     All,
@@ -438,6 +473,7 @@ pub enum TimerCmd {
         /// each flow).
         #[arg(long)]
         ended: bool,
+        /// Print JSON (`kind: "timer_status"`).
         #[arg(long)]
         json: bool,
     },
@@ -445,6 +481,7 @@ pub enum TimerCmd {
     Show {
         /// The timer's id (or a unique start or end of it).
         id: String,
+        /// Print the timer's record as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -464,6 +501,7 @@ pub enum TimerCmd {
         /// Give up after this many seconds.
         #[arg(long, value_name = "SECS")]
         timeout: Option<u64>,
+        /// Print JSON (`kind: "timer_wait"`, with `exit`, `new_runs`, `seen`).
         #[arg(long)]
         json: bool,
     },
@@ -474,6 +512,7 @@ pub enum TimerCmd {
         /// Interrupt the run in progress (it can be resumed with `auto resume`).
         #[arg(long)]
         now: bool,
+        /// Print the timer's summary as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -481,12 +520,14 @@ pub enum TimerCmd {
     /// is resumed. Its lifetime keeps counting. Same permission as stop.
     Pause {
         id: String,
+        /// Print the timer's summary as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Resume a paused timer (a run due meanwhile starts at once).
     Resume {
         id: String,
+        /// Print the timer's summary as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -498,6 +539,7 @@ pub enum TimerCmd {
         /// Interrupt runs in progress.
         #[arg(long)]
         now: bool,
+        /// Print JSON (`kind: "flush"`).
         #[arg(long)]
         json: bool,
     },
@@ -517,12 +559,17 @@ pub enum HandoverCmd {
         /// Compare the work against this commit (where you started).
         #[arg(long, value_name = "SHA")]
         since: Option<String>,
+        /// Print the handover's summary as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Validate the current stage; passing releases (source) or accepts (target).
     Check {
-        #[arg(long)]
+        /// The handover's short name or id (default: the open one here).
+        #[arg(value_name = "ID")]
+        name: Option<String>,
+        /// Same as the positional ID.
+        #[arg(long, conflicts_with = "name")]
         id: Option<String>,
         /// released or accepted (default: the next one).
         #[arg(long)]
@@ -539,30 +586,49 @@ pub enum HandoverCmd {
         /// Settle open questions without answers (a person's decision).
         #[arg(long)]
         waive: bool,
+        /// Print the handover's summary as JSON (with `ok`).
         #[arg(long)]
         json: bool,
     },
     /// Show every step of a handover (or all handovers here).
     Status {
-        #[arg(long)]
+        /// The handover's short name or id (default: the open one here).
+        #[arg(value_name = "ID")]
+        name: Option<String>,
+        /// Same as the positional ID.
+        #[arg(long, conflicts_with = "name")]
         id: Option<String>,
+        /// Every handover in this repository.
         #[arg(long)]
         all: bool,
+        /// Print JSON (a list of handover summaries).
         #[arg(long)]
         json: bool,
     },
     /// Print what to do next — for the agent or person running it.
     Next {
-        #[arg(long)]
+        /// The handover's short name or id (default: the open one here).
+        #[arg(value_name = "ID")]
+        name: Option<String>,
+        /// Same as the positional ID.
+        #[arg(long, conflicts_with = "name")]
         id: Option<String>,
         /// source or target (default: decided by the stage).
         #[arg(long = "as", value_name = "SIDE")]
         side: Option<String>,
+        /// Print JSON (`id`, `stage`, `role`, `steps`).
         #[arg(long)]
         json: bool,
     },
     /// Cancel a handover.
-    Cancel { id: String },
+    Cancel {
+        /// The handover's short name or id.
+        #[arg(value_name = "ID", required_unless_present = "id")]
+        name: Option<String>,
+        /// Same as the positional ID.
+        #[arg(long, conflicts_with = "name")]
+        id: Option<String>,
+    },
     /// Start a long job detached from your session, so it survives the
     /// handover. Prints the block for the brief.
     Detach {
@@ -635,8 +701,9 @@ pub struct FlowArgs {
     #[arg(short, long)]
     pub model: Option<String>,
 
-    /// How much the agent may do without asking.
-    #[arg(long, value_parser = parse_autonomy)]
+    /// How much the agent may do without asking: plan (read-only), edits
+    /// (the default) or full (any tool).
+    #[arg(long, value_name = "plan|edits|full", value_parser = parse_autonomy)]
     pub autonomy: Option<Autonomy>,
 
     /// Extra instruction appended to the prompt.
@@ -807,11 +874,27 @@ impl TimerArgs {
     }
 }
 
-/// Parser used for `auto <flow> ...` (the external-subcommand form).
+// The parser of `auto <flow> …`, the external-subcommand form. Its doc
+// text is the help users see, so it is set with `about` below.
 #[derive(Debug, Parser)]
-#[command(name = "auto <flow>", no_binary_name = true)]
+#[command(
+    name = "auto",
+    no_binary_name = true,
+    about = "Run a flow: its prompts and skills, handed to an agent CLI, on the targets you give.",
+    override_usage = "auto <FLOW> [OPTIONS] [-- <AGENT CLI ARGS>...]",
+    after_help = "Examples:\n  \
+        auto <flow> -p notes.md --dry-run       preview the exact prompt and command\n  \
+        auto <flow> -p 'docs/*.md' --each -j 4  one run per file, four at a time\n  \
+        auto <flow> -p notes.md --json          run it; a JSON report on stdout\n\n\
+        `auto show <flow>` lists a flow's variables, targets and checks."
+)]
 pub struct ExternalFlow {
+    /// The flow to run (`auto list` shows them).
     pub flow: String,
+    /// Words after the flow name that aren't options: refused with a hint
+    /// (targets go after -p).
+    #[arg(hide = true, value_name = "WORD")]
+    pub stray: Vec<String>,
     /// Auto home directory (also accepted after the flow name).
     #[arg(long, value_name = "DIR")]
     pub home: Option<PathBuf>,
@@ -819,6 +902,89 @@ pub struct ExternalFlow {
     pub args: FlowArgs,
     #[command(flatten)]
     pub timer: TimerArgs,
+}
+
+/// auto's built-in command names and their aliases (`list`, `ls`, …,
+/// `help`), read from the command definition so they never drift.
+pub fn builtin_names() -> Vec<String> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(read_builtin_names).clone()
+}
+
+fn read_builtin_names() -> Vec<String> {
+    use clap::CommandFactory;
+    let cmd = Cli::command();
+    let mut names: Vec<String> = cmd
+        .get_subcommands()
+        .flat_map(|c| {
+            std::iter::once(c.get_name().to_string()).chain(c.get_all_aliases().map(str::to_string))
+        })
+        .collect();
+    names.push("help".into());
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Is `name` a built-in command (or alias)? A flow of that name runs only
+/// as `auto run <name>`.
+pub fn is_builtin(name: &str) -> bool {
+    builtin_names().iter().any(|n| n == name)
+}
+
+/// How to run flow `name` from the command line.
+pub fn run_command(name: &str) -> String {
+    if is_builtin(name) {
+        format!("auto run {name}")
+    } else {
+        format!("auto {name}")
+    }
+}
+
+impl Cli {
+    /// Did the user ask for JSON on stdout? Then an error is printed as
+    /// one `{"kind": "error", …}` object there too.
+    pub fn wants_json(&self) -> bool {
+        use HandoverCmd as H;
+        let Some(cmd) = &self.command else {
+            return false;
+        };
+        match cmd {
+            Command::List { json, .. }
+            | Command::Show { json, .. }
+            | Command::Export { json, .. }
+            | Command::Takeover { json, .. }
+            | Command::Note { json, .. }
+            | Command::Compare { json, .. }
+            | Command::Runs { json, .. } => *json,
+            Command::Run { args, .. } => args.json,
+            Command::Resume { overrides, .. } => overrides.json,
+            Command::Kat { action } => match action {
+                KatCmd::Check { json, .. } | KatCmd::Show { json, .. } => *json,
+            },
+            Command::Timer { action } => match action {
+                TimerCmd::List { json, .. }
+                | TimerCmd::Status { json, .. }
+                | TimerCmd::Show { json, .. }
+                | TimerCmd::Wait { json, .. }
+                | TimerCmd::Stop { json, .. }
+                | TimerCmd::Pause { json, .. }
+                | TimerCmd::Resume { json, .. }
+                | TimerCmd::Flush { json, .. } => *json,
+                TimerCmd::Serve { .. } => false,
+            },
+            Command::Handover { action, drive } => match action {
+                Some(H::New { json, .. })
+                | Some(H::Check { json, .. })
+                | Some(H::Status { json, .. })
+                | Some(H::Next { json, .. }) => *json,
+                Some(H::Cancel { .. } | H::Detach { .. }) => false,
+                None => drive.json,
+            },
+            Command::Flow(raw) => ExternalFlow::try_parse_from(raw).is_ok_and(|f| f.args.json),
+            _ => false,
+        }
+    }
 }
 
 /// `auto note`'s positional words: `[RUN] TEXT`, or `[RUN]` with --list.

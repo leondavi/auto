@@ -240,7 +240,10 @@ pub fn by_query<'r, T: HasId>(runs: &'r [T], q: &str) -> Result<&'r T> {
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => bail!("no run matches '{q}' (see `auto dashboard` for run ids)"),
+        [] => Err(crate::term::hinted(
+            &format!("no run matches '{q}'"),
+            "`auto runs` lists run ids",
+        )),
         many => bail!(
             "'{q}' matches {} runs: {} — give more of the id",
             many.len(),

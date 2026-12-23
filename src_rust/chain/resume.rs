@@ -170,12 +170,59 @@ pub fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Result<()
             index + 1
         );
     }
+    if args.dry_run && args.json {
+        return dry_run_json(&ws, &cat, &chain, &args, record, &start, o.as_is);
+    }
     let origin = o.origin.unwrap_or(Origin::Cli);
     let outcome = execute(&ws, &cat, &chain, &args, origin, start)?;
     if let Some(new) = &outcome.id {
         history::annotate(&ws.home, &id, |r| r.resumed_by = Some(new.clone()));
     }
     outcome.result()
+}
+
+/// `auto resume <chain> --dry-run --json`: where the resume starts, what
+/// it keeps, whether files would be restored first, and every link's plan
+/// (`null` for kept links), as one `kind: "resume_dry_run"` object.
+fn dry_run_json(
+    ws: &Workspace,
+    cat: &Catalog,
+    chain: &Chain,
+    args: &FlowArgs,
+    record: &RunRecord,
+    start: &Start,
+    as_is: bool,
+) -> Result<()> {
+    let flows = super::check::flows(cat, chain)?;
+    let first_input: Vec<String> = match &start.input {
+        Some(files) => files.iter().map(|f| f.display().to_string()).collect(),
+        None => args.paths.clone(),
+    };
+    let ahead = super::check::plan_ahead(
+        ws,
+        cat,
+        chain,
+        &flows,
+        args,
+        start.index,
+        &first_input,
+        start.input.is_some(),
+    )?;
+    let plan = super::output::dry_run_json(ws, chain, &flows, &ahead, args)?;
+    let index = start.index;
+    let restore = index > 0 && !as_is && !start.recheck && needs_restore(&record.chain[index - 1]);
+    term::json(&serde_json::json!({
+        "kind": "resume_dry_run",
+        "resumes": "chain",
+        "id": record.id,
+        "flow": record.flow,
+        "from_link": index + 1,
+        "kept_links": index,
+        "recheck": start.recheck,
+        "restore": restore,
+        "input": first_input,
+        "plan": plan,
+    }))
 }
 
 /// Can `--recheck` judge this link again without its agent? A refused
