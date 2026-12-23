@@ -3,7 +3,8 @@
 //! Copilot runs non-interactively when its prompt is piped in, so the
 //! prompt (with skills prepended — there is no system-prompt flag) goes on
 //! stdin. `edits` allows the file-writing tool; `full` allows every tool,
-//! path and URL.
+//! path and URL. `-s` (`--silent`) makes it print only the agent's reply,
+//! without its usage stats, so that is what auto reads as the final message.
 //!
 //! It reports no cost. `copilot --usage-output-file` (1.0.120) writes a
 //! usage file, a possible follow-up for `--max-cost`, but its layout
@@ -64,7 +65,8 @@ impl Brand for Copilot {
     }
 
     fn build(&self, req: &AgentRequest) -> Spec {
-        let mut args = Vec::new();
+        // Only the reply, no stats after it.
+        let mut args = vec!["-s".to_string()];
         push_opt(&mut args, "--model", req.model.as_deref());
         match req.autonomy {
             Autonomy::Plan => {}
@@ -234,5 +236,7 @@ mod tests {
         let stdin = spec.stdin.unwrap();
         assert!(stdin.starts_with("skills") && stdin.ends_with("go"));
         assert!(spec.args.contains(&"--allow-all".to_string()));
+        // The reply only, without the stats footer.
+        assert_eq!(spec.args.first().map(String::as_str), Some("-s"));
     }
 }

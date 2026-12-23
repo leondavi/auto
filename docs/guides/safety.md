@@ -86,6 +86,7 @@ Nobody is there to approve a command in a headless run. With the default autonom
 - `"must_edit": true` fails a run that changed nothing, and `"outputs"` fails one that didn't produce its files.
 - `"check"` runs any command after the agent, such as tests, a linter or a schema check. If it fails, the run fails.
 - An agent that can't finish says `AUTO_FAILED: <reason>`, and auto reports that reason.
+- A Claude Code run whose result says it ended in an error (out of turns, an API error) fails, even when the CLI exits with code 0.
 - A failed run can be continued with `auto resume`, keeping the work that succeeded ([Resuming](resuming.md)).
 
 ## Checking a download
@@ -104,6 +105,9 @@ Releases before 0.3.5 have no attestation; check those against the release's `SH
 - **Gemini and Copilot** don't enforce read-only folders and can't be narrowed with `tools`. The agent is told, auto warns, and a changed folder fails the step afterwards. auto can tell you it changed; it can't stop the change or undo it.
 - **Codex under `edits` ignores `allow_commands`**: its sandbox, not the list, decides which commands run.
 - **Cost caps count only Claude Code.** A run on another agent isn't stopped by `--max-cost`.
+- **Your agent CLI's own settings still apply.** auto's flags are added to the settings the CLI reads itself, they don't replace them. A Claude Code allow rule in `~/.claude/settings.json`, or in the work folder's `.claude/settings.json` or `.claude/settings.local.json`, lets the agent run commands that are not in `allow_commands`, under `plan` too, and hooks there run on every tool call. A headless run skips Claude Code's folder-trust question, so this holds for a folder you just cloned. auto warns before the run (and in `--dry-run`) when the work folder's Claude Code settings have `permissions.allow` rules or `hooks`. Copilot's saved approvals and a trusted folder's Gemini settings work the same way. Run flows in folders whose agent settings you trust.
+- **Copilot loads a shared folder's own agents and skills.** Copilot treats `.github/agents` and `.github/skills` in every folder it is given (`--add-dir`), read-only folders included, as trusted configuration. Don't give Copilot a read-only folder you don't trust, such as someone else's checkout.
+- **Gemini CLI runs only in folders you trust.** Headless, it refuses a folder nobody trusted. auto reports this, doesn't retry Gemini, and goes on to the fallback agent if there is one. auto doesn't trust the folder for you, because trusting it also loads that folder's own Gemini settings and MCP servers: open `gemini` there once and trust it.
 - **Custom agents** get no autonomy setting and no command rules: they do what their command line allows.
 - **Approval in a terminal** (starting a timer without `--yes`, flushing timers, `--hard` notes) shows that something answered at a terminal, not that a person did: a program can fake a terminal. It stops an agent acting by mistake; your agent CLI's own permission prompt for running `auto` is the other half.
 - **`full` autonomy** removes the command allowlist. Use it only in a container or a disposable checkout.
