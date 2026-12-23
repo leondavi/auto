@@ -104,6 +104,10 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         intro(record, &work, &meta);
     }
     if args.dry_run {
+        if args.json {
+            let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
+            return dry_run_json(&ws, &cat, flow, &base, &work, &meta, record, &checks);
+        }
         return dry_run(&ws, &cat, flow, &base, &work, o.recheck);
     }
     exec::check_depth()?;
@@ -388,6 +392,67 @@ fn intro(record: &RunRecord, work: &Work, meta: &ResumeMeta) {
     if let Some(note) = &meta.note {
         eprintln!("  {} {}", term::muted("note:"), note.trim());
     }
+}
+
+/// `--dry-run --json`: what a resume keeps, what it runs again (each
+/// unit's reason and the text added to its prompt), and the plan of the
+/// first unit it runs, as one `kind: "resume_dry_run"` object.
+#[allow(clippy::too_many_arguments)]
+fn dry_run_json(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    work: &Work,
+    meta: &ResumeMeta,
+    record: &RunRecord,
+    checks: &[String],
+) -> Result<()> {
+    let kept: Vec<serde_json::Value> = work
+        .kept
+        .iter()
+        .map(|(i, u)| serde_json::json!({ "index": i, "targets": u["targets"] }))
+        .collect();
+    let redo: Vec<serde_json::Value> = work
+        .redo
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "index": r.spec.index,
+                "targets": r.spec.paths,
+                "reason": r.before.why(),
+                "previous": r.spec.previous,
+                "conversation": r.spec.conversation.as_ref().map(|(brand, id)| {
+                    serde_json::json!({ "brand": brand, "id": id })
+                }),
+            })
+        })
+        .collect();
+    // The first unit's plan, as `auto <flow> --dry-run --json` gives it
+    // (none for --recheck: no agent runs).
+    let plan = match work.redo.first().filter(|_| !meta.recheck) {
+        Some(first) => {
+            let opts = RunOptions {
+                paths: first.spec.paths.clone(),
+                ..base.clone()
+            };
+            let plan = compose::plan(ws, cat, flow, &opts)?;
+            exec::dry_run_json(ws, &plan, checks)?
+        }
+        None => serde_json::Value::Null,
+    };
+    term::json(&serde_json::json!({
+        "kind": "resume_dry_run",
+        "resumes": "flow",
+        "id": record.id,
+        "flow": flow.name,
+        "recheck": meta.recheck,
+        "continue": meta.continue_conversation,
+        "note": meta.note,
+        "kept": kept,
+        "redo": redo,
+        "plan": plan,
+    }))
 }
 
 /// `--dry-run`: the context the first redone unit would get, and its plan.

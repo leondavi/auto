@@ -39,6 +39,7 @@ pub fn takeover(ws: &Workspace, name: Option<&str>, json: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
+                "kind": "takeover_list",
                 "repo": repo.display().to_string(),
                 "waiting": waiting.iter().map(row).collect::<Vec<_>>(),
                 "drafts": drafts.iter().map(row).collect::<Vec<_>>(),
@@ -131,7 +132,7 @@ fn take(st: &State, repo: &std::path::Path, json: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({"name": st.label(), "id": st.id, "title": st.title, "stage": st.stage.label(), "from": st.from, "next": text})
+                &json!({"kind": "takeover", "name": st.label(), "id": st.id, "title": st.title, "stage": st.stage.label(), "from": st.from, "next": text})
             )?
         );
     } else {

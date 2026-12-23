@@ -191,7 +191,7 @@ pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<
             .map(|r| format!("  auto resume {}   ({} in {})", r.id, r.flow, r.cwd))
             .collect();
         if elsewhere.is_empty() {
-            bail!("no failed or interrupted run to resume here (see `auto dashboard`, or pass a run id)");
+            bail!("no failed or interrupted run to resume here (`auto runs --status error` lists them; pass a run id)");
         }
         bail!(
             "no failed or interrupted run was started in {} — runs from other folders are resumed only by their id:\n{}",
@@ -208,7 +208,10 @@ pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => bail!("no run matches '{q}' (see `auto dashboard` for run ids)"),
+        [] => Err(crate::term::hinted(
+            &format!("no run matches '{q}'"),
+            "`auto runs` lists run ids",
+        )),
         many => bail!(
             "'{q}' matches {} runs: {} — give more of the id",
             many.len(),

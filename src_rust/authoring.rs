@@ -168,6 +168,11 @@ fn drafting_prompt(
     ));
     if let Some(n) = name {
         p.push_str(&format!("\nThe flow must be named `{n}`.\n"));
+    } else {
+        p.push_str(&format!(
+            "\nThe flow's name must not be one of auto's commands: {}.\n",
+            crate::cli::builtin_names().join(", ")
+        ));
     }
     if let Some((prev, feedback)) = previous {
         p.push_str(&format!(
@@ -219,6 +224,15 @@ pub fn parse_proposal(text: &str) -> Result<Proposal> {
     Ok(proposal)
 }
 
+/// Why `name` can't be a flow's name although its letters are fine: it is
+/// also an auto command (or an alias of one), so `auto <name>` would run
+/// the command instead of the flow.
+pub fn reserved(name: &str) -> Option<String> {
+    crate::cli::is_builtin(name).then(|| {
+        format!("'{name}' is an auto command (`auto {name}`), so a flow can't use that name — pick another")
+    })
+}
+
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -239,6 +253,9 @@ pub fn problems(ws: &Workspace, p: &Proposal) -> Vec<String> {
                 "{kind} name '{n}' should use only a-z, 0-9, _ or -"
             ));
         }
+    }
+    if let Some(why) = reserved(&p.flow.name) {
+        out.push(why);
     }
     let mut seen = std::collections::HashSet::new();
     for d in &p.prompts {
@@ -419,6 +436,9 @@ fn write_all(files: Vec<(PathBuf, String)>) -> Result<Vec<PathBuf>> {
 pub fn new_template_to(ws: &Workspace, name: &str, place: &Place) -> Result<Vec<PathBuf>> {
     if !valid_name(name) {
         bail!("use only a-z, 0-9, _ or - in flow names");
+    }
+    if let Some(why) = reserved(name) {
+        bail!(why);
     }
     if Catalog::load(ws).flow(name).is_some() {
         bail!("a flow named '{name}' already exists");

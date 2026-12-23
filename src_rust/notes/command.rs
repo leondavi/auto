@@ -178,7 +178,7 @@ fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r
                 .find(|r| r.parent.is_none() && r.cwd == here)
                 .context("no run was started in this folder (pass a run id)"),
             [] => bail!(
-                "no run is running in this folder — pass a run id (see `auto dashboard`); to continue a run that stopped, use `auto resume ID --note \"…\"`"
+                "no run is running in this folder — pass a run id (`auto runs --status running` lists them); to continue a run that stopped, use `auto resume ID --note \"…\"`"
             ),
             many => bail!(
                 "{} runs are running in this folder: {} — pass one's id",
@@ -199,7 +199,10 @@ fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => bail!("no run matches '{q}' (see `auto dashboard` for run ids)"),
+        [] => Err(crate::term::hinted(
+            &format!("no run matches '{q}'"),
+            &format!("`auto runs` lists run ids; if '{q}' is the start of your note, quote the note: auto note \"{q} …\""),
+        )),
         many => bail!(
             "'{q}' matches {} runs: {} — give more of the id",
             many.len(),
@@ -405,7 +408,7 @@ fn last_step_usage(runs: &[RunRecord], r: &RunRecord) -> Option<Usage> {
 fn report_added(added: &Added, json_out: bool) -> Result<()> {
     let (r, note, how) = (&added.run, &added.note, &added.delivery);
     if json_out {
-        let v = json!({ "run": r.id, "note": note, "delivery": how });
+        let v = json!({ "kind": "note", "run": r.id, "note": note, "delivery": how });
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(());
     }
@@ -478,7 +481,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
     if json_out {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({ "run": r.id, "notes": notes }))?
+            serde_json::to_string_pretty(&json!({ "kind": "notes", "run": r.id, "notes": notes }))?
         );
         return Ok(());
     }

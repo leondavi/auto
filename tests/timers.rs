@@ -359,7 +359,7 @@ fn approval_nesting_and_history_rules() {
     assert!(text(&out.stderr).contains("--max-cost"));
     // Timer options without a timer: refused.
     let out = f.auto(&["triage", "--times", "3"]);
-    assert!(text(&out.stderr).contains("only work with a timer"));
+    assert!(text(&out.stderr).contains("--times only works with a timer"));
     // The dry run starts nothing.
     let out = f.auto(&[
         "triage",

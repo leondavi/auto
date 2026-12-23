@@ -49,8 +49,9 @@ pub fn refuse_stray(t: &TimerArgs) -> Result<()> {
     let stray: Vec<&str> = given.iter().filter(|(_, g)| *g).map(|(f, _)| *f).collect();
     if !stray.is_empty() {
         bail!(
-            "{} only work with a timer: add --every DUR (or --delay DUR), e.g. `--every 15m --times 4 --max-cost 2`",
-            stray.join(", ")
+            "{} only {} with a timer: add --every DUR (or --delay DUR), e.g. `--every 15m --times 4 --max-cost 2`",
+            stray.join(", "),
+            if stray.len() == 1 { "works" } else { "work" }
         );
     }
     Ok(())

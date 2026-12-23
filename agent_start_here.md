@@ -63,7 +63,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 
 Retries and fallback agents receive the previous attempt's failure (for example the check's output), so a retry is a fix, not a redo. A retry by the same agent continues the failed attempt's conversation, so it keeps what it already read (`"retry": "fresh"` in a flow to start over instead).
 
-**When a run fails, continue it; don't start over.** A failed run's `--json` report has `run_id` and `resume` (`auto resume <id>`). Resuming keeps every unit that succeeded (not run or paid for again) and runs the failed ones again, each told why it failed:
+**When a run fails, continue it; don't start over.** A failed run's `--json` report has `id` and `resume` (`auto resume <id>`). Resuming keeps every unit that succeeded (not run or paid for again) and runs the failed ones again, each told why it failed:
 
 ```bash
 auto resume <id> --dry-run                          # what is kept, what runs again, and what each unit is told
@@ -72,7 +72,7 @@ auto resume <id> --recheck                          # you fixed the files yourse
 auto resume <id> --continue                         # back into each failed unit's own conversation
 ```
 
-Options such as `--brand`, `--var`, `--retries` or `--max-cost` override the original run's. A run is resumed once; resume the newest run of the line (its report's `run_id`), or pass `--again`.
+Options such as `--brand`, `--var`, `--retries` or `--max-cost` override the original run's. A run is resumed once; resume the newest run of the line (its report's `id`), or pass `--again`.
 
 **Steer a run in progress; don't restart it.** While a run is going, a person (or you) can add a note the working agent gets while it works:
 
@@ -106,7 +106,7 @@ A timer always has a count (`--times`, default **1**, at most 100; `--every` nee
 
 **Cost.** `--max-cost 2` caps a run's spend (in a terminal auto asks whether to raise it; for you, without a terminal, it stops). Use it for chains and big `--each` runs.
 
-**Exit status:** `0` means every run succeeded; non-zero means at least one failed, or the run couldn't start (the message says why). The report is written either way.
+**Exit status:** `0` means every run succeeded; non-zero means at least one failed, or the run couldn't start (the message says why). A run that started writes its report either way; with `--json`, a run that couldn't start prints one `{"kind": "error", "error": …, "hint": …}` object instead. Every exit status: [CLI reference](docs/technical/cli-reference.md#exit-status).
 
 **Reading the `--json` report:**
 

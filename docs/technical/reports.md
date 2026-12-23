@@ -45,7 +45,7 @@
 - **reason** appears on a failed unit: one short line saying why it failed (the last attempt's error, a failing check's last line, or the failed step's error), so you don't have to dig through the attempts.
 - **kind**, **id** and **status** are the same in flow and chain reports: `kind` is `flow` or `chain`, `id` is the run's id in the run history (when history is on), and `status` is `done` or `error`, as in the run's history record. A failed run also has a top-level **reason**, one line saying why. So a script can read `.id`, `.status`, `.ok`, `.reason`, `.totals` and `.resume` without asking which kind of run it was.
 - **totals.refused** counts the tool calls the agents were refused for want of an approval (a command not in `allow_commands`, say), each unit's repeats once, and **totals.refused_units** the units that had any. Both are left out when zero. Each step lists its own as **denied**. Only Claude Code reports refused calls. The terminal summary and the dashboard show the count too.
-- **run_id** is the run's id in the run history (when history is on); the same as `id`. On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
+- **run_id** is an older name of `id`, kept so existing scripts keep working (a chain report has `chain_id` instead). Read **`id`**: it is the canonical key in every report and in `auto runs --json`. On a failed run, **resume** is the command that continues it, keeping the units that worked (`auto resume <id>`; see [Resuming a failed run](../guides/resuming.md)).
 - **live_notes** lists the notes added while the run ran (`auto note`; see [Live notes](../guides/live-notes.md)): `{id, level, text, file?, added_at, units?, from_agent?, deliveries: [{link?, unit, at, how}], status}`. `level` is `soft`, `now` or `hard`; `status` is `delivered` or `not delivered` (it never reached an agent). Absent when there were none. Chain reports have it too.
 - A step a hard note stopped has `"stopped_for_note": true` and no `error`: the step went on with the note (the next step in the list), and it isn't a failed attempt.
 - A step Claude Code stopped at the run's cost cap has `"stopped_for_cost": true`. While the run has money left (or the cap was raised), the next step in the list continues the same conversation and the attempt goes on, up to three times in one step; if not, if the conversation can't be continued, or if it stops a fourth time, the run stops and the attempt fails with "cost limit reached".
@@ -62,7 +62,7 @@ A chain's `--json` / `--report` has the same `kind`, `id`, `status`, `ok`, `reas
 ```text
 kind            "chain"
 chain           the chain's name (or "a → b" for --then)
-id, chain_id    its run id (resume it with `auto resume <id>`)
+id              its run id (resume it with `auto resume <id>`); `chain_id` is an older name of it
 status          done · error
 broken_at       the link that broke (1-based), when it broke
 reason          why

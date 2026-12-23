@@ -5,6 +5,7 @@
 //! not a terminal or `NO_COLOR` is set.
 
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use crate::compose::Plan;
@@ -129,6 +130,73 @@ pub fn ask(question: &str) -> bool {
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// Ask a yes/no question when someone can answer ([`interactive`]); with
+/// no terminal, fail and say which flag answers it instead. The question
+/// goes to stderr, so stdout (JSON, a pipe) never carries it.
+pub fn confirm(question: &str, flag: &str) -> anyhow::Result<bool> {
+    if !interactive() {
+        return Err(hinted(
+            "refusing to continue without confirmation (no terminal to ask in)",
+            &format!("pass {flag} to confirm without asking"),
+        ));
+    }
+    Ok(ask(question))
+}
+
+/// Set once a command printed its JSON result on stdout, so an error that
+/// follows (a failed run, a refused packet) isn't printed as a second
+/// JSON document.
+static JSON_PRINTED: AtomicBool = AtomicBool::new(false);
+
+/// Print a command's JSON result on stdout (pretty, one document).
+pub fn json(value: &impl serde::Serialize) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    JSON_PRINTED.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Has this command already printed its JSON result?
+pub fn json_printed() -> bool {
+    JSON_PRINTED.load(Ordering::Relaxed)
+}
+
+/// An error that says what to do next. `Display` is the message alone;
+/// `auto` prints the hint on its own line (and as `hint` in `--json`).
+#[derive(Debug)]
+pub struct Hinted {
+    pub message: String,
+    pub hint: String,
+}
+
+impl std::fmt::Display for Hinted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Hinted {}
+
+/// An error with a "what to do next" hint.
+pub fn hinted(message: &str, hint: &str) -> anyhow::Error {
+    Hinted {
+        message: message.to_string(),
+        hint: hint.to_string(),
+    }
+    .into()
+}
+
+/// The hint an error carries, if any.
+pub fn hint_of(err: &anyhow::Error) -> Option<String> {
+    err.chain()
+        .find_map(|e| e.downcast_ref::<Hinted>())
+        .map(|h| h.hint.clone())
+}
+
+/// A "what to do next" line under an error (stderr).
+pub fn hint(text: &str) {
+    eprintln!("  {} {}", muted("→"), text);
 }
 
 /// A `key  value` detail line.

@@ -13,7 +13,7 @@ auto starts a small web server on your own computer, prints its address (`http:/
 - **Background:** it keeps serving for up to **4 hours**, even after you close the terminal or quit `auto ui`, then stops by itself. Stop it sooner with `auto dashboard --stop`, or from `auto ui`. `auto dashboard --status` shows where it is and how long it has left.
 - **This terminal:** it serves until you press Ctrl+C.
 
-Skip the question with `--background` or `--foreground`. Scripts and pipes are never asked: they get the foreground server.
+Skip the question with `--background` or `--foreground`. Without a terminal (a script, a pipe, an agent's shell) there is no one to ask, so `auto dashboard` needs one of the two flags and otherwise exits with status 1, naming them.
 
 **From the UI**, press **`w`** or click **dashboard** at the top right. The first time, auto asks the same question: keep it running in the background, or only while `auto ui` is open. Once one is running, the chip reads *dashboard live*, with the time left for a background one. Pressing `w` then opens it, or offers to stop a background one.
 

@@ -404,13 +404,20 @@ fn a_bare_resume_never_picks_a_run_from_another_folder() {
 fn a_run_where_no_agent_started_is_not_offered_a_resume() {
     let f = Fixture::new("nothing-ran");
     // The flow's prompt uses {{path}}, and no target is given.
+    // Refused before the run starts (since 0.5.2): an error, not a run.
     let out = f.auto(&["fix", "--json"]);
     assert!(!out.status.success());
     let report = json(&out);
+    assert_eq!(report["kind"], "error", "{report}");
     assert!(report.get("resume").is_none(), "{report}");
     let out = f.auto(&["fix"]);
     let err = stderr(&out);
-    assert!(err.contains("no agent ran"), "{err}");
+    assert!(err.contains("needs a target"), "{err}");
     assert!(!err.contains("auto resume"), "{err}");
     assert!(f.prompts().is_empty());
+    assert_eq!(
+        fs::read_dir(f.root.join("history")).unwrap().count(),
+        0,
+        "nothing ran, so nothing is recorded"
+    );
 }
