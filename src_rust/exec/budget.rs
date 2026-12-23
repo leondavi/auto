@@ -105,7 +105,8 @@ impl Budget {
         self.lock().stopped
     }
 
-    /// Count a finished step's cost.
+    /// Count a finished step's cost (an agent that reports none is said
+    /// once: `--max-cost` can't count it).
     pub fn add(&self, usage: &Usage, brand: &str) {
         let mut s = self.lock();
         match usage.cost_usd {
@@ -117,6 +118,27 @@ impl Budget {
                     ));
                 }
             }
+        }
+    }
+
+    /// A step of `brand`, an agent that reports its cost, was stopped
+    /// before it could (timed out or killed): its spend is unknown, but no
+    /// more than the in-step cap it was given (`given`), so it counts as
+    /// that much. Without one (a CLI that can't stop itself at a cost),
+    /// nothing can be counted, and auto says so.
+    pub fn charge_unreported(&self, brand: &str, given: Option<f64>, timed_out: bool) {
+        let how = if timed_out { "timed out" } else { "was killed" };
+        let mut s = self.lock();
+        match given.filter(|g| g.is_finite() && *g > 0.0) {
+            Some(amount) => {
+                s.spent += amount;
+                term::warn(&format!(
+                    "a {brand} step {how} before it reported its cost: --max-cost counts it as the ${amount:.2} it was allowed to spend"
+                ));
+            }
+            None => term::warn(&format!(
+                "a {brand} step {how} before it reported its cost: --max-cost couldn't count it"
+            )),
         }
     }
 

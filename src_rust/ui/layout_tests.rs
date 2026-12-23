@@ -152,3 +152,61 @@ fn the_run_wizard_and_chain_builder_fit_80_by_24() {
     dump(&text);
     assert!(text.contains("Save"), "{text}");
 }
+
+/// Below 70 columns the list sits above the details; up to 100 it takes
+/// at least 42% of the row, so names aren't cut to a few letters.
+#[test]
+fn narrow_screens_stack_or_widen_the_list() {
+    let (_root, ws) = fixture("layout-narrow");
+    let mut app = App::new(ws);
+    super::flow_tests::select(&mut app, "c_edit");
+    let text = screen(&mut app, 64, 24);
+    dump(&text);
+    let rows = rows(&text);
+    let list_top = rows.iter().position(|r| r.contains("╭ Flows")).unwrap();
+    let detail_top = rows.iter().position(|r| r.contains("╭ c_edit")).unwrap();
+    assert!(detail_top > list_top, "the details below the list:\n{text}");
+    assert!(!rows[list_top].contains("╭ c_edit"), "{text}");
+    assert!(rows[1].contains("7 Settings"), "every tab named:\n{text}");
+
+    // Narrower still: only the active tab is named, the others numbered.
+    let text = screen(&mut app, 48, 16);
+    dump(&text);
+    let tabs = rows_of(&text, 1);
+    assert!(tabs.contains("1 Flows") && tabs.contains('7'), "{text}");
+    assert!(!tabs.contains("Settings"), "{text}");
+
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    let list_w = rows_of(&text, 3).chars().position(|c| c == '╮').unwrap();
+    assert!(list_w >= 33, "the list takes at least 42% of 80:\n{text}");
+}
+
+/// A screen too small to be useful asks for more room, with the size.
+#[test]
+fn a_tiny_window_asks_for_more_room() {
+    let (_root, ws) = fixture("layout-tiny");
+    let mut app = App::new(ws);
+    let text = screen(&mut app, 40, 10);
+    dump(&text);
+    assert!(text.contains("Make the window a little bigger"), "{text}");
+    assert!(text.contains("40×10 now, 44×12 needed"), "{text}");
+    let text = screen(&mut app, 44, 12);
+    assert!(!text.contains("bigger"), "44×12 is enough:\n{text}");
+}
+
+/// The header says what the default autonomy allows in plain words, and
+/// the Run wizard's keys use the hint bar's key caps.
+#[test]
+fn plain_header_and_dialog_keys_like_the_bar() {
+    let (_root, ws) = fixture("layout-words");
+    let mut app = App::new(ws);
+    let text = screen(&mut app, 80, 24);
+    assert!(rows_of(&text, 0).contains("claude · may edit"), "{text}");
+    super::flow_tests::select(&mut app, "c_edit");
+    press(&mut app, KeyCode::Enter);
+    let text = screen(&mut app, 80, 24);
+    dump(&text);
+    assert!(text.contains(" enter  choose "), "{text}");
+    assert!(text.contains(" →  next "), "{text}");
+}

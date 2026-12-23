@@ -411,18 +411,19 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             continue;
         }
         if spec.read_only {
-            if !read_only.contains(&dir) {
+            if !read_only.iter().any(|r| same_path(r, &dir)) {
                 read_only.push(dir);
             }
             continue;
         }
-        let covered = dir.starts_with(&workdir) || base.add_dirs.iter().any(|d| dir.starts_with(d));
+        let covered = within(&dir, &workdir) || base.add_dirs.iter().any(|d| within(&dir, d));
         if !covered {
             base.add_dirs.push(dir);
         }
     }
     // A folder named both ways stays read-only (the stricter wins).
-    base.add_dirs.retain(|d| !read_only.contains(d));
+    base.add_dirs
+        .retain(|d| !read_only.iter().any(|r| same_path(r, d)));
     read_only_conflicts(
         flow,
         &workdir,
@@ -434,6 +435,15 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     )?;
     let mut create_dirs: Vec<PathBuf> = Vec::new();
     {
+        // The folders shared so far, looked up by each path's ancestors:
+        // a glob over tens of thousands of files outside the work folder
+        // must not compare every one with every folder already shared.
+        let mut shared: std::collections::HashSet<PathBuf> =
+            base.add_dirs.iter().map(|d| path_key(d)).collect();
+        let mut refused: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let in_shared = |shared: &std::collections::HashSet<PathBuf>, dir: &Path| {
+            path_key(dir).ancestors().any(|a| shared.contains(a))
+        };
         let kinds = targets
             .iter()
             .map(|p| (p, Access::Target))
@@ -447,9 +457,9 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             };
             // Inside a read-only folder: readable, which is all a target or
             // a path variable may need (outputs there were refused above).
-            let covered = dir.starts_with(&workdir)
-                || base.add_dirs.iter().any(|d| dir.starts_with(d))
-                || read_only.iter().any(|d| dir.starts_with(d));
+            let covered = within(&dir, &workdir)
+                || in_shared(&shared, &dir)
+                || read_only.iter().any(|d| within(&dir, d));
             if covered || dir.as_os_str().is_empty() {
                 // An output inside a folder the agent may write gets its
                 // missing parent folders made before the step: not every
@@ -459,14 +469,19 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 if kind == Access::Output
                     && covered
                     && !dir.is_dir()
-                    && !read_only.iter().any(|d| dir.starts_with(d))
+                    && !read_only.iter().any(|d| within(&dir, d))
                     && !create_dirs.contains(&dir)
                 {
                     create_dirs.push(dir.clone());
                 }
                 continue;
             }
+            // A folder already refused is said once, not once per file in it.
+            if refused.contains(&path_key(&dir)) {
+                continue;
+            }
             if too_broad(&dir) {
+                refused.insert(path_key(&dir));
                 warnings.push(format!(
                     "{} is outside the work folder {}, and its folder {} is too broad to share \
                      (the filesystem root or your home folder) — move the file into a project \
@@ -479,6 +494,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                 continue;
             }
             if holds_secrets(&dir) {
+                refused.insert(path_key(&dir));
                 warnings.push(format!(
                     "{} is outside the work folder {}, and its folder {} holds credentials \
                      (such as ~/.ssh or ~/.aws) — not shared with the agent",
@@ -512,6 +528,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                     " (created before the run)"
                 }
             ));
+            shared.insert(path_key(&dir));
             base.add_dirs.push(dir);
         }
     }
@@ -571,9 +588,9 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         // A skill inside the work folder, or one the work folder is inside
         // (working on the skill itself), is part of the project the agent
         // works on: left as is.
-        if base.read_only_dirs.contains(&dir)
-            || dir.starts_with(&workdir)
-            || workdir.starts_with(&dir)
+        if base.read_only_dirs.iter().any(|d| same_path(d, &dir))
+            || within(&dir, &workdir)
+            || within(&workdir, &dir)
             || adapter.as_ref().is_some_and(|a| !a.can_share(&dir))
         {
             continue;
@@ -581,7 +598,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         base.read_only_dirs.push(dir.clone());
         skill_dirs.push(dir);
     }
-    let large = large_files(&workdir, &targets);
+    let large = large_files_once(&workdir, &targets);
     let extras = Extras {
         note: opts.note.as_deref(),
         outputs: &outputs,
@@ -766,7 +783,7 @@ fn read_only_conflicts(
     writable: &[PathBuf],
     warnings: &mut Vec<String>,
 ) -> Result<()> {
-    let inside = |p: &Path| read_only.iter().find(|r| p.starts_with(r));
+    let inside = |p: &Path| read_only.iter().find(|r| within(p, r));
     if let Some(r) = inside(workdir) {
         bail!(
             "the read-only folder {} contains the work folder {} — the agent could change nothing; \
@@ -841,7 +858,9 @@ pub fn resolve_targets(
                 require_literal_leading_dot: true,
                 ..glob::MatchOptions::new()
             };
-            let named = |dir: &str| raw.contains(dir);
+            // A folder the pattern names as a whole path part (`target/`
+            // in `target/**/*.rs`; not `targets/`).
+            let named = |dir: &str| raw.split(['/', '\\']).any(|part| part == dir);
             // Only the part the pattern matched counts: a project that
             // itself lives in a folder named `target` is still searched.
             let literal = {
@@ -890,6 +909,13 @@ pub fn resolve_targets(
                 } else {
                     format!("pattern '{raw}' matched no files")
                 });
+            } else if skipped > 0 {
+                // Never silently: a project may have a package of that name.
+                warnings.push(format!(
+                    "pattern '{raw}': skipped {skipped} file{} in dependency or build folders ({}) — name the folder in the pattern to include them",
+                    if skipped == 1 { "" } else { "s" },
+                    GLOB_SKIP.join(", ")
+                ));
             }
         } else {
             if !full.exists() {
@@ -1671,11 +1697,89 @@ const LARGE_SHOWN: usize = 8;
 /// not slow planning down).
 const LARGE_SCAN: usize = 5000;
 
-/// The largest files (at least [`LARGE_FILE`]) in the work folder and in
-/// target folders outside it, largest first: paths relative to the work
-/// folder where they are inside it. Hidden folders and build or dependency
-/// folders are skipped, and the scan is bounded.
-fn large_files(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
+/// The large files of each set of folders, found once per run (see
+/// [`LargeFilesOnce`]): every unit of a run gets the same list, and the
+/// scan isn't repeated for each of them.
+static LARGE_SEEN: std::sync::Mutex<LargeSeen> = std::sync::Mutex::new(LargeSeen {
+    runs: 0,
+    found: Vec::new(),
+});
+
+/// Large files with their sizes (see [`large_files`]).
+type Large = Vec<(String, u64)>;
+
+/// Scanned folder sets and their large files, while runs are going.
+struct LargeSeen {
+    runs: usize,
+    found: Vec<(Vec<PathBuf>, Large)>,
+}
+
+/// While it lives, a run is going: [`large_files`] scans each set of
+/// folders once and every plan gets the same answer. When the last run
+/// ends, what was found is forgotten (the next run, a dry run or the UI
+/// looks again).
+pub struct LargeFilesOnce(());
+
+impl LargeFilesOnce {
+    pub fn begin() -> LargeFilesOnce {
+        LARGE_SEEN.lock().unwrap_or_else(|e| e.into_inner()).runs += 1;
+        LargeFilesOnce(())
+    }
+}
+
+impl Drop for LargeFilesOnce {
+    fn drop(&mut self) {
+        let mut seen = LARGE_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        seen.runs = seen.runs.saturating_sub(1);
+        if seen.runs == 0 {
+            seen.found.clear();
+        }
+    }
+}
+
+/// [`large_files`], found once per run while one is going.
+fn large_files_once(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
+    let roots = large_roots(workdir, targets);
+    {
+        let seen = LARGE_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.runs == 0 {
+            drop(seen);
+            return large_files(workdir, &roots);
+        }
+        if let Some((_, found)) = seen.found.iter().find(|(r, _)| *r == roots) {
+            return found.clone();
+        }
+    }
+    let found = large_files(workdir, &roots);
+    let mut seen = LARGE_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.runs > 0 && !seen.found.iter().any(|(r, _)| *r == roots) {
+        seen.found.push((roots, found.clone()));
+    }
+    found
+}
+
+/// The folders [`large_files`] looks in: the work folder, then target
+/// folders outside it (sorted).
+fn large_roots(workdir: &Path, targets: &[PathBuf]) -> Vec<PathBuf> {
+    let mut outside: Vec<PathBuf> = targets
+        .iter()
+        .filter(|t| !t.starts_with(workdir) && t.is_dir())
+        .cloned()
+        .collect();
+    outside.sort();
+    outside.dedup();
+    let mut roots = vec![workdir.to_path_buf()];
+    roots.extend(outside);
+    roots
+}
+
+/// The largest files (at least [`LARGE_FILE`]) under `roots` (the work
+/// folder first), largest first: paths relative to the work folder where
+/// they are inside it. Hidden folders and build or dependency folders are
+/// skipped, and the scan is bounded. Folders are read in name order, so a
+/// folder too big to scan whole gives the same answer every time (the
+/// prompt, and with it the agent's prompt cache, stays the same).
+fn large_files(workdir: &Path, roots: &[PathBuf]) -> Vec<(String, u64)> {
     const SKIP: [&str; 8] = [
         "node_modules",
         "target",
@@ -1686,32 +1790,28 @@ fn large_files(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
         ".venv",
         "venv",
     ];
-    let mut roots = vec![workdir.to_path_buf()];
-    roots.extend(
-        targets
-            .iter()
-            .filter(|t| t.is_dir() && !t.starts_with(workdir))
-            .cloned(),
-    );
     let mut found: Vec<(String, u64)> = Vec::new();
     let mut seen = 0usize;
-    for root in roots {
-        let mut stack = vec![root];
+    'roots: for root in roots {
+        let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
-            for e in entries.flatten() {
+            let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            let mut subdirs = Vec::new();
+            for e in entries {
                 seen += 1;
                 if seen > LARGE_SCAN {
-                    break;
+                    break 'roots;
                 }
                 let name = e.file_name();
                 let name = name.to_string_lossy();
                 let Ok(meta) = e.metadata() else { continue };
                 if meta.is_dir() {
                     if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
-                        stack.push(e.path());
+                        subdirs.push(e.path());
                     }
                 } else if meta.is_file() && meta.len() >= LARGE_FILE && !name.starts_with('.') {
                     let path = e.path();
@@ -1722,6 +1822,8 @@ fn large_files(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
                     found.push((shown, meta.len()));
                 }
             }
+            // Popped in name order.
+            stack.extend(subdirs.into_iter().rev());
         }
     }
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -1856,6 +1958,29 @@ fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String
     text
 }
 
+/// How a path is compared with others: as written, or case-folded on
+/// Windows, whose file systems ignore case (`c:\proj` is `C:\Proj`).
+fn path_key(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(p.as_os_str().to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        p.to_path_buf()
+    }
+}
+
+/// `p` is `dir` or inside it (see [`path_key`]).
+fn within(p: &Path, dir: &Path) -> bool {
+    path_key(p).starts_with(path_key(dir))
+}
+
+/// `a` and `b` name the same path (see [`path_key`]).
+fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
 fn absolutize(base: &Path, p: &Path) -> PathBuf {
     let joined = if p.is_absolute() {
         p.to_path_buf()
@@ -1946,7 +2071,7 @@ mod tests {
         std::fs::write(dir.join(".git/pack"), &big).unwrap();
         std::fs::write(dir.join("node_modules/pkg/bundle.js"), &big).unwrap();
         std::fs::write(dir.join("src/main.sh"), "echo hi").unwrap();
-        let large = large_files(&dir, &[]);
+        let large = large_files(&dir, std::slice::from_ref(&dir));
         assert_eq!(large, vec![("logs/report.log".to_string(), 142 * 1024)]);
         let extras = Extras {
             large: &large,
@@ -1956,6 +2081,69 @@ mod tests {
         assert!(text.contains("# Large files"), "{text}");
         assert!(text.contains("- logs/report.log (142 KB)"), "{text}");
         assert!(!finish_prompt("Fix it", &[], &Extras::default()).contains("# Large files"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_files_are_looked_for_once_per_run() {
+        let dir = std::env::temp_dir().join(format!("auto-large-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = vec![b'x'; 40 * 1024];
+        std::fs::write(dir.join("a.log"), &big).unwrap();
+        let names =
+            |found: Vec<(String, u64)>| found.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        {
+            let _run = LargeFilesOnce::begin();
+            assert_eq!(names(large_files_once(&dir, &[])), ["a.log"]);
+            // Written during the run: every later unit still gets the list
+            // the first one got (one scan, the same prompt).
+            std::fs::write(dir.join("b.log"), &big).unwrap();
+            assert_eq!(names(large_files_once(&dir, &[])), ["a.log"]);
+        }
+        // A new look finds it (the next run's; other tests' runs may still
+        // be going, so `large_files_once` could still answer from theirs).
+        assert_eq!(
+            names(large_files(&dir, &large_roots(&dir, &[]))),
+            ["a.log", "b.log"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skipped_build_folders_are_always_said_and_named_by_whole_parts() {
+        let dir = std::env::temp_dir().join(format!("auto-glob-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["pkg/core", "pkg/target", "targets"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("pkg/core/a.py"), "x").unwrap();
+        std::fs::write(dir.join("pkg/target/b.py"), "x").unwrap();
+        std::fs::write(dir.join("targets/c.py"), "x").unwrap();
+        let mut warnings = Vec::new();
+        let found = resolve_targets(&dir, &["**/*.py".into()], &mut warnings).unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("skipped 1 file in dependency or build folders")),
+            "{warnings:?}"
+        );
+        // `targets/` is not `target/`: still skipped below it.
+        let mut warnings = Vec::new();
+        let found =
+            resolve_targets(&dir, &["targets/../pkg/**/*.py".into()], &mut warnings).unwrap();
+        assert!(
+            found
+                .iter()
+                .all(|p| !p.to_string_lossy().contains("/target/")),
+            "{found:?}"
+        );
+        // Named as a whole part: included.
+        let mut warnings = Vec::new();
+        let found = resolve_targets(&dir, &["pkg/target/*.py".into()], &mut warnings).unwrap();
+        assert_eq!(found.len(), 1, "{found:?} {warnings:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2265,5 +2453,20 @@ mod tests {
         assert_eq!(parse_var("a=b=c").unwrap(), ("a".into(), "b=c".into()));
         assert!(parse_var("=x").is_err());
         assert!(parse_var("nokey").is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_compared_without_case_on_windows() {
+        assert!(within(
+            Path::new(r"C:\Proj\Docs\a.md"),
+            Path::new(r"c:\proj")
+        ));
+        assert!(same_path(Path::new(r"C:\Proj"), Path::new(r"c:\PROJ")));
+        assert!(!within(Path::new(r"C:\Other"), Path::new(r"c:\proj")));
     }
 }

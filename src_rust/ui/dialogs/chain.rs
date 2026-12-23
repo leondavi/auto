@@ -17,6 +17,7 @@ use crate::kat::KatSpec;
 use crate::ui::chain_builder::{vars_text, ChainBuilder, LinkField, Picker, Review, Step};
 use crate::ui::mouse::{ctrl, key, Hits};
 use crate::ui::render::record_rows;
+use crate::ui::status::key_hints;
 use crate::ui::theme;
 use crate::ui::wrap::{fit_head, fit_tail, width};
 
@@ -149,8 +150,7 @@ fn builder(
     }
     frame.render_widget(Paragraph::new(notes), notes_area);
     frame.render_widget(
-        Paragraph::new(fit_head(keys_hint(details.is_some()), hint.width as usize))
-            .style(theme::faint()),
+        Paragraph::new(key_hints(keys_hint(details.is_some()), hint.width)),
         hint,
     );
     let actions: Vec<Button> = if row.width >= 56 {
@@ -171,11 +171,23 @@ fn builder(
 
 /// The builder's keys; with the options panel showing, its option keys are
 /// listed there.
-fn keys_hint(panel: bool) -> &'static str {
+fn keys_hint(panel: bool) -> &'static [(&'static str, &'static str)] {
     if panel {
-        " a add · enter change flow · d remove · K/J move · ctrl+s save · ctrl+r run"
+        &[
+            ("a", "add"),
+            ("enter", "change flow"),
+            ("d", "remove"),
+            ("K J", "move"),
+            ("ctrl+s", "save"),
+            ("ctrl+r", "run"),
+        ]
     } else {
-        " a add · d remove · K/J move · b m c v s f: the link's agent, model, check, vars, session, findings"
+        &[
+            ("a", "add"),
+            ("d", "remove"),
+            ("K J", "move"),
+            ("b m c v s f", "link options"),
+        ]
     }
 }
 
@@ -634,7 +646,15 @@ fn picker(frame: &mut Frame, hits: &mut Hits, p: &mut Picker, choices: &[(String
     let rows: Vec<(u16, Option<usize>)> = (0..choices.len()).map(|i| (1, Some(i))).collect();
     record_rows(&mut hits.browser_items, list_area, p.state.offset(), &rows);
     frame.render_widget(
-        Paragraph::new(" type to filter · ↑↓ choose · enter add · esc back").style(theme::faint()),
+        Paragraph::new(key_hints(
+            &[
+                ("enter", "add"),
+                ("type", "filter"),
+                ("↑↓", "choose"),
+                ("esc", "back"),
+            ],
+            hint.width,
+        )),
         hint,
     );
     buttons(

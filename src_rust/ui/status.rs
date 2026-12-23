@@ -270,6 +270,26 @@ fn can(app: &App) -> Can {
     }
 }
 
+/// A dialog's own keys in the hint bar's style: each key as a cap, then
+/// what it does; as many as fit in `room` columns, in order.
+pub fn key_hints(keys: &[(&str, &str)], room: u16) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    let mut used = 1;
+    for (cap, what) in keys {
+        let cap = format!(" {cap} ");
+        let what = format!(" {what}  ");
+        let w = width(&cap) + width(&what);
+        // The last label's trailing spaces may run past the edge.
+        if used + w - 2 > room as usize {
+            break;
+        }
+        used += w;
+        spans.push(Span::styled(cap, theme::keycap()));
+        spans.push(Span::styled(what, theme::muted()));
+    }
+    Line::from(spans)
+}
+
 /// The mark and colour of a toast.
 fn toast_look(kind: ToastKind) -> (&'static str, Style) {
     match kind {

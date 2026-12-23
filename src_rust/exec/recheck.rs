@@ -109,9 +109,10 @@ pub fn recheck_unit(
         return report(targets, failed_attempt(&r.brand, 1, why.into()));
     }
     let error = problem(&plan.outputs, &plan.targets, plan.must_edit, r);
+    let scratch = super::Scratch::new().ok();
     let check = if error.is_none() {
         super::run_checks(checks, |cmd| {
-            run_check(cmd, &plan, &env_for(&plan), timeout)
+            run_check(cmd, &plan, &env_for(&plan, scratch.as_ref()), timeout)
         })
     } else {
         None

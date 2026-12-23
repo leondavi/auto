@@ -100,3 +100,6 @@ mod tests {
         assert!(t <= crate::history::now_ms());
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests;

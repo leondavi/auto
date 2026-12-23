@@ -58,7 +58,7 @@ When auto won't find the new flow from the current home, it says how it will:
 
 | Option | Meaning |
 |---|---|
-| `-p, --path <PATH>` | Target file, folder or glob; repeatable. Replaces the flow's `files`. A pattern that matches no file, a missing target or a missing required `--var` is refused before the run starts (and isn't recorded as a run). A word after the flow name without `-p` is refused with a hint (`auto fix a.md` → `auto fix -p a.md`). |
+| `-p, --path <PATH>` | Target file, folder or glob; repeatable. Replaces the flow's `files`. A glob doesn't go into hidden folders, or into `node_modules`, `target`, `venv` and `__pycache__` unless the pattern names that folder as a whole path part (`target/**/*.rs`); auto says how many files it skipped there. A pattern that matches no file, a missing target or a missing required `--var` is refused before the run starts (and isn't recorded as a run). A word after the flow name without `-p` is refused with a hint (`auto fix a.md` → `auto fix -p a.md`). |
 | `--var KEY=VALUE` | Fill `{{KEY}}` in prompts; repeatable. |
 | `-b, --brand <BRAND>` | Agent for this run. |
 | `-m, --model <MODEL>` | Model for this run. |
@@ -70,13 +70,13 @@ When auto won't find the new flow from the current home, it says how it will:
 | `--each` | One run per target instead of one for all. |
 | `--batch <N>` | Like `--each`, but each run gets up to N targets: fewer agents, each started once. The flow's prompt, outputs and check must use `{{files}}`, not `{{path}}` (auto refuses otherwise). |
 | `-j, --jobs <N>` | Parallel runs (with `--each` or `--batch`; without them auto warns that it does nothing). |
-| `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). |
+| `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). An agent whose CLI can't be started at all (a broken install) isn't retried: the next `--fallback` agent takes over at once. |
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
-| `--timeout <SECS>` | Stop an agent step after this long. |
+| `--timeout <SECS>` | Stop an agent step after this long. Checks get the same limit, and have none without it. |
 | `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set). `{{placeholders}}` are inserted safely quoted (`{{files}}` = every target), as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. It runs in addition to the flow's own `check`, never instead of it (since 0.3.0). In a chain it runs after the last link. |
 | `--tag <NAME>` | Label the run (repeatable, or comma-separated: `--tag weekly,client-x`). `AUTO_TAGS` adds more (handy in CI). Tags are 1–40 letters, digits or `- _ . / : @ +`; they appear in `--json` reports and on the dashboard, where you can filter by them. Chains pass them to every link; `auto resume` keeps them. |
 | `--then <FLOW>` | Then run this flow on what the previous one handed over (repeatable). This makes a [chain](../guides/chains.md). |
-| `--max-cost <USD>` | Stop before the next agent step once the run has spent this much (as reported by the agent). In a terminal, auto asks whether to raise the cap. No cap, no limit. |
+| `--max-cost <USD>` | Stop before the next agent step once the run has spent this much (as reported by the agent). In a terminal, auto asks whether to raise the cap. No cap, no limit. A Claude Code step that times out (or is killed) before it reports its cost counts as the rest of the cap it was given, its most it could have spent, so a retry is never handed the whole cap again; the run's total is then marked partial. |
 | `--raise-cost <USD>` | With a cap: how much to offer to raise it by when it's reached (default: the cap again). Without a cap auto warns that it does nothing. |
 | `--json` | JSON report on stdout. |
 | `--report <FILE>` | JSON report to a file. |
