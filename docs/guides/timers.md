@@ -116,13 +116,13 @@ while auto timer wait "$id" --after "$seen" --json > last.json; do   # exit 3 (e
 done
 ```
 
-**Pause and resume.** `auto timer pause <id>` stops new runs (a run in progress finishes); `auto timer resume <id>` lets the timer go on, and a run that came due meanwhile starts at once. A pause doesn't stretch the lifetime: a timer paused past its lifetime ends `expired`, and a stop still ends a paused timer. Both follow the same permission rule as `stop`.
+**Pause and resume.** `auto timer pause <id>` stops new runs (a run in progress finishes); `auto timer resume <id>` lets the timer go on, and a run that came due meanwhile starts at once. A pause doesn't stretch the lifetime: a timer paused past its lifetime ends `expired`, and a stop still ends a paused timer. Both follow the same permission rule as `stop`, with one exception: a timer a person paused (in a terminal or in `auto ui`) can only be resumed by a person, who confirms in a terminal or presses `p` in `auto ui`. Without a terminal, `auto timer resume` refuses and says what the user should run.
 
 | Who | May |
 |---|---|
 | anyone, agents included | list, show, wait |
-| anyone, from the timer's own folder (or a folder inside it) | stop, pause or resume it, without being asked: none of these goes past what was approved |
-| a person, in a terminal or in `auto ui` | stop, pause or resume it from anywhere else (a folder above it included), and flush |
+| anyone, from the timer's own folder (or a folder inside it) | stop, pause or resume it, without being asked: none of these goes past what was approved. Resuming a timer that a person paused is the exception |
+| a person, in a terminal or in `auto ui` | stop, pause or resume it from anywhere else (a folder above it included), resume a timer a person paused, and flush |
 
 Flushing has no `--yes`, and an agent started by auto can't ask for it. Without a terminal, `auto timer flush` refuses and says what the user should run in a terminal of their own.
 
@@ -135,7 +135,7 @@ A terminal is how auto asks for a person. It can't prove one answered: a program
 A timer replaces a loop you would otherwise keep yourself, polling or re-running a flow:
 
 1. Write or pick the flow. Give it narrow `tools`, a `check`, and an `--until` or `--if` condition when there is one.
-2. Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
+2. Check that a slot is free (`slots` in `auto timer list --json`: 5 for all the user's projects, see below). Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
 3. Start it with `--yes --json` and keep the `id`.
 4. While it works, `auto timer status <flow> --json` says how far it got: runs done, failed, timed out and left, time and money left, and whether it was paused, stopped or flushed. Run `auto timer wait <id>` (in Claude Code, as a background command), or `auto timer wait <id> --next` to react after each run. A tick that `--if` skips doesn't wake `--next`. Don't poll `auto timer show` in a loop: that is the cost the timer saves.
 5. When you are done early, run `auto timer stop <id>` from the folder you started it in.

@@ -274,7 +274,7 @@ struct Try<'a> {
 
 /// Run `flow` and return the report (never fails just because an agent
 /// failed — that is recorded in the report).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn run(
     ws: &Workspace,
     cat: &Catalog,
@@ -521,6 +521,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
         let opts = RunOptions {
             paths: paths.clone(),
             brand: Some(brand_id.clone()),
+            // `--model` names the main agent's model: a fallback agent uses
+            // its own (`compose::plan` does the same for the flow's model).
+            model: ctx.base.model.clone().filter(|_| brand_id == &ctx.chain[0]),
             ..ctx.base.clone()
         };
         let plan = match compose::plan(ctx.ws, ctx.cat, ctx.flow, &opts) {
@@ -681,9 +684,10 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             let ok = result.ok;
             // A changed read-only folder can't be undone by trying again.
             let sealed_broken = !result.read_only_changed.is_empty();
-            // The agent's CLI couldn't even be started: trying it again
-            // fails the same way, so the next agent gets the unit now.
-            let not_started = result.steps.last().is_some_and(not_started);
+            // An agent whose CLI can't be started at all, or refuses to
+            // start in this folder, fails the same way on every retry: on to
+            // the fallback agent, if there is one.
+            let cant_start = result.steps.iter().any(cant_start);
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
@@ -702,13 +706,13 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 let last = attempts.last().map(|a| a.brand.clone());
                 return finish(ctx, targets, last, attempts, started, &label);
             }
+            if cant_start {
+                break;
+            }
             // The folders passed; what the check wrote there since (a test
             // run's caches) is not the next attempt's doing.
             for s in sealed.iter_mut().filter(|s| guarded.contains(&s.dir)) {
                 s.retake();
-            }
-            if not_started {
-                break;
             }
             if attempt <= ctx.retries {
                 let delay = ctx.retry_delay * 2u32.saturating_pow(attempt - 1);
@@ -1214,6 +1218,16 @@ fn count_cost(b: &budget::Budget, brand: &dyn Brand, report: &StepReport, given:
 /// How a step whose agent's CLI couldn't be started says so.
 const NOT_STARTED: &str = "could not start the agent:";
 
+/// The step's agent can't run here: its CLI couldn't be started, or it
+/// refused to start in this folder ([`brands::CANT_START`]). A setup
+/// problem every retry would hit, not the task.
+fn cant_start(s: &StepReport) -> bool {
+    not_started(s)
+        || s.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(brands::CANT_START))
+}
+
 /// The step never ran: its agent's CLI couldn't be started.
 fn not_started(s: &StepReport) -> bool {
     s.exit_code.is_none()
@@ -1343,16 +1357,36 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult) -> StepReport {
     let parsed = Some(brand.parse_output(&r.stdout));
     // The agent can fail a step itself: "AUTO_FAILED: <reason>".
     let declared = parsed.as_ref().and_then(|p| declared_failure(&p.text));
+    // The CLI's result says it ended in an error (Claude Code's `is_error`:
+    // out of turns, an API error), even with exit code 0.
+    let reported_error = r.success
+        && parsed
+            .as_ref()
+            .is_some_and(|p| p.is_error && !p.budget_stop);
     let error = if r.stopped {
         None
     } else if let (true, Some(reason)) = (r.success, &declared) {
         Some(format!("agent reported failure: {reason}"))
+    } else if reported_error {
+        let text = parsed.as_ref().map(|p| p.text.as_str()).unwrap_or_default();
+        Some(
+            verify::usage_limit(&r.stdout, &r.stderr, Some(text)).unwrap_or_else(|| {
+                format!(
+                    "{} ended its run with an error: {}",
+                    brand.display_name(),
+                    process::tail(text, 300)
+                )
+            }),
+        )
     } else if r.success {
         None
     } else if parsed.as_ref().is_some_and(|p| p.budget_stop) {
         Some("stopped at the run's cost cap (--max-cost)".into())
     } else if r.timed_out {
         Some("timed out".into())
+    } else if let Some(why) = brand.refused_to_start(&r.stdout, &r.stderr) {
+        // Its setup, not the task: not retried (see `run_unit`).
+        Some(format!("{}: {why}", brands::CANT_START))
     } else if let Some(why) = verify::usage_limit(
         &r.stdout,
         &r.stderr,
@@ -1374,7 +1408,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult) -> StepReport {
     };
     StepReport {
         label: label.to_string(),
-        ok: r.success && declared.is_none(),
+        ok: r.success && declared.is_none() && !reported_error,
         stopped_for_note: r.stopped,
         stopped_for_cost: !r.stopped && parsed.as_ref().is_some_and(|p| p.budget_stop),
         exit_code: r.exit_code,
@@ -1884,3 +1918,6 @@ impl Drop for Scratch {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod brand_tests;

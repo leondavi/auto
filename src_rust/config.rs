@@ -245,13 +245,15 @@ impl Workspace {
     pub fn load(explicit_home: Option<&Path>) -> Result<Self> {
         let home = resolve_home(explicit_home);
         let path = home.join(CONFIG_FILE);
-        let config = if path.is_file() {
+        let config: Config = if path.is_file() {
             let raw =
                 fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
             serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?
         } else {
             Config::default()
         };
+        crate::brands::custom::validate(&config.custom_brands)
+            .with_context(|| format!("checking {}", path.display()))?;
         Ok(Workspace { home, config })
     }
 

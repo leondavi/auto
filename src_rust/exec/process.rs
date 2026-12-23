@@ -240,7 +240,7 @@ fn spawn_and_wait(
     // as for the output, never past it (it ends on its own once the pipe
     // closes; it owns its end).
     if let Some(w) = writer {
-        while !w.is_finished() && !(timed_out || stopped) && Instant::now() < deadline {
+        while !(w.is_finished() || timed_out || stopped) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
         }
         if w.is_finished() {

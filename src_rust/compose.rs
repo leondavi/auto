@@ -328,16 +328,13 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         targets: targets.clone(),
         session: opts.session.clone().unwrap_or_default(),
         max_budget_usd: None,
+        workdir: Some(workdir.clone()),
         shared_tools: shared_tools(flow.tools.as_deref(), opts.chain_tools.as_deref()),
         prompt: String::new(),
         // Skill folders are added as read-only below.
         add_dirs: Vec::new(),
         read_only_dirs: Vec::new(),
-        model: opts
-            .model
-            .clone()
-            .or_else(|| flow.model.clone())
-            .or(settings.model.clone()),
+        model: model_for(ws, flow, opts, &brand, &mut warnings),
         autonomy,
         extra_args: settings
             .extra_args
@@ -668,6 +665,14 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     if let (Some(inherited), Some(first)) = (&opts.continues, steps.first_mut()) {
         continue_in(&mut first.request, inherited.clone());
     }
+    if let Some(a) = &adapter {
+        // A command line the system can't start: stop now, with the fix.
+        if let Some(why) = steps.iter().find_map(|s| a.argv_problem(&s.request)) {
+            bail!("{why}");
+        }
+        // The CLI's own settings in the work folder that widen auto's flags.
+        warnings.extend(a.workdir_warnings(&workdir));
+    }
 
     Ok(Plan {
         flow: flow.name.clone(),
@@ -689,6 +694,64 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         skill_dirs,
         live_notes: flow.live_notes != Some(false),
     })
+}
+
+/// The model for `brand`: `--model` (a fallback agent never gets it: the
+/// engine plans those without it), else the flow's `model` when `brand` is
+/// the flow's own agent (its `brand`, else the default one), else the
+/// agent's own `brands.<id>.model`. A model name means one agent's model:
+/// `opus` sent to Gemini or Codex would fail every run. Says so when the
+/// flow's model is left out, and when its fallback agents won't get it.
+fn model_for(
+    ws: &Workspace,
+    flow: &Flow,
+    opts: &RunOptions,
+    brand: &str,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let canonical = |id: &str| {
+        crate::brands::find(&ws.config, id).map_or_else(|| id.to_string(), |b| b.id().to_string())
+    };
+    let own = canonical(flow.brand.as_deref().unwrap_or(&ws.config.default_brand));
+    let settings = ws.config.brand(brand);
+    let flow_model = flow.model.clone().filter(|m| !m.trim().is_empty());
+    if let (Some(m), None, false) = (&flow_model, &opts.model, own == brand) {
+        warnings.push(format!(
+            "the flow's model \"{m}\" is for {own}: {brand} uses its own ({})",
+            own_model(brand, settings.model.as_deref())
+        ));
+    }
+    let model = opts
+        .model
+        .clone()
+        .or_else(|| flow_model.filter(|_| own == brand));
+    if let Some(m) = &model {
+        let others: Vec<String> = flow
+            .fallback
+            .iter()
+            .map(|f| canonical(f))
+            .filter(|f| f != brand)
+            .collect();
+        if !others.is_empty() {
+            let theirs: Vec<String> = others
+                .iter()
+                .map(|f| format!("{f}: {}", own_model(f, ws.config.brand(f).model.as_deref())))
+                .collect();
+            warnings.push(format!(
+                "model \"{m}\" is for {brand} only: its fallback agents use their own ({})",
+                theirs.join("; ")
+            ));
+        }
+    }
+    model.or(settings.model)
+}
+
+/// An agent's configured model in words, for the warnings above.
+fn own_model(brand: &str, configured: Option<&str>) -> String {
+    match configured {
+        Some(m) => format!("\"{m}\" from brands.{brand}.model"),
+        None => "its default model".into(),
+    }
 }
 
 /// How a step that continues an earlier conversation starts: with that
@@ -1642,10 +1705,13 @@ static LARGE_SEEN: std::sync::Mutex<LargeSeen> = std::sync::Mutex::new(LargeSeen
     found: Vec::new(),
 });
 
+/// Large files with their sizes (see [`large_files`]).
+type Large = Vec<(String, u64)>;
+
 /// Scanned folder sets and their large files, while runs are going.
 struct LargeSeen {
     runs: usize,
-    found: Vec<(Vec<PathBuf>, Vec<(String, u64)>)>,
+    found: Vec<(Vec<PathBuf>, Large)>,
 }
 
 /// While it lives, a run is going: [`large_files`] scans each set of
@@ -2035,8 +2101,12 @@ mod tests {
             std::fs::write(dir.join("b.log"), &big).unwrap();
             assert_eq!(names(large_files_once(&dir, &[])), ["a.log"]);
         }
-        // The run is over: looked for again.
-        assert_eq!(names(large_files_once(&dir, &[])), ["a.log", "b.log"]);
+        // A new look finds it (the next run's; other tests' runs may still
+        // be going, so `large_files_once` could still answer from theirs).
+        assert_eq!(
+            names(large_files(&dir, &large_roots(&dir, &[]))),
+            ["a.log", "b.log"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

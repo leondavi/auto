@@ -178,6 +178,12 @@ pub enum Command {
     /// Hand work to another agent session (same or another brand), checked
     /// step by step: the source releases a brief, the target accepts it.
     /// Without a subcommand: drive the whole handover (`--to BRAND`).
+    ///
+    /// An agent handing over its own work: `auto handover new --to BRAND`,
+    /// fill the brief yourself, then `auto handover check` until it passes.
+    /// The drive (`--to BRAND`) has another agent write the brief from the
+    /// repository unless `--source` names the conversation, and opens the
+    /// target interactively unless `--task` is given.
     Handover {
         #[command(subcommand)]
         action: Option<HandoverCmd>,
@@ -595,8 +601,12 @@ pub struct HandoverDrive {
     /// Allow resuming a source that can't fork (its conversation gets one more turn).
     #[arg(long)]
     pub append_ok: bool,
+    /// Cap each agent run of the handover (the brief's writer, a headless
+    /// target), in US dollars.
     #[arg(long, value_name = "USD", value_parser = parse_usd)]
     pub max_cost: Option<f64>,
+    /// Stop at the --max-cost cap instead of asking to raise it. (The
+    /// drive prints no JSON report: read `auto handover status --json`.)
     #[arg(long)]
     pub json: bool,
 }

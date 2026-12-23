@@ -10,7 +10,7 @@ Most agent CLIs need **no code at all**: describe the command line as a custom b
 }
 ```
 
-Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}` (an argument with `{model}` is dropped, together with the flag before it, when no model is set), `{targets}` (the target files: one argument each when `{targets}` is a whole argument, space-separated inside a longer one) and `{path}` (the first target). With no prompt placeholder, the full prompt is sent on stdin.
+Placeholders: `{prompt}`, `{system}`, `{full_prompt}`, `{model}` (when no model is set, an argument with `{model}` is dropped; a bare `{model}` takes the flag before it along, so `--model {model}` and `--model={model}` both vanish and nothing else does), `{targets}` (the target files: one argument each when `{targets}` is a whole argument, space-separated inside a longer one) and `{path}` (the first target). With no prompt placeholder, the full prompt is sent on stdin: the safer choice, since a prompt on the command line can be longer than the operating system takes (Linux: 128 KiB in one argument; Windows: about 32,000 characters, 8,191 through a `.cmd` file), and auto then stops before the run and says so. An `id` may use letters, digits, `-`, `_` and `.`, and must be unique ignoring case; a custom brand whose id matches a built-in one (in any case, `Claude` too) replaces it. auto refuses a config that breaks these rules, or has a custom brand with no `binary`.
 
 ## A built-in adapter
 
