@@ -89,17 +89,13 @@ pub fn list(ws: &Workspace, o: ListOpts) -> Result<()> {
     }
     if let Some(f) = flushes.first() {
         term::dim(&format!(
-            "last flush: {} timer(s), by {} ({} ago)",
+            "last flush: {} timer(s), by {} ({})",
             f.timers.len(),
             f.by.who(),
-            ago(f.at)
+            term::ago(f.at, history::now_ms())
         ));
     }
     Ok(())
-}
-
-fn ago(ms: u64) -> String {
-    dur((history::now_ms().saturating_sub(ms) / 1000).max(1))
 }
 
 /// The timers `query` names: those of a flow by that name (this folder's,
