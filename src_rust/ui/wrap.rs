@@ -2,6 +2,8 @@
 //!
 //! - [`lines`] / [`count`]: plain text in rows, so a dialog knows its exact
 //!   height and can left-align what it shows.
+//! - [`fit_head`] / [`fit_tail`]: text cut to a number of columns (not
+//!   characters, so CJK and emoji fit too), with an ellipsis.
 //! - [`hanging`]: a styled line whose wrapped rows keep its indent (a
 //!   `key  value` row continues under the value, a `✓ name` bullet under
 //!   the name), for the details pane.
@@ -16,6 +18,55 @@ fn char_width(c: char) -> usize {
 
 fn str_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
+}
+
+/// Columns `s` takes on screen (a CJK character or an emoji takes two).
+pub fn width(s: &str) -> usize {
+    str_width(s)
+}
+
+/// The head of `s` in at most `max` columns, ending in `…` when cut.
+pub fn fit_head(s: &str, max: usize) -> String {
+    if str_width(s) <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let w = char_width(c);
+        if used + w > max - 1 {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+/// The tail of `s` in at most `max` columns, starting with `…` when cut
+/// (for paths, whose end matters most).
+pub fn fit_tail(s: &str, max: usize) -> String {
+    if str_width(s) <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut tail = Vec::new();
+    let mut used = 0;
+    for c in s.chars().rev() {
+        let w = char_width(c);
+        if used + w > max - 1 {
+            break;
+        }
+        tail.push(c);
+        used += w;
+    }
+    std::iter::once('…').chain(tail.into_iter().rev()).collect()
 }
 
 /// `text` word-wrapped in rows at most `width` wide (at least one row;
@@ -61,10 +112,19 @@ pub fn count(text: &str, width: u16) -> usize {
 /// Bullet marks a wrapped row continues after.
 const MARKS: [&str; 9] = ["✓ ", "✗ ", "· ", "• ", "- ", "* ", "│ ", "→ ", "▸ "];
 
-/// How far the wrapped rows of `line` are indented: under the value of a
-/// `key  value` row (a first span padded with two spaces), else under the
-/// text after the line's leading spaces and bullet mark.
+/// How far the wrapped rows of `line` are indented: under the text after a
+/// key cap, under the value of a `key  value` row (a first span padded
+/// with two spaces), else under the text after the line's leading spaces
+/// and bullet mark.
 fn indent_of(line: &Line) -> usize {
+    // `   n   text`: after a key cap (a span with a background), under the text.
+    if let [lead, cap, rest, ..] = line.spans.as_slice() {
+        if lead.content.trim().is_empty() && cap.style.bg.is_some() && rest.content.starts_with(' ')
+        {
+            let pad = rest.content.len() - rest.content.trim_start().len();
+            return str_width(&lead.content) + str_width(&cap.content) + pad;
+        }
+    }
     if line.spans.len() > 1 {
         let first = &line.spans[0].content;
         if first.ends_with("  ") && !first.trim().is_empty() {
@@ -224,6 +284,34 @@ mod tests {
 
     fn text(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|l| l.to_string()).collect()
+    }
+
+    /// Cut by columns, not characters: wide characters (CJK, emoji) take
+    /// two, so they fit too, ellipsis included.
+    #[test]
+    fn fit_counts_columns() {
+        assert_eq!(fit_head("short", 10), "short");
+        assert_eq!(fit_head("abcdefgh", 5), "abcd…");
+        assert_eq!(fit_tail("/a/b/c/file.md", 8), "…file.md");
+        assert_eq!(fit_head("翻訳する文書", 7), "翻訳す…");
+        assert_eq!(width(&fit_head("翻訳する文書", 7)), 7);
+        assert_eq!(fit_tail("文書/翻訳.md", 8), "…翻訳.md");
+        assert!(width(&fit_tail("文書/翻訳.md", 8)) <= 8);
+        assert_eq!(fit_head("anything", 0), "");
+        assert_eq!(fit_head("ab", 1), "…");
+    }
+
+    #[test]
+    fn a_key_cap_line_continues_under_its_text() {
+        use ratatui::style::Color;
+        let line = Line::from(vec![
+            Span::raw("   "),
+            Span::styled(" n ", Style::new().bg(Color::Blue)),
+            Span::raw("  describe a flow in plain words"),
+        ]);
+        let rows = text(&hanging(&line, 24));
+        assert_eq!(rows[0], "    n   describe a flow");
+        assert!(rows[1].starts_with("        in"), "{rows:?}");
     }
 
     #[test]

@@ -36,8 +36,9 @@ pub use resume::{ago, ResumeOffer, RunHistory, RunSummary};
 pub use run::{run_vars, RunChoices};
 pub use runs::{LiveNote, RunFacts, MAX_RUNS};
 
-/// How long a toast message stays visible.
+/// How long a toast stays visible; an error stays longer, to be read.
 const TOAST_TTL: Duration = Duration::from_secs(4);
+const ERROR_TTL: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -74,6 +75,9 @@ pub struct App {
     pub help_scroll: u16,
     /// Flows tab: show the fully composed prompt instead of the summary.
     pub show_composed: bool,
+    /// The composed prompt as last shown (composing is slow; see
+    /// `panes/flows.rs`).
+    pub composed: Option<super::panes::ComposedCache>,
     pub mode: Mode,
     pub toast: Option<(String, ToastKind, Instant)>,
     pub scan: Option<Vec<Detection>>,
@@ -126,6 +130,7 @@ impl App {
             preview_scroll: 0,
             help_scroll: 0,
             show_composed: false,
+            composed: None,
             mode: Mode::Normal,
             toast: None,
             scan: None,
@@ -170,6 +175,11 @@ impl App {
 
     pub fn selected(&self) -> usize {
         self.lists[self.tab.index()].selected().unwrap_or(0)
+    }
+
+    /// The active tab's list has a row to act on.
+    pub fn has_selection(&self) -> bool {
+        self.len() > 0
     }
 
     pub fn list_state(&mut self) -> &mut ListState {
@@ -240,15 +250,24 @@ impl App {
                 self.scan_rx = None;
                 self.clamp_selection();
                 if self.tab == Tab::Brands {
-                    self.toast(format!("{found} agent CLIs found"), ToastKind::Info);
+                    let msg = match found {
+                        0 => "no agent CLIs found: install one, or add yours under custom_brands"
+                            .to_string(),
+                        1 => "found 1 agent CLI".to_string(),
+                        n => format!("found {n} agent CLIs"),
+                    };
+                    self.toast(msg, ToastKind::Info);
                 }
             }
         }
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|(_, _, at)| at.elapsed() > TOAST_TTL)
-        {
+        if self.toast.as_ref().is_some_and(|(_, kind, at)| {
+            at.elapsed()
+                > if *kind == ToastKind::Error {
+                    ERROR_TTL
+                } else {
+                    TOAST_TTL
+                }
+        }) {
             self.toast = None;
         }
     }
@@ -274,6 +293,7 @@ impl App {
     /// Reload catalog and setting list after a config or file change.
     pub fn reload(&mut self) {
         self.run_check = None;
+        self.composed = None;
         self.catalog = Catalog::load(&self.ws);
         self.settings = settings::all(&self.ws.config);
         self.create.recheck(&self.ws);
@@ -476,7 +496,8 @@ impl App {
             return;
         }
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.request_quit(),
+            KeyCode::Char('q') => self.request_quit(),
+            KeyCode::Esc => self.back_out(),
             KeyCode::Char('?') => {
                 self.help_scroll = 0;
                 self.mode = Mode::Help;
@@ -503,6 +524,8 @@ impl App {
         match (self.tab, key.code) {
             (Tab::Flows, KeyCode::Enter) => self.open_run_wizard(),
             (Tab::Flows, KeyCode::Char('c')) => self.open_chain_builder(),
+            (Tab::Flows, KeyCode::Char('n')) => self.new_flow(),
+            (Tab::Flows, KeyCode::Char('i')) => self.add_starter_flows(),
             (Tab::Flows, KeyCode::Char('x')) => {
                 if let Some(flow) = self.catalog.flows.get(self.selected()) {
                     if flow.is_chain() {
@@ -524,6 +547,8 @@ impl App {
             }
             (Tab::Flows, KeyCode::Char('p')) => {
                 self.show_composed = !self.show_composed;
+                // Composed afresh each time it opens (files may have changed).
+                self.composed = None;
                 self.preview_scroll = 0;
             }
             (Tab::Brands, KeyCode::Char('r')) if !self.scanning() => self.start_scan(),
@@ -716,10 +741,16 @@ impl App {
         let Some(key) = self.current_setting().map(|s| s.key.clone()) else {
             return;
         };
+        let label = self
+            .current_setting()
+            .map_or_else(|| key.clone(), |s| s.label.clone());
         match settings::unset(&mut self.ws.config, &key) {
             Ok(()) => {
                 self.after_setting_change(&key);
-                self.toast(format!("{key} restored to default"), ToastKind::Info);
+                self.toast(
+                    format!("{label} is back to its default · press s to save"),
+                    ToastKind::Info,
+                );
             }
             Err(e) => self.toast(format!("{e:#}"), ToastKind::Error),
         }
@@ -751,16 +782,20 @@ impl App {
             return;
         };
         self.ws.config.default_brand = det.id.clone();
-        let note = if det.found() { "" } else { " (not installed!)" };
-        let kind = if det.found() {
-            ToastKind::Success
+        if det.found() {
+            self.toast(
+                format!("{} is now your default agent · press s to save", det.name),
+                ToastKind::Success,
+            );
         } else {
-            ToastKind::Error
-        };
-        self.toast(
-            format!("default brand → {}{note} · press s to save", det.name),
-            kind,
-        );
+            self.toast(
+                format!(
+                    "{} is now the default, but it isn't installed here · press s to save",
+                    det.name
+                ),
+                ToastKind::Error,
+            );
+        }
     }
 
     fn edit_selected_file(&mut self) {

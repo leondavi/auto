@@ -620,10 +620,11 @@ fn chaining_is_easy_to_find() {
     let mut app = App::new(ws);
     select(&mut app, "b_chain");
     let text = screen(&mut app, 140, 40);
-    assert!(text.contains(" c  chain"), "{text}");
+    assert!(text.contains(" c  edit chain"), "{text}");
     assert!(text.contains("edit this chain"), "{text}");
     select(&mut app, "c_edit");
     let text = screen(&mut app, 140, 40);
+    assert!(text.contains(" c  chain"), "{text}");
     assert!(text.contains("start a chain with this flow"), "{text}");
     press(&mut app, KeyCode::Char('?'));
     let text = screen(&mut app, 140, 40);
