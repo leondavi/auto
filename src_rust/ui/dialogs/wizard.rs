@@ -18,6 +18,7 @@ use crate::ui::wizard::{
     about_of, buttons, choice_text, command_line, label_of, review_facts, step_rows, summary,
     value_of, Button, Ctx, Field, Row, RunWizard, Step, Target, Tone, MORE,
 };
+use crate::ui::wrap::fit_head;
 use crate::ui::{note, theme, wrap};
 
 /// What the wizard shows besides its own state.
@@ -460,10 +461,10 @@ fn field_line(
             (text, tone_style(tone), about_of(field, view.ctx))
         }
     };
-    let value = fit(&value, value_w);
+    let value = fit_head(&value, value_w);
     let pad = value_w.saturating_sub(value.chars().count());
     let room = (area_width as usize).saturating_sub(label_w + 4 + value_w + 2);
-    let about = fit(&about, room);
+    let about = fit_head(&about, room);
     let label_style = if editing.is_some() {
         theme::accent()
     } else {
@@ -490,18 +491,6 @@ fn tone_style(tone: Tone) -> Style {
         Tone::Missing => theme::warn(),
         Tone::Unset => theme::muted(),
         Tone::Warn => theme::warn(),
-    }
-}
-
-/// Keep the head of `s` within `max` chars, ending with an ellipsis.
-fn fit(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else if max == 0 {
-        String::new()
-    } else {
-        let head: String = s.chars().take(max - 1).collect();
-        format!("{head}…")
     }
 }
 

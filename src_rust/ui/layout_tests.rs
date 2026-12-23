@@ -41,15 +41,40 @@ fn every_tab_reads_at_80_by_24() {
     }
 }
 
+/// A toast floats in a box above the hint bar, wrapped (at most four
+/// rows, then cut with an ellipsis); the keys stay whole. Over a dialog
+/// it takes the hint bar's row instead, never the dialog's buttons.
 #[test]
 fn a_long_message_never_covers_the_keys() {
     let (_root, ws) = fixture("layout-toast");
     let mut app = App::new(ws);
-    app.toast("x".repeat(200), ToastKind::Error);
+    app.toast(
+        format!("could not save: {}", "the folder is read-only ".repeat(12)),
+        ToastKind::Error,
+    );
     let text = screen(&mut app, 80, 24);
-    let status = rows(&text)[23].to_string();
+    dump(&text);
+    let rows = rows(&text);
+    let status = rows[23];
     assert!(status.contains(" enter  run"), "{status}");
-    assert!(status.contains('…'), "the message is shortened: {status}");
+    assert!(!status.contains("could not save"), "{status}");
+    let boxed: Vec<&&str> = rows[..23]
+        .iter()
+        .filter(|r| r.contains("read-only"))
+        .collect();
+    assert_eq!(boxed.len(), 4, "wrapped in four rows:\n{text}");
+    assert!(text.contains("✗ could not save"), "{text}");
+    assert!(text.contains('…'), "the rest is cut:\n{text}");
+
+    press(&mut app, KeyCode::Char('?'));
+    let text = screen(&mut app, 80, 24);
+    let status = rows_of(&text, 23);
+    assert!(status.contains(" esc  close"), "{status}");
+    assert!(status.contains("✗ could not save"), "{status}");
+}
+
+fn rows_of(text: &str, i: usize) -> String {
+    text.lines().nth(i).unwrap_or_default().to_string()
 }
 
 #[test]

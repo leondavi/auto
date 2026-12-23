@@ -5,11 +5,11 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
-use super::{empty_state, item, render_detail, render_list, split};
+use super::{empty_state, item, key_line, render_detail, render_list, section, split};
 use crate::catalog::{Flow, PromptRef};
 use crate::ui::app::App;
-use crate::ui::render::shorten;
 use crate::ui::theme;
+use crate::ui::wrap::fit_tail;
 
 pub fn prompts(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 36);
@@ -21,12 +21,20 @@ pub fn prompts(frame: &mut Frame, app: &mut App, area: Rect) {
         .collect();
     let empty = empty_state(
         "No prompts yet",
-        &[
-            "A prompt is what a flow asks the agent to do.",
-            "The Create tab drafts them with a flow; `auto new <name>` writes one to fill in.",
-        ],
+        &["A prompt is what a flow asks the agent to do."],
     );
     render_list(frame, app, left, "Prompts", items, empty);
+    if app.catalog.prompts.is_empty() {
+        let lines = how_to_add(
+            "Prompts are Markdown files: the instructions a flow sends to the agent, with {{path}} where the files go.",
+            &[
+                ("3", "describe a flow on the Create tab: your agent writes its prompts too"),
+                ("7", "Settings › Directories: add a folder of prompts you already have"),
+            ],
+            "Or from a terminal: auto new <name> writes one to fill in.",
+        );
+        render_detail(frame, app, right, "About prompts", lines);
+    }
     if let Some(p) = app.catalog.prompts.get(app.selected()).cloned() {
         let used_by = users(app, |f| {
             f.prompts
@@ -48,17 +56,41 @@ pub fn skills(frame: &mut Frame, app: &mut App, area: Rect) {
         .collect();
     let empty = empty_state(
         "No skills yet",
-        &[
-            "A skill is know-how a flow gives the agent: a style guide, a checklist.",
-            "The Create tab drafts them with a flow.",
-        ],
+        &["A skill is know-how a flow gives the agent: a style guide, a checklist."],
     );
     render_list(frame, app, left, "Skills", items, empty);
+    if app.catalog.skills.is_empty() {
+        let lines = how_to_add(
+            "Skills are Markdown files (or folders with a SKILL.md) that a flow hands the agent as background: conventions, checklists, house style.",
+            &[
+                ("3", "describe a flow on the Create tab: your agent drafts the skills it needs"),
+                ("7", "Settings › Directories: add a folder of skills you already have"),
+            ],
+            "A flow lists the skills it uses under \"skills\".",
+        );
+        render_detail(frame, app, right, "About skills", lines);
+    }
     if let Some(s) = app.catalog.skills.get(app.selected()).cloned() {
         let used_by = users(app, |f| f.skills.contains(&s.name));
         let lines = document_lines(&s.path.display().to_string(), &used_by, &s.body);
         render_detail(frame, app, right, &s.name, lines);
     }
+}
+
+/// An empty tab's details: what the files are, keys to get some, a tip.
+fn how_to_add(what: &str, keys: &[(&str, &str)], tip: &str) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(""),
+        Line::styled(format!(" {what}"), theme::text()),
+        Line::from(""),
+    ];
+    section(&mut lines, "Get some");
+    for (cap, does) in keys {
+        key_line(&mut lines, cap, does);
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::styled(format!(" {tip}"), theme::muted()));
+    lines
 }
 
 /// Names of flows matching `pred`.
@@ -76,7 +108,7 @@ fn document_lines(path: &str, used_by: &[String], body: &str) -> Vec<Line<'stati
         Line::from(""),
         Line::from(vec![
             Span::styled(" file     ", theme::muted()),
-            Span::styled(shorten(path, 60), theme::text()),
+            Span::styled(fit_tail(path, 60), theme::text()),
         ]),
         Line::from(vec![
             Span::styled(" used by  ", theme::muted()),

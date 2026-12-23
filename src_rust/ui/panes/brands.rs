@@ -4,13 +4,14 @@
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{ListItem, Paragraph};
+use ratatui::widgets::ListItem;
 use ratatui::Frame;
 
-use super::{empty_state, kv, render_detail, render_list, section, split, truncate};
+use super::{empty_state, kv, render_detail, render_list, section, split};
 use crate::brands;
 use crate::ui::app::App;
 use crate::ui::theme;
+use crate::ui::wrap::fit_head;
 
 pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 58);
@@ -19,7 +20,7 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
     let Some(scan) = app.scan.clone() else {
         const FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
         let spin = FRAMES[(app.scan_started.elapsed().as_millis() / 150 % 4) as usize];
-        let msg = Paragraph::new(vec![
+        let looking = vec![
             Line::from(""),
             Line::from(vec![
                 Span::styled(format!("  {spin} "), theme::accent()),
@@ -30,9 +31,8 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
                 "    Claude Code, Copilot, Gemini, Codex and your own.",
                 theme::muted(),
             ),
-        ])
-        .block(theme::panel("Brands", true));
-        frame.render_widget(msg, left);
+        ];
+        render_list(frame, app, left, "Brands", Vec::new(), looking);
         render_detail(frame, app, right, "Details", brand_help());
         return;
     };
@@ -52,7 +52,7 @@ pub fn brands(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::raw("")
             };
             let status = if d.found() {
-                truncate(d.version.as_deref().unwrap_or("installed"), 28)
+                fit_head(d.version.as_deref().unwrap_or("installed"), 28)
             } else {
                 "not found".to_string()
             };

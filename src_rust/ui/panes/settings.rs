@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-use super::{kv, render_detail, split, truncate};
+use super::{kv, render_detail, split};
 use crate::brands;
 use crate::config::{Config, DirKind};
 use crate::settings::{self, Kind, DIRS_GROUP};
@@ -16,6 +16,7 @@ use crate::ui::app::App;
 use crate::ui::dialogs::dir_status;
 use crate::ui::render::record_rows;
 use crate::ui::theme;
+use crate::ui::wrap::fit_head;
 
 /// How many catalog entries were loaded from `dir`.
 fn count_in(app: &App, kind: DirKind, dir: &Path) -> usize {
@@ -201,7 +202,7 @@ fn other_settings(frame: &mut Frame, app: &mut App, area: Rect, dir_count: usize
         };
         items.push(ListItem::new(Line::from(vec![
             Span::styled(format!("   {:<label_w$}", s.label), theme::text()),
-            Span::styled(truncate(&shown, value_w), value_style),
+            Span::styled(fit_head(&shown, value_w), value_style),
         ])));
         rows.push((1, Some(i)));
     }

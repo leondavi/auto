@@ -16,8 +16,9 @@ use crate::chain::preview::{Gets, LinkPreview, PICKED};
 use crate::kat::KatSpec;
 use crate::ui::chain_builder::{vars_text, ChainBuilder, LinkField, Picker, Review, Step};
 use crate::ui::mouse::{ctrl, key, Hits};
-use crate::ui::render::{record_rows, shorten};
+use crate::ui::render::record_rows;
 use crate::ui::theme;
+use crate::ui::wrap::{fit_head, fit_tail, width};
 
 /// Below this width the selected link's options panel is left out (each
 /// link's row still lists them).
@@ -148,7 +149,7 @@ fn builder(
     }
     frame.render_widget(Paragraph::new(notes), notes_area);
     frame.render_widget(
-        Paragraph::new(fit(keys_hint(details.is_some()), hint.width as usize))
+        Paragraph::new(fit_head(keys_hint(details.is_some()), hint.width as usize))
             .style(theme::faint()),
         hint,
     );
@@ -269,19 +270,19 @@ fn link_lines(
     };
     if found {
         lines.push(Line::styled(
-            format!("{indent}{}", fit(&gets_text(&view.gets), room)),
+            format!("{indent}{}", fit_head(&gets_text(&view.gets), room)),
             theme::text(),
         ));
     }
     if !view.needs.is_empty() {
         lines.push(Line::styled(
-            format!("{indent}{}", fit(&needs_text(&view.needs), room)),
+            format!("{indent}{}", fit_head(&needs_text(&view.needs), room)),
             theme::warn(),
         ));
     }
     for p in &view.problems {
         lines.push(Line::styled(
-            format!("{indent}{}", fit(&format!("✗ {p}"), room)),
+            format!("{indent}{}", fit_head(&format!("✗ {p}"), room)),
             theme::bad(),
         ));
     }
@@ -597,7 +598,7 @@ fn picker(frame: &mut Frame, hits: &mut Hits, p: &mut Picker, choices: &[(String
     let items: Vec<ListItem> = choices
         .iter()
         .map(|(name, desc)| {
-            let desc = fit(desc, room.saturating_sub(name.chars().count() + 2));
+            let desc = fit_head(desc, room.saturating_sub(width(name) + 2));
             ListItem::new(Line::from(vec![
                 Span::styled(
                     format!(" {name}"),
@@ -676,7 +677,7 @@ fn review(frame: &mut Frame, hits: &mut Hits, r: &Review) {
     let mut lines = vec![Line::from(vec![
         Span::styled(" Writes  ", theme::muted()),
         Span::styled(
-            shorten(&r.path.display().to_string(), room),
+            fit_tail(&r.path.display().to_string(), room),
             theme::accent(),
         ),
         Span::styled(what, theme::muted()),
@@ -714,16 +715,4 @@ fn review(frame: &mut Frame, hits: &mut Hits, r: &Review) {
             ("Back  esc", key(KeyCode::Esc), false),
         ],
     );
-}
-
-/// Keep the head of `s` within `max` chars, ending with an ellipsis.
-fn fit(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else if max == 0 {
-        String::new()
-    } else {
-        let head: String = s.chars().take(max - 1).collect();
-        format!("{head}…")
-    }
 }

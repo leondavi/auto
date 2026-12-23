@@ -16,6 +16,7 @@ use ratatui::Frame;
 use super::app::App;
 use super::render::record_rows;
 use super::theme;
+use super::wrap::fit_head;
 
 mod brands;
 mod docs;
@@ -23,7 +24,9 @@ mod flows;
 mod settings;
 pub use brands::brands;
 pub use docs::{prompts, skills};
-pub use flows::{flows, run_command};
+#[cfg(test)]
+pub use flows::COMPOSED;
+pub use flows::{flows, run_command, ComposedCache};
 pub use settings::settings;
 
 /// Height of a two-line list item plus its spacer line.
@@ -44,7 +47,7 @@ fn item<'a>(name: &str, desc: &str, width: u16) -> ListItem<'a> {
             name.to_string(),
             theme::silver().add_modifier(Modifier::BOLD),
         )),
-        Line::from(Span::styled(truncate(desc, max), theme::muted())),
+        Line::from(Span::styled(fit_head(desc, max), theme::muted())),
         Line::from(""),
     ]))
 }
@@ -75,9 +78,24 @@ pub(super) fn render_list(
         .highlight_style(theme::selected())
         .highlight_symbol("▌ ");
     frame.render_stateful_widget(list, area, app.list_state());
+    position(frame, area, app.selected(), count);
     let rows: Vec<(u16, Option<usize>)> = (0..count).map(|i| (ITEM_HEIGHT, Some(i))).collect();
     let offset = app.list_state().offset();
     record_rows(&mut app.hits.items, area, offset, &rows);
+}
+
+/// " 2 of 5 " on a list's bottom border, where it fits (one row needs no
+/// count).
+pub(super) fn position(frame: &mut Frame, area: Rect, selected: usize, count: usize) {
+    if count < 2 {
+        return;
+    }
+    let text = format!(" {} of {count} ", selected.min(count - 1) + 1);
+    let w = text.chars().count() as u16;
+    if area.width > w + 4 && area.height > 2 {
+        let at = Rect::new(area.x + 2, area.bottom() - 1, w, 1);
+        frame.render_widget(Paragraph::new(text).style(theme::faint()), at);
+    }
 }
 
 /// An empty list's message: what is missing, then how to get some.
@@ -120,6 +138,7 @@ pub(super) fn render_detail(
         .block(theme::panel(title, false))
         .scroll((scroll, 0));
     frame.render_widget(para, area);
+    app.hits.detail_more |= max > 0;
     // On the bottom border: more below (pgdn), or scrolled (pgup).
     let mark = match (scroll < max, scroll > 0) {
         (true, _) => " ↓ pgdn ",
@@ -156,6 +175,15 @@ fn bullet(lines: &mut Vec<Line<'static>>, name: &str, desc: &str, ok: bool) {
     ]));
 }
 
+/// A key and what it does: ` n   describe a flow…` (the key as a cap).
+pub(super) fn key_line(lines: &mut Vec<Line<'static>>, cap: &str, what: &str) {
+    lines.push(Line::from(vec![
+        Span::raw("   "),
+        Span::styled(format!(" {cap} "), theme::keycap()),
+        Span::styled(format!("  {what}"), theme::text()),
+    ]));
+}
+
 pub(super) fn kv(lines: &mut Vec<Line<'static>>, key: &str, value: &str) {
     lines.push(Line::from(vec![
         Span::styled(format!("   {key:<10}"), theme::muted()),
@@ -180,13 +208,4 @@ fn block(lines: &mut Vec<Line<'static>>, title: &str, body: &str) {
         ]));
     }
     lines.push(Line::from(Span::styled(" └─", edge)));
-}
-
-pub(super) fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let cut: String = s.chars().take(max.saturating_sub(1)).collect();
-        format!("{cut}…")
-    }
 }

@@ -2,12 +2,17 @@
 //! `#A78BFA` on midnight `#0A0C14`, matching the logo. Notes and other
 //! information are cyan, so they never read as the accent; ok, error and
 //! warning keep their own colours. All colours and reusable styles live
-//! here so the layout code never hard-codes a colour.
+//! here so the layout code never hard-codes a colour. With `NO_COLOR` set
+//! the frame is drawn without colour ([`strip_colors`]).
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders};
 
+/// Feature panels (the Directories section), a tint of the page.
+pub const FEATURE_BG: Color = Color::Rgb(18, 22, 42);
+/// A button that can't be used yet.
+const DISABLED_BG: Color = Color::Rgb(24, 29, 50);
 /// Midnight: the page.
 pub const BG: Color = Color::Rgb(10, 12, 20);
 /// Panels and dialogs, a step up from the page.
@@ -102,7 +107,7 @@ pub fn button() -> Style {
 
 /// A button that can't be used yet (e.g. Run while a target is missing).
 pub fn disabled_button() -> Style {
-    Style::new().fg(FAINT).bg(Color::Rgb(24, 29, 50))
+    Style::new().fg(FAINT).bg(DISABLED_BG)
 }
 
 /// Emphasised panel (the Directories section): accent double border.
@@ -111,7 +116,7 @@ pub fn feature_panel(title: &str) -> Block<'static> {
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
         .border_style(Style::new().fg(ACCENT))
-        .style(Style::new().bg(Color::Rgb(18, 22, 42)))
+        .style(Style::new().bg(FEATURE_BG))
         .title(format!(" ◆ {title} "))
         .title_style(accent())
 }
@@ -158,6 +163,28 @@ pub fn dialog(title: &str) -> Block<'static> {
         .title_style(accent())
 }
 
+/// `NO_COLOR` is set (and not empty): draw without colour.
+pub fn no_color() -> bool {
+    static NO_COLOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO_COLOR.get_or_init(|| std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
+}
+
+/// Take the colour out of a drawn frame (for `NO_COLOR`), keeping bold
+/// and underline. What stood out by its background (the selected row,
+/// key caps, buttons) is shown reversed instead, so it still stands out.
+pub fn strip_colors(buf: &mut ratatui::buffer::Buffer) {
+    for cell in &mut buf.content {
+        let mark = match cell.bg {
+            Color::Reset | BG | PANEL | FEATURE_BG => Modifier::empty(),
+            DISABLED_BG => Modifier::DIM,
+            _ => Modifier::REVERSED,
+        };
+        cell.fg = Color::Reset;
+        cell.bg = Color::Reset;
+        cell.modifier.insert(mark);
+    }
+}
+
 /// The colour `t` of the way from `a` to `b` (0.0 to 1.0).
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
@@ -192,5 +219,25 @@ mod tests {
         assert_eq!(spans[0].style.fg, Some(ACCENT));
         assert_eq!(spans[3].style.fg, Some(VIOLET));
         assert_eq!(mix(ACCENT, VIOLET, 0.5), Color::Rgb(132, 152, 250));
+    }
+
+    #[test]
+    fn no_color_keeps_what_stands_out_reversed() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+        buf[(0, 0)].set_style(base());
+        buf[(1, 0)].set_style(selected());
+        buf[(2, 0)].set_style(keycap());
+        strip_colors(&mut buf);
+        for x in 0..3 {
+            assert_eq!(buf[(x, 0)].fg, Color::Reset);
+            assert_eq!(buf[(x, 0)].bg, Color::Reset);
+        }
+        assert!(!buf[(0, 0)].modifier.contains(Modifier::REVERSED));
+        assert!(buf[(1, 0)]
+            .modifier
+            .contains(Modifier::REVERSED | Modifier::BOLD));
+        assert!(buf[(2, 0)].modifier.contains(Modifier::REVERSED));
     }
 }

@@ -18,12 +18,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::app::Input;
+use super::app::{Input, Tab};
 use super::browser::{pretty_path, FileBrowser};
 use super::dirs::DirEditor;
 use super::mouse::{ctrl, key, Hits};
-use super::render::{centered, record_rows, shorten};
+use super::render::{centered, record_rows};
 use super::theme;
+use super::wrap::fit_tail;
 use crate::config::Workspace;
 
 /// A clickable button: (label, key it replays, is primary).
@@ -164,46 +165,83 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
 }
 
 /// The key reference, in groups: (heading, [(keys, what they do)]).
-const HELP: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Everywhere",
-        &[
-            ("1-7 · tab · ← →", "switch tabs (or click them)"),
-            ("↑ ↓ · j k", "move (or the mouse wheel)"),
-            ("pgup pgdn", "scroll the details"),
-            ("e", "open the selected file in your editor"),
-            ("w", "web dashboard: every run, live"),
-            ("s · q", "save settings · quit"),
-        ],
-    ),
-    (
-        "Flows",
-        &[
-            ("enter", "run it: what to work on, settings, review"),
-            ("R", "continue its last run"),
-            ("c", "start a chain with it, or edit a chain"),
-            ("p · x", "the exact prompt · export to your agents"),
-        ],
-    ),
-    (
-        "Runs",
-        &[
-            ("enter · R", "continue a run that failed or stopped"),
-            ("n", "a note for a run in progress (tab: soft, now, hard)"),
-            ("e", "open a failed check's saved output"),
-            ("r", "read the history again"),
-            ("t", "switch between runs and timers"),
-        ],
-    ),
-    (
-        "Timers (Runs tab, t)",
-        &[
-            ("p", "pause the selected timer, or resume it"),
-            ("x", "stop the selected timer (after its run, or now)"),
-            ("F", "flush active timers (this folder's, or all)"),
-            ("enter", "the tag its runs carry"),
-        ],
-    ),
+type Group = (&'static str, &'static [(&'static str, &'static str)]);
+
+const EVERYWHERE: Group = (
+    "Everywhere",
+    &[
+        ("1-7 · tab · ← →", "switch tabs (or click them)"),
+        ("↑ ↓ · j k", "move (or the mouse wheel)"),
+        ("pgup pgdn", "scroll the details"),
+        ("e", "open the selected file in your editor"),
+        ("w", "web dashboard: every run, live"),
+        ("esc", "step back out of a dialog or view"),
+        ("s · q", "save settings · quit"),
+    ],
+);
+
+const FLOWS: Group = (
+    "Flows",
+    &[
+        ("enter", "run it: what to work on, settings, review"),
+        ("R", "continue its last run"),
+        ("c", "start a chain with it, or edit a chain"),
+        ("p · x", "the exact prompt · export to your agents"),
+        ("n", "describe a new flow (on the Create tab)"),
+        ("i", "add three starter flows (when there are none)"),
+    ],
+);
+
+const RUNS: Group = (
+    "Runs",
+    &[
+        ("enter · R", "continue a run that failed or stopped"),
+        ("n", "a note for a run in progress (tab: soft, now, hard)"),
+        ("e", "open a failed check's saved output"),
+        ("r", "read the history again"),
+        ("t", "switch between runs and timers"),
+    ],
+);
+
+const TIMERS: Group = (
+    "Timers (Runs tab, t)",
+    &[
+        ("p", "pause the selected timer, or resume it"),
+        ("x", "stop the selected timer (after its run, or now)"),
+        ("F", "flush active timers (this folder's, or all)"),
+        ("enter", "the tag its runs carry"),
+        ("t · esc", "back to the runs"),
+    ],
+);
+
+const CREATE: Group = (
+    "Create",
+    &[
+        ("enter", "start describing; enter again drafts it"),
+        ("a · ctrl+b", "the agent that drafts"),
+        ("a · r · n", "approve · revise · discard the draft"),
+    ],
+);
+
+const BRANDS: Group = (
+    "Brands",
+    &[
+        ("enter", "make the selected agent the default"),
+        ("t", "teach your agents to write flows"),
+        ("r", "look for agent CLIs again"),
+    ],
+);
+
+const SETTINGS: Group = (
+    "Settings",
+    &[
+        ("enter · space", "edit · change the value"),
+        ("d", "restore the default"),
+        ("R", "reset every setting"),
+    ],
+);
+
+const DIALOGS: &[Group] = &[
     (
         "Run wizard",
         &[
@@ -235,31 +273,51 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("alt+enter · ctrl+j", "new line"),
         ],
     ),
-    (
-        "Create · Brands · Settings",
-        &[
-            (
-                "type, then enter",
-                "your agent drafts a flow; you approve it",
-            ),
-            ("enter · t · r", "default agent · teach agents · rescan"),
-            ("enter · space · d", "edit · cycle · restore the default"),
-            ("R", "reset every setting"),
-        ],
-    ),
     ("Mouse", &[("click", "select; click again to open")]),
 ];
 
-/// Key reference: grouped, scrolled with ↑↓ (or the wheel) when the
-/// screen is short; any other key closes it.
-pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16) {
+/// The key reference for `tab`: its own keys first, then the keys that
+/// work everywhere, then the other tabs and the dialogs.
+fn help_groups(tab: Tab, timers: bool) -> Vec<Group> {
+    let own: Vec<Group> = match tab {
+        Tab::Flows => vec![FLOWS],
+        Tab::Runs if timers => vec![TIMERS, RUNS],
+        Tab::Runs => vec![RUNS, TIMERS],
+        Tab::Create => vec![CREATE],
+        Tab::Prompts | Tab::Skills => vec![],
+        Tab::Brands => vec![BRANDS],
+        Tab::Settings => vec![SETTINGS],
+    };
+    let mut out = own.clone();
+    out.push(EVERYWHERE);
+    for g in [FLOWS, RUNS, TIMERS, CREATE, BRANDS, SETTINGS] {
+        if !own.iter().any(|o| o.0 == g.0) {
+            out.push(g);
+        }
+    }
+    out.extend_from_slice(DIALOGS);
+    out
+}
+
+/// Key reference: grouped, the current tab's keys first, scrolled with ↑↓
+/// (or the wheel) when the screen is short; esc (or any other key) closes.
+pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16, tab: Tab, timers: bool) {
     let key_w = 20;
+    let groups = help_groups(tab, timers);
     let mut lines: Vec<Line> = Vec::new();
-    for (i, (heading, rows)) in HELP.iter().enumerate() {
+    for (i, (heading, rows)) in groups.iter().enumerate() {
         if i > 0 {
             lines.push(Line::from(""));
         }
-        lines.push(Line::styled(format!(" {heading}"), theme::violet()));
+        let heading = if i == 0 && *heading != "Everywhere" {
+            Line::from(vec![
+                Span::styled(format!(" {heading}"), theme::violet()),
+                Span::styled("  this tab", theme::faint()),
+            ])
+        } else {
+            Line::styled(format!(" {heading}"), theme::violet())
+        };
+        lines.push(heading);
         for (k, v) in *rows {
             lines.push(Line::from(vec![
                 Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
@@ -267,7 +325,7 @@ pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16) {
             ]));
         }
     }
-    let widest = HELP
+    let widest = groups
         .iter()
         .flat_map(|(_, rows)| rows.iter())
         .map(|(_, v)| v.chars().count())
@@ -283,9 +341,9 @@ pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16) {
     frame.render_widget(Paragraph::new(lines).scroll((*scroll, 0)), body);
     hits.browser = Some(body);
     let more = if *scroll < max {
-        " ↑↓ more · any other key closes"
+        " ↑↓ more · esc closes"
     } else {
-        " any key closes"
+        " esc closes"
     };
     frame.render_widget(Paragraph::new(more).style(theme::faint()), foot);
 }
@@ -299,7 +357,7 @@ fn browser_list(
     browser: &mut FileBrowser,
     focused: bool,
 ) {
-    let mut title = shorten(
+    let mut title = fit_tail(
         &pretty_path(&browser.dir),
         area.width.saturating_sub(24) as usize,
     );
@@ -440,7 +498,7 @@ pub fn save_folder(frame: &mut Frame, hits: &mut Hits, picker: &mut FileBrowser)
         .join(" ");
     let head = Line::from(vec![
         Span::styled(" Will save into  ", theme::muted()),
-        Span::styled(shorten(&pretty_path(&picker.dir), 50), theme::accent()),
+        Span::styled(fit_tail(&pretty_path(&picker.dir), 50), theme::accent()),
         Span::styled(format!("  ({kinds})"), theme::faint()),
     ]);
     folder_picker(frame, hits, "Save the flow in", head, picker);

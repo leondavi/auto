@@ -12,10 +12,10 @@ use ratatui::Frame;
 
 use super::app::{ago, App, LiveNote, RunFacts, RunSummary, MAX_RUNS};
 use super::browser::pretty_path;
-use super::panes::{kv, render_detail, render_list, section, split, truncate};
-use super::render::shorten;
+use super::panes::{key_line, kv, render_detail, render_list, section, split};
 use super::theme;
 use super::wizard::duration;
+use super::wrap::{fit_head, fit_tail, width as width_of};
 use crate::history::{now_ms, Status};
 use crate::notes::Level;
 
@@ -47,16 +47,14 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     } else {
         super::panes::empty_state(
             "No runs yet",
-            &[
-                "Every run shows up here: from this UI, the terminal or CI.",
-                "Pick a flow on the Flows tab and press enter to run it.",
-            ],
+            &["Runs from this UI, a terminal or CI all show up here, live."],
         )
     };
     render_list(frame, app, left, &title, items, empty);
 
     let Some(run) = app.selected_run().cloned() else {
-        render_detail(frame, app, right, "Details", runs_help());
+        let empty = app.history.runs.is_empty() && !app.history.loading();
+        render_detail(frame, app, right, "Details", runs_help(empty));
         return;
     };
     let lines = details(&run, now);
@@ -69,13 +67,13 @@ fn spinner(now: u64) -> &'static str {
     FRAMES[(now / 150 % 4) as usize]
 }
 
-/// The mark and colour of a run's status.
-fn status_mark(status: Status) -> (&'static str, Style) {
+/// The mark and colour of a run's status; a run in progress turns.
+pub(super) fn status_mark(status: Status, now: u64) -> (&'static str, Style) {
     match status {
         Status::Done => ("✓", theme::ok()),
         Status::Error => ("✗", theme::bad()),
-        Status::Interrupted => ("◐", theme::warn()),
-        Status::Running => ("●", theme::info()),
+        Status::Interrupted => ("■", theme::warn()),
+        Status::Running => (spinner(now), theme::info()),
     }
 }
 
@@ -83,7 +81,7 @@ fn status_mark(status: Status) -> (&'static str, Style) {
 /// how many units went well and the agent.
 fn run_item(r: &RunSummary, now: u64, width: u16) -> ListItem<'static> {
     let room = width.saturating_sub(6) as usize;
-    let (mark, style) = status_mark(r.status);
+    let (mark, style) = status_mark(r.status, now);
     let cost = r
         .facts
         .cost
@@ -92,9 +90,9 @@ fn run_item(r: &RunSummary, now: u64, width: u16) -> ListItem<'static> {
             format!("${c:.2}{star}")
         })
         .unwrap_or_default();
-    let name_room = room.saturating_sub(cost.chars().count() + 3);
-    let name = truncate(&r.flow, name_room);
-    let pad = room.saturating_sub(name.chars().count() + 2 + cost.chars().count());
+    let name_room = room.saturating_sub(width_of(&cost) + 3);
+    let name = fit_head(&r.flow, name_room);
+    let pad = room.saturating_sub(width_of(&name) + 2 + width_of(&cost));
     let line1 = Line::from(vec![
         Span::styled(format!("{mark} "), style),
         Span::styled(name, theme::silver().add_modifier(Modifier::BOLD)),
@@ -118,7 +116,7 @@ fn run_item(r: &RunSummary, now: u64, width: u16) -> ListItem<'static> {
         about.push("chain".into());
     }
     let line2 = Line::styled(
-        truncate(&format!("  {}", about.join(" · ")), room),
+        fit_head(&format!("  {}", about.join(" · ")), room),
         theme::muted(),
     );
     ListItem::new(Text::from(vec![line1, line2, Line::from("")]))
@@ -127,7 +125,7 @@ fn run_item(r: &RunSummary, now: u64, width: u16) -> ListItem<'static> {
 /// The selected run, top to bottom.
 fn details(r: &RunSummary, now: u64) -> Vec<Line<'static>> {
     let f = &r.facts;
-    let (mark, style) = status_mark(r.status);
+    let (mark, style) = status_mark(r.status, now);
     let mut lines = vec![Line::from("")];
     let mut head = format!("{mark} {}", r.status_word());
     if let Some(word) = r.unit_word(r.total) {
@@ -163,7 +161,7 @@ fn details(r: &RunSummary, now: u64) -> Vec<Line<'static>> {
     kv(&mut lines, "run", &r.id);
     if !r.cwd.is_empty() {
         let folder = pretty_path(std::path::Path::new(&r.cwd));
-        kv(&mut lines, "folder", &shorten(&folder, 60));
+        kv(&mut lines, "folder", &fit_tail(&folder, 60));
     }
     let agent = r
         .brand
@@ -321,7 +319,7 @@ fn units_section(lines: &mut Vec<Line<'static>>, r: &RunSummary) {
                 let tail = if gone { " (gone)" } else { "  e opens it" };
                 lines.push(Line::from(vec![
                     Span::styled("     full output    ", theme::muted()),
-                    Span::styled(shorten(log, 60), theme::info()),
+                    Span::styled(fit_tail(log, 60), theme::info()),
                     Span::styled(format!("{size}{tail}"), theme::faint()),
                 ]));
             }
@@ -411,8 +409,8 @@ fn actions(lines: &mut Vec<Line<'static>>, r: &RunSummary) {
 }
 
 /// What the tab is for, when no run is selected.
-fn runs_help() -> Vec<Line<'static>> {
-    vec![
+fn runs_help(empty: bool) -> Vec<Line<'static>> {
+    let mut lines = vec![
         Line::from(""),
         Line::styled(
             " Every run of your flows and chains, newest first.",
@@ -423,7 +421,14 @@ fn runs_help() -> Vec<Line<'static>> {
             " Select one to see what it did, what it cost and why anything failed. A run that failed can be continued; a run in progress takes notes for its agent.",
             theme::muted(),
         ),
-    ]
+    ];
+    if empty {
+        lines.push(Line::from(""));
+        section(&mut lines, "Start one");
+        key_line(&mut lines, "1", "go to Flows, pick one and press enter");
+        key_line(&mut lines, "w", "or watch every run live in your browser");
+    }
+    lines
 }
 
 /// The first non-empty line of a (possibly long) text.
@@ -506,7 +511,7 @@ fn timer_item(t: &crate::timer::Timer, now: u64, room: usize) -> ListItem<'stati
     let line1 = Line::from(vec![
         Span::styled(format!("{mark} "), style),
         Span::styled(
-            truncate(&t.flow, room.saturating_sub(2)),
+            fit_head(&t.flow, room.saturating_sub(2)),
             theme::silver().add_modifier(Modifier::BOLD),
         ),
     ]);
@@ -520,7 +525,7 @@ fn timer_item(t: &crate::timer::Timer, now: u64, room: usize) -> ListItem<'stati
         },
     };
     let line2 = Line::styled(
-        truncate(
+        fit_head(
             &format!("  {} of {} runs · {state}", t.runs.len(), t.times),
             room,
         ),
@@ -577,7 +582,7 @@ fn timer_details(t: &crate::timer::Timer, now: u64) -> Vec<Line<'static>> {
             ]));
             if let Some(why) = &r.reason {
                 lines.push(Line::styled(
-                    format!("      {}", shorten(why, 70)),
+                    format!("      {}", fit_tail(why, 70)),
                     theme::muted(),
                 ));
             }

@@ -9,16 +9,16 @@ use ratatui::widgets::ListItem;
 use ratatui::Frame;
 
 use super::{
-    block, bullet, empty_state, item, kv, kv_list, render_detail, render_list, section, split,
-    truncate,
+    block, bullet, empty_state, item, key_line, kv, kv_list, render_detail, render_list, section,
+    split,
 };
 use crate::catalog::flow::{stem, VarDecl};
 use crate::catalog::{Catalog, Flow, LinkRef, LinkSpec, LoadIssue, PromptRef};
 use crate::compose::{self, RunOptions};
 use crate::dirspec::DirSpec;
 use crate::ui::app::{ago, run_vars, App};
-use crate::ui::render::shorten;
 use crate::ui::theme;
+use crate::ui::wrap::{fit_head, fit_tail};
 
 pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 36);
@@ -26,7 +26,7 @@ pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
         .catalog
         .flows
         .iter()
-        .map(|f| item(&f.name, &f.description, left.width))
+        .map(|f| flow_item(app, f, left.width))
         .collect();
     // Flow files that failed to load, after the flows: visible and fixable.
     items.extend(
@@ -36,11 +36,7 @@ pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     let empty = empty_state(
         "No flows yet",
-        &[
-            "Describe one on the Create tab and your agent drafts it,",
-            "or run `auto init` for three starter flows.",
-            "Flows in other folders: Settings › Directories.",
-        ],
+        &["Press n to describe one, or i to add three starter flows."],
     );
     render_list(frame, app, left, "Flows", items, empty);
 
@@ -50,16 +46,76 @@ pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let Some(flow) = app.catalog.flows.get(app.selected()).cloned() else {
-        render_detail(frame, app, right, "Details", vec![]);
+        let lines = getting_started(&app.ws.config.default_brand);
+        render_detail(frame, app, right, "Get started", lines);
         return;
     };
     if app.show_composed {
-        let lines = composed_lines(app, &flow);
+        let lines = cached_composed_lines(app, &flow);
         render_detail(frame, app, right, "Composed prompt · p to close", lines);
     } else {
         let lines = flow_lines(app, &flow);
         render_detail(frame, app, right, &flow.name, lines);
     }
+}
+
+/// A flow's row: its name with how its last run went on the right
+/// ("✗ 3 h ago", or just the mark where the row is narrow), then its
+/// description.
+fn flow_item(app: &App, flow: &Flow, width: u16) -> ListItem<'static> {
+    let Some(run) = app.history.latest(&flow.name) else {
+        return item(&flow.name, &flow.description, width);
+    };
+    let room = width.saturating_sub(6) as usize;
+    let now = crate::history::now_ms();
+    let (mark, style) = crate::ui::runs::status_mark(run.status, now);
+    let when = ago(run.started_at, now);
+    let name_w = crate::ui::wrap::width(&flow.name);
+    let tail = if name_w + 4 + when.chars().count() <= room {
+        format!("{mark} {when}")
+    } else {
+        mark.to_string()
+    };
+    let name = fit_head(&flow.name, room.saturating_sub(tail.chars().count() + 2));
+    let pad = room.saturating_sub(crate::ui::wrap::width(&name) + tail.chars().count());
+    let (mark_part, when_part) = tail.split_at(mark.len());
+    ListItem::new(Text::from(vec![
+        Line::from(vec![
+            Span::styled(name, theme::silver().add_modifier(Modifier::BOLD)),
+            Span::raw(" ".repeat(pad)),
+            Span::styled(mark_part.to_string(), style),
+            Span::styled(when_part.to_string(), theme::faint()),
+        ]),
+        Line::from(Span::styled(
+            fit_head(&flow.description, room),
+            theme::muted(),
+        )),
+        Line::from(""),
+    ]))
+}
+
+/// No flows yet: what a flow is, and a key for each way to get one.
+fn getting_started(brand: &str) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(" Welcome to auto", theme::accent())),
+        Line::from(""),
+        Line::styled(
+            " A flow is a job for your coding agent: what to ask, on which files, and how to check the result. Save it once, run it any time.",
+            theme::text(),
+        ),
+        Line::from(""),
+    ];
+    section(&mut lines, "Start here");
+    key_line(&mut lines, "n", &format!("describe one; {brand} drafts it"));
+    key_line(&mut lines, "i", "add three starter flows");
+    key_line(&mut lines, "7", "flows elsewhere? add their folder");
+    lines.push(Line::from(""));
+    lines.push(Line::styled(
+        " Then enter runs the selected flow, and ? lists every key.",
+        theme::muted(),
+    ));
+    lines
 }
 
 /// A list row for a flow file that could not be loaded.
@@ -71,7 +127,7 @@ fn broken_item<'a>(name: &str, width: u16) -> ListItem<'a> {
             theme::bad().add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            truncate("✗ could not be loaded — e to fix", max),
+            fit_head("✗ could not be loaded — e to fix", max),
             theme::bad(),
         )),
         Line::from(""),
@@ -100,7 +156,7 @@ fn broken_lines(issue: &LoadIssue) -> Vec<Line<'static>> {
     kv(
         &mut lines,
         "file",
-        &shorten(&issue.path.display().to_string(), 60),
+        &fit_tail(&issue.path.display().to_string(), 60),
     );
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -188,7 +244,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
     kv(
         &mut lines,
         "source",
-        &shorten(&flow.source.display().to_string(), 48),
+        &fit_tail(&flow.source.display().to_string(), 48),
     );
 
     vars_section(&mut lines, &run_vars(cat, flow));
@@ -369,7 +425,7 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
     kv(
         lines,
         "source",
-        &shorten(&flow.source.display().to_string(), 48),
+        &fit_tail(&flow.source.display().to_string(), 48),
     );
     access_section(lines, &flow.dirs, &flow.allow_commands);
 
@@ -444,6 +500,52 @@ pub fn run_command(cat: &Catalog, flow: &Flow) -> String {
         cmd.push_str(&format!(" --var {v}=<{v}>"));
     }
     cmd
+}
+
+/// What the composed preview depends on: the flow, the Run wizard's
+/// choices it uses, and the settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposedKey {
+    flow: String,
+    choices_flow: String,
+    vars: Vec<(String, String)>,
+    autonomy: Option<crate::config::Autonomy>,
+    brand: Option<String>,
+    config: crate::config::Config,
+}
+
+/// The composed preview, as last computed.
+pub type ComposedCache = (ComposedKey, Vec<Line<'static>>);
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the preview was composed (tests: once, not per frame).
+    pub static COMPOSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`composed_lines`], computed once per flow and choices: composing
+/// globs and reads every target, far too slow to repeat on every frame
+/// in a big tree. `app.reload()` drops the cache.
+fn cached_composed_lines(app: &mut App, flow: &Flow) -> Vec<Line<'static>> {
+    let c = &app.run_choices;
+    let key = ComposedKey {
+        flow: flow.name.clone(),
+        choices_flow: c.flow.clone(),
+        vars: c.vars.clone(),
+        autonomy: c.autonomy,
+        brand: c.brand.clone(),
+        config: app.ws.config.clone(),
+    };
+    if let Some((k, lines)) = &app.composed {
+        if *k == key {
+            return lines.clone();
+        }
+    }
+    #[cfg(test)]
+    COMPOSED.with(|n| n.set(n.get() + 1));
+    let lines = composed_lines(app, flow);
+    app.composed = Some((key, lines.clone()));
+    lines
 }
 
 /// The prompts the agent would receive. Variables nobody set yet show as

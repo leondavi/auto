@@ -13,7 +13,7 @@ use super::{buttons, buttons_width, frame_dialog, Button};
 use crate::ui::app::{ago, ResumeOffer};
 use crate::ui::browser::pretty_path;
 use crate::ui::mouse::Hits;
-use crate::ui::render::shorten;
+use crate::ui::wrap::fit_tail;
 use crate::ui::{theme, wrap};
 
 /// Widest the dialog gets.
@@ -39,7 +39,7 @@ pub fn resume(
     let here = std::env::current_dir().map(|d| d.display().to_string());
     if !run.cwd.is_empty() && here.as_deref().ok() != Some(run.cwd.as_str()) {
         let folder = pretty_path(std::path::Path::new(&run.cwd));
-        when.push_str(&format!(" · in {}", shorten(&folder, 40)));
+        when.push_str(&format!(" · in {}", fit_tail(&folder, 40)));
     }
     let paragraphs = [
         (run.headline(), theme::accent_light()),
