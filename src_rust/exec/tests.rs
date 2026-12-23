@@ -998,12 +998,47 @@ fn a_target_list_too_long_for_one_variable_goes_in_a_file() {
         ..Default::default()
     };
     let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
-    let env = env_for(&plan);
+    let scratch = Scratch::new().unwrap();
+    let env = env_for(&plan, Some(&scratch));
     let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let listed = get("AUTO_TARGETS").unwrap();
     assert!(listed.len() <= 64 * 1024);
     let file = get("AUTO_TARGETS_FILE").expect("the whole list in a file");
-    assert_eq!(fs::read_to_string(file).unwrap().lines().count(), 3000);
+    // In the attempt's private folder, gone with it (never a guessable
+    // path in a shared temp folder).
+    assert!(
+        std::path::Path::new(&file).starts_with(&scratch.0),
+        "{file}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 3000);
+    drop(scratch);
+    assert!(!std::path::Path::new(&file).exists());
+}
+
+#[test]
+fn agents_get_this_auto_first_on_their_path_and_nothing_else_before_it() {
+    let (ws, root) = fixture("authshim", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+    let scratch = Scratch::new().unwrap();
+    let env = env_for(&plan, Some(&scratch));
+    let path = &env.iter().find(|(n, _)| n == "PATH").expect("PATH set").1;
+    let first = std::env::split_paths(path).next().unwrap();
+    assert_eq!(first, scratch.0.join("bin"));
+    // The folder holds only a link to this very binary.
+    let names: Vec<_> = fs::read_dir(&first)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["auto"]);
+    assert_eq!(
+        fs::canonicalize(first.join("auto")).unwrap(),
+        fs::canonicalize(std::env::current_exe().unwrap()).unwrap()
+    );
 }
 
 fn retrying() -> ExecOptions {
@@ -1445,7 +1480,7 @@ fn a_step_stopped_at_the_cost_cap_is_reported_as_such() {
         stderr: String::new(),
         duration: Duration::from_secs(1),
     };
-    let step = step_report(claude.as_ref(), "fix", result, Output::Capture);
+    let step = step_report(claude.as_ref(), "fix", result);
     assert!(step.stopped_for_cost && !step.ok);
     assert_eq!(
         step.session.as_deref(),
@@ -2134,4 +2169,24 @@ fn batch_refuses_a_check_option_that_names_one_file() {
     };
     let err = run(&ws, &cat, &flow, &base, &x).unwrap_err().to_string();
     assert!(err.contains("--check"), "{err}");
+}
+
+#[test]
+fn a_percent_sign_a_check_would_get_is_found() {
+    let (ws, root) = fixture("percent", "cat > /dev/null");
+    fs::write(root.join("work/100%_done.md"), "x").unwrap();
+    let cat = Catalog::load(&ws);
+    let plan_for = |name: &str| {
+        let base = RunOptions {
+            paths: vec![root.join("work").join(name).display().to_string()],
+            ..Default::default()
+        };
+        compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap()
+    };
+    let odd = plan_for("100%_done.md");
+    assert!(verify::percent_value("grep -q ok {{path}}", &odd).is_some());
+    assert!(verify::percent_value("lint {{files}}", &odd).is_some());
+    // Not substituted, or nothing odd: nothing to say.
+    assert!(verify::percent_value("lint --all", &odd).is_none());
+    assert!(verify::percent_value("grep -q ok {{path}}", &plan_for("a.md")).is_none());
 }

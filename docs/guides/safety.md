@@ -76,7 +76,8 @@ Nobody is there to approve a command in a headless run. With the default autonom
 ## Limits you set
 
 - `--max-cost 2.00` (or `"max_cost"` in the flow) caps what a run may spend. auto checks it before each step. In a terminal it asks whether to raise the cap; without one, it stops. **Only Claude Code's steps are counted**: it is the only agent CLI that reports a cost (Gemini and Codex report tokens only; Copilot and custom agents nothing). Other agents' steps run uncapped, and auto says so before the run.
-- `--timeout 600` (or `"timeout"`) stops a stuck agent step.
+- `--timeout 600` (or `"timeout"`) stops a stuck agent step. A check gets the same limit; without `--timeout`, neither has one.
+- **Nothing an agent starts outlives it** (macOS and Linux, captured runs: `--json`, `--each`, `-j`, a cost cap, a timer): when the agent's CLI exits, whatever it left running in the background (a dev server, a watcher) is stopped, and so is everything it started when auto is interrupted, killed or loses its terminal. A timer or dashboard the agent starts on purpose is its own session and keeps going.
 - **Timers are bounded and approved.** A [timer](timers.md) always has a count (default 1, at most 100), a lifetime (at most 24h) and one `--max-cost` for all its runs, and it stops after failed runs in a row. A person approves it (in a terminal, or `--yes` after the preview). Its flow is locked: if the flow, its prompts or the config change, it ends. It never survives a restart, and flushing all timers needs a person at a terminal or in `auto ui`.
 - **Nesting is limited.** An agent that runs auto again is one level deeper, and auto refuses beyond 3 levels (`AUTO_MAX_DEPTH`).
 - **Live notes** let a person steer or stop a run while it works ([Live notes](live-notes.md)). A flow can refuse them with `"live_notes": false`.
