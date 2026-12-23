@@ -8,7 +8,8 @@
 #   AUTO_INSTALL_DIR=~/bin   where to put the `auto` command
 #   AUTO_REPO=owner/repo     install from a fork
 #
-# Puts the binary in /usr/local/bin when writable, else ~/.local/bin.
+# Puts the binary in /usr/local/bin when writable, else ~/.local/bin. The
+# download is checked against the release's SHA256SUMS first.
 # Your flows live in ~/.auto, created with starter flows on first use (auto ui asks first).
 
 set -eu
@@ -32,22 +33,48 @@ esac
 asset="auto-$arch-$os.tar.gz"
 
 if [ "$VERSION" = "latest" ]; then
-  url="https://github.com/$REPO/releases/latest/download/$asset"
+  base="https://github.com/$REPO/releases/latest/download"
 else
-  url="https://github.com/$REPO/releases/download/$VERSION/$asset"
+  base="https://github.com/$REPO/releases/download/$VERSION"
 fi
+url="$base/$asset"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+# download <url> <file>
+download() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$1" -o "$2"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q "$1" -O "$2"
+  else
+    die "curl or wget is required"
+  fi
+}
+
+# sha256 <file>: its SHA-256, in hex.
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  else
+    die "sha256sum or shasum is required to check the download"
+  fi
+}
+
 say "Downloading $asset ($VERSION)"
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$url" -o "$tmp/$asset" || die "download failed: $url"
-elif command -v wget >/dev/null 2>&1; then
-  wget -q "$url" -O "$tmp/$asset" || die "download failed: $url"
-else
-  die "curl or wget is required"
-fi
+download "$url" "$tmp/$asset" || die "download failed: $url"
+
+# Every release publishes SHA256SUMS: refuse a file that doesn't match it.
+download "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $base/SHA256SUMS"
+expected="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")"
+[ -n "$expected" ] || die "SHA256SUMS lists no checksum for $asset"
+actual="$(sha256 "$tmp/$asset")"
+[ "$actual" = "$expected" ] || die "checksum mismatch for $asset (expected $expected, got $actual) — try again; if it persists, report it"
+say "Checksum verified"
+
 tar -xzf "$tmp/$asset" -C "$tmp"
 
 dir="${AUTO_INSTALL_DIR:-}"

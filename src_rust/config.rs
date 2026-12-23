@@ -367,12 +367,26 @@ impl Workspace {
     }
 }
 
-/// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
+/// The user's home directory: `HOME`, or on Windows `USERPROFILE`, which
+/// is where OpenSSH, the AWS CLI and Node-based agents (Claude Code) keep
+/// their files there, whatever `HOME` says (Cygwin, MSYS or a `H:\` home
+/// drive set it to another folder). Each falls back to the other; an empty
+/// value counts as unset.
 pub fn user_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    user_dir_from(cfg!(windows), |k| std::env::var_os(k))
+}
+
+/// [`user_dir`] with the platform and environment given (tests).
+pub(crate) fn user_dir_from(
+    windows: bool,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let get = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if windows {
+        get("USERPROFILE").or_else(|| get("HOME"))
+    } else {
+        get("HOME").or_else(|| get("USERPROFILE"))
+    }
 }
 
 /// The per-user auto home.
