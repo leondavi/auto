@@ -72,8 +72,7 @@ fn large_files_are_looked_for_once_per_run() {
     std::fs::create_dir_all(&dir).unwrap();
     let big = vec![b'x'; 40 * 1024];
     std::fs::write(dir.join("a.log"), &big).unwrap();
-    let names =
-        |found: Vec<(String, u64)>| found.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    let names = |found: Vec<(String, u64)>| found.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
     {
         let _run = LargeFilesOnce::begin();
         assert_eq!(names(large_files_once(&dir, &[])), ["a.log"]);
@@ -112,8 +111,7 @@ fn skipped_build_folders_are_always_said_and_named_by_whole_parts() {
     );
     // `targets/` is not `target/`: still skipped below it.
     let mut warnings = Vec::new();
-    let found =
-        resolve_targets(&dir, &["targets/../pkg/**/*.py".into()], &mut warnings).unwrap();
+    let found = resolve_targets(&dir, &["targets/../pkg/**/*.py".into()], &mut warnings).unwrap();
     assert!(
         found
             .iter()
@@ -388,9 +386,8 @@ fn defaults_use_placeholders_and_other_vars() {
     let mut builtins = BTreeMap::new();
     builtins.insert("path".to_string(), a.clone());
     builtins.insert("flow".to_string(), "f".to_string());
-    let get = |vars: &[(String, String)], k: &str| {
-        vars.iter().find(|(n, _)| n == k).unwrap().1.clone()
-    };
+    let get =
+        |vars: &[(String, String)], k: &str| vars.iter().find(|(n, _)| n == k).unwrap().1.clone();
 
     let (vars, paths) = resolve_vars(
         &flow,
