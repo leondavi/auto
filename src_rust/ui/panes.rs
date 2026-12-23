@@ -32,9 +32,27 @@ pub use settings::settings;
 /// Height of a two-line list item plus its spacer line.
 const ITEM_HEIGHT: u16 = 3;
 
-/// Split the body into list (left) and detail (right) areas.
+/// Below this width the list sits above the details instead of beside.
+const STACK_BELOW: u16 = 70;
+/// Up to this width a narrow list gets at least `NARROW_PCT` of the row,
+/// so names and descriptions aren't cut to a few letters.
+const NARROW_UP_TO: u16 = 100;
+const NARROW_PCT: u16 = 42;
+
+/// Split the body into the list and the details: side by side (the list
+/// `left_pct` wide, wider on a narrow screen), or stacked, the list on
+/// top, when the screen is too narrow for two columns.
 pub(super) fn split(area: Rect, left_pct: u16) -> [Rect; 2] {
-    Layout::horizontal([Constraint::Percentage(left_pct), Constraint::Min(20)])
+    if area.width < STACK_BELOW {
+        let list = (area.height * 2 / 5).max(6).min(area.height);
+        return Layout::vertical([Constraint::Length(list), Constraint::Min(0)]).areas(area);
+    }
+    let pct = if area.width <= NARROW_UP_TO {
+        left_pct.max(NARROW_PCT)
+    } else {
+        left_pct
+    };
+    Layout::horizontal([Constraint::Percentage(pct), Constraint::Min(20)])
         .spacing(1)
         .areas(area)
 }

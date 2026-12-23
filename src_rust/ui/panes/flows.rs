@@ -236,10 +236,11 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
         "mode",
         &format!("{:?}", flow.mode).to_lowercase(),
     );
+    let autonomy = flow.autonomy.unwrap_or(app.ws.config.autonomy);
     kv(
         &mut lines,
         "autonomy",
-        flow.autonomy.unwrap_or(app.ws.config.autonomy).label(),
+        &format!("{} · {}", autonomy.label(), autonomy.describe()),
     );
     kv(
         &mut lines,

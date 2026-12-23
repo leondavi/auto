@@ -579,10 +579,7 @@ fn message_lines(view: &WizardView, w: &RunWizard, width: u16) -> Vec<Line<'stat
             out.push(line);
         }
     }
-    out.push(Line::from(Span::styled(
-        format!(" {}", hint(w)),
-        theme::faint(),
-    )));
+    out.push(crate::ui::status::key_hints(hint(w), width));
     out
 }
 
@@ -612,18 +609,39 @@ fn reason(view: &WizardView, w: &RunWizard) -> Option<(&'static str, String, Sty
     (here || w.step == Step::Review).then(|| ("Can't run yet: ", refusal.reason.clone(), alarm))
 }
 
-/// The keys of what has the keyboard.
-fn hint(w: &RunWizard) -> &'static str {
+/// The keys of what has the keyboard, most useful first.
+fn hint(w: &RunWizard) -> &'static [(&'static str, &'static str)] {
     if w.editing.is_some() {
-        return "type a value · enter keeps it · esc cancels · ctrl+u clears";
+        return &[("enter", "keep"), ("esc", "cancel"), ("ctrl+u", "clear")];
     }
     match w.step {
-        Step::What if w.browsing => {
-            "space mark · enter open · . this folder · type to filter · esc done"
-        }
-        Step::What => "↑↓ move · enter choose · → next · esc cancel · ctrl+r run now",
-        Step::Settings => "↑↓ move · enter change · → next · ← back · ctrl+r run now",
-        Step::Review => "↑↓ scroll · ←→ choose a button · enter press · esc back",
+        Step::What if w.browsing => &[
+            ("space", "mark"),
+            ("enter", "open"),
+            (".", "this folder"),
+            ("type", "filter"),
+            ("esc", "done"),
+        ],
+        Step::What => &[
+            ("enter", "choose"),
+            ("→", "next"),
+            ("esc", "cancel"),
+            ("ctrl+r", "run now"),
+            ("↑↓", "move"),
+        ],
+        Step::Settings => &[
+            ("enter", "change"),
+            ("→", "next"),
+            ("←", "back"),
+            ("ctrl+r", "run now"),
+            ("↑↓", "move"),
+        ],
+        Step::Review => &[
+            ("enter", "press"),
+            ("←→", "choose a button"),
+            ("↑↓", "scroll"),
+            ("esc", "back"),
+        ],
     }
 }
 
