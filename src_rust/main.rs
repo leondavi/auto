@@ -62,7 +62,28 @@ use cli::{Cli, Command, ConfigAction, ExternalFlow, KatCmd, ListWhat, TimerCmd};
 use config::Workspace;
 use export::ExportOptions;
 
+/// The stack auto's work runs on. Windows gives a program's main thread
+/// 1 MB, and clap's parser for auto's many commands, with the work below
+/// it, can need more than that in a debug build (`cargo test` on Windows
+/// overflowed it); macOS and Linux give 8 MB. One size everywhere.
+const STACK_BYTES: usize = 8 << 20;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new()
+        .name("auto".into())
+        .stack_size(STACK_BYTES)
+        .spawn(run_main)
+    {
+        // A panic was reported by the hook already: end as one would.
+        Ok(work) => work
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        // No thread (no memory for its stack): do the work here instead.
+        Err(_) => run_main(),
+    }
+}
+
+fn run_main() -> ExitCode {
     // Claude Code's live-note hook: answered before anything else is loaded.
     if let Some(code) = notes::hook::intercept() {
         return code;
