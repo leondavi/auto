@@ -233,6 +233,7 @@ pub fn conclude(
         term::json(&report)?;
     } else {
         report.print_summary();
+        undelivered_notes(&report);
         if let Some(cmd) = &report.resume {
             resume_hint(&report, cmd, flow, args.check.is_some());
         } else if !report.ok {
@@ -242,20 +243,67 @@ pub fn conclude(
             );
         }
     }
-    if let Some(path) = &args.report {
-        write_file(path, &(serde_json::to_string_pretty(&report)? + "\n"))?;
-    }
-    if let Some(path) = &args.markdown {
-        append_file(path, &report.markdown())?;
-    }
+    let written = report_files(
+        args.report.as_deref(),
+        args.markdown.as_deref(),
+        || Ok(serde_json::to_string_pretty(&report)? + "\n"),
+        || report.markdown(),
+    );
     if !report.ok {
+        warn_unwritten(&written);
         bail!(
             "{} of {} runs failed",
             report.totals.failed,
             report.totals.units
         );
     }
-    Ok(())
+    written
+}
+
+/// Notes added while the run went that no agent got before it ended.
+fn undelivered_notes(report: &exec::Report) {
+    let n = report
+        .live_notes
+        .iter()
+        .filter(|n| n.status == crate::notes::Status::NotDelivered)
+        .count();
+    if n == 0 {
+        return;
+    }
+    let what = if n == 1 {
+        "1 note was not delivered".to_string()
+    } else {
+        format!("{n} notes were not delivered")
+    };
+    let see = report
+        .run_id
+        .as_ref()
+        .map(|id| format!(" (see auto note --list {id})"))
+        .unwrap_or_default();
+    term::warn(&format!(
+        "{what}: the run ended before an agent could take it{see}"
+    ));
+}
+
+/// Write `--report` (JSON) and `--markdown` (appended), each one even if
+/// the other fails; the first failure is returned.
+fn report_files(
+    report: Option<&Path>,
+    markdown: Option<&Path>,
+    json: impl FnOnce() -> Result<String>,
+    md: impl FnOnce() -> String,
+) -> Result<()> {
+    let first = report.map(|path| json().and_then(|text| write_file(path, &text)));
+    let second = markdown.map(|path| append_file(path, &md()));
+    first.unwrap_or(Ok(())).and(second.unwrap_or(Ok(())))
+}
+
+/// A report file that couldn't be written, said beside a failed run's
+/// own verdict (which stays the command's error).
+fn warn_unwritten(written: &Result<()>) {
+    if let Err(e) = written {
+        term::warn(&format!("{e:#}"));
+    }
 }
 
 /// How to continue a failed run: run the failed units again (the ones that
@@ -356,18 +404,19 @@ pub fn compare(
     } else {
         cmp.print();
     }
-    if let Some(path) = report {
-        write_file(path, &(serde_json::to_string_pretty(&cmp)? + "\n"))?;
-    }
-    if let Some(path) = markdown {
-        append_file(path, &cmp.markdown())?;
-    }
+    let written = report_files(
+        report,
+        markdown,
+        || Ok(serde_json::to_string_pretty(&cmp)? + "\n"),
+        || cmp.markdown(),
+    );
     // Like a flow run: a failed agent makes the command fail (for CI).
     let failed = cmp.entries.iter().filter(|e| !e.ok).count();
     if failed > 0 {
+        warn_unwritten(&written);
         bail!("{failed} of {} agents failed", cmp.entries.len());
     }
-    Ok(())
+    written
 }
 
 /// The `auto export` command that rewrites what `--check` found stale:
@@ -625,12 +674,15 @@ fn ask(question: &str) -> Result<String> {
 
 fn write_file(path: &Path, text: &str) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn append_file(path: &Path, text: &str) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
@@ -644,5 +696,39 @@ pub fn cwd_or(out: Option<PathBuf>) -> Result<PathBuf> {
     match out {
         Some(p) => Ok(p),
         None => std::env::current_dir().context("reading current directory"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_files_make_their_folders_and_fail_one_at_a_time() {
+        let root = std::env::temp_dir().join(format!("auto-report-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (json, md) = (root.join("a/r.json"), root.join("b/c/r.md"));
+        report_files(
+            Some(&json),
+            Some(&md),
+            || Ok("{}".into()),
+            || "# run".into(),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&json).unwrap(), "{}");
+        assert_eq!(fs::read_to_string(&md).unwrap(), "# run\n");
+        // A report that can't be written (its folder is a file) doesn't
+        // stop the markdown, and is the error returned.
+        let blocked = root.join("a/r.json/x.json");
+        let err = report_files(
+            Some(&blocked),
+            Some(&md),
+            || Ok("{}".into()),
+            || "# again".into(),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("x.json") || format!("{err:#}").contains("r.json"));
+        assert!(fs::read_to_string(&md).unwrap().ends_with("# again\n"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

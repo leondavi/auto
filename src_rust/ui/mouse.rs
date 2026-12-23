@@ -4,7 +4,7 @@
 //! - click a tab, a list row, a status-bar key or a dialog button
 //! - click an already-selected row to activate it (same as `enter`)
 //! - scroll the wheel over a list to move, over a preview to scroll it
-//! - click outside a dialog to dismiss it
+//! - click outside a dialog to dismiss it, or on a toast to clear it
 
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -23,6 +23,8 @@ pub struct Hits {
     pub items: Vec<(Rect, usize)>,
     pub list: Option<Rect>,
     pub detail: Option<Rect>,
+    /// The details pane has more than fits (the hint bar offers pgdn).
+    pub detail_more: bool,
     /// The open dialog, its buttons, and its rows (the Run wizard's
     /// choices, settings or files).
     pub dialog: Option<Rect>,
@@ -31,6 +33,8 @@ pub struct Hits {
     pub browser_items: Vec<(Rect, usize)>,
     /// The header's dashboard chip (acts directly, never as a typed key).
     pub dashboard_chip: Option<Rect>,
+    /// The toast box (a click dismisses it).
+    pub toast: Option<Rect>,
     /// Create tab: the Save to places → index of the place.
     pub places: Vec<(Rect, usize)>,
 }
@@ -76,7 +80,9 @@ fn on_mouse_normal(app: &mut App, kind: MouseEventKind, pos: Position) {
     let hits = app.hits.clone();
     match kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            if inside(hits.dashboard_chip, pos) {
+            if inside(hits.toast, pos) {
+                app.toast = None;
+            } else if inside(hits.dashboard_chip, pos) {
                 app.open_dashboard();
             } else if let Some(tab) = find(&hits.tabs, pos) {
                 app.set_tab(tab);

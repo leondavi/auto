@@ -102,7 +102,13 @@ window.addEventListener("hashchange", (e) => {
 
 async function getJson(url) {
   const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
-  if (res.status === 404 && (url.startsWith("/api/runs/") || url.startsWith("/api/handovers/"))) return { missing: true };
+  if ((res.status === 404 || res.status === 400) && (url.startsWith("/api/runs/") || url.startsWith("/api/handovers/"))) {
+    // A run or handover that isn't there, or an id that can't be one (a
+    // typed or pasted link): "not found", not "the server is down".
+    if (res.status === 404) return { missing: true };
+    const body = await res.json().catch(() => null);
+    if (body && body.error && body.error.code === "bad_id") return { missing: true };
+  }
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.text();
 }

@@ -18,6 +18,7 @@ use super::deliver::RUNS_ENV;
 use super::store::Store;
 use super::{Level, Note, NotesFile, Status, UnitKey, UnitState, AGENT_CAP, MAX_TEXT};
 use crate::config::Workspace;
+use crate::history::pick::{self, Here, RunHead};
 use crate::history::{self, RunRecord};
 use crate::term;
 use crate::usage::Usage;
@@ -36,14 +37,14 @@ pub struct NoteOptions {
 
 pub fn note(ws: &Workspace, o: NoteOptions) -> Result<()> {
     if o.list {
-        let runs = history::all_runs(&ws.home);
+        let runs = pick::heads(&ws.home);
         let record = find(&runs, o.run.as_deref(), true)?;
-        let target = chain_of(&runs, record);
+        let target = full(ws, chain_of(&runs, record))?;
         let store = Store::new(&history::runs_dir(&ws.home), &target.id)
             .context("this run has no valid id")?;
-        return list(target, &store, o.json);
+        return list(&target, &store, o.json);
     }
-    let added = add(ws, &o, |runs, target| confirm_hard(runs, target, o.yes))?;
+    let added = add(ws, &o, |_, target| confirm_hard(&ws.home, target, o.yes))?;
     if let Some((link, number)) = &added.via_link {
         if !o.json {
             term::dim(&format!(
@@ -68,17 +69,23 @@ pub struct Added {
     pub via_link: Option<(String, usize)>,
 }
 
+/// The full record of a run picked from the listing.
+fn full(ws: &Workspace, head: &RunHead) -> Result<RunRecord> {
+    history::get(&ws.home, &head.id)
+        .with_context(|| format!("run {} could not be read from the history", head.id))
+}
+
 /// Add the note `o` describes to a run in progress, with every check of
 /// `auto note`; the UI's live notes come here too. `confirm_hard` is asked
 /// before a hard note stops the agent (with every run, and the run).
 pub fn add(
     ws: &Workspace,
     o: &NoteOptions,
-    confirm_hard: impl FnOnce(&[RunRecord], &RunRecord) -> Result<()>,
+    confirm_hard: impl FnOnce(&[RunHead], &RunRecord) -> Result<()>,
 ) -> Result<Added> {
-    let runs = history::all_runs(&ws.home);
+    let runs = pick::heads(&ws.home);
     let record = find(&runs, o.run.as_deref(), false)?;
-    let target = chain_of(&runs, record);
+    let target = &full(ws, chain_of(&runs, record))?;
     let store =
         Store::new(&history::runs_dir(&ws.home), &target.id).context("this run has no valid id")?;
     let text = o.text.as_deref().map(str::trim).unwrap_or_default();
@@ -95,7 +102,7 @@ pub fn add(
     }
     let from_agent = crate::exec::depth() > 0;
     if from_agent {
-        agent_rules(target, record, &file, o.level)?;
+        agent_rules(target, &record.id, &file, o.level)?;
     }
     let path = o
         .file
@@ -122,23 +129,64 @@ pub fn add(
     })?;
     let via_link =
         (record.id != target.id).then(|| (record.id.clone(), record.link.map_or(0, |l| l + 1)));
+    let later = later_pause(&ws.home, target, &file);
     Ok(Added {
         run: target.clone(),
-        delivery: delivery(&new, &file),
+        delivery: delivery(&new, &file, later),
         note: new,
         via_link,
     })
 }
 
+/// Whether the run still has a natural pause ahead where an agent without
+/// hooks can get a note: a unit or chain link not started yet. (A later
+/// step or retry of a running unit is one too, but can't be told from
+/// here.) Unknown counts as yes.
+fn later_pause(home: &Path, target: &RunRecord, file: &NotesFile) -> bool {
+    let running_link = file
+        .units
+        .iter()
+        .filter(|u| u.running)
+        .filter_map(|u| u.link)
+        .max();
+    let (link, total) = if target.kind == "chain" {
+        let Some(link) = running_link else {
+            return true; // between links: the next one starts
+        };
+        if target
+            .chain
+            .iter()
+            .skip(link + 1)
+            .any(|l| matches!(l.status.as_str(), "" | "pending"))
+        {
+            return true;
+        }
+        let total = target
+            .chain
+            .get(link)
+            .and_then(|l| l.run_id.as_deref())
+            .and_then(|id| history::get(home, id))
+            .map(|r| r.units_total);
+        (Some(link), total)
+    } else {
+        (None, Some(target.units_total))
+    };
+    let started = file.units.iter().filter(|u| u.link == link).count();
+    match total {
+        Some(total) if total > 0 => started < total,
+        _ => true,
+    }
+}
+
 /// What a hard note to run `id` would cost, in words (shown before the
 /// person confirms it).
 pub fn hard_estimate(ws: &Workspace, id: &str) -> String {
-    let runs = history::all_runs(&ws.home);
-    let last = runs
-        .iter()
-        .find(|r| r.id == id)
-        .map(|r| chain_of(&runs, r))
-        .and_then(|r| last_step_usage(&runs, r));
+    let last = history::get(&ws.home, id)
+        .map(|r| match &r.parent {
+            Some(chain) => history::get(&ws.home, chain).unwrap_or(r),
+            None => r,
+        })
+        .and_then(|r| last_step_usage(&ws.home, &r));
     hard_cost(last)
 }
 
@@ -158,15 +206,13 @@ pub fn check_text(text: &str) -> Result<()> {
 }
 
 /// The run `query` names (any run, a link too), or the one running in
-/// this folder.
-fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r RunRecord> {
+/// this folder or one inside it (the folder rule `auto resume` uses).
+fn find<'r>(runs: &'r [RunHead], query: Option<&str>, any: bool) -> Result<&'r RunHead> {
     let Some(q) = query else {
-        let here = std::env::current_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
-        let running: Vec<&RunRecord> = runs
+        let here = Here::current()?;
+        let running: Vec<&RunHead> = runs
             .iter()
-            .filter(|r| r.parent.is_none() && r.cwd == here && is_live(r))
+            .filter(|r| r.parent.is_none() && here.holds(&r.cwd) && is_live(r))
             .filter(|r| r.kind == "flow" || r.kind == "chain")
             // A timer's run is noted by its id (it may start any time).
             .filter(|r| !crate::timer::is_timer_run(&r.tags))
@@ -175,11 +221,27 @@ fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r
             [one] => Ok(one),
             [] if any => runs
                 .iter()
-                .find(|r| r.parent.is_none() && r.cwd == here)
+                .find(|r| r.parent.is_none() && here.holds(&r.cwd))
                 .context("no run was started in this folder (pass a run id)"),
-            [] => bail!(
-                "no run is running in this folder — pass a run id (`auto runs --status running` lists them); to continue a run that stopped, use `auto resume ID --note \"…\"`"
-            ),
+            [] => {
+                let elsewhere: Vec<String> = runs
+                    .iter()
+                    .filter(|r| r.parent.is_none() && is_live(r))
+                    .filter(|r| r.kind == "flow" || r.kind == "chain")
+                    .take(3)
+                    .map(|r| format!("  auto note {} \"…\"   ({} in {})", r.id, r.flow, r.cwd))
+                    .collect();
+                if elsewhere.is_empty() {
+                    bail!(
+                        "no run is running in this folder — pass a run id (`auto runs --status running` lists them); to continue a run that stopped, use `auto resume ID --note \"…\"`"
+                    );
+                }
+                bail!(
+                    "no run is running in {} or a folder inside it — runs going elsewhere take notes by their id:\n{}",
+                    here.path.display(),
+                    elsewhere.join("\n")
+                )
+            }
             many => bail!(
                 "{} runs are running in this folder: {} — pass one's id",
                 many.len(),
@@ -190,38 +252,23 @@ fn find<'r>(runs: &'r [RunRecord], query: Option<&str>, any: bool) -> Result<&'r
             ),
         };
     };
-    if let Some(r) = runs.iter().find(|r| r.id == q) {
-        return Ok(r);
-    }
-    let matches: Vec<&RunRecord> = runs
-        .iter()
-        .filter(|r| r.id.starts_with(q) || r.id.ends_with(q))
-        .collect();
-    match matches.as_slice() {
-        [one] => Ok(one),
-        [] => Err(crate::term::hinted(
-            &format!("no run matches '{q}'"),
+    pick::by_query(runs, q).map_err(|e| match e.downcast::<crate::term::Hinted>() {
+        // No run of that id: maybe it is the note's first word.
+        Ok(h) => crate::term::hinted(
+            &h.message,
             &format!("`auto runs` lists run ids; if '{q}' is the start of your note, quote the note: auto note \"{q} …\""),
-        )),
-        many => bail!(
-            "'{q}' matches {} runs: {} — give more of the id",
-            many.len(),
-            many.iter()
-                .take(4)
-                .map(|r| r.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
         ),
-    }
+        Err(e) => e,
+    })
 }
 
 /// Running, and its process still there.
-fn is_live(r: &RunRecord) -> bool {
+fn is_live(r: &RunHead) -> bool {
     r.status == Some(history::Status::Running) && (r.pid.is_none() || r.process_alive())
 }
 
 /// A chain's link stands for its chain (when the chain is in history).
-fn chain_of<'r>(runs: &'r [RunRecord], r: &'r RunRecord) -> &'r RunRecord {
+fn chain_of<'r>(runs: &'r [RunHead], r: &'r RunHead) -> &'r RunHead {
     r.parent
         .as_ref()
         .and_then(|p| runs.iter().find(|c| &c.id == p))
@@ -261,16 +308,9 @@ pub fn refuse_unless_open(r: &RunRecord) -> Result<()> {
 
 /// What agents may not do: stop a run they are part of, or add more than
 /// [`AGENT_CAP`] notes to one run.
-fn agent_rules(
-    target: &RunRecord,
-    record: &RunRecord,
-    file: &NotesFile,
-    level: Level,
-) -> Result<()> {
+fn agent_rules(target: &RunRecord, named: &str, file: &NotesFile, level: Level) -> Result<()> {
     let inside = std::env::var(RUNS_ENV).unwrap_or_default();
-    let mine = inside
-        .split(',')
-        .any(|id| id == target.id || id == record.id);
+    let mine = inside.split(',').any(|id| id == target.id || id == named);
     if level == Level::Hard && mine {
         bail!(
             "you are an agent inside run {}: --hard would stop the run you are part of. Use a soft note or --now",
@@ -354,8 +394,8 @@ fn brands_of(units: &[&UnitState]) -> String {
 }
 
 /// `--hard` re-sends the conversation: say what that costs and ask.
-fn confirm_hard(runs: &[RunRecord], target: &RunRecord, yes: bool) -> Result<()> {
-    eprintln!("{}", term::muted(&hard_cost(last_step_usage(runs, target))));
+fn confirm_hard(home: &Path, target: &RunRecord, yes: bool) -> Result<()> {
+    eprintln!("{}", term::muted(&hard_cost(last_step_usage(home, target))));
     if yes {
         return Ok(());
     }
@@ -391,9 +431,15 @@ pub fn hard_cost(last: Option<Usage>) -> String {
 }
 
 /// The usage of the last step the run (or its chain's links) recorded.
-fn last_step_usage(runs: &[RunRecord], r: &RunRecord) -> Option<Usage> {
+fn last_step_usage(home: &Path, r: &RunRecord) -> Option<Usage> {
+    let links: Vec<RunRecord> = r
+        .chain
+        .iter()
+        .filter_map(|l| l.run_id.as_deref())
+        .filter_map(|id| history::get(home, id))
+        .collect();
     let mut records: Vec<&RunRecord> = vec![r];
-    records.extend(runs.iter().filter(|x| x.parent.as_deref() == Some(&r.id)));
+    records.extend(&links);
     records
         .iter()
         .flat_map(|rec| &rec.units)
@@ -429,8 +475,10 @@ fn report_added(added: &Added, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-/// How `note` reaches the agents of the run, one line per kind of agent.
-pub fn delivery(note: &Note, file: &NotesFile) -> Vec<String> {
+/// How `note` reaches the agents of the run, one line per kind of agent,
+/// saying so when an agent without hooks has no pause left to get it at
+/// (`later`: the run still has a unit or link to start).
+fn delivery(note: &Note, file: &NotesFile, later: bool) -> Vec<String> {
     let units: Vec<&UnitState> = file
         .units
         .iter()
@@ -441,6 +489,9 @@ pub fn delivery(note: &Note, file: &NotesFile) -> Vec<String> {
         let brand = u.brand.as_deref().unwrap_or("the agent");
         let line = match (note.level, u.hooks) {
             (Level::Soft, true) => format!("{brand}: delivered after its next tool call (or before it finishes)"),
+            (Level::Soft | Level::Now, false) if !later => format!(
+                "{brand}: gets it only if it starts another step or a retry — no file or link is left to start in this run (--hard delivers it now)"
+            ),
             (Level::Soft, false) => format!(
                 "{brand}: delivered at the next natural pause (when the next file, step, link or retry starts)"
             ),
@@ -641,7 +692,7 @@ mod tests {
             running: true,
             ..UnitState::default()
         });
-        let soft = delivery(&Note::default(), &file);
+        let soft = delivery(&Note::default(), &file, true);
         assert_eq!(soft.len(), 2);
         assert!(soft[0].starts_with("claude: delivered after its next tool call"));
         assert!(soft[1].contains("next natural pause"));
@@ -651,9 +702,62 @@ mod tests {
                 ..Note::default()
             },
             &file,
+            true,
         );
         assert!(hard[0].contains("continues the same conversation"));
         assert!(hard[1].contains("starts the step again"));
+    }
+
+    #[test]
+    fn an_agent_without_hooks_on_the_last_file_is_told_honestly() {
+        let mut file = NotesFile::default();
+        file.upsert(UnitState {
+            unit: 0,
+            brand: Some("fake".into()),
+            running: true,
+            ..UnitState::default()
+        });
+        let home = std::env::temp_dir();
+        // One file, already started: no file or link is left to start.
+        let one = RunRecord {
+            units_total: 1,
+            ..running("r1")
+        };
+        assert!(!later_pause(&home, &one, &file));
+        let lines = delivery(&Note::default(), &file, false);
+        assert!(lines[0].contains("no file or link is left"), "{lines:?}");
+        assert!(lines[0].contains("--hard"), "{lines:?}");
+        // Two files: the next one is a pause.
+        let two = RunRecord {
+            units_total: 2,
+            ..running("r2")
+        };
+        assert!(later_pause(&home, &two, &file));
+        // Not planned yet: assume there is one.
+        assert!(later_pause(&home, &running("r3"), &file));
+        // A chain with a link still to come.
+        file.units[0].link = Some(0);
+        let chain = RunRecord {
+            kind: "chain".into(),
+            chain: vec![
+                crate::history::ChainLink {
+                    status: "running".into(),
+                    ..Default::default()
+                },
+                crate::history::ChainLink {
+                    status: "pending".into(),
+                    ..Default::default()
+                },
+            ],
+            ..running("c1")
+        };
+        assert!(later_pause(&home, &chain, &file));
+        let last = RunRecord {
+            chain: chain.chain[..1].to_vec(),
+            ..chain.clone()
+        };
+        // Its last link, whose record (and so its file count) is unknown.
+        assert!(later_pause(&home, &last, &file));
     }
 
     #[test]

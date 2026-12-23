@@ -53,7 +53,7 @@ Everything lives in `.auto/handovers/<id>/` in your repo — ignored by git auto
 | Step | Checked |
 |---|---|
 | R1 Brief | every section filled; open tasks numbered `T1`, `T2`, … |
-| R2 Work saved | every changed or untracked file is listed (or committed) |
+| R2 Work saved | every changed or untracked file is listed (or committed): by its path, a folder holding it (`src/parser/`), or a name only that one changed file ends with (`parser.rs`; not `mod.rs` when two changed) |
 | R3 Verified | each *How to verify* command has a recorded result that matches (`--run` re-runs allow-listed ones). A source that isn't allowed to run one writes `result: not run (why)` — a warning, and the target runs it |
 | R4 Processes safe | each running job is alive, runs the stated command, its log is moving, and it is **not tied to the source's session** |
 | R5 No secrets | no keys or tokens in the brief |
@@ -163,7 +163,8 @@ Agents that use auto (see [agent_start_here.md](../../agent_start_here.md)) can 
 ## Good to know
 
 - **Nothing heavy.** auto reads no transcripts and scans no session stores; it checks files, git and processes, and records a small status file. It never edits a file an agent wrote.
-- **Commands from the brief only run when you allow them** (`--run --allow 'cargo test*'` in your terminal, or `allow_commands` in your own `handover` / `takeover` flow). A pattern never covers a command that chains or redirects (`;`, `&&`, `|`, `$( )`, `>`): such a command runs only if allowed word for word. `--allow` and `--waive` are refused when an agent runs them — they are your decisions.
+- **Commands from the brief only run when you allow them** (`--run --allow 'cargo test*'` in your terminal, or `allow_commands` in your own `handover` / `takeover` flow). A pattern never covers a command that chains or redirects (`;`, `&&`, `|`, `$( )`, `>`): such a command runs only if allowed word for word. `--allow` and `--waive` are refused when an agent runs them — they are your decisions. (Any agent auto started counts as an agent here, whatever its CLI.)
+- **Nesting.** `auto handover --to …` starts agents, so it keeps to the same limit as a run: started by an agent that auto itself started, and so on, more than `AUTO_MAX_DEPTH` (default 3) levels deep, it refuses before anything starts.
 - **What the built-in commands pre-approve:** `auto handover next/new/check/status`, `auto takeover`, and read-only git (`status`, `diff`, `log`, `show`). Everything else — running tests, `auto handover detach`, commits — goes through the agent's normal permission prompts.
 - **Gemini resume lines** use `gemini --resume <id>`; if your Gemini CLI only accepts `latest` or an index there, use `gemini --list-sessions` in the folder.
 - **Customise it.** The built-in `handover` and `takeover` flows and the `handover-brief` skill are yours to override: put a flow or skill with the same name in your folders (e.g. your team's brief sections via `required_sections:` in the skill).

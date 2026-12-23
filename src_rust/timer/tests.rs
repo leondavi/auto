@@ -329,12 +329,20 @@ fn a_chain_run_is_capped_like_a_chain() {
         per_run_cap(&used)
     };
     let (a, b) = (flow(Some(1.0), false), flow(Some(0.5), false));
-    // A chain's own cap wins; without one, the strictest link's applies.
+    // A chain's own cap wins; without one, the links' caps add up, and a
+    // link with no cap leaves the chain uncapped.
     assert_eq!(
         cap_of(&[flow(Some(3.0), true), a.clone(), b.clone()]),
         Some(3.0)
     );
-    assert_eq!(cap_of(&[flow(None, true), a, b]), Some(0.5));
+    assert_eq!(cap_of(&[flow(None, true), a.clone(), b.clone()]), Some(1.5));
+    assert_eq!(
+        cap_of(&[flow(None, true), a.clone(), flow(None, false)]),
+        None
+    );
+    // `--then`: the flow itself is the first link.
+    assert_eq!(cap_of(&[a.clone(), b]), Some(1.5));
+    assert_eq!(cap_of(&[a]), Some(1.0));
     assert_eq!(cap_of(&[flow(None, false)]), None);
 }
 #[test]
@@ -588,4 +596,224 @@ fn settling_a_stale_copy_never_overwrites_a_timer_that_ended() {
     assert_eq!(settled.runs.len(), 1);
     let kept = read(&home, &on_disk.id).unwrap();
     assert_eq!(kept.end.map(|e| e.reason), Some(EndReason::Done));
+}
+
+fn ws_at(home: &Path) -> crate::config::Workspace {
+    crate::config::Workspace {
+        home: home.to_path_buf(),
+        config: crate::config::Config {
+            include_user_home: false,
+            ..crate::config::Config::default()
+        },
+    }
+}
+
+/// `auto timer serve` only ever starts a record nobody has served: one
+/// whose process died, or from before a restart, is never brought back.
+#[test]
+fn a_served_record_is_never_served_again() {
+    let home = temp("served");
+    let mut t = timer_in(&home.display().to_string());
+    t.approved_by = Some(By::Yes);
+    t.pid = Some(u32::MAX - 7); // gone
+    t.boot = Some(1_000); // an earlier boot
+    t.heartbeat_at = 1_000;
+    // Past its deadline: were it served, it would end at once (no hang).
+    t.deadline = 2_000;
+    assert!(write(&home, &t));
+    super::serve::serve(&ws_at(&home), &t.id).unwrap();
+    let after = read(&home, &t.id).unwrap();
+    assert!(after.active(), "the record was touched: {:?}", after.end);
+    assert_eq!((after.pid, after.boot), (t.pid, t.boot));
+    // A record just written by `create`, never served yet.
+    let fresh = Timer {
+        pid: None,
+        boot: None,
+        heartbeat_at: 0,
+        ..t.clone()
+    };
+    assert!(!super::serve::served_before(&fresh));
+    assert!(super::serve::served_before(&t));
+}
+
+/// What the person saw in the preview is what starts: a flow changed while
+/// they read it is refused.
+#[test]
+fn a_flow_changed_during_the_preview_is_not_started() {
+    use super::lock::lock;
+    let home = temp("preview");
+    for d in ["flows", "prompts"] {
+        fs::create_dir_all(home.join(d)).unwrap();
+    }
+    fs::write(home.join("prompts/p.md"), "look").unwrap();
+    fs::write(
+        home.join("flows/triage.json"),
+        r#"{"prompts":["p"],"autonomy":"plan"}"#,
+    )
+    .unwrap();
+    let ws = ws_at(&home);
+    let previewed = lock(&ws, "triage", &[]).unwrap();
+    assert!(create::unchanged_since_preview(&ws, "triage", &[], &previewed).is_ok());
+    fs::write(
+        home.join("flows/triage.json"),
+        r#"{"prompts":["p"],"autonomy":"full"}"#,
+    )
+    .unwrap();
+    let e = create::unchanged_since_preview(&ws, "triage", &[], &previewed)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("triage.json changed") && e.contains("no timer was started"),
+        "{e}"
+    );
+}
+
+/// A skill folder is locked through its links (a linked file by what it
+/// points to; a linked folder only inside the skill), in a stable order,
+/// and a cut is said in the lock.
+#[cfg(unix)]
+#[test]
+fn the_flow_lock_follows_links_and_says_when_it_was_cut() {
+    use super::lock::{differs, lock};
+    let home = temp("lock-links");
+    for d in ["flows", "skills/style/refs", "shared/big"] {
+        fs::create_dir_all(home.join(d)).unwrap();
+    }
+    fs::write(
+        home.join("skills/style/SKILL.md"),
+        "---\nname: style\n---\nsee refs",
+    )
+    .unwrap();
+    fs::write(home.join("shared/tone.md"), "be brief").unwrap();
+    fs::write(home.join("shared/big/x.md"), "x").unwrap();
+    std::os::unix::fs::symlink(
+        home.join("shared/tone.md"),
+        home.join("skills/style/tone.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(home.join("shared/big"), home.join("skills/style/big")).unwrap();
+    std::os::unix::fs::symlink(
+        home.join("skills/style"),
+        home.join("skills/style/refs/loop"),
+    )
+    .unwrap();
+    fs::write(
+        home.join("flows/triage.json"),
+        r#"{"prompts":["go"],"skills":["style"]}"#,
+    )
+    .unwrap();
+    let ws = ws_at(&home);
+    let start = lock(&ws, "triage", &[]).unwrap();
+    assert!(
+        start.iter().any(|l| l.path.ends_with("tone.md")),
+        "{start:?}"
+    );
+    // A folder linked from outside the skill is not walked.
+    assert!(!start.iter().any(|l| l.path.ends_with("x.md")), "{start:?}");
+    // The linked file changed where it lives.
+    fs::write(home.join("shared/tone.md"), "be long").unwrap();
+    let why = differs(&start, &lock(&ws, "triage", &[]).unwrap()).unwrap();
+    assert!(why.contains("tone.md changed"), "{why}");
+
+    // More files than are locked: the same ones each time, and said so.
+    for i in 0..510 {
+        fs::write(home.join(format!("skills/style/refs/f{i:03}.md")), "r").unwrap();
+    }
+    let a = lock(&ws, "triage", &[]).unwrap();
+    assert!(
+        a.iter()
+            .any(|l| l.hash == "truncated" && l.path.contains("first 500 files")),
+        "no cut in the lock"
+    );
+    assert_eq!(differs(&a, &lock(&ws, "triage", &[]).unwrap()), None);
+}
+
+/// A pause a person made is lifted only by a person; an agent's own pause
+/// (from the timer's folder) by the folder, as a stop.
+#[test]
+fn resuming_a_persons_pause_needs_a_person() {
+    use super::command::resume_permission;
+    let t = timer_in("/work/project");
+    let here = Path::new("/work/project");
+    for person in [By::Terminal, By::Ui] {
+        let e = resume_permission(&t, Some(person), here, false, || unreachable!())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("needs a person") && e.contains("auto timer resume"),
+            "{e}"
+        );
+        assert_eq!(
+            resume_permission(&t, Some(person), here, true, || true).unwrap(),
+            By::Terminal
+        );
+    }
+    for other in [Some(By::Folder), None] {
+        assert_eq!(
+            resume_permission(&t, other, here, false, || unreachable!()).unwrap(),
+            By::Folder
+        );
+    }
+    assert!(
+        resume_permission(&t, Some(By::Folder), Path::new("/else"), false, || {
+            unreachable!()
+        })
+        .is_err()
+    );
+}
+
+/// The dashboard's timer cache re-reads only records that changed, and
+/// drops removed ones.
+#[test]
+fn the_timer_cache_follows_changes() {
+    let home = temp("cache");
+    let mut t = timer_in(&home.display().to_string());
+    t.status = Status::Ended;
+    assert!(write(&home, &t));
+    let mut cache = Cache::default();
+    assert_eq!(cache.all(&home).len(), 1);
+    t.spent = 0.5;
+    t.description = "a longer description, so the size changes".into();
+    assert!(write(&home, &t));
+    let all = cache.all(&home);
+    assert_eq!((all.len(), all[0].spent), (1, 0.5));
+    fs::remove_file(home.join("runs/timers").join(format!("{}.json", t.id))).unwrap();
+    assert!(cache.all(&home).is_empty());
+    assert_eq!(cache.len(), 0);
+}
+
+/// A timer's runs are found by its tag among records written since it
+/// started, without parsing the rest.
+#[test]
+fn a_timers_runs_are_found_by_tag_and_time() {
+    let home = temp("runs-of");
+    let runs = home.join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    let mut t = timer_in(&home.display().to_string());
+    t.created_at = crate::history::now_ms();
+    let record = |id: &str, tag: &str| {
+        let path = runs.join(format!("{id}.json"));
+        fs::write(
+            &path,
+            serde_json::json!({ "id": id, "kind": "flow", "flow": "x", "status": "done",
+                "started_at": 1, "updated_at": 2, "pid": 7, "tags": [tag] })
+            .to_string(),
+        )
+        .unwrap();
+        path
+    };
+    record("20261222-120001-0000000-0001", &t.tag());
+    record("20261222-120002-0000000-0002", "timer:someone-else");
+    let old = record("20261222-120003-0000000-0003", &t.tag());
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+        .unwrap();
+    let found: Vec<String> = super::store::runs_of(&home, &t)
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(found, vec!["20261222-120001-0000000-0001".to_string()]);
 }

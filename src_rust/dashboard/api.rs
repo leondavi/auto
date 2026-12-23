@@ -378,7 +378,11 @@ pub fn timers(state: &State) -> Value {
     // Summaries, not whole records: no run list, fingerprint or arguments
     // on every poll (`/api/timers/<id>` has the record).
     let now = history::now_ms();
-    let timers: Vec<crate::timer::Summary> = crate::timer::all(&state.home, false)
+    let timers: Vec<crate::timer::Summary> = state
+        .timers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .all(&state.home)
         .iter()
         .map(|t| t.summary(now))
         .collect();

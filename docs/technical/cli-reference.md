@@ -28,7 +28,7 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto timer list [--all] [--active\|--ended] [--json]` | This folder's timers (or every folder's), active and ended, with why each ended, and the flush log. |
 | `auto timer status [FLOW\|ID] [--all] [--ended] [--json]` | How the timers of a flow (or one timer) are doing: runs done, passed, failed, timed out and left; time and money left; next run; paused, stopped or flushed, and by whom. |
 | `auto timer show <ID> [--json]` | One timer's whole record: schedule, every run, spend, next run, how it ended. |
-| `auto timer pause <ID> [--json]` / `auto timer resume <ID> [--json]` | Hold its runs (a run in progress finishes; the lifetime keeps counting) / let it go on. Same permission as `stop`. |
+| `auto timer pause <ID> [--json]` / `auto timer resume <ID> [--json]` | Hold its runs (a run in progress finishes; the lifetime keeps counting) / let it go on. Same permission as `stop`, except that only a person may resume a timer a person paused. |
 | `auto timer wait <ID> [--next \| --after N] [--timeout SECS] [--json]` | Wait until it ends (exit 0 `done`/`until`, 1 otherwise), or with `--next` until a run you haven't seen ends (`--after N`: you've seen N; exit 0 when the new runs passed, 1 when one failed, 3 when the timer ended with no new run). Exit 2 on timeout. JSON: the summary, `new_runs`, `seen`. |
 | `auto timer stop <ID> [--now]` | Stop it after its current run (`--now`: interrupt it). From its own folder (or one inside it) no approval is needed; from anywhere else a person confirms in a terminal. |
 | `auto timer flush [--all] [--now]` | Stop every active timer started in this folder (or all). A person confirms in a terminal; no `--yes`. |

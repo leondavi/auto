@@ -26,6 +26,7 @@
 //! - `mouse.rs`   — click regions and mouse handling
 //! - `text.rs`    — text input and `key=value` parsing
 //! - `wrap.rs`    — word wrapping (with hanging indents)
+//! - `status.rs`  — the key-hint bar and toasts
 //! - `theme.rs`   — colours and reusable styles
 //! - `app/run.rs` — the Run wizard's choices, the check before a run, and
 //!   launching
@@ -44,6 +45,7 @@ mod panes;
 mod preflight;
 mod render;
 mod runs;
+mod status;
 mod text;
 mod theme;
 mod wizard;
@@ -51,6 +53,8 @@ mod wrap;
 
 #[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod first_run_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]

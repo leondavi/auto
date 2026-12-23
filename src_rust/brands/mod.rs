@@ -65,7 +65,15 @@ pub struct AgentRequest {
     /// enforced (see [`crate::compose::shared_tools`]); only Claude Code
     /// uses it.
     pub shared_tools: Option<Vec<crate::catalog::Tool>>,
+    /// The folder the agent runs in, for settings a CLI reads from there
+    /// (Claude Code's project settings). `None`: where auto runs.
+    pub workdir: Option<PathBuf>,
 }
+
+/// How a step's error starts when the agent's CLI refused to start in its
+/// folder ([`Brand::refused_to_start`]): a setup problem, not the task, so
+/// the step is not retried with that agent (a fallback agent may still run).
+pub const CANT_START: &str = "the agent's CLI refused to start here";
 
 /// A command pattern's words from its program on (leading `NAME=value`
 /// environment settings skipped: `GAME_SMOKE=1 godot *` → `godot`, `*`).
@@ -250,6 +258,26 @@ pub trait Brand: Send + Sync {
     fn is_custom(&self) -> bool {
         false
     }
+
+    /// Did the CLI refuse to start in this folder for a reason of its own
+    /// setup (not the task), so trying again can't help? Then what to do
+    /// about it, in a sentence. Read from its output after a failed run.
+    fn refused_to_start(&self, _stdout: &str, _stderr: &str) -> Option<String> {
+        None
+    }
+
+    /// Warnings about the CLI's own settings in the work folder that change
+    /// what auto's permission flags mean (shown before a run and in
+    /// `--dry-run`).
+    fn workdir_warnings(&self, _workdir: &std::path::Path) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Why `req` can't be started at all on this system (a command line
+    /// too long for the operating system), or `None`. Checked before a run.
+    fn argv_problem(&self, _req: &AgentRequest) -> Option<String> {
+        None
+    }
     /// Whether `AgentRequest::structured` switches the CLI to JSON output.
     fn supports_structured(&self) -> bool {
         false
@@ -310,8 +338,9 @@ pub fn registry(config: &Config) -> Vec<Box<dyn Brand>> {
         Box::new(codex::Codex),
     ];
     for custom in &config.custom_brands {
-        // A custom brand with a built-in id replaces the built-in.
-        out.retain(|b| b.id() != custom.id);
+        // A custom brand with a built-in id replaces the built-in (ids are
+        // matched ignoring case, as `--brand` is: `Claude` replaces it too).
+        out.retain(|b| !b.id().eq_ignore_ascii_case(&custom.id));
         out.push(Box::new(custom::CustomAdapter::new(custom.clone())));
     }
     out
@@ -391,6 +420,27 @@ mod tests {
             "CLAUDE_CODE_PROMPT_CACHE_TTL=5m claude -p 'a b'"
         );
         assert!(inv.display(1).contains("[3 chars]"));
+    }
+
+    #[test]
+    fn a_custom_brand_replaces_a_builtin_whatever_its_case() {
+        let mut config = Config::default();
+        config.custom_brands.push(crate::config::CustomBrand {
+            id: "Claude".into(),
+            binary: "my-claude".into(),
+            args: vec!["run".into()],
+            version_args: vec!["--version".into()],
+        });
+        let found = find(&config, "claude").expect("found");
+        assert!(found.is_custom(), "the custom brand wins");
+        assert_eq!(found.default_binary(), "my-claude");
+        assert_eq!(
+            ids(&config)
+                .iter()
+                .filter(|i| i.eq_ignore_ascii_case("claude"))
+                .count(),
+            1
+        );
     }
 
     #[test]

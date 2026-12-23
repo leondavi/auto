@@ -33,8 +33,10 @@ use anyhow::{bail, Context, Result};
 
 use crate::cli::FlowArgs;
 use crate::config::Workspace;
+use crate::history::pick::{self, Here, RunHead};
 use crate::history::{self, RunRecord, Status};
 
+pub(crate) use lock::prune as prune_locks;
 pub(crate) use lock::Lock;
 
 /// What `auto resume` was asked to do.
@@ -56,11 +58,16 @@ pub struct ResumeOptions {
 }
 
 pub fn resume(ws: &Workspace, mut o: ResumeOptions) -> Result<()> {
-    let records = history::resumable_runs(&ws.home);
-    let mut record = match find(&records, o.id.as_deref()) {
-        Ok(r) => r.clone(),
+    let heads: Vec<RunHead> = pick::heads(&ws.home)
+        .into_iter()
+        .filter(RunHead::resumable_kind)
+        .collect();
+    let head = match find(&heads, o.id.as_deref()) {
+        Ok(h) => h,
         Err(e) => return Err(explain_missing(ws, o.id.as_deref()).unwrap_or(e)),
     };
+    let mut record = history::get(&ws.home, &head.id)
+        .with_context(|| format!("run {} could not be read from the history", head.id))?;
     check_process(&mut record)?;
     // Paths given to `auto resume` are relative to where you are; the run
     // continues in its own folder.
@@ -76,7 +83,7 @@ pub fn resume(ws: &Workspace, mut o: ResumeOptions) -> Result<()> {
 /// until its heartbeat goes stale, and a suspended run looks interrupted
 /// while its process waits to carry on. Trust the process when it's known.
 fn check_process(record: &mut RunRecord) -> Result<()> {
-    let alive = still_running(record);
+    let alive = still_running(record.pid, record.started_at);
     match record.status {
         Some(Status::Running | Status::Interrupted) if alive => bail!(
             "run {} is still running (process {}) — stop it before resuming it",
@@ -105,12 +112,12 @@ pub(crate) fn reread(home: &Path, record: &RunRecord) -> Result<RunRecord> {
 /// Whether the run's process is still alive. A process id can be reused
 /// (after a crash or a restart, and soon on Windows): a process that
 /// started after the run did is another program, not the run.
-fn still_running(record: &RunRecord) -> bool {
-    if !record.process_alive() {
+fn still_running(pid: Option<u32>, started_at: u64) -> bool {
+    if !history::pid_alive(pid) {
         return false;
     }
-    let started = record.pid.and_then(process::started_ms);
-    !matches!(started, Some(t) if record.started_at > 0 && t > record.started_at + 5_000)
+    let started = pid.and_then(process::started_ms);
+    !matches!(started, Some(t) if started_at > 0 && t > started_at + 5_000)
 }
 
 /// Make relative report files and folders given to `auto resume` absolute.
@@ -147,18 +154,20 @@ fn explain_missing(ws: &Workspace, query: Option<&str>) -> Option<anyhow::Error>
 }
 
 /// A run that `auto resume` with no id may pick: failed or interrupted
-/// (or still marked running by a process that is gone), not resumed yet,
-/// and not part of an agent handover (`auto handover`/`takeover` continue
-/// those).
-fn unfinished(r: &&RunRecord) -> bool {
+/// (or still marked running by a process that is gone), with work done
+/// (a run that failed before any agent started is run again instead), not
+/// resumed yet, and not part of an agent handover (`auto handover`/
+/// `takeover` continue those).
+fn unfinished(r: &&RunHead) -> bool {
     let stopped = match r.status {
         Some(Status::Error | Status::Interrupted) => true,
-        Some(Status::Running) => r.pid.is_some() && !still_running(r),
+        Some(Status::Running) => r.pid.is_some() && !still_running(r.pid, r.started_at),
         _ => false,
     };
     // Timer runs are left out of a bare `auto resume` too: the timer
     // decides what runs next (resume one by its id).
     stopped
+        && r.worked
         && r.resumed_by.is_none()
         && !r.tags.iter().any(|t| t.starts_with("handover:"))
         && !crate::timer::is_timer_run(&r.tags)
@@ -167,21 +176,14 @@ fn unfinished(r: &&RunRecord) -> bool {
 /// The run `query` names, or the newest unfinished one started in this
 /// folder (or one inside it). A run from another folder is resumed only by
 /// its id: resuming it runs a paid agent in that other project.
-pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<&'r RunRecord> {
+pub(crate) fn find<'r>(records: &'r [RunHead], query: Option<&str>) -> Result<&'r RunHead> {
     let Some(q) = query else {
-        let here = std::env::current_dir().context("reading current directory")?;
-        // From the home folder (or above), "inside" is every project: only
-        // a run started right here counts then.
-        let broad = crate::access::too_broad(&here);
-        let inside = |r: &&RunRecord| {
-            !r.cwd.is_empty()
-                && if broad {
-                    Path::new(&r.cwd) == here
-                } else {
-                    Path::new(&r.cwd).starts_with(&here)
-                }
-        };
-        if let Some(r) = records.iter().filter(unfinished).find(inside) {
+        let here = Here::current()?;
+        if let Some(r) = records
+            .iter()
+            .filter(unfinished)
+            .find(|r| here.holds(&r.cwd))
+        {
             return Ok(r);
         }
         let elsewhere: Vec<String> = records
@@ -195,33 +197,11 @@ pub(crate) fn find<'r>(records: &'r [RunRecord], query: Option<&str>) -> Result<
         }
         bail!(
             "no failed or interrupted run was started in {} — runs from other folders are resumed only by their id:\n{}",
-            here.display(),
+            here.path.display(),
             elsewhere.join("\n")
         );
     };
-    if let Some(r) = records.iter().find(|r| r.id == q) {
-        return Ok(r);
-    }
-    let matches: Vec<&RunRecord> = records
-        .iter()
-        .filter(|r| r.id.starts_with(q) || r.id.ends_with(q))
-        .collect();
-    match matches.as_slice() {
-        [one] => Ok(one),
-        [] => Err(crate::term::hinted(
-            &format!("no run matches '{q}'"),
-            "`auto runs` lists run ids",
-        )),
-        many => bail!(
-            "'{q}' matches {} runs: {} — give more of the id",
-            many.len(),
-            many.iter()
-                .take(4)
-                .map(|r| r.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
+    pick::by_query(records, q)
 }
 
 #[cfg(test)]

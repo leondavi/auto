@@ -1,10 +1,13 @@
-//! First launch: where the user's own flows live.
+//! First steps: where the user's own flows live, and getting a first flow.
 //!
 //! - macOS / Linux: ask before creating `~/.auto` (with starter flows).
 //! - Windows: let the user pick a folder to create, or keep using the
 //!   repository / current folder; the choice is remembered.
+//! - An empty Flows tab: `n` describes a flow on the Create tab, `i` adds
+//!   the starter flows.
+//! - `esc` with nothing open steps back out of a view, and never quits.
 
-use super::{App, Input, Mode, ToastKind, Workspace};
+use super::{App, Input, Mode, Tab, ToastKind, Workspace};
 
 impl App {
     /// On a real launch (not in tests): ask where the user's flows live if
@@ -108,6 +111,62 @@ impl App {
             }
             Err(e) => self.toast(
                 format!("could not create the folder: {e:#}"),
+                ToastKind::Error,
+            ),
+        }
+    }
+
+    /// Esc with nothing open: step back out of an alternate view (the
+    /// composed prompt, the timers list); at the top it only says how to
+    /// quit, so pressing esc a few times to leave a dialog never quits.
+    pub(super) fn back_out(&mut self) {
+        if self.tab == Tab::Flows && self.show_composed {
+            self.show_composed = false;
+            self.preview_scroll = 0;
+        } else if self.tab == Tab::Runs && self.timers.shown {
+            self.toggle_timers();
+        } else {
+            self.toast("press q to quit", ToastKind::Info);
+        }
+    }
+
+    /// `n` on the Flows tab: describe a new flow on the Create tab.
+    pub(super) fn new_flow(&mut self) {
+        self.set_tab(Tab::Create);
+        if matches!(self.create.phase, crate::ui::create::Phase::Describe) {
+            self.create.editing = true;
+        }
+    }
+
+    /// `i` on an empty Flows tab: write the three starter flows (as
+    /// `auto init` does) into this home's folders.
+    pub(super) fn add_starter_flows(&mut self) {
+        if self.len_of(Tab::Flows) > 0 {
+            return;
+        }
+        match crate::scaffold::write_starters(&self.ws) {
+            Ok(written) => {
+                self.reload();
+                let flows = self.catalog.flows.len();
+                if flows == 0 {
+                    self.toast(
+                        format!(
+                            "wrote {} starter files, but no flows load from here: check Settings › Directories",
+                            written.len()
+                        ),
+                        ToastKind::Error,
+                    );
+                } else {
+                    self.toast(
+                        format!(
+                            "added {flows} starter flows · select one and press enter to run it"
+                        ),
+                        ToastKind::Success,
+                    );
+                }
+            }
+            Err(e) => self.toast(
+                format!("could not add the starter flows: {e:#}"),
                 ToastKind::Error,
             ),
         }

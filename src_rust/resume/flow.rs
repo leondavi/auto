@@ -154,11 +154,19 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
 }
 
 /// Runs a flow resume doesn't take, and options it can't change.
-fn refuse(record: &RunRecord, o: &ResumeOptions) -> Result<()> {
+pub(super) fn refuse(record: &RunRecord, o: &ResumeOptions) -> Result<()> {
     let id = &record.id;
     match record.status {
         Some(Status::Running) => bail!("run {id} is still running"),
         Some(Status::Done) => bail!("every unit of run {id} succeeded — nothing to resume"),
+        Some(Status::Error) if !record.did_work() => bail!(
+            "run {id} failed before any agent started ({}), so there is nothing to resume — fix that, then run the flow again",
+            record
+                .error
+                .as_deref()
+                .map(|e| crate::exec::report::one_line(e, 160))
+                .unwrap_or_else(|| "no reason recorded".into())
+        ),
         _ => {}
     }
     if let (Some(by), false) = (&record.resumed_by, o.again) {

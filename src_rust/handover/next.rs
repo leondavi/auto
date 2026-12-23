@@ -25,16 +25,26 @@ fn is_source_here(state: &State) -> bool {
 }
 
 /// The agent this command runs inside, from the variables agents pass to the
-/// commands they run (Claude: `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`).
+/// commands they run (Claude: `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`). An
+/// agent auto started (`AUTO_DEPTH` above 0) that none of them names is an
+/// `agent`, never a person: only a person may `--allow` or `--waive`.
 pub fn whoami() -> Party {
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let cwd = std::env::current_dir()
         .map(|d| d.display().to_string())
         .unwrap_or_default();
+    whoami_from(
+        |k| std::env::var(k).ok().filter(|v| !v.is_empty()),
+        crate::exec::depth(),
+        &cwd,
+    )
+}
+
+/// [`whoami`], from these variables, nesting depth and folder.
+pub(super) fn whoami_from(var: impl Fn(&str) -> Option<String>, depth: u32, cwd: &str) -> Party {
     if let Some(id) = var("CLAUDE_CODE_SESSION_ID") {
         return Party {
             brand: "claude".into(),
-            resume: Some(format!("cd {} && claude --resume {id}", shell_quote(&cwd))),
+            resume: Some(format!("cd {} && claude --resume {id}", shell_quote(cwd))),
             session: Some(id),
             pid: var("CLAUDE_PID").and_then(|p| p.parse().ok()),
         };
@@ -51,6 +61,8 @@ pub fn whoami() -> Party {
         "gemini"
     } else if agent.contains("copilot") || var("COPILOT_CLI").is_some() {
         "copilot"
+    } else if depth > 0 {
+        "agent"
     } else {
         "person"
     };
@@ -59,7 +71,7 @@ pub fn whoami() -> Party {
         brand: brand.into(),
         resume: session
             .as_ref()
-            .map(|id| format!("cd {} && codex resume {id}", shell_quote(&cwd))),
+            .map(|id| format!("cd {} && codex resume {id}", shell_quote(cwd))),
         session,
         pid: None,
     }
@@ -138,5 +150,23 @@ Then run `auto handover check --id {id} --stage accepted` to see if anything is 
             acc = rel("acceptance.md"),
             sha = state.brief_sha.as_deref().map(|s| &s[..7.min(s.len())]).unwrap_or("?"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whoami_from;
+
+    #[test]
+    fn an_agent_auto_started_is_never_a_person() {
+        let none = |_: &str| None;
+        // Run by hand: a person.
+        assert_eq!(whoami_from(none, 0, "/r").brand, "person");
+        // Started by auto (a custom agent, or a CLI that names itself in no
+        // variable): an agent, so it can't --allow or --waive.
+        assert_eq!(whoami_from(none, 1, "/r").brand, "agent");
+        // A CLI that does name itself is still known by name.
+        let claude = |k: &str| (k == "CLAUDECODE").then(|| "1".to_string());
+        assert_eq!(whoami_from(claude, 1, "/r").brand, "claude");
     }
 }

@@ -253,6 +253,9 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
         }
     }
     let used = lock::used(&cat, flow, &a.then);
+    // Locked before the preview is built: what the person sees is what the
+    // timer may run (checked again once they have answered).
+    let fingerprint = lock::locked(ws, &cat, &used);
     let mut p = preview::preview(ws, flow, &used, &a, &s);
     let slots = super::slots(&ws.home);
     p.lines.push(format!(
@@ -270,17 +273,18 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
     })?;
     // Someone may have started one while the person read the preview, or
     // be starting one right now: count and write under one lock.
-    let lock = StartLock::take(&ws.home)?;
+    let start_lock = StartLock::take(&ws.home)?;
     check_room(ws)?;
+    unchanged_since_preview(ws, name, &a.then, &fingerprint)?;
 
-    let timer = new_record(ws, &cat, flow, &used, &a, s, approved_by, &cwd);
+    let timer = new_record(flow, &used, &a, s, approved_by, &cwd, fingerprint, ws);
     if !super::write(&ws.home, &timer) {
         bail!(
             "couldn't write the timer record in {}",
             super::dir(&ws.home).display()
         );
     }
-    drop(lock);
+    drop(start_lock);
     let started = match spawn(ws, &timer) {
         Ok(started) => started,
         Err(e) => {
@@ -333,18 +337,40 @@ fn print_dry_run(
     Ok(())
 }
 
+/// Refuse to start when the flow (its files, prompts, skills or the auto
+/// config) changed while the person read the preview: they approved what
+/// they saw, not what is there now.
+pub fn unchanged_since_preview(
+    ws: &Workspace,
+    name: &str,
+    then: &[String],
+    previewed: &[super::Locked],
+) -> Result<()> {
+    let ws_now = Workspace::load(Some(&ws.home)).unwrap_or_else(|_| ws.clone());
+    let changed = match lock::lock(&ws_now, name, then) {
+        Ok(now) => lock::differs(previewed, &now),
+        Err(e) => Some(format!("{e:#}")),
+    };
+    match changed {
+        Some(what) => bail!(
+            "no timer was started: {what} while the preview was shown; run the command again to see (and approve) the new version"
+        ),
+        None => Ok(()),
+    }
+}
+
 /// The record of a timer about to start: its schedule, what each run
-/// gets, and the flow lock.
+/// gets, and the flow lock taken before the preview.
 #[allow(clippy::too_many_arguments)]
 fn new_record(
-    ws: &Workspace,
-    cat: &Catalog,
     flow: &crate::catalog::Flow,
     used: &[lock::Used],
     a: &FlowArgs,
     s: Schedule,
     approved_by: By,
     cwd: &std::path::Path,
+    fingerprint: Vec<super::Locked>,
+    ws: &Workspace,
 ) -> Timer {
     let now = history::now_ms();
     Timer {
@@ -370,7 +396,7 @@ fn new_record(
         deadline: now + s.lifetime_s * 1000,
         status: Status::Waiting,
         next_at: Some(now + s.delay_s * 1000),
-        fingerprint: lock::locked(ws, cat, used),
+        fingerprint,
         ..Timer::default()
     }
 }

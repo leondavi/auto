@@ -519,6 +519,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
         let opts = RunOptions {
             paths: paths.clone(),
             brand: Some(brand_id.clone()),
+            // `--model` names the main agent's model: a fallback agent uses
+            // its own (`compose::plan` does the same for the flow's model).
+            model: ctx.base.model.clone().filter(|_| brand_id == &ctx.chain[0]),
             ..ctx.base.clone()
         };
         let plan = match compose::plan(ctx.ws, ctx.cat, ctx.flow, &opts) {
@@ -679,6 +682,13 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             let ok = result.ok;
             // A changed read-only folder can't be undone by trying again.
             let sealed_broken = !result.read_only_changed.is_empty();
+            // Nor can an agent CLI that refuses to start in this folder: on
+            // to the fallback agent, if there is one.
+            let cant_start = result.steps.iter().any(|s| {
+                s.error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(brands::CANT_START))
+            });
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {
@@ -696,6 +706,9 @@ fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             if sealed_broken || ctx.budget.as_ref().is_some_and(|b| b.stopped()) {
                 let last = attempts.last().map(|a| a.brand.clone());
                 return finish(ctx, targets, last, attempts, started, &label);
+            }
+            if cant_start {
+                break;
             }
             // The folders passed; what the check wrote there since (a test
             // run's caches) is not the next attempt's doing.
@@ -1302,16 +1315,36 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
     let parsed = (output != Output::Stream).then(|| brand.parse_output(&r.stdout));
     // The agent can fail a step itself: "AUTO_FAILED: <reason>".
     let declared = parsed.as_ref().and_then(|p| declared_failure(&p.text));
+    // The CLI's result says it ended in an error (Claude Code's `is_error`:
+    // out of turns, an API error), even with exit code 0.
+    let reported_error = r.success
+        && parsed
+            .as_ref()
+            .is_some_and(|p| p.is_error && !p.budget_stop);
     let error = if r.stopped {
         None
     } else if let (true, Some(reason)) = (r.success, &declared) {
         Some(format!("agent reported failure: {reason}"))
+    } else if reported_error {
+        let text = parsed.as_ref().map(|p| p.text.as_str()).unwrap_or_default();
+        Some(
+            verify::usage_limit(&r.stdout, &r.stderr, Some(text)).unwrap_or_else(|| {
+                format!(
+                    "{} ended its run with an error: {}",
+                    brand.display_name(),
+                    process::tail(text, 300)
+                )
+            }),
+        )
     } else if r.success {
         None
     } else if parsed.as_ref().is_some_and(|p| p.budget_stop) {
         Some("stopped at the run's cost cap (--max-cost)".into())
     } else if r.timed_out {
         Some("timed out".into())
+    } else if let Some(why) = brand.refused_to_start(&r.stdout, &r.stderr) {
+        // Its setup, not the task: not retried (see `run_unit`).
+        Some(format!("{}: {why}", brands::CANT_START))
     } else if let Some(why) = verify::usage_limit(
         &r.stdout,
         &r.stderr,
@@ -1333,7 +1366,7 @@ fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult, output: Output)
     };
     StepReport {
         label: label.to_string(),
-        ok: r.success && declared.is_none(),
+        ok: r.success && declared.is_none() && !reported_error,
         stopped_for_note: r.stopped,
         stopped_for_cost: !r.stopped && parsed.as_ref().is_some_and(|p| p.budget_stop),
         exit_code: r.exit_code,
@@ -1808,3 +1841,6 @@ impl Drop for Scratch {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod brand_tests;

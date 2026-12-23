@@ -17,6 +17,7 @@ auto compare polish_docs --brands claude,codex,gemini --path docs/guide.md --jud
 
 - **Each agent works on its own copy** of the files, kept under `auto-compare/<flow>-<time>/<agent>/` so you can open and diff them. Your originals are never touched.
 - **Changes** counts files and lines added/removed per agent.
+- **Each agent uses its own model.** The flow's `model` goes only to the flow's own agent; the others use their `brands.<id>.model`, or their default.
 - **`--check "npm test"`** runs the command in each copy — pass/fail per agent.
 - **`--judge <agent>`** asks an agent to score every result 1–10. Results are shown to the judge as anonymous "Candidate A, B, C" so it can't favour itself.
 - **★** marks the best result: succeeded, passed its check, highest score, then cheapest, then fastest.

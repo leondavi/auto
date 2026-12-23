@@ -90,7 +90,7 @@ impl App {
                 title: "Add to auto's folders",
                 question: format!(
                     "Add {} to auto's folders so its flows show here? Only the folders are saved, in this home's auto.config.json.",
-                    crate::ui::render::shorten(&crate::ui::browser::pretty_path(&place.base), 60),
+                    crate::ui::wrap::fit_tail(&crate::ui::browser::pretty_path(&place.base), 60),
                 ),
                 buttons: vec![("Add  y", k('y')), ("Not now  n", k('n'))],
                 default: 0,

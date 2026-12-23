@@ -390,9 +390,33 @@ fn evidence_in_a_read_only_folder_is_checked_not_refused() {
     let _ = fs::remove_dir_all(&logs);
 }
 
+/// `auto resume <id> --recheck`, the way the command line does it (quiet).
+fn recheck(ws: &Workspace, id: &str) -> anyhow::Result<()> {
+    // Run where it is now (another test may move this process elsewhere).
+    history::annotate(&ws.home, id, |r| r.cwd.clear());
+    crate::resume::resume(
+        ws,
+        crate::resume::ResumeOptions {
+            id: Some(id.to_string()),
+            recheck: true,
+            overrides: FlowArgs {
+                json: true,
+                ..FlowArgs::default()
+            },
+            ..Default::default()
+        },
+    )
+}
+
+/// The run that resumed `id`.
+fn resumed_by(ws: &Workspace, id: &str) -> String {
+    history::get(&ws.home, id).unwrap().resumed_by.unwrap()
+}
+
 #[test]
 fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
-    let (ws, root) = fixture("gate", &reply(GOOD));
+    let (mut ws, root) = fixture("gate", &reply(GOOD));
+    ws.save().unwrap(); // a resume loads the run's home again
     let approved = root.join("APPROVED");
     fs::write(
         root.join("flows/investigate.json"),
@@ -402,76 +426,91 @@ fn findings_wait_at_an_approval_gate_and_travel_after_recheck() {
         ),
     )
     .unwrap();
-    // The gate holds: the chain breaks at link 1, its findings kept.
+    // The gate (the flow's own check) holds: the link fails, its findings
+    // kept.
     let first = run(&ws, &root, Start::default());
     assert!(!first.ok);
     let id = first.id.unwrap();
     let links = links_of(&ws, &id);
+    assert_eq!(links[0].status, "failed");
     let kept = links[0].findings.clone().expect("the findings are kept");
     assert_eq!(kept.verdict, "accepted");
     assert!(seen(&root).is_empty(), "the next link didn't run");
+    // Not approved yet: the recheck runs the check again, and fails.
+    assert!(recheck(&ws, &id).is_err());
+    assert!(seen(&root).is_empty());
+    let again = resumed_by(&ws, &id);
     // A person approves; the recheck passes the gate without the agent,
     // and the next link gets the findings it made.
     fs::write(&approved, "").unwrap();
-    let start = Start {
-        index: 0,
-        resumed_from: Some(id.clone()),
-        root: Some(id),
-        recheck: true,
-        rechecked_findings: Some(kept),
-        ..Start::default()
-    };
-    let again = run(&ws, &root, start);
-    assert!(again.ok, "{:?}", again.error);
+    recheck(&ws, &again).unwrap();
     let prompt = seen(&root);
     assert!(prompt.contains("app.log:3 [fresh]"), "{prompt}");
-    let new_id = again.id.unwrap();
-    let file = links_of(&ws, &new_id)[0]
+    let last = resumed_by(&ws, &again);
+    let file = links_of(&ws, &last)[0]
         .findings
         .clone()
         .unwrap()
         .file
         .unwrap();
-    assert!(file.contains(&new_id), "copied into the new run: {file}");
+    assert!(file.contains(&last), "copied into the new run: {file}");
 }
 
 #[test]
 fn a_recheck_never_carries_the_chain_past_refused_findings() {
-    let (ws, root) = fixture("recheck-refused", &reply(GOOD));
-    // The earlier run's gate refused the link's packet, and kept no block.
-    let refused = crate::kat::KatRecord {
-        verdict: "refused".into(),
-        notes: vec!["claim 1 cites a file this step wrote".into()],
-        ..Default::default()
-    };
-    let start = |rec: crate::kat::KatRecord| Start {
-        index: 0,
-        resumed_from: Some("20261201-000000-0000001-dead".into()),
-        root: Some("20261201-000000-0000001-dead".into()),
-        recheck: true,
-        rechecked_findings: Some(rec),
-        ..Start::default()
-    };
-    let out = run(&ws, &root, start(refused.clone()));
-    assert!(!out.ok);
-    let error = out.error.unwrap_or_default();
+    // The producer wrote no block at all: nothing was kept to check again.
+    let (mut ws, root) = fixture("recheck-missing", "I looked, but wrote no block.\n");
+    ws.save().unwrap();
+    let first = run(&ws, &root, Start::default());
+    assert!(!first.ok);
+    let id = first.id.unwrap();
+    assert_eq!(links_of(&ws, &id)[0].status, "failed");
+    let error = format!("{:#}", recheck(&ws, &id).unwrap_err());
     assert!(error.contains("findings refused (kat)"), "{error}");
     assert!(error.contains("weren't kept"), "{error}");
-    assert!(error.contains("claim 1 cites a file"), "{error}");
     assert!(
         !root.join("seen.txt").exists(),
         "the next link must not run"
     );
-    // With its block kept, the recheck gates it again, and it travels.
-    let raw = root.join("kept.raw.txt");
+
+    // The producer's block was refused (no summary); its raw block is kept.
+    let refused = "Done.\n\n```kat\n{\"claims\": []}\n```\n";
+    let (mut ws, root) = fixture("recheck-refused", refused);
+    ws.save().unwrap();
+    let first = run(&ws, &root, Start::default());
+    assert!(!first.ok);
+    let id = first.id.unwrap();
+    let rec = links_of(&ws, &id)[0].findings.clone().unwrap();
+    assert_eq!(rec.verdict, "refused");
+    assert!(rec.raw.is_some(), "the refused block is kept");
+    // Checked again as it is: still refused, and the chain stops there.
+    assert!(recheck(&ws, &id).is_err());
+    assert!(
+        !root.join("seen.txt").exists(),
+        "the next link must not run"
+    );
+    // A person fixes the block that run kept, by hand: the recheck gates it
+    // again, and it travels.
+    let again = resumed_by(&ws, &id);
+    let rec = links_of(&ws, &again)[0].findings.clone().unwrap();
+    assert_eq!(links_of(&ws, &again)[0].status, "broken");
+    let raw = rec.raw.expect("the block is kept in the new run");
+    assert!(raw.contains(&again), "{raw}");
     fs::write(&raw, crate::kat::extract(&reply(GOOD)).unwrap()).unwrap();
-    let kept = crate::kat::KatRecord {
-        raw: Some(raw.display().to_string()),
-        ..refused
-    };
-    let out = run(&ws, &root, start(kept));
-    assert!(out.ok, "{:?}", out.error);
+    recheck(&ws, &again).unwrap();
     assert!(seen(&root).contains("app.log:3 [fresh]"), "{}", seen(&root));
+}
+
+#[test]
+fn a_recheck_refuses_a_link_whose_agent_failed() {
+    // The agent itself failed (no reply at all): nothing to judge again.
+    let (mut ws, root) = fixture("recheck-agent", "");
+    ws.config.custom_brands[0].args[1] = "cat > /dev/null; exit 3".into();
+    ws.save().unwrap();
+    let first = run(&ws, &root, Start::default());
+    assert!(!first.ok);
+    let error = format!("{:#}", recheck(&ws, &first.id.unwrap()).unwrap_err());
+    assert!(error.contains("resume without --recheck"), "{error}");
 }
 
 #[test]

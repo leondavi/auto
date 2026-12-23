@@ -34,31 +34,50 @@ impl Brand for Gemini {
     }
 
     /// Gemini often routes through several models in one run (e.g. a flash
-    /// router plus pro); sum every model's tokens, not just the first.
+    /// router plus pro); sum every model's tokens, not just the first. Its
+    /// JSON is printed over many lines, so it is also found after other
+    /// output on stdout ([`crate::usage::json_doc`]).
     fn parse_output(&self, stdout: &str) -> crate::usage::Parsed {
         let mut parsed = crate::usage::parse(stdout);
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
+        if let Some(v) = crate::usage::json_doc(stdout) {
             if let Some(models) = v.pointer("/stats/models").and_then(|m| m.as_object()) {
-                let tokens = |key: &str| -> Option<u64> {
+                let tokens = |keys: &[&str]| -> Option<u64> {
                     let values: Vec<u64> = models
                         .values()
-                        .filter_map(|m| m["tokens"][key].as_u64())
+                        .flat_map(|m| keys.iter().filter_map(move |k| m["tokens"][*k].as_u64()))
                         .collect();
                     (!values.is_empty()).then(|| values.iter().sum())
                 };
-                if let Some(i) = tokens("prompt") {
+                // `tool`: the tool-use prompt, billed as input beside `prompt`.
+                if let Some(i) = tokens(&["prompt", "tool"]) {
                     parsed.usage.input_tokens = Some(i);
                 }
-                if let Some(o) = tokens("candidates") {
+                // `thoughts`: thinking, billed as output beside `candidates`
+                // (other agents count it in their output tokens too).
+                if let Some(o) = tokens(&["candidates", "thoughts"]) {
                     parsed.usage.output_tokens = Some(o);
                 }
                 // Implicit context caching: part of `prompt`, billed less.
-                if let Some(c) = tokens("cached") {
+                if let Some(c) = tokens(&["cached"]) {
                     parsed.usage.cache_read_tokens = Some(c);
                 }
             }
         }
         parsed
+    }
+
+    /// Gemini CLI won't run headless in a folder nobody trusted (it stops
+    /// with exit code 55). auto doesn't trust folders for the person:
+    /// trusting one also loads that folder's own Gemini settings and MCP
+    /// servers.
+    fn refused_to_start(&self, stdout: &str, stderr: &str) -> Option<String> {
+        let marker = "not running in a trusted directory";
+        let hit = |s: &str| s.to_ascii_lowercase().contains(marker);
+        (hit(stdout) || hit(stderr)).then(|| {
+            "Gemini CLI doesn't trust this folder and won't run headless in it — open `gemini` in the work folder (or a folder above it) once and trust it, then run again. \
+             auto doesn't trust folders for you: trusting one also loads that folder's own Gemini settings and MCP servers"
+                .to_string()
+        })
     }
 
     fn native_layout(&self) -> Option<NativeLayout> {
@@ -168,6 +187,14 @@ fn shell_prefix(pattern: &str) -> (Option<String>, Option<String>) {
         return (None, why);
     }
     let start = prefix.join(" ");
+    // Gemini splits `--allowed-tools` at every comma, parentheses or not:
+    // `run_shell_command(sed -n 1,5p)` would become two broken rules.
+    if start.contains(',') {
+        let why = format!(
+            "Gemini CLI splits its rules at commas, and \"{start}\" has one — no rule given, so the command is refused"
+        );
+        return (None, Some(why));
+    }
     let gap = (!super::only_any(rest)).then(|| {
         format!("Gemini CLI matches a command by how it starts: it allows every command that starts \"{start}\"")
     });
@@ -196,6 +223,48 @@ mod tests {
         assert_eq!(p.usage.input_tokens, Some(1000));
         assert_eq!(p.usage.output_tokens, Some(45));
         assert_eq!(p.usage.cache_read_tokens, Some(600));
+    }
+
+    #[test]
+    fn thinking_and_tool_prompt_tokens_count_after_other_output() {
+        // Pretty-printed, as Gemini prints it, after a stray line.
+        let out = "Loaded cached credentials.\n{\n  \"session_id\": \"g1\",\n  \"response\": \"done\",\n  \"stats\": {\n    \"models\": {\n      \"gemini-pro\": {\n        \"tokens\": {\"prompt\": 900, \"candidates\": 40, \"thoughts\": 300, \"tool\": 10, \"cached\": 600}\n      }\n    }\n  }\n}\n";
+        let p = Gemini.parse_output(out);
+        assert_eq!(p.text, "done");
+        assert_eq!(p.session_id.as_deref(), Some("g1"));
+        assert_eq!(p.usage.input_tokens, Some(910));
+        assert_eq!(p.usage.output_tokens, Some(340));
+        assert_eq!(p.usage.cache_read_tokens, Some(600));
+    }
+
+    #[test]
+    fn an_untrusted_folder_is_a_setup_problem() {
+        let err = "{\n  \"error\": {\n    \"type\": \"FatalUntrustedWorkspaceError\",\n    \"message\": \"Gemini CLI is not running in a trusted directory. To proceed, either use `--skip-trust`, …\",\n    \"code\": 55\n  }\n}";
+        let why = Gemini.refused_to_start("", err).expect("recognised");
+        assert!(why.contains("trust"), "{why}");
+        assert_eq!(Gemini.refused_to_start("tests failed", "exit 1"), None);
+        // auto never trusts the folder itself.
+        let args = Gemini.build(&AgentRequest::default()).args;
+        assert!(!args.iter().any(|a| a.contains("trust")), "{args:?}");
+    }
+
+    #[test]
+    fn a_command_with_a_comma_gets_no_rule() {
+        let (rule, gap) = shell_prefix("sed -n 1,5p *");
+        assert_eq!(rule, None);
+        assert!(gap.is_some_and(|g| g.contains("commas")));
+        // A comma past the matched start doesn't reach the rule.
+        assert_eq!(shell_prefix("jq -r *.a,.b").0.as_deref(), Some("jq -r"));
+        let args = Gemini
+            .build(&AgentRequest {
+                allow_commands: vec!["sed -n 1,5p *".into()],
+                ..Default::default()
+            })
+            .args;
+        assert!(!args.iter().any(|a| a.contains("sed")), "{args:?}");
+        assert!(Gemini
+            .command_rule_gap("sed -n 1,5p *", Autonomy::Edits)
+            .is_some());
     }
 
     #[test]

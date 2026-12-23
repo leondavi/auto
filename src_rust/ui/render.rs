@@ -7,20 +7,17 @@
 //!   version, the default agent and autonomy, and the dashboard chip.
 //! - **Tabs**: number, name and count; the active one underlined in the
 //!   gradient. Counts are left out where they don't fit.
-//! - **Status bar**: the keys of the tab, as many as fit beside the
-//!   message on the right (a toast, or whether settings are saved).
+//! - **Hint bar** and toasts: see [`super::status`].
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::app::{App, Mode, Tab, ToastKind};
-use super::mouse::key;
+use super::app::{App, Mode, Tab};
 use super::wizard::RunWizard;
-use super::{create, dialogs, note, panes, runs, theme};
+use super::{create, dialogs, note, panes, runs, status, theme};
 
 /// Draw one full frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -55,7 +52,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Tab::Brands => panes::brands(frame, app, body),
         Tab::Settings => panes::settings(frame, app, body),
     }
-    draw_status(frame, app, status);
+    status::draw_toast(frame, app, body);
+    status::draw(frame, app, status);
 
     // Take the mode out so dialogs can borrow it mutably next to `app`.
     let mut mode = std::mem::replace(&mut app.mode, Mode::Normal);
@@ -152,9 +150,18 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 ("Create", "Use this folder"),
             );
         }
-        Mode::Help => dialogs::help(frame, &mut app.hits, &mut app.help_scroll),
+        Mode::Help => dialogs::help(
+            frame,
+            &mut app.hits,
+            &mut app.help_scroll,
+            app.tab,
+            app.timers.shown,
+        ),
     }
     app.mode = mode;
+    if theme::no_color() {
+        theme::strip_colors(frame.buffer_mut());
+    }
 }
 
 /// The version as people say it: "0.5.1" (without a build note).
@@ -321,207 +328,6 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     );
 }
 
-/// What the selected thing allows, for the status bar's keys.
-#[derive(Debug, Clone, Copy, Default)]
-struct Can {
-    /// Flows / Runs: the selected run (or flow's last run) can be continued.
-    resume: bool,
-    /// Runs: the selected run is in progress (it takes notes).
-    note: bool,
-    /// Runs: the selected run saved a failed check's output.
-    log: bool,
-    /// Runs: the list shows timers (`t`); `Some(active)` for the selected one.
-    timers: Option<bool>,
-}
-
-/// Status-bar hints per tab, most useful first: (key cap, action, key
-/// replayed on click). `?` and `q` come last and stay when room is short.
-fn hints(tab: Tab, can: Can) -> Vec<(&'static str, &'static str, Option<KeyEvent>)> {
-    let k = |c: char| Some(key(KeyCode::Char(c)));
-    let enter = Some(key(KeyCode::Enter));
-    let mut out = match tab {
-        Tab::Flows => {
-            let mut v = vec![("enter", "run", enter)];
-            if can.resume {
-                v.push(("R", "continue last run", k('R')));
-            }
-            v.extend([
-                ("c", "chain", k('c')),
-                ("p", "prompt", k('p')),
-                ("x", "export", k('x')),
-                ("e", "edit", k('e')),
-                ("w", "dashboard", k('w')),
-            ]);
-            v
-        }
-        Tab::Runs if can.timers.is_some() => {
-            let mut v = Vec::new();
-            if can.timers == Some(true) {
-                v.push(("p", "pause", k('p')));
-                v.push(("x", "stop", k('x')));
-            }
-            v.extend([
-                ("F", "flush", k('F')),
-                ("t", "runs", k('t')),
-                ("r", "refresh", k('r')),
-            ]);
-            v
-        }
-        Tab::Runs => {
-            let mut v = Vec::new();
-            if can.resume {
-                v.push(("enter", "continue", enter));
-            }
-            if can.note {
-                v.push(("n", "note", k('n')));
-            }
-            if can.log {
-                v.push(("e", "check output", k('e')));
-            }
-            v.extend([
-                ("t", "timers", k('t')),
-                ("r", "refresh", k('r')),
-                ("w", "dashboard", k('w')),
-            ]);
-            v
-        }
-        Tab::Prompts | Tab::Skills => vec![
-            ("e", "edit", k('e')),
-            ("pgdn", "scroll", Some(key(KeyCode::PageDown))),
-            ("w", "dashboard", k('w')),
-        ],
-        Tab::Brands => vec![
-            ("enter", "make default", enter),
-            ("t", "teach", k('t')),
-            ("r", "rescan", k('r')),
-            ("s", "save", k('s')),
-        ],
-        Tab::Create => vec![
-            ("⏎", "type / draft", None),
-            ("tab", "next tab", Some(key(KeyCode::Tab))),
-            ("esc", "stop typing", None),
-        ],
-        Tab::Settings => vec![
-            ("enter", "edit", enter),
-            ("space", "cycle", Some(key(KeyCode::Char(' ')))),
-            ("d", "default", k('d')),
-            ("s", "save", k('s')),
-            ("R", "reset all", k('R')),
-        ],
-    };
-    out.push(("?", "keys", k('?')));
-    if tab != Tab::Create {
-        out.push(("q", "quit", k('q')));
-    }
-    out
-}
-
-/// What the selected thing on the current tab allows.
-fn can(app: &App) -> Can {
-    match app.tab {
-        Tab::Flows => Can {
-            resume: app
-                .catalog
-                .flows
-                .get(app.selected())
-                .and_then(|f| app.history.latest(&f.name))
-                .is_some_and(|r| r.resumable()),
-            ..Can::default()
-        },
-        Tab::Runs if app.timers.shown => Can {
-            timers: Some(
-                app.selected_timer()
-                    .is_some_and(crate::timer::Timer::active),
-            ),
-            ..Can::default()
-        },
-        Tab::Runs => app.selected_run().map_or_else(Can::default, |r| Can {
-            resume: r.resumable(),
-            note: r.status == crate::history::Status::Running,
-            log: r.facts.check_log().is_some(),
-            timers: None,
-        }),
-        _ => Can::default(),
-    }
-}
-
-/// Keep the head of a status message within `max` chars.
-fn fit_message(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(max.saturating_sub(1)).collect();
-    format!("{head}…")
-}
-
-fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
-    // The message on the right takes at most half the row.
-    let room = (area.width as usize / 2).max(20);
-    let right = if let Some((msg, kind, _)) = &app.toast {
-        let (mark, style) = match kind {
-            ToastKind::Info => ("ℹ ", theme::info()),
-            ToastKind::Success => ("✓ ", theme::ok()),
-            ToastKind::Error => ("✗ ", theme::bad()),
-        };
-        Line::from(vec![
-            Span::styled(mark, style),
-            Span::styled(
-                format!("{} ", fit_message(msg, room.saturating_sub(3))),
-                style,
-            ),
-        ])
-    } else if app.dirty() {
-        Line::from(Span::styled("● unsaved · s saves ", theme::warn()))
-    } else {
-        Line::from(Span::styled("✓ saved ", theme::faint()))
-    };
-    let right_w = right.width() as u16;
-    // Hints are clickable only while no text box has the keyboard (a
-    // click would replay a key into the text).
-    let clickable = !(app.tab == Tab::Create && app.create.typing());
-    let room = area.width.saturating_sub(right_w + 2);
-
-    let list = hints(app.tab, can(app));
-    let width_of = |(cap, what, _): &(&str, &str, Option<KeyEvent>)| {
-        (cap.chars().count() + what.chars().count() + 5) as u16
-    };
-    // As many as fit, most useful first; the last two (keys, quit) are
-    // kept whenever anything is shown.
-    let tail = list.len().saturating_sub(2);
-    let tail_w: u16 = list[tail..].iter().map(width_of).sum();
-    let mut shown: Vec<usize> = Vec::new();
-    let mut used = 1 + tail_w;
-    for (i, h) in list.iter().enumerate().take(tail) {
-        if used + width_of(h) > room {
-            break;
-        }
-        used += width_of(h);
-        shown.push(i);
-    }
-    if tail_w < room {
-        shown.extend(tail..list.len());
-    }
-
-    let mut spans = vec![Span::raw(" ")];
-    let mut x = area.x + 1;
-    for i in shown {
-        let (cap, what, replay) = list[i];
-        let cap = format!(" {cap} ");
-        let what = format!(" {what}  ");
-        let width = (cap.chars().count() + what.chars().count()) as u16;
-        if let (Some(k), true) = (replay, clickable) {
-            app.hits
-                .status
-                .push((Rect::new(x, area.y, width, 1).intersection(area), k));
-        }
-        x += width;
-        spans.push(Span::styled(cap, theme::keycap()));
-        spans.push(Span::styled(what, theme::muted()));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-    frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), area);
-}
-
 /// The "Continue a run" dialog (the mode must be `ResumeRun`), with its
 /// buttons and the focused one's explanation.
 fn resume_dialog(frame: &mut Frame, app: &mut App) {
@@ -575,16 +381,6 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
         .flex(Flex::Center)
         .areas(row);
     cell
-}
-
-/// Keep the tail of a long string, prefixed with an ellipsis.
-pub fn shorten(s: &str, max: usize) -> String {
-    let count = s.chars().count();
-    if count <= max {
-        s.to_string()
-    } else {
-        format!("…{}", s.chars().skip(count - max + 1).collect::<String>())
-    }
 }
 
 /// Record helper used by panes: rows of a rendered list starting at the

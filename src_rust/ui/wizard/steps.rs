@@ -10,6 +10,7 @@ use crate::config::Autonomy;
 use crate::ui::app::RunChoices;
 use crate::ui::browser::{pretty_path, FileBrowser};
 use crate::ui::preflight::{CHAIN_EACH, NEEDS_TARGET};
+use crate::ui::wrap::fit_head;
 
 /// Parallel runs offered (one run per file only).
 pub const JOB_STEPS: [usize; 4] = [1, 2, 4, 8];
@@ -643,16 +644,7 @@ fn autonomy_value(ctx: &Ctx, choices: &RunChoices) -> (String, Tone) {
 /// A note on one line: its lines joined, shortened.
 fn one_line(text: &str) -> String {
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    shorten(&joined, 60)
-}
-
-/// Keep the head of a long string, ending with an ellipsis.
-fn shorten(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(max.saturating_sub(1)).collect();
-    format!("{head}…")
+    fit_head(&joined, 60)
 }
 
 // ----- review ------------------------------------------------------------------------------

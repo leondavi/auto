@@ -38,14 +38,14 @@ The first time, auto offers to create a folder for your flows, with three starte
 
 | Tab | What you do there |
 |---|---|
-| **Flows** | Pick a flow and press `enter` to run it, step by step (see below). Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went (if it failed, press `R` to continue it, see below) and anything its agent can't do of what the flow asks. |
+| **Flows** | Pick a flow and press `enter` to run it, step by step (see below). With no flows yet, `n` describes one on the Create tab and `i` adds the three starter flows. Press `p` to see the exact prompt (every link of a chain) and `x` to export a flow into your agents. A flow file with a mistake is listed in red with the reason; press `e` to fix it. The details show how the flow's last run went (if it failed, press `R` to continue it, see below) and anything its agent can't do of what the flow asks. |
 | **Runs** | Every run, newest first, from the UI, a terminal or CI. See what each one did and cost, continue one that failed, or add a note to one in progress (see below). `t` shows your timers. |
 | **Create** | Describe a new flow in plain words; your agent drafts it; you approve. |
 | **Prompts** / **Skills** | Read what each flow sends to the agent. |
 | **Brands** | See which agent CLIs you have and pick your default. Press `t` to teach your agents to write auto flows (the same as `auto teach`). |
 | **Settings** | Choose folders, defaults, and anything else. |
 
-Everything works with the mouse as well as the keyboard, and on a terminal as small as 80×24. The status bar shows the keys of the tab you're on; press `?` for all of them.
+Everything works with the mouse as well as the keyboard, and on a terminal as small as 80×24. The bar at the bottom shows only the keys that work right now; press `?` for all of them, the current tab's first. `esc` steps back out of a dialog or view, and `q` quits. What just happened shows in a small box at the bottom right (click it to clear it). With `NO_COLOR` set, the UI draws without colour.
 
 **Running a flow.** `enter` on a flow opens the Run wizard: three steps, shown at the top as **1 What to work on › 2 Settings › 3 Review**. `→` or `enter` on **Next** goes forward, `←` or `esc` goes back, and nothing you chose is lost on the way. You can also click a step you have already reached.
 

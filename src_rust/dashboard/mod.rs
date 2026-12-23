@@ -35,8 +35,8 @@ use http::Response;
 /// Default port (then 7411–7419, then any free port).
 pub const DEFAULT_PORT: u16 = 7410;
 const MAX_CONNECTIONS: usize = 32;
-/// Short timeouts keep slow or idle clients from holding connection slots.
-const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// Short timeouts keep slow or idle clients from holding connection slots
+/// (reads: [`http::READ_TIMEOUT`], never past the request's deadline).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(4);
 
@@ -48,6 +48,8 @@ pub struct State {
     /// When a background dashboard stops by itself (unix ms).
     pub stops_at: Option<u64>,
     pub index: Mutex<Index>,
+    /// Timer records, re-read only when they change.
+    pub timers: Mutex<crate::timer::Cache>,
 }
 
 impl State {
@@ -58,6 +60,7 @@ impl State {
             started_at: history::now_ms(),
             stops_at: None,
             index: Mutex::new(Index::default()),
+            timers: Mutex::new(crate::timer::Cache::default()),
         }
     }
 }
@@ -249,18 +252,12 @@ impl Drop for ConnectionGuard {
 }
 
 fn handle(mut stream: TcpStream, state: &State) {
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(http::READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let response = match http::read_request(&mut stream, Instant::now() + REQUEST_DEADLINE) {
         Ok(req) => {
-            let host_ok = req
-                .header("host")
-                .is_some_and(|h| http::host_allowed(h, state.port));
-            if !host_ok || !http::origin_allowed(req.header("origin"), state.port) {
-                Some((
-                    Response::error(403, "forbidden", "invalid Host or Origin"),
-                    false,
-                ))
+            if let Some(refused) = refuse(&req, state.port) {
+                Some((refused, false))
             } else {
                 let head_only = req.method == http::Method::Head;
                 Some((routes::route(&req, state), head_only))
@@ -271,6 +268,36 @@ fn handle(mut stream: TcpStream, state: &State) {
     if let Some((response, head_only)) = response {
         let _ = response.write_to(&mut stream, head_only);
     }
+}
+
+/// A 403 for a request this server must not answer, saying why: another
+/// host name (DNS rebinding, or an SSH forward to another local port),
+/// another page's Origin, or another site's page (Fetch Metadata).
+fn refuse(req: &http::Request, port: u16) -> Option<Response> {
+    let forbidden = |message: String| Some(Response::error(403, "forbidden", &message));
+    if !req
+        .header("host")
+        .is_some_and(|h| http::host_allowed(h, port))
+    {
+        return forbidden(format!(
+            "invalid Host: open http://127.0.0.1:{port}/ (over SSH, forward the same port on both ends: ssh -L {port}:127.0.0.1:{port} <host>)"
+        ));
+    }
+    if !http::origin_allowed(req.header("origin"), port) {
+        return forbidden(format!(
+            "invalid Origin: only the dashboard's own page (http://127.0.0.1:{port}/) may ask"
+        ));
+    }
+    if !http::fetch_site_allowed(
+        req.header("sec-fetch-site"),
+        req.header("sec-fetch-mode"),
+        &req.path,
+    ) {
+        return forbidden(
+            "another site's page may not read the dashboard (Sec-Fetch-Site)".to_string(),
+        );
+    }
+    None
 }
 
 /// Open `url` in the default browser. On Linux without a display (e.g.
@@ -353,6 +380,23 @@ mod tests {
             &format!("GET /api/runs HTTP/1.1\r\nHost: evil.com:{port}\r\n\r\n"),
         );
         assert!(evil.starts_with("HTTP/1.1 403"), "{evil}");
+        // The 403 says how to reach it (the same port on both ends of an
+        // SSH forward).
+        assert!(
+            evil.contains(&format!("ssh -L {port}:127.0.0.1:{port}")),
+            "{evil}"
+        );
+        // Another site's page: refused, even with a good Host and no Origin.
+        let blind = request(
+            port,
+            &format!("GET /api/runs HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: no-cors\r\n\r\n"),
+        );
+        assert!(blind.starts_with("HTTP/1.1 403"), "{blind}");
+        let own = request(
+            port,
+            &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\n\r\n"),
+        );
+        assert!(own.starts_with("HTTP/1.1 200"), "{own}");
         let post = request(
             port,
             &format!("POST /api/runs HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),

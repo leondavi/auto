@@ -492,3 +492,342 @@ fn failed_attempts_are_grouped_by_why() {
     let none = serde_json::to_value(summarize(RunRecord::default())).unwrap();
     assert!(none.get("failures").is_none());
 }
+
+/// A record file as a run writes it, with `fields` merged in.
+fn write_record(dir: &Path, id: &str, fields: serde_json::Value) -> PathBuf {
+    let mut v = serde_json::json!({
+        "id": id, "kind": "flow", "flow": "f", "status": "done",
+        "started_at": now_ms(), "updated_at": now_ms(),
+    });
+    if let (Some(m), serde_json::Value::Object(extra)) = (v.as_object_mut(), fields) {
+        m.extend(extra);
+    }
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!("{id}.json"));
+    fs::write(&path, v.to_string()).unwrap();
+    path
+}
+
+/// The `n`th of a series of ids, sorting by `n` (older first).
+fn nth_id(n: usize) -> String {
+    format!("20261201-000000-{n:07}-0001")
+}
+
+fn set_age(path: &Path, secs: u64) {
+    let then = SystemTime::now() - Duration::from_secs(secs);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+/// A unit an agent worked on (it ran a step), and failed.
+fn worked_unit() -> serde_json::Value {
+    serde_json::json!([{ "index": 0, "ok": false, "attempts": [{ "brand": "claude",
+        "attempt": 1, "ok": false, "steps": [{ "label": "p", "ok": false }] }] }])
+}
+
+#[test]
+fn json_that_is_not_a_run_record_is_not_listed() {
+    let home = temp_home("phantom");
+    // A project's own runs/ folder, read as the legacy history folder.
+    let legacy = home.join(RUNS_DIR);
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("experiment-1.json"), r#"{"loss":0.12}"#).unwrap();
+    let id = nth_id(1);
+    write_record(&legacy, &id, serde_json::json!({}));
+    // A record saved under another name than its id is not that record.
+    fs::copy(
+        legacy.join(format!("{id}.json")),
+        legacy.join(format!("{}.json", nth_id(2))),
+    )
+    .unwrap();
+    let ids: Vec<String> = all_runs(&home).into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, [id]);
+    assert_eq!(Index::default().refresh(&home).len(), 1);
+    assert!(get(&home, &nth_id(2)).is_none());
+    assert_eq!(pick::heads(&home).len(), 1);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_status_from_a_newer_auto_still_lists_the_run() {
+    let home = temp_home("newstatus");
+    let id = nth_id(1);
+    write_record(
+        &runs_dir(&home),
+        &id,
+        serde_json::json!({ "status": "paused" }),
+    );
+    let r = get(&home, &id).expect("still readable");
+    assert_eq!(r.id, id);
+    assert_eq!(all_runs(&home).len(), 1);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn work_done_is_told_from_the_units() {
+    let failed_early = RunRecord {
+        kind: "flow".into(),
+        status: Some(Status::Error),
+        error: Some("--each needs targets".into()),
+        ..RunRecord::default()
+    };
+    assert!(!failed_early.did_work());
+    // An agent that was missing ran no step: nothing to keep either.
+    let missing = RunRecord {
+        units: serde_json::from_value(serde_json::json!([{ "ok": false,
+            "attempts": [{ "brand": "x", "ok": false, "steps": [], "error": "x is not installed" }] }]))
+        .unwrap(),
+        ..failed_early.clone()
+    };
+    assert!(!missing.did_work());
+    let worked = RunRecord {
+        units: serde_json::from_value(worked_unit()).unwrap(),
+        ..failed_early.clone()
+    };
+    assert!(worked.did_work());
+    // Stopped from outside after planning: an agent may have been at work.
+    let stopped = RunRecord {
+        status: Some(Status::Interrupted),
+        planned: vec![vec!["a.md".into()]],
+        ..failed_early.clone()
+    };
+    assert!(stopped.did_work());
+    // A chain counts once a link got going.
+    let mut chain = RunRecord {
+        kind: "chain".into(),
+        status: Some(Status::Error),
+        chain: vec![ChainLink {
+            status: "pending".into(),
+            ..ChainLink::default()
+        }],
+        ..RunRecord::default()
+    };
+    assert!(!chain.did_work());
+    chain.chain[0].status = "failed".into();
+    assert!(chain.did_work());
+    // The light listing agrees.
+    let home = temp_home("worked");
+    write_record(
+        &runs_dir(&home),
+        &nth_id(1),
+        serde_json::json!({ "status": "error" }),
+    );
+    write_record(
+        &runs_dir(&home),
+        &nth_id(2),
+        serde_json::json!({ "status": "error", "units": worked_unit() }),
+    );
+    let heads = pick::heads(&home);
+    assert_eq!(
+        heads
+            .iter()
+            .map(|h| (h.id.clone(), h.worked))
+            .collect::<Vec<_>>(),
+        [(nth_id(2), true), (nth_id(1), false)]
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn pruning_keeps_the_newest_and_clears_leftovers() {
+    let home = temp_home("prune");
+    let dir = runs_dir(&home);
+    let old = now_ms() - 30 * 86_400_000;
+    for n in 0..KEEP + 20 {
+        write_record(&dir, &nth_id(n), serde_json::json!({ "started_at": old }));
+    }
+    // A chain's handover copies: one whose chain is pruned, one kept.
+    fs::create_dir_all(dir.join(format!("{}{SNAPSHOT_SUFFIX}/0", nth_id(0)))).unwrap();
+    fs::create_dir_all(dir.join(format!("{}{SNAPSHOT_SUFFIX}/0", nth_id(KEEP)))).unwrap();
+    // Temp files of crashed writers: an old one goes, a fresh one stays
+    // (a writer may be using it).
+    let stale_tmp = dir.join("x.json.1.tmp");
+    let fresh_tmp = dir.join("y.json.2.tmp");
+    fs::write(&stale_tmp, "{").unwrap();
+    fs::write(&fresh_tmp, "{").unwrap();
+    set_age(&stale_tmp, 2 * 3600);
+    // Locks of resumes: one left by a dead process goes, a live one stays.
+    let dead = dir.join("a.resume.lock");
+    fs::write(&dead, (u32::MAX - 1).to_string()).unwrap();
+    set_age(&dead, 120);
+    let live = dir.join("b.resume.lock");
+    fs::write(&live, std::process::id().to_string()).unwrap();
+    set_age(&live, 120);
+    let aside = dir.join("c.resume.lock.7.stale");
+    fs::write(&aside, "7").unwrap();
+    set_age(&aside, 2 * 3600);
+
+    prune(&dir);
+    let left = record_files(&dir);
+    assert_eq!(left.len(), KEEP);
+    assert!(!dir.join(format!("{}.json", nth_id(19))).exists());
+    assert!(dir.join(format!("{}.json", nth_id(20))).exists());
+    assert!(!dir.join(format!("{}{SNAPSHOT_SUFFIX}", nth_id(0))).exists());
+    assert!(dir
+        .join(format!("{}{SNAPSHOT_SUFFIX}", nth_id(KEEP)))
+        .exists());
+    assert!(!stale_tmp.exists() && fresh_tmp.exists());
+    assert!(!dead.exists() && live.exists() && !aside.exists());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn pruning_spares_runs_in_progress_and_runs_to_resume() {
+    let home = temp_home("prunekeep");
+    let dir = runs_dir(&home);
+    let long_ago = now_ms() - 30 * 86_400_000;
+    // The oldest records: a run going right now (a long chain) with its
+    // link, a failed run with work done and not resumed, the same resumed,
+    // and a chain whose link must go with it.
+    write_record(
+        &dir,
+        &nth_id(0),
+        serde_json::json!({
+            "kind": "chain", "status": "running", "started_at": long_ago,
+            "chain": [{ "flow": "a", "status": "running", "run_id": nth_id(1) }],
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(1),
+        serde_json::json!({
+            "status": "running", "parent": nth_id(0), "link": 0, "started_at": long_ago,
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(2),
+        serde_json::json!({
+            "status": "error", "units": worked_unit(),
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(3),
+        serde_json::json!({
+            "status": "error", "units": worked_unit(), "resumed_by": nth_id(9),
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(4),
+        serde_json::json!({
+            "kind": "chain", "status": "done", "started_at": long_ago,
+            "chain": [{ "flow": "a", "status": "ok", "run_id": nth_id(KEEP + 50) }],
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(KEEP + 50),
+        serde_json::json!({ "parent": nth_id(4), "link": 0 }),
+    );
+    for n in 5..KEEP + 10 {
+        write_record(
+            &dir,
+            &nth_id(n),
+            serde_json::json!({ "started_at": long_ago }),
+        );
+    }
+    prune(&dir);
+    let exists = |n: usize| dir.join(format!("{}.json", nth_id(n))).exists();
+    assert!(exists(0) && exists(1), "a run in progress is never pruned");
+    assert!(exists(2), "a run auto resume can continue is kept");
+    assert!(!exists(3), "a resumed run is not");
+    assert!(
+        !exists(4) && !exists(KEEP + 50),
+        "a chain goes with its links"
+    );
+    assert_eq!(record_files(&dir).len(), KEEP);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_quiet_run_whose_process_is_alive_is_not_pruned() {
+    let home = temp_home("prunequiet");
+    let dir = runs_dir(&home);
+    let quiet = now_ms() - 3_600_000;
+    // Suspended (Ctrl+Z) an hour ago: its heartbeat stopped, its process
+    // (here: the one running these tests) is still there.
+    let parent = std::os::unix::process::parent_id();
+    write_record(
+        &dir,
+        &nth_id(0),
+        serde_json::json!({
+            "status": "running", "pid": parent, "started_at": quiet, "updated_at": quiet,
+        }),
+    );
+    write_record(
+        &dir,
+        &nth_id(1),
+        serde_json::json!({
+            "status": "running", "pid": u32::MAX - 1, "started_at": quiet, "updated_at": quiet,
+            "resumed_by": nth_id(2),
+        }),
+    );
+    for n in 2..KEEP + 2 {
+        write_record(&dir, &nth_id(n), serde_json::json!({}));
+    }
+    prune(&dir);
+    assert!(dir.join(format!("{}.json", nth_id(0))).exists());
+    assert!(!dir.join(format!("{}.json", nth_id(1))).exists());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn past_the_hard_cap_even_runs_to_resume_go() {
+    let home = temp_home("prunecap");
+    let dir = runs_dir(&home);
+    for n in 0..HARD_CAP + 5 {
+        write_record(
+            &dir,
+            &nth_id(n),
+            serde_json::json!({
+                "status": "error", "units": worked_unit(),
+            }),
+        );
+    }
+    prune(&dir);
+    assert_eq!(record_files(&dir).len(), HARD_CAP);
+    assert!(!dir.join(format!("{}.json", nth_id(4))).exists());
+    assert!(dir.join(format!("{}.json", nth_id(5))).exists());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_stopped_run_is_not_read_again_on_every_refresh() {
+    let home = temp_home("settled");
+    let dir = runs_dir(&home);
+    let quiet = now_ms() - 3_600_000;
+    let path = write_record(
+        &dir,
+        &nth_id(0),
+        serde_json::json!({
+            "status": "running", "flow": "aaa", "started_at": quiet, "updated_at": quiet,
+        }),
+    );
+    let mut index = Index::default();
+    assert_eq!(
+        index.refresh(&home)[0].record.status,
+        Some(Status::Interrupted)
+    );
+    // Changed in place with the same size and time: a settled record is
+    // taken as unchanged (a live one would be read again).
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"aaa\"", "\"bbb\"");
+    fs::write(&path, text).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    assert_eq!(index.refresh(&home)[0].record.flow, "aaa");
+    let _ = fs::remove_dir_all(&home);
+}

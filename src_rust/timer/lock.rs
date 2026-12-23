@@ -48,18 +48,22 @@ pub fn used<'a>(cat: &'a Catalog, flow: &'a Flow, then: &[String]) -> Vec<Used<'
     out
 }
 
-/// The cap one run may spend at most by the flows themselves: a chain's
-/// own `max_cost`, else the strictest of its links (as a chain run
-/// decides it), or the flow's own. The timer passes the lower of this
-/// and what is left of its own cap.
+/// The cap one run may spend at most by the flows themselves, decided as
+/// a chain run decides it (`chain::cost`): a chain's own `max_cost`, else
+/// the sum of its links' caps when every link has one (no cap when one
+/// has none), or the flow's own. The timer passes the lower of this and
+/// what is left of its own cap.
 pub fn per_run_cap(used: &[Used]) -> Option<f64> {
     let first = used.first()?.flow;
     if first.is_chain() && first.max_cost.is_some() {
         return first.max_cost;
     }
-    used.iter()
-        .filter_map(|u| u.flow.max_cost)
-        .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))))
+    // A chain file's links follow it; with `--then`, the flow is a link too.
+    let links = if first.is_chain() { &used[1..] } else { used };
+    if links.is_empty() {
+        return None;
+    }
+    links.iter().map(|u| u.flow.max_cost).sum()
 }
 
 /// Resolve `name` (and `then`) in `ws` now and lock what it uses.
@@ -100,8 +104,20 @@ pub fn locked(ws: &Workspace, cat: &Catalog, used: &[Used]) -> Vec<Locked> {
                 Some(skill) => {
                     add(skill.path.display().to_string(), hash_file(&skill.path));
                     if let Some(dir) = &skill.dir {
-                        for file in files_in(dir) {
+                        let (files, cut) = files_in(dir);
+                        for file in files {
                             add(file.display().to_string(), hash_file(&file));
+                        }
+                        if cut {
+                            // Said in the lock, so a reader knows files
+                            // past the cut aren't watched.
+                            add(
+                                format!(
+                                    "{} (only its first {MAX_SKILL_FILES} files are locked)",
+                                    dir.display()
+                                ),
+                                "truncated".into(),
+                            );
                         }
                     }
                 }
@@ -138,26 +154,47 @@ fn hash_file(path: &Path) -> String {
     std::fs::read(path).map_or_else(|_| "missing".to_string(), |b| crate::history::fnv_hex(&b))
 }
 
-/// Every regular file under `dir`, sorted, at most [`MAX_SKILL_FILES`].
-fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+/// Every regular file under `dir`, sorted, at most [`MAX_SKILL_FILES`]
+/// (`true` with them when there were more). The walk is in sorted order,
+/// so the same folder always gives the same files. Symbolic links are
+/// followed: a linked file is locked by what it points to (wherever that
+/// is: the agent reads it through the link), a linked folder only when it
+/// lies inside the skill folder (never a walk out to the rest of the disk,
+/// nor around a loop).
+fn files_in(dir: &Path) -> (Vec<std::path::PathBuf>, bool) {
+    let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(root.clone());
+    // Depth first, in name order: folders are pushed in reverse.
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
             continue;
         };
-        for e in entries.flatten() {
-            let Ok(kind) = e.file_type() else { continue };
-            if kind.is_dir() {
-                stack.push(e.path());
-            } else if kind.is_file() {
-                out.push(e.path());
-            }
-            if out.len() >= MAX_SKILL_FILES {
-                break;
+        let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        let mut folders = Vec::new();
+        for p in paths {
+            // Follows links (`DirEntry::file_type` would not).
+            let Ok(meta) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if meta.is_dir() {
+                let Ok(real) = p.canonicalize() else { continue };
+                if real.starts_with(&root) && seen.insert(real) {
+                    folders.push(p);
+                }
+            } else if meta.is_file() {
+                if out.len() >= MAX_SKILL_FILES {
+                    out.sort();
+                    return (out, true);
+                }
+                out.push(p);
             }
         }
+        stack.extend(folders.into_iter().rev());
     }
     out.sort();
-    out
+    (out, false)
 }

@@ -1,38 +1,73 @@
 //! `auto runs`: the run history, listed from the command line (newest
 //! first), so a run id never needs the dashboard.
 
-use std::path::Path;
-
 use anyhow::Result;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::cli::RunStatus;
 use crate::config::Workspace;
-use crate::history::{self, RunRecord, Status};
+use crate::history::pick::{self, Here, RunHead};
+use crate::history::{self, Status};
 use crate::term;
+
+/// What a listing shows of a run beyond its head, read only for the runs
+/// listed (unit details, prompts and replies are skipped).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Tail {
+    finished_at: Option<u64>,
+    units_total: usize,
+    units_ok: usize,
+    error: Option<String>,
+    usage: TailUsage,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TailUsage {
+    cost_usd: Option<f64>,
+}
+
+/// A listed run: its head (status as of now) and its tail.
+struct Line {
+    head: RunHead,
+    tail: Tail,
+}
+
+fn tail_of(ws: &Workspace, id: &str) -> Tail {
+    history::record_path(&ws.home, id)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
 
 /// `auto runs [--here] [--status S] [--limit N] [--json]`.
 pub fn list(
     ws: &Workspace,
-    here: bool,
+    here_only: bool,
     status: Option<RunStatus>,
     limit: usize,
     json_out: bool,
 ) -> Result<()> {
-    let cwd = std::env::current_dir().ok();
+    let here = Here::current()?;
     let wanted = status.map(|s| match s {
         RunStatus::Running => Status::Running,
         RunStatus::Done => Status::Done,
         RunStatus::Error => Status::Error,
         RunStatus::Interrupted => Status::Interrupted,
     });
-    let runs: Vec<RunRecord> = history::all_runs(&ws.home)
+    let runs: Vec<Line> = pick::heads(&ws.home)
         .into_iter()
         // A chain's links are listed under their chain.
         .filter(|r| r.parent.is_none())
-        .filter(|r| !here || cwd.as_deref().is_some_and(|c| inside(Path::new(&r.cwd), c)))
+        .filter(|r| !here_only || here.holds(&r.cwd))
         .filter(|r| wanted.is_none() || r.status == wanted)
         .take(if limit == 0 { usize::MAX } else { limit })
+        .map(|head| Line {
+            tail: tail_of(ws, &head.id),
+            head,
+        })
         .collect();
     if json_out {
         let list: Vec<_> = runs.iter().map(entry).collect();
@@ -43,14 +78,14 @@ pub fn list(
         }));
     }
     if runs.is_empty() {
-        term::dim(if here || status.is_some() {
+        term::dim(if here_only || status.is_some() {
             "no runs match"
         } else {
             "no runs recorded yet — run a flow: auto <flow> -p <file>"
         });
         return Ok(());
     }
-    for r in &runs {
+    for Line { head: r, tail } in &runs {
         let (mark, label) = match r.status {
             Some(Status::Done) => (term::green("✓"), "done"),
             Some(Status::Error) => (term::red("✗"), "error"),
@@ -60,7 +95,7 @@ pub fn list(
             }
             None => (term::muted("?"), "unknown"),
         };
-        let cost = r
+        let cost = tail
             .usage
             .cost_usd
             .map(|c| format!("${c:.2}"))
@@ -73,7 +108,7 @@ pub fn list(
             term::muted(&cost),
             term::muted(&term::plain(&r.cwd))
         );
-        if let Some(e) = r
+        if let Some(e) = tail
             .error
             .as_deref()
             .filter(|_| r.status == Some(Status::Error))
@@ -91,7 +126,8 @@ pub fn list(
 }
 
 /// One run, as `auto runs --json` lists it.
-fn entry(r: &RunRecord) -> serde_json::Value {
+fn entry(line: &Line) -> serde_json::Value {
+    let (r, t) = (&line.head, &line.tail);
     let failed = matches!(r.status, Some(Status::Error | Status::Interrupted));
     json!({
         "id": r.id,
@@ -99,20 +135,16 @@ fn entry(r: &RunRecord) -> serde_json::Value {
         "flow": r.flow,
         "status": r.status,
         "started_at": r.started_at,
-        "finished_at": r.finished_at,
+        "finished_at": t.finished_at,
         "cwd": r.cwd,
-        "cost_usd": r.usage.cost_usd,
-        "units": r.units_total,
-        "units_ok": r.units_ok,
+        "cost_usd": t.usage.cost_usd,
+        "units": t.units_total,
+        "units_ok": t.units_ok,
         "tags": r.tags,
-        "error": r.error,
+        "error": t.error,
         "resumed_by": r.resumed_by,
-        "resume": (failed && r.resumed_by.is_none() && r.kind != "compare")
+        // As `auto resume` decides: only a run that did work worth keeping.
+        "resume": (failed && r.worked && r.resumed_by.is_none() && r.resumable_kind())
             .then(|| format!("auto resume {}", r.id)),
     })
-}
-
-/// Is `dir` the folder `base` or inside it?
-fn inside(dir: &Path, base: &Path) -> bool {
-    dir.starts_with(base)
 }

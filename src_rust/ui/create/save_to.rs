@@ -20,8 +20,8 @@ use crate::catalog::Catalog;
 use crate::config::Workspace;
 use crate::ui::browser::pretty_path;
 use crate::ui::mouse::{key, Hits};
-use crate::ui::render::shorten;
 use crate::ui::theme;
+use crate::ui::wrap::fit_tail;
 
 /// The places to choose from and the chosen one.
 #[derive(Debug, Clone)]
@@ -184,7 +184,7 @@ fn choice_line(c: &Place, chosen: bool, label_width: usize, width: u16) -> Line<
                 theme::accent_light()
             },
         ),
-        Span::styled(shorten(&pretty_path(&c.base), room), theme::muted()),
+        Span::styled(fit_tail(&pretty_path(&c.base), room), theme::muted()),
     ])
 }
 

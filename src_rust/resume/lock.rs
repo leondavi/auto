@@ -84,6 +84,36 @@ fn take_over(path: &Path, dead: Option<u32>) {
     let _ = fs::remove_file(&aside);
 }
 
+/// Locks left behind by resumes that died (`<id>.resume.lock` whose
+/// process is gone, a minute or more old) and files a takeover moved aside
+/// (`….resume.lock.<pid>.stale`, an hour or more old).
+pub(crate) fn prune(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let age = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .unwrap_or_default();
+        let dead_lock = name.ends_with(".resume.lock")
+            && age >= Duration::from_secs(60)
+            && holder(&path).is_none_or(|pid| !crate::dashboard::background::alive(pid));
+        let moved_aside = name.contains(".resume.lock.")
+            && name.ends_with(".stale")
+            && age >= Duration::from_secs(3600);
+        if dead_lock || moved_aside {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 impl Drop for Lock {
     fn drop(&mut self) {
         // Only our own lock: never one another resume took over.

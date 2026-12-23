@@ -193,7 +193,9 @@ pub fn prune(runs_dir: &Path) {
     }
 }
 
-/// Whether run `id`'s record says it is still running (and is fresh).
+/// Whether run `id` is still running: its record says so and is fresh,
+/// or it went quiet while its process is still there (suspended with
+/// Ctrl+Z, say): its notes file is still in use.
 fn still_running(runs_dir: &Path, id: &str) -> bool {
     let Some(r) = fs::read_to_string(runs_dir.join(format!("{id}.json")))
         .ok()
@@ -202,6 +204,7 @@ fn still_running(runs_dir: &Path, id: &str) -> bool {
         return false;
     };
     r.effective_status(history::now_ms()) == history::Status::Running
+        || (r.status == Some(history::Status::Running) && r.process_alive())
 }
 
 /// Put `notes` into a finished record that has none.

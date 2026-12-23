@@ -38,7 +38,8 @@ use crate::usage::Usage;
 
 /// Folder (inside the auto home) holding run records.
 pub const RUNS_DIR: &str = "runs";
-/// How many records to keep; older ones are pruned.
+/// How many records to keep; older ones are pruned (see [`prune_records`]
+/// for the runs kept past it).
 pub const KEEP: usize = 500;
 /// Heartbeat interval while a run is in progress.
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -70,6 +71,42 @@ fn parse_record(text: &str) -> Option<RunRecord> {
     let mut r: RunRecord = serde_json::from_str(text).ok()?;
     r.explain_failure();
     Some(r)
+}
+
+/// The record in `path`, if it is one: a run record carries a valid id,
+/// and is saved under it. Any other JSON in a runs folder (a project's own
+/// `runs/` folder is read as the legacy history folder) is not a run.
+fn read_record(path: &Path) -> Option<RunRecord> {
+    let r = parse_record(&fs::read_to_string(path).ok()?)?;
+    is_record_of(path, &r.id).then_some(r)
+}
+
+/// Whether `path` is the file of a record with this id.
+pub(crate) fn is_record_of(path: &Path, id: &str) -> bool {
+    valid_id(id) && path.file_stem().and_then(|s| s.to_str()) == Some(id)
+}
+
+/// A status this auto doesn't know (written by a newer one) reads as none,
+/// so the record is still listed instead of failing to parse.
+pub(crate) fn lenient_status<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Status>, D::Error> {
+    let v = Option::<Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
+/// A run's status as of `now`: "running" whose heartbeat stopped
+/// [`STALE_AFTER_MS`] ago is "interrupted".
+pub(crate) fn effective(status: Option<Status>, updated_at: u64, now: u64) -> Status {
+    match status.unwrap_or(Status::Running) {
+        Status::Running if now.saturating_sub(updated_at) > STALE_AFTER_MS => Status::Interrupted,
+        s => s,
+    }
+}
+
+/// Whether process `pid` (a run's) is alive on this computer, and not us.
+pub(crate) fn pid_alive(pid: Option<u32>) -> bool {
+    pid.is_some_and(|pid| pid != std::process::id() && crate::dashboard::background::alive(pid))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +237,7 @@ pub struct RunRecord {
     pub kind: String,
     pub flow: String,
     pub description: String,
+    #[serde(deserialize_with = "lenient_status")]
     pub status: Option<Status>,
     /// `cli`, `ui` or `ci`.
     pub source: String,
@@ -395,18 +433,37 @@ impl RunRecord {
 
     /// Whether the process that ran it is still alive (on this computer).
     pub fn process_alive(&self) -> bool {
-        self.pid.is_some_and(|pid| {
-            pid != std::process::id() && crate::dashboard::background::alive(pid)
-        })
+        pid_alive(self.pid)
     }
 
     pub fn effective_status(&self, now: u64) -> Status {
-        match self.status.unwrap_or(Status::Running) {
-            Status::Running if now.saturating_sub(self.updated_at) > STALE_AFTER_MS => {
-                Status::Interrupted
-            }
-            s => s,
-        }
+        effective(self.status, self.updated_at, now)
+    }
+
+    /// Whether the run did any work worth keeping (see [`pick::worked`]):
+    /// a run that failed before any agent started is run again, not resumed.
+    pub fn did_work(&self) -> bool {
+        let units: Vec<pick::UnitWork> = self
+            .units
+            .iter()
+            .filter_map(|u| serde_json::from_value(u.clone()).ok())
+            .collect();
+        let links: Vec<pick::LinkWork> = self
+            .chain
+            .iter()
+            .map(|l| pick::LinkWork {
+                status: l.status.clone(),
+                run_id: l.run_id.clone(),
+            })
+            .collect();
+        pick::worked(
+            &self.kind,
+            self.status,
+            self.planned.len(),
+            self.current.len(),
+            &units,
+            &links,
+        )
     }
 }
 
@@ -611,7 +668,8 @@ impl Recorder {
             .units
             .sort_by_key(|u| u.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX));
         s.closed = true;
-        write_atomic(&self.path, &s.record);
+        // The final state is the one that matters: on disk before we go.
+        write_atomic_with(&self.path, &s.record, true);
     }
 
     /// The live notes the finished run kept (empty while it runs).
@@ -830,6 +888,12 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// is retried a few times. On Unix the file is readable by this user only
 /// (`0600`), whatever folder it is in.
 pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> bool {
+    write_atomic_with(path, value, false)
+}
+
+/// [`write_atomic`]; with `sync`, the data reaches the disk before the
+/// rename, so a power cut can't leave an empty file in its place.
+fn write_atomic_with<T: Serialize>(path: &Path, value: &T, sync: bool) -> bool {
     let Ok(json) = serde_json::to_string(value) else {
         return false;
     };
@@ -841,7 +905,11 @@ pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> bool {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options.open(&tmp).and_then(|mut f| {
         use std::io::Write;
-        f.write_all(json.as_bytes())
+        f.write_all(json.as_bytes())?;
+        if sync {
+            f.sync_all()?;
+        }
+        Ok(())
     });
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -859,8 +927,8 @@ pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> bool {
     false
 }
 
-/// Keep only the newest `KEEP` records (ids sort by time), and clear temp
-/// files left behind by crashed writers.
+/// Keep about the newest `KEEP` records (ids sort by time), and clear temp
+/// files left behind by crashed writers and locks left by dead resumes.
 fn prune(dir: &Path) {
     if let Ok(rd) = fs::read_dir(dir) {
         let hour_ago = SystemTime::now() - Duration::from_secs(3600);
@@ -875,12 +943,11 @@ fn prune(dir: &Path) {
             }
         }
     }
+    crate::resume::prune_locks(dir);
     let mut files = record_files(dir);
     if files.len() > KEEP {
         files.sort();
-        for old in &files[..files.len() - KEEP] {
-            let _ = fs::remove_file(old);
-        }
+        prune_records(&files, now_ms());
     }
     crate::notes::store::prune(dir);
     // Handover snapshots (`<id>.handover/`) go with their chain record.
@@ -899,6 +966,108 @@ fn prune(dir: &Path) {
             }
         }
     }
+}
+
+/// Unresumed failed or interrupted runs younger than this outlive [`KEEP`]:
+/// `auto resume` can still continue them.
+const PROTECT_FOR_MS: u64 = 14 * 86_400_000;
+/// The most records kept, whatever they are (runs in progress aside).
+pub const HARD_CAP: usize = 2 * KEEP;
+
+/// Remove the oldest of `files` (sorted, oldest first) until `KEEP` are
+/// left. Kept past that ([`keep_past_limit`]): runs in progress, and runs
+/// `auto resume` could still continue — up to [`HARD_CAP`] records, past
+/// which the oldest of those go too (never a run in progress). A chain's
+/// links go with it.
+fn prune_records(files: &[PathBuf], now: u64) {
+    use std::collections::HashSet;
+    let present: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let mut gone: HashSet<PathBuf> = HashSet::new();
+    let remove = |p: &Path, gone: &mut HashSet<PathBuf>| {
+        if present.contains(p) && gone.insert(p.to_path_buf()) {
+            let _ = fs::remove_file(p);
+        }
+    };
+    // A record's file and its chain links' files.
+    let with_links = |path: &Path, head: &pick::RunHead| -> Vec<PathBuf> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        std::iter::once(path.to_path_buf())
+            .chain(
+                head.links
+                    .iter()
+                    .filter(|id| valid_id(id))
+                    .map(|id| dir.join(format!("{id}.json"))),
+            )
+            .collect()
+    };
+    let mut kept_chains: HashSet<String> = HashSet::new();
+    let mut protected: Vec<(&PathBuf, pick::RunHead)> = Vec::new();
+    for path in files {
+        if files.len() - gone.len() <= KEEP {
+            break;
+        }
+        if gone.contains(path) {
+            continue;
+        }
+        let Some(head) = pick::read_head(path) else {
+            remove(path, &mut gone); // not a record (or unreadable)
+            continue;
+        };
+        if keep_past_limit(&head, now, &kept_chains) {
+            if head.kind == "chain" {
+                kept_chains.insert(head.id.clone());
+            }
+            protected.push((path, head));
+        } else {
+            for p in with_links(path, &head) {
+                remove(&p, &mut gone);
+            }
+        }
+    }
+    // Past the hard cap even those go, oldest first: never a live run.
+    for (path, head) in &protected {
+        if files.len() - gone.len() <= HARD_CAP {
+            break;
+        }
+        if gone.contains(*path) || in_progress(head, now) {
+            continue;
+        }
+        for p in with_links(path, head) {
+            remove(&p, &mut gone);
+        }
+    }
+}
+
+/// Running: reporting, or quiet while its process is still there (a run
+/// suspended with Ctrl+Z, a computer that slept).
+fn in_progress(h: &pick::RunHead, now: u64) -> bool {
+    effective(h.status, h.updated_at, now) == Status::Running
+        || (h.status == Some(Status::Running) && pid_alive(h.pid))
+}
+
+/// Whether pruning keeps this record past [`KEEP`]: a run in progress, a
+/// run `auto resume` could still continue (failed or interrupted, work
+/// done, not resumed yet, younger than [`PROTECT_FOR_MS`]), or a link of a
+/// chain that is kept.
+fn keep_past_limit(
+    h: &pick::RunHead,
+    now: u64,
+    kept_chains: &std::collections::HashSet<String>,
+) -> bool {
+    if in_progress(h, now) {
+        return true;
+    }
+    if let Some(chain) = &h.parent {
+        return kept_chains.contains(chain);
+    }
+    matches!(
+        effective(h.status, h.updated_at, now),
+        Status::Error | Status::Interrupted
+    ) && (h.kind == "flow" || h.kind == "chain")
+        && h.resumed_by.is_none()
+        && h.worked
+        && !h.tags.iter().any(|t| t.starts_with("handover:"))
+        && now.saturating_sub(h.started_at) < PROTECT_FOR_MS
 }
 
 /// Folder suffix for a chain run's handover snapshots: `<id>.handover`.
@@ -940,8 +1109,7 @@ pub fn record_path(home: &Path, id: &str) -> Option<PathBuf> {
 
 /// One run in full, with its effective status.
 pub fn get(home: &Path, id: &str) -> Option<RunRecord> {
-    let text = fs::read_to_string(record_path(home, id)?).ok()?;
-    let mut r = parse_record(&text)?;
+    let mut r = read_record(&record_path(home, id)?)?;
     r.settle(now_ms());
     Some(r)
 }
@@ -1023,7 +1191,9 @@ pub fn resumable_runs(home: &Path) -> Vec<RunRecord> {
     })
 }
 
-/// Every recorded run, newest first, with its effective status.
+/// Every recorded run, newest first, with its effective status (listings
+/// read the light [`pick::heads`] instead).
+#[cfg(test)]
 pub fn all_runs(home: &Path) -> Vec<RunRecord> {
     runs_where(home, |_| true)
 }
@@ -1032,8 +1202,7 @@ fn runs_where(home: &Path, keep: impl Fn(&RunRecord) -> bool) -> Vec<RunRecord> 
     let mut out: Vec<RunRecord> = read_dirs(home)
         .iter()
         .flat_map(|d| record_files(d))
-        .filter_map(|p| fs::read_to_string(p).ok())
-        .filter_map(|t| parse_record(&t))
+        .filter_map(|p| read_record(&p))
         .filter(|r| keep(r))
         .map(|mut r| {
             r.settle(now_ms());
@@ -1272,8 +1441,10 @@ impl Index {
             .iter()
             .flat_map(|d| record_files(d))
             .collect();
-        self.entries.retain(|p, _| files.contains(p));
-        for path in files {
+        let listed: std::collections::HashSet<&PathBuf> = files.iter().collect();
+        self.entries.retain(|p, _| listed.contains(p));
+        let now = now_ms();
+        for path in files.iter().cloned() {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
@@ -1281,21 +1452,19 @@ impl Index {
             // Unchanged files are skipped — except live runs: on filesystems
             // with coarse timestamps a heartbeat of the same size could look
             // unchanged, and a live run is exactly what must stay current.
+            // A record left "running" by a run that was stopped (Ctrl+C) is
+            // settled, not live: it isn't read again on every refresh.
             let fresh = self.entries.get(&path).is_some_and(|(m, l, s)| {
-                (*m, *l) == stamp && s.record.status != Some(Status::Running)
+                (*m, *l) == stamp && s.record.effective_status(now) != Status::Running
             });
             if fresh {
                 continue;
             }
-            let parsed = fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| parse_record(&t));
-            if let Some(record) = parsed {
+            if let Some(record) = read_record(&path) {
                 self.entries
                     .insert(path, (stamp.0, stamp.1, summarize(record)));
             }
         }
-        let now = now_ms();
         let mut out: Vec<Summary> = self
             .entries
             .values()
@@ -1316,5 +1485,6 @@ impl Index {
 }
 
 pub mod handover;
+pub mod pick;
 #[cfg(test)]
 mod tests;

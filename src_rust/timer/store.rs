@@ -3,8 +3,10 @@
 //! [`settle`], which closes a record whose timer is dead (restarted, gone,
 //! or silent past its lifetime) and never one that is alive and reporting.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{bail, Result};
 
@@ -52,21 +54,85 @@ pub fn write(home: &Path, t: &Timer) -> bool {
     history::write_atomic(&record_path(home, &t.id), t)
 }
 
-/// Every timer record, newest first, as written (not settled).
-pub fn read_all(home: &Path) -> Vec<Timer> {
+/// The record files in the timers folder (`*.json`).
+fn record_files(home: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir(home)) else {
         return Vec::new();
     };
-    let mut out: Vec<Timer> = entries
+    entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter_map(|p| fs::read_to_string(p).ok())
-        .filter_map(|t| serde_json::from_str::<Timer>(&t).ok())
+        .collect()
+}
+
+/// A timer record file's text, parsed, if it is one.
+fn parse(text: &str) -> Option<Timer> {
+    serde_json::from_str::<Timer>(text)
+        .ok()
         .filter(|t| t.kind == "timer" && !t.id.is_empty())
-        .collect();
+}
+
+fn newest_first(out: &mut [Timer]) {
     out.sort_by(|a, b| b.id.cmp(&a.id));
+}
+
+/// Every timer record, newest first, as written (not settled).
+pub fn read_all(home: &Path) -> Vec<Timer> {
+    let mut out: Vec<Timer> = record_files(home)
+        .into_iter()
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .filter_map(|t| parse(&t))
+        .collect();
+    newest_first(&mut out);
     out
+}
+
+/// Timer records as parsed, re-read only when a file changed (its
+/// modification time or size): the dashboard polls every few seconds, and
+/// ended timers (up to [`KEEP_ENDED`], each with its runs) never change.
+#[derive(Default)]
+pub struct Cache {
+    entries: HashMap<PathBuf, (SystemTime, u64, Option<Timer>)>,
+}
+
+impl Cache {
+    /// Every timer, settled read-only (never written), newest first.
+    pub fn all(&mut self, home: &Path) -> Vec<Timer> {
+        let files = record_files(home);
+        self.entries.retain(|p, _| files.contains(p));
+        for path in files {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            let stamp = (
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                meta.len(),
+            );
+            let fresh = self
+                .entries
+                .get(&path)
+                .is_some_and(|(m, l, _)| (*m, *l) == stamp);
+            if !fresh {
+                let parsed = fs::read_to_string(&path).ok().and_then(|t| parse(&t));
+                self.entries.insert(path, (stamp.0, stamp.1, parsed));
+            }
+        }
+        let mut out: Vec<Timer> = self
+            .entries
+            .values()
+            .filter_map(|(_, _, t)| t.clone())
+            .map(|t| settle(home, t, false))
+            .collect();
+        newest_first(&mut out);
+        out
+    }
+
+    /// How many records are held (for tests).
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// What is true of a recorded timer now, from outside its process.
@@ -200,13 +266,45 @@ fn stop_orphan_run(home: &Path, t: &Timer) {
     if !crate::dashboard::background::alive(pid) {
         return;
     }
-    let tag = t.tag();
-    let is_its_run = history::all_runs(home).iter().any(|r| {
-        r.pid == Some(pid) && r.tags.contains(&tag) && r.status == Some(history::Status::Running)
-    });
+    let is_its_run = runs_of(home, t)
+        .iter()
+        .any(|r| r.pid == Some(pid) && r.status == Some(history::Status::Running));
     if is_its_run {
         super::run::interrupt_pid(pid);
     }
+}
+
+/// The runs timer `t` started, from the run history. Cheap with a full
+/// history (500 records, some large): only records written since the
+/// timer was created are opened, and only those that carry its tag are
+/// parsed.
+pub fn runs_of(home: &Path, t: &Timer) -> Vec<history::RunRecord> {
+    let since = SystemTime::UNIX_EPOCH
+        + std::time::Duration::from_millis(t.created_at.saturating_sub(60_000));
+    let tag = format!("\"{}\"", t.tag());
+    let Ok(entries) = fs::read_dir(history::runs_dir(home)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m >= since)
+        })
+        .filter_map(|e| {
+            let path = e.path();
+            let id = path
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".json")?
+                .to_string();
+            history::valid_id(&id).then_some((path, id))
+        })
+        .filter(|(path, _)| fs::read_to_string(path).is_ok_and(|text| text.contains(&tag)))
+        .filter_map(|(_, id)| history::get(home, &id))
+        .filter(|r| r.tags.iter().any(|x| *x == t.tag()))
+        .collect()
 }
 
 /// Every timer, settled, newest first.

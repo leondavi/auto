@@ -161,7 +161,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
   - Tokens and cost are exactly what each agent CLI reported. When an agent reports nothing, you see "—", never $0.00.
   - A compare run's cost includes its judge.
   - The only estimate is a live run's time left, and it says so.
-- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500. The folder is shown at the bottom of the page:
+- **Where the data lives.** Each run is a small file in one history folder for your user account, whichever auto folder or project it ran in, so one dashboard shows them all. auto keeps the newest 500, plus failed or interrupted runs you could still resume for 14 days (at most 1,000 in all). Other JSON files in an old `<auto home>/runs` folder (a project's own `runs/`) are not listed. The folder is shown at the bottom of the page:
   - **macOS:** `~/Library/Application Support/auto/runs`
   - **Linux:** `~/.local/state/auto/runs`
   - **Windows:** `%LOCALAPPDATA%\auto\runs`
@@ -174,10 +174,11 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
   - `--port 0` picks any free one.
   - `--no-open` prints the address without opening a browser.
   - A second `auto dashboard` for the same home reuses the one already running.
-- **Over SSH**, forward the port: `ssh -L 7410:127.0.0.1:7410 your-server`, then open `http://127.0.0.1:7410/` locally.
+- **Over SSH**, forward the port: `ssh -L 7410:127.0.0.1:7410 your-server`, then open `http://127.0.0.1:7410/` locally. Use the same port number on both ends: the dashboard only answers requests addressed to its own port, so forwarding to another local port (`-L 8000:127.0.0.1:7410`) gets "invalid Host". If 7410 is taken on your machine, start the dashboard with `--port` set to a port that is free on both machines.
 - **Security.**
   - The server listens on `127.0.0.1` only and is read-only. It starts no agent runs: every action is a command for you to copy and run.
   - It reads a chain's saved findings only from the run history folder. **Look again now** reads the files a packet quotes, read-only and only inside the folders the packet was allowed.
-  - It rejects requests addressed to any other host name, which protects against DNS-rebinding attacks.
+  - It rejects requests addressed to any other host name or port, which protects against DNS-rebinding attacks.
+  - It rejects requests that other websites' pages make in the background, including other servers on this computer. A plain link to the dashboard from elsewhere still opens it.
   - It allows no inline scripts.
   - Other people who can log in to the same computer can open it too. That's the same as most local development servers.

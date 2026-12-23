@@ -3,12 +3,30 @@
 //! No request bodies are accepted and every response closes the connection.
 
 use std::io::{ErrorKind, Read, Write};
-use std::time::Instant;
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 /// Largest request head accepted (431 above this).
 const MAX_HEAD: usize = 16 * 1024;
 /// Longest request target accepted (414 above this).
 const MAX_TARGET: usize = 2048;
+/// Longest a single read may wait (an idle client), and never past the
+/// request's deadline.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Something a request is read from, whose reads can be given a timeout:
+/// so no read waits past the request's deadline.
+pub trait TimedRead: Read {
+    fn set_timeout(&mut self, _timeout: Duration) {}
+}
+
+impl TimedRead for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        let _ = self.set_read_timeout(Some(timeout));
+    }
+}
+
+impl TimedRead for &[u8] {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -60,8 +78,10 @@ impl ParseError {
     }
 }
 
-/// Read and parse one request head before `deadline`.
-pub fn read_request(r: &mut impl Read, deadline: Instant) -> Result<Request, ParseError> {
+/// Read and parse one request head before `deadline`: each read waits at
+/// most [`READ_TIMEOUT`], and never past the deadline, so a client that
+/// trickles bytes holds a connection for the deadline at most.
+pub fn read_request(r: &mut impl TimedRead, deadline: Instant) -> Result<Request, ParseError> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     let end = loop {
@@ -71,9 +91,12 @@ pub fn read_request(r: &mut impl Read, deadline: Instant) -> Result<Request, Par
         if buf.len() > MAX_HEAD {
             return Err(ParseError::TooLarge);
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
             return Err(ParseError::Closed);
         }
+        let left = deadline - now;
+        r.set_timeout(left.min(READ_TIMEOUT).max(Duration::from_millis(1)));
         match r.read(&mut chunk) {
             Ok(0) => return Err(ParseError::Closed),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -170,6 +193,25 @@ pub fn origin_allowed(origin: Option<&str>, port: u16) -> bool {
             o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}")
         }
     }
+}
+
+/// Fetch Metadata (`Sec-Fetch-Site`, sent by every current browser): only
+/// this page itself (`same-origin`) or the person (`none`: typed, a
+/// bookmark, `auto dashboard` opening it) may ask. Another site's page,
+/// even one on this computer (`same-site`: another localhost port), can
+/// send blind GETs with no Origin header (`<img>`, `no-cors` fetches) that
+/// pass the other checks; they are refused here. The one exception is a
+/// plain link from elsewhere to the dashboard's page (a top-level
+/// navigation), which the other site can't read. No header: not a browser.
+pub fn fetch_site_allowed(site: Option<&str>, mode: Option<&str>, path: &str) -> bool {
+    let Some(site) = site.map(|s| s.trim().to_ascii_lowercase()) else {
+        return true;
+    };
+    if site == "same-origin" || site == "none" {
+        return true;
+    }
+    let navigate = mode.is_some_and(|m| m.trim().eq_ignore_ascii_case("navigate"));
+    navigate && (path == "/" || path == "/index.html")
 }
 
 /// Content Security Policy: our own files only, no inline script or style.
@@ -272,6 +314,7 @@ mod tests {
 
     /// Yields a few bytes per read, like a slow network.
     struct Trickle<'a>(&'a [u8]);
+    impl TimedRead for Trickle<'_> {}
     impl Read for Trickle<'_> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let n = self.0.len().min(3).min(buf.len());
@@ -327,6 +370,28 @@ mod tests {
         );
     }
 
+    /// A client that sends a byte and then nothing: cut off at the
+    /// deadline, not after a full read timeout (or never).
+    #[test]
+    fn a_trickling_client_is_cut_off_at_the_deadline() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            let _ = c.write_all(b"G");
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        let (mut s, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        let r = read_request(&mut s, started + Duration::from_millis(600));
+        assert_eq!(r.unwrap_err(), ParseError::Closed);
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
     #[test]
     fn host_and_origin_checks() {
         for ok in [
@@ -348,6 +413,21 @@ mod tests {
             assert!(!host_allowed(bad, 7410), "{bad}");
         }
         assert!(origin_allowed(None, 7410));
+        // Fetch Metadata: the page itself and the person, never another
+        // site's page (except a plain link to the dashboard's page).
+        for ok in [None, Some("same-origin"), Some("none"), Some("NONE")] {
+            assert!(fetch_site_allowed(ok, None, "/api/runs"), "{ok:?}");
+        }
+        for bad in ["cross-site", "same-site"] {
+            assert!(!fetch_site_allowed(Some(bad), Some("no-cors"), "/api/runs"));
+            assert!(!fetch_site_allowed(
+                Some(bad),
+                Some("navigate"),
+                "/api/runs/x/raw"
+            ));
+            assert!(fetch_site_allowed(Some(bad), Some("navigate"), "/"));
+            assert!(!fetch_site_allowed(Some(bad), Some("no-cors"), "/"));
+        }
         assert!(origin_allowed(Some("http://127.0.0.1:7410"), 7410));
         assert!(!origin_allowed(Some("http://evil.com"), 7410));
     }
