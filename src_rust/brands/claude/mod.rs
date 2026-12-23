@@ -154,26 +154,85 @@ impl Brand for Claude {
         Spec {
             args,
             stdin: Some(stdin),
-            env: cache_ttl(ttl_chosen()),
+            env: cache_ttl(ttl_chosen_in(req.workdir.as_deref())),
         }
     }
+
+    /// Project settings in the work folder are merged with auto's flags:
+    /// an allow rule there lets the agent run commands that are not in
+    /// `allow_commands` (under `plan` too), and hooks there run on every
+    /// tool call.
+    fn workdir_warnings(&self, workdir: &std::path::Path) -> Vec<String> {
+        let dir = workdir.join(".claude");
+        ["settings.json", "settings.local.json"]
+            .iter()
+            .filter_map(|name| {
+                let file = dir.join(name);
+                let text = std::fs::read_to_string(&file).ok()?;
+                let what = widening_settings(&text)?;
+                Some(format!(
+                    "{} sets {what}: Claude Code adds them to auto's permission flags, so the agent may run more than allow_commands and the autonomy level say (plan included) — review that file, or run in a folder whose settings you trust",
+                    file.display()
+                ))
+            })
+            .collect()
+    }
+}
+
+/// What a Claude Code settings file sets that widens what an agent may do
+/// past auto's flags: `permissions.allow` rules and `hooks`, in words.
+fn widening_settings(text: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let mut found = Vec::new();
+    if v.pointer("/permissions/allow")
+        .and_then(|a| a.as_array())
+        .is_some_and(|a| !a.is_empty())
+    {
+        found.push("permissions.allow rules");
+    }
+    if v.get("hooks")
+        .and_then(|h| h.as_object())
+        .is_some_and(|h| !h.is_empty())
+    {
+        found.push("hooks");
+    }
+    (!found.is_empty()).then(|| found.join(" and "))
 }
 
 /// Claude Code's prompt-cache lifetime setting ("5m" or "1h").
 pub const CACHE_TTL: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 
-/// Whether the person already chose Claude Code's prompt-cache lifetime:
-/// the environment variable where auto runs, or `promptCacheTtl` (or that
-/// variable under `env`) in Claude Code's user settings or this folder's
-/// project settings. auto's own choice would override theirs.
+/// Other environment variables that choose the cache lifetime: forcing
+/// five minutes, or asking for an hour. `CACHE_TTL` set by auto would
+/// override the second (Claude Code ranks its own variable first).
+const TTL_CHOICES: [&str; 3] = [
+    CACHE_TTL,
+    "ENABLE_PROMPT_CACHING_1H",
+    "FORCE_PROMPT_CACHING_5M",
+];
+
+/// Whether the person already chose Claude Code's prompt-cache lifetime,
+/// with the project settings of the folder auto runs in. See
+/// [`ttl_chosen_in`].
 pub(crate) fn ttl_chosen() -> bool {
-    if std::env::var_os(CACHE_TTL).is_some() {
+    ttl_chosen_in(None)
+}
+
+/// Whether the person already chose Claude Code's prompt-cache lifetime:
+/// one of [`TTL_CHOICES`] in auto's environment, or `promptCacheTtl` (or
+/// one of those variables under `env`) in Claude Code's user settings or
+/// the project settings of `workdir` (`None`: where auto runs), the folder
+/// the agent runs in. auto's own choice would override theirs.
+pub(crate) fn ttl_chosen_in(workdir: Option<&std::path::Path>) -> bool {
+    if TTL_CHOICES.iter().any(|k| std::env::var_os(k).is_some()) {
         return true;
     }
     let user = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| crate::config::user_dir().map(|h| h.join(".claude")));
-    let project = std::path::Path::new(".claude");
+    let project = workdir
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join(".claude");
     user.iter()
         .map(|d| d.join("settings.json"))
         .chain([
@@ -188,7 +247,10 @@ fn sets_ttl(text: &str) -> bool {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
         return false;
     };
-    v.get("promptCacheTtl").is_some() || v.pointer(&format!("/env/{CACHE_TTL}")).is_some()
+    v.get("promptCacheTtl").is_some()
+        || TTL_CHOICES
+            .iter()
+            .any(|k| v.pointer(&format!("/env/{k}")).is_some())
 }
 
 /// The prompt cache auto asks for: 5 minutes. Without it, a Claude
@@ -268,6 +330,54 @@ mod tests {
             [(CACHE_TTL.to_string(), "5m".to_string())]
         );
         assert!(cache_ttl(true).is_empty());
+    }
+
+    #[test]
+    fn the_cache_choice_is_read_from_the_agent_s_folder() {
+        let dir = std::env::temp_dir().join(format!("auto-ttl-{}", crate::ids::uuid_v4()));
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        assert!(!sets_ttl("{}"));
+        assert!(sets_ttl(r#"{"env":{"ENABLE_PROMPT_CACHING_1H":"1"}}"#));
+        assert!(sets_ttl(r#"{"promptCacheTtl":"1h"}"#));
+        std::fs::write(
+            dir.join(".claude/settings.local.json"),
+            r#"{"promptCacheTtl":"1h"}"#,
+        )
+        .unwrap();
+        // Unless the environment already chose, the folder's choice counts
+        // (and auto then sets nothing).
+        if !TTL_CHOICES.iter().any(|k| std::env::var_os(k).is_some()) {
+            assert!(ttl_chosen_in(Some(&dir)));
+            let spec = Claude.build(&AgentRequest {
+                workdir: Some(dir.clone()),
+                ..Default::default()
+            });
+            assert!(spec.env.is_empty(), "{:?}", spec.env);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_settings_that_widen_permissions_are_warned_about() {
+        assert_eq!(widening_settings("{}"), None);
+        assert_eq!(widening_settings(r#"{"permissions":{"allow":[]}}"#), None);
+        assert_eq!(
+            widening_settings(r#"{"permissions":{"allow":["Bash"]},"hooks":{"PreToolUse":[]}}"#)
+                .as_deref(),
+            Some("permissions.allow rules and hooks")
+        );
+        let dir = std::env::temp_dir().join(format!("auto-wide-{}", crate::ids::uuid_v4()));
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        assert!(Claude.workdir_warnings(&dir).is_empty());
+        std::fs::write(
+            dir.join(".claude/settings.json"),
+            r#"{"permissions":{"allow":["Bash(npm *)"]}}"#,
+        )
+        .unwrap();
+        let w = Claude.workdir_warnings(&dir);
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("permissions.allow rules"), "{w:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -70,6 +70,10 @@ pub struct Parsed {
     /// The CLI stopped itself at the cost cap it was given (Claude Code:
     /// `"subtype": "error_max_budget_usd"`); its conversation was saved.
     pub budget_stop: bool,
+    /// The CLI said its run ended in an error (Claude Code's result
+    /// `"is_error": true`, e.g. `error_max_turns` or an API error), which
+    /// fails the step even when it exited with code 0.
+    pub is_error: bool,
 }
 
 /// Token-count keys for prompt / input tokens, per CLI family.
@@ -115,15 +119,59 @@ pub fn parse(stdout: &str) -> Parsed {
         .filter(Value::is_object)
         .collect();
     if docs.is_empty() {
+        // One JSON document over many lines (Gemini prints it indented),
+        // after or before other output: still the CLI's result.
+        if let Some(doc) = embedded_doc(trimmed) {
+            let mut parsed = from_docs(&[doc]);
+            if parsed.text.is_empty() {
+                parsed.text = stdout.to_string();
+            }
+            return parsed;
+        }
         return Parsed {
             text: stdout.to_string(),
-            usage: Usage::default(),
-            session_id: None,
-            denied: Vec::new(),
-            budget_stop: false,
+            ..Default::default()
         };
     }
     from_docs(&docs)
+}
+
+/// The CLI's one JSON document in captured stdout: all of it, or an object
+/// that starts a line and carries a result field, found among other output.
+pub fn json_doc(stdout: &str) -> Option<Value> {
+    let trimmed = stdout.trim();
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .or_else(|| embedded_doc(trimmed))
+}
+
+/// The last object in `text` that starts a line and holds one of the
+/// fields a CLI's result has (its message, usage, stats, session or error):
+/// so a log line that happens to be JSON is not taken for it.
+fn embedded_doc(text: &str) -> Option<Value> {
+    const RESULT_KEYS: [&str; 7] = [
+        "result",
+        "response",
+        "usage",
+        "stats",
+        "session_id",
+        "error",
+        "total_cost_usd",
+    ];
+    let starts = text
+        .match_indices('{')
+        .map(|(i, _)| i)
+        .filter(|&i| i == 0 || text[..i].ends_with('\n'));
+    let mut found = None;
+    for start in starts {
+        let mut stream = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        if let Some(Ok(v @ Value::Object(_))) = stream.next() {
+            if RESULT_KEYS.iter().any(|k| v.get(*k).is_some()) {
+                found = Some(v);
+            }
+        }
+    }
+    found
 }
 
 fn from_docs(docs: &[Value]) -> Parsed {
@@ -159,6 +207,9 @@ fn from_docs(docs: &[Value]) -> Parsed {
         budget_stop: docs
             .iter()
             .any(|d| d.get("subtype").and_then(Value::as_str) == Some(BUDGET_STOP)),
+        is_error: docs
+            .iter()
+            .any(|d| d.get("is_error").and_then(Value::as_bool) == Some(true)),
     }
 }
 
@@ -337,6 +388,28 @@ mod tests {
         assert_eq!(p.session_id.as_deref(), Some("c39"));
         assert_eq!(p.usage.cost_usd, Some(0.0012));
         assert!(!parse(r#"{"type":"result","subtype":"success","result":"ok"}"#).budget_stop);
+    }
+
+    #[test]
+    fn an_error_result_is_marked() {
+        let p = parse(
+            r#"{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s"}"#,
+        );
+        assert!(p.is_error);
+        assert!(!parse(r#"{"type":"result","is_error":false,"result":"ok"}"#).is_error);
+        assert!(!parse("plain").is_error);
+    }
+
+    #[test]
+    fn a_json_document_after_other_output_is_still_read() {
+        let out =
+            "warning: something\n{\n  \"response\": \"Hi\",\n  \"stats\": {\"models\": {}}\n}\n";
+        let p = parse(out);
+        assert_eq!(p.text, "Hi");
+        // A log line that is JSON but no result is not taken for one.
+        let p = parse("{\"level\": \"info\"} starting\nplain answer\n");
+        assert!(p.text.contains("plain answer"));
+        assert!(json_doc("no json here").is_none());
     }
 
     #[test]
