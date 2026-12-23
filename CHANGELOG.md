@@ -2,6 +2,69 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## 0.5.2 (2026-12-23)
+
+A review release. Seven reviews went through auto (the run engine, chains and KAT, run history, the agent CLIs, the dashboard and timers, the command line, and portability), and every confirmed finding is fixed here, with a test. Also: a friendlier `auto ui`, and clearer guidance for agents, tested on a fresh agent using auto.
+
+- **`auto ui` is friendlier.**
+  - **New users get a welcome.** With no flows yet, the details pane explains what a flow is and offers one key for each next step: `n` describes one, `i` adds three starter flows.
+  - **The bottom bar shows only the keys that work right now.** Notifications float in a box instead of covering the keys, and errors stay on screen longer.
+  - **Run state is visible.** Each flow shows how its last run went ("✗ 4 min ago"), and running work has a spinner.
+  - **Easier to find your way.** Help (`?`) starts with the current tab's keys. Esc backs out and never quits. The header says "read-only", "may edit" or "full access".
+  - **It fits any terminal.** Below 70 columns the panes stack, and a too-small window gets a notice instead of a squeezed screen.
+  - **More robust display.** `NO_COLOR` is respected, wide characters (CJK, emoji) are cut with an ellipsis, and the composed-prompt preview no longer re-plans the flow on every frame (it froze the UI on large folders).
+- **Agents are guided better.** The agent guide (`auto guide`) and the skill `auto teach` installs gain a "pick the part" table and a list of mistakes agents make. The list comes from trials of a fresh agent using auto:
+  - resume a failed run instead of starting over, and ask before moving to a costlier agent;
+  - write a handover brief yourself with `auto handover new`;
+  - for review → approve → fix, use one chain with an approval gate.
+
+  The guide is a sixth shorter, so it loads whole in one tool result. `auto create` keeps a draft's `allow_commands`, `outputs`, `must_edit` and `vars`.
+- **New: `auto runs`, and one JSON contract.** `auto runs [--here] [--status S] [--limit N] [--json]` lists run history with ids and the command that resumes each failed run. With `--json`:
+  - every error prints one `{"kind":"error","error":…,"hint":…}` object on stdout. Exit codes are unchanged, and now listed in one table in the [CLI reference](docs/technical/cli-reference.md);
+  - outputs that had no `kind` now have one;
+  - `auto resume <id> --dry-run --json` prints what is kept and what runs again (`kind: "resume_dry_run"`);
+  - the first-run welcome no longer lands on stdout, and nothing creates `~/.auto`.
+
+  A broken flow file is reported with its parse error instead of "no flow named". `auto new` and `auto create` refuse names that shadow commands. Problems with the command line itself (no target, a missing `--var`, a glob that matched nothing) are refused before a run is recorded. Commands that would wait for a person (`auto dashboard`, `auto handover --to` without `--task`, `auto create` without `--yes`) refuse when there is no terminal, before anything is paid.
+- **Cost caps hold.**
+  - A Claude step that timed out or was stopped before reporting its cost is now charged the cap it was given, so each retry no longer gets the whole cap again.
+  - A chain link runs under the lower of its own `max_cost` and what is left of the chain's cap. Without `--max-cost`, a chain's cap is the sum of its links' caps. Before, the cheapest link's cap limited every link.
+- **Fixed: a flow's `model` was sent to every fallback agent.** `"model": "opus"` started Gemini and Codex with `--model opus`, so the fallback failed exactly when it was needed. A flow's model now applies to its own agent, and the others use their own.
+- **Fixed: agents kept running after the terminal closed.** SIGHUP and SIGQUIT now stop them as Ctrl+C does. Background helpers an agent leaves behind are stopped when it exits: no 5-second wait, and no stray output in its reply. A step can no longer hang past `--timeout` on a prompt the agent didn't read.
+- **Fixed: a chain's `--check` judged the last link's input files, not what it produced.**
+  - It now runs on what the last link hands over, and a failure can be fixed and rechecked.
+  - `--recheck` also accepts a link that failed only its own flow check or KAT gate.
+  - `auto handover --to` respects the nesting limit.
+  - Resuming a chain checks its options before restoring any file.
+- **Run history:**
+  - A bare `auto resume` skips runs in which no agent started.
+  - Pruning keeps runs in progress and recent failed runs you can still resume, and removes a chain's links with it.
+  - JSON files in a `runs/` folder that aren't run records no longer show up as runs.
+  - `auto note` says when a note can't arrive, and a run's summary counts notes that weren't delivered. `auto note` and `auto resume` use the same folder rule.
+  - The config is saved atomically, and `auto ui` keeps changes made elsewhere when it saves.
+- **Agent CLIs:**
+  - Gemini's refusal to run in an untrusted folder is explained and not retried; the fallback agent runs.
+  - A Claude run that ends with an error but exit code 0 fails the step.
+  - Custom agents are checked when the config loads, and one named like a built-in replaces it whatever the case.
+  - Gemini's thinking tokens are counted, and Copilot runs with `-s`.
+  - [Safety](docs/guides/safety.md) explains how an agent CLI's own settings can widen what auto allows, and the dry run warns when the work folder's `.claude/settings.json` does.
+- **Checks show their output in the order it was printed.** stdout and stderr are merged, so a failing test isn't hidden behind compiler warnings. Checks share `--timeout`, which is now documented. Files skipped in dependency or build folders are always reported.
+- **Dashboard and timers:**
+  - The dashboard refuses requests from other websites (Fetch Metadata), and a slow client can't hold a connection past its deadline.
+  - A closed timer can't be started again.
+  - A flow that changes while you read a timer's preview isn't started.
+  - Resuming a timer a person paused needs a person.
+  - The flow lock follows links in skill folders.
+- **Windows:**
+  - The home folder is `%USERPROFILE%`, and the credential guards check it and `HOME`.
+  - Path checks ignore case.
+  - A `%` in a check's placeholder values is refused, since `cmd` would expand it.
+- **Installing:**
+  - `install.sh` and `install.ps1` verify the release's `SHA256SUMS`.
+  - The GitHub Action installs the version it is pinned to (`leondavi/auto@v0.5.2` installs v0.5.2), and says plainly that it runs on Linux and macOS.
+  - Releases are built only from version tags, after tests pass on all three systems.
+  - The binary is a quarter smaller.
+
 ## 0.5.1 (2026-12-22)
 
 Fixes to timers from a review after 0.5.0, and a clearer limit on how many timers run at once.
