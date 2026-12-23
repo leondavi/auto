@@ -278,12 +278,15 @@ impl Workspace {
         self.home.join(CONFIG_FILE)
     }
 
-    /// Persist the current config as pretty JSON.
+    /// Persist the current config as pretty JSON. Written to a temporary
+    /// file and renamed over the old one, so a crash or a full disk never
+    /// leaves half a file (which would stop every command until reset).
     pub fn save(&mut self) -> Result<()> {
         self.config.prune();
         let json = serde_json::to_string_pretty(&self.config)?;
         let path = self.config_path();
-        fs::write(&path, json + "\n").with_context(|| format!("writing {}", path.display()))
+        write_replacing(&path, &(json + "\n"))
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     /// Restore every setting to its default value and persist it.
@@ -365,6 +368,82 @@ impl Workspace {
             self.home.join(expanded)
         }
     }
+}
+
+/// Replace `path` with `text` atomically: a temporary file beside it, made
+/// durable, then renamed over it. A link (a config kept in a dotfiles
+/// repository, say) is followed, so the file it points to is replaced and
+/// the link stays; the file keeps its permissions.
+fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let name = path.file_name().map_or_else(
+        || CONFIG_FILE.to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        if let Ok(meta) = fs::metadata(&path) {
+            fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        // Windows: the rename fails while a reader has the file open.
+        let mut renamed = fs::rename(&tmp, &path);
+        for _ in 0..4 {
+            if renamed.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            renamed = fs::rename(&tmp, &path);
+        }
+        renamed
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// The settings to save when `mine` was edited from `base` (as loaded)
+/// while `disk` may have changed meanwhile (`auto config set` in another
+/// terminal): what changed here, over what is on disk now. Brands are
+/// merged one by one.
+pub fn merge_changes(disk: &Config, base: &Config, mine: &Config) -> Config {
+    use serde_json::Value;
+    let as_map = |c: &Config| match serde_json::to_value(c) {
+        Ok(Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    let (base_m, mine_m) = (as_map(base), as_map(mine));
+    let mut out = as_map(disk);
+    for (key, value) in &mine_m {
+        let before = base_m.get(key);
+        if before == Some(value) {
+            continue;
+        }
+        match (key.as_str(), before, value, out.get_mut(key)) {
+            ("brands", Some(Value::Object(b)), Value::Object(m), Some(Value::Object(d))) => {
+                for (id, v) in m {
+                    if b.get(id) != Some(v) {
+                        d.insert(id.clone(), v.clone());
+                    }
+                }
+                for id in b.keys().filter(|id| !m.contains_key(*id)) {
+                    d.remove(id);
+                }
+            }
+            _ => {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    serde_json::from_value(Value::Object(out)).unwrap_or_else(|_| mine.clone())
 }
 
 /// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
@@ -577,5 +656,64 @@ mod tests {
         cfg.prune();
         assert!(!cfg.brands.contains_key("claude"));
         assert!(cfg.brands.contains_key("gemini"));
+    }
+
+    #[test]
+    fn saving_replaces_the_file_whole_and_keeps_a_link() {
+        let root = std::env::temp_dir().join(format!("auto-config-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut ws = Workspace {
+            home: root.clone(),
+            config: Config::default(),
+        };
+        ws.config.default_brand = "gemini".into();
+        ws.save().unwrap();
+        assert_eq!(
+            Workspace::load(Some(&root)).unwrap().config.default_brand,
+            "gemini"
+        );
+        let leftovers: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temporary file is left behind");
+        // A config kept elsewhere (a dotfiles repository) and linked in.
+        #[cfg(unix)]
+        {
+            let real = root.join("dotfiles.json");
+            fs::rename(root.join(CONFIG_FILE), &real).unwrap();
+            std::os::unix::fs::symlink(&real, root.join(CONFIG_FILE)).unwrap();
+            ws.config.default_brand = "codex".into();
+            ws.save().unwrap();
+            let link = fs::symlink_metadata(root.join(CONFIG_FILE)).unwrap();
+            assert!(link.file_type().is_symlink(), "the link stays a link");
+            assert!(fs::read_to_string(&real).unwrap().contains("codex"));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changes_made_elsewhere_survive_a_save() {
+        let base = Config::default();
+        // Here: the autonomy changed. Elsewhere, since: the default brand
+        // and a brand's model.
+        let mut mine = base.clone();
+        mine.autonomy = Autonomy::Full;
+        mine.brand_mut("codex").model = Some("o3".into());
+        let mut disk = base.clone();
+        disk.default_brand = "gemini".into();
+        disk.brand_mut("claude").model = Some("opus".into());
+        let merged = merge_changes(&disk, &base, &mine);
+        assert_eq!(merged.autonomy, Autonomy::Full);
+        assert_eq!(merged.default_brand, "gemini");
+        assert_eq!(merged.brand("claude").model.as_deref(), Some("opus"));
+        assert_eq!(merged.brand("codex").model.as_deref(), Some("o3"));
+        // A brand cleared here is cleared there too.
+        let mut cleared = disk.clone();
+        cleared.brands.remove("claude");
+        let merged = merge_changes(&disk, &disk, &cleared);
+        assert!(!merged.brands.contains_key("claude"));
     }
 }

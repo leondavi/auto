@@ -114,13 +114,14 @@ fn older_runs_are_worked_out_from_their_options() {
 #[test]
 fn without_an_id_the_newest_unfinished_run_here_is_picked() {
     let here = std::env::current_dir().unwrap().display().to_string();
-    let run = |id: &str, kind: &str, status: Status, cwd: &str, tags: &[&str]| RunRecord {
+    let run = |id: &str, kind: &str, status: Status, cwd: &str, tags: &[&str]| RunHead {
         id: id.into(),
         kind: kind.into(),
         status: Some(status),
         cwd: cwd.into(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
-        ..RunRecord::default()
+        worked: true,
+        ..RunHead::default()
     };
     // Newest first, as the history returns them.
     let records = vec![
@@ -159,6 +160,40 @@ fn without_an_id_the_newest_unfinished_run_here_is_picked() {
     // By id: in full, or a unique start or end.
     assert_eq!(find(&records, Some("3")).unwrap().id, "3");
     assert!(find(&records, Some("9")).is_err());
+}
+
+#[test]
+fn a_run_that_failed_before_any_agent_started_is_not_picked() {
+    let here = std::env::current_dir().unwrap().display().to_string();
+    let run = |id: &str, worked: bool| RunHead {
+        id: id.into(),
+        kind: "flow".into(),
+        status: Some(Status::Error),
+        cwd: here.clone(),
+        worked,
+        ..RunHead::default()
+    };
+    // Newest first: a typo that failed at once hides no earlier work.
+    let records = vec![run("2", false), run("1", true)];
+    assert_eq!(find(&records, None).unwrap().id, "1");
+    let err = find(&records[..1], None).unwrap_err().to_string();
+    assert!(err.contains("no failed or interrupted run"), "{err}");
+    // Named by its id, it is refused with what to do instead.
+    let record = RunRecord {
+        id: "2".into(),
+        kind: "flow".into(),
+        status: Some(Status::Error),
+        error: Some("--each needs targets".into()),
+        ..RunRecord::default()
+    };
+    let err = flow::refuse(&record, &ResumeOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("failed before any agent started (--each needs targets)")
+            && err.contains("run the flow again"),
+        "{err}"
+    );
 }
 
 #[test]

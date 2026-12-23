@@ -7,7 +7,7 @@
 //! or Python (it works on Windows too). It must be quick and must never
 //! fail the agent: on any problem it prints nothing and exits 0.
 
-use std::io::{IsTerminal, Read};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -135,15 +135,14 @@ pub fn intercept() -> Option<ExitCode> {
     Some(ExitCode::SUCCESS)
 }
 
-/// Read (and ignore) the JSON Claude Code sends, so it never writes into
-/// a closed pipe.
+/// Read (and ignore) all the JSON Claude Code sends, however large (a big
+/// tool output), so it never writes into a closed pipe.
 fn drain_stdin() {
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
         return;
     }
-    let mut sink = Vec::new();
-    let _ = stdin.lock().take(1 << 20).read_to_end(&mut sink);
+    let _ = std::io::copy(&mut stdin.lock(), &mut std::io::sink());
 }
 
 /// The hook's arguments.
