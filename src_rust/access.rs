@@ -13,7 +13,7 @@ pub fn unshareable(dir: &Path) -> Option<&'static str> {
     if too_broad(dir) {
         Some("it is the filesystem root, a top-level folder, or your home folder or above it")
     } else if holds_secrets(dir) {
-        Some("it holds credentials (such as ~/.ssh, ~/.aws or ~/.gnupg)")
+        Some("it holds credentials (such as ~/.ssh, ~/.aws or ~/.claude)")
     } else {
         None
     }
@@ -31,7 +31,7 @@ pub fn unsafe_workdir(dir: &Path) -> Option<&'static str> {
     if root(dir) || root(&real) || above_a_home(&real, &home_dirs()) {
         Some("it is the filesystem root, or your home folder or above it")
     } else if holds_secrets(dir) {
-        Some("it holds credentials (such as ~/.ssh, ~/.aws or ~/.gnupg)")
+        Some("it holds credentials (such as ~/.ssh, ~/.aws or ~/.claude)")
     } else {
         None
     }
@@ -39,6 +39,10 @@ pub fn unsafe_workdir(dir: &Path) -> Option<&'static str> {
 
 /// Credential stores in the home folder. None of them, and no folder that
 /// contains one (`~/.config` holds `~/.config/gcloud`), is ever shared.
+/// The agent CLIs' own folders are among them: they hold logins, and an
+/// agent that could write there could add a hook or an allow rule that
+/// runs in every later session. A file here (`.netrc`) keeps the folder
+/// that holds it from being shared.
 const SECRET_DIRS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -49,7 +53,20 @@ const SECRET_DIRS: &[&str] = &[
     ".password-store",
     ".config/gcloud",
     ".config/gh",
+    ".config/op",
+    // credentials.toml, and `bin` is on the PATH.
+    ".cargo",
+    ".local/share/keyrings",
     "Library/Keychains",
+    ".netrc",
+    ".git-credentials",
+    // Agent CLIs.
+    ".claude",
+    ".claude.json",
+    ".codex",
+    ".gemini",
+    ".copilot",
+    ".config/github-copilot",
 ];
 
 pub fn holds_secrets(dir: &Path) -> bool {
@@ -187,5 +204,38 @@ mod tests {
         assert!(!holds_secrets_in(&project, &homes));
         assert!(!above_a_home(&real(&project), &homes));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agent_cli_logins_and_other_credential_stores_are_never_shared() {
+        let home = PathBuf::from("/h");
+        let homes = std::slice::from_ref(&home);
+        for refused in [
+            ".claude",
+            ".claude/skills",
+            ".codex",
+            ".gemini",
+            ".copilot",
+            ".config/github-copilot",
+            ".config/op",
+            ".cargo",
+            ".cargo/bin",
+            ".local",
+            ".local/share",
+            ".local/share/keyrings",
+        ] {
+            assert!(holds_secrets_in(&home.join(refused), homes), "{refused}");
+        }
+        // A file credential keeps its folder (the home) from being shared,
+        // not the folders beside it.
+        assert!(holds_secrets_in(&home.join(".netrc"), homes));
+        for fine in [
+            ".local/bin",
+            ".claude-projects",
+            "work/.claude",
+            "work/.cargo",
+        ] {
+            assert!(!holds_secrets_in(&home.join(fine), homes), "{fine}");
+        }
     }
 }
