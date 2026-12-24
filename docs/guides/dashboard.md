@@ -168,7 +168,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 
   Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up. [Timers](timers.md) are kept in its `timers/` folder.
 - **One dashboard for everything.** Starting the dashboard again, from any folder or from `auto ui`, reuses the one already running.
-- **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—".
+- **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, `--max-cost`, or any run whose output isn't a terminal: a pipe, a script, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—" (and refused tool calls aren't counted).
 - **Options.**
   - `auto dashboard --port 8080` picks a port.
   - `--port 0` picks any free one.

@@ -335,7 +335,14 @@ pub fn run_observed(
         .and_then(|ids| crate::notes::deliver::Channel::open(&ids, flow));
     // A cost cap needs each step's cost, which agents report only in their
     // JSON output: capture it (output is shown when each step finishes).
-    let stream = !x.capture && x.budget.is_none() && jobs == 1 && units.len() == 1;
+    // Streaming is for a person watching: with stdout not a terminal (a
+    // script, a pipe, an agent calling auto), the agent's structured output
+    // is captured, so its cost, refused tools and errors are read.
+    let stream = !x.capture
+        && x.budget.is_none()
+        && jobs == 1
+        && units.len() == 1
+        && std::io::IsTerminal::is_terminal(&std::io::stdout());
     let ctx = Ctx {
         ws,
         cat,

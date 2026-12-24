@@ -35,7 +35,7 @@ Flows can carry these defaults themselves (`retries`, `fallback`, `timeout`, `ch
 
 | Option | Output |
 |---|---|
-| `--json` | A JSON report on stdout (agent output is captured, not streamed). |
+| `--json` | A JSON report on stdout (agent output is captured, not streamed). Without it, a run whose stdout isn't a terminal (a pipe, a script, CI) is captured too: each unit's final message is printed when it finishes. |
 | `--report report.json` | The same report, written to a file. |
 | `--markdown summary.md` | A Markdown table appended to a file — perfect for `$GITHUB_STEP_SUMMARY`. |
 
