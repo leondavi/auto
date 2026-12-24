@@ -511,3 +511,34 @@ fn a_recheck_never_passes_a_unit_no_agent_worked_on() {
     }
     assert!(f.prompts().is_empty(), "no agent ran");
 }
+
+#[test]
+fn json_says_why_continue_starts_fresh() {
+    // A custom agent can't reopen a conversation: every unit starts fresh,
+    // and the JSON says so (the terminal's warnings are not shown there).
+    let f = Fixture::new("continue-json");
+    let id = failed_run(&f);
+    let dry = f.auto(&["resume", &id, "--continue", "--dry-run", "--json"]);
+    assert!(dry.status.success(), "{}", stderr(&dry));
+    let plan = json(&dry);
+    assert_eq!(plan["redo"][0]["conversation"], serde_json::Value::Null);
+    let warning = plan["warnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("can't reopen a conversation"), "{plan}");
+    let out = f.auto(&["resume", &id, "--continue", "--json"]);
+    let report = json(&out);
+    assert!(
+        report["warnings"][0]
+            .as_str()
+            .is_some_and(|w| w.contains("can't reopen")),
+        "{report}"
+    );
+    // The terminal says how many really continue.
+    let f = Fixture::new("continue-intro");
+    let id = failed_run(&f);
+    let dry = f.auto(&["resume", &id, "--continue", "--dry-run"]);
+    let err = stderr(&dry);
+    assert!(
+        err.contains("1 to run again (0 in their own conversations)"),
+        "{err}"
+    );
+}
