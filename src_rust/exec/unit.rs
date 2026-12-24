@@ -18,6 +18,9 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     // were when the unit started (taken once, when an agent first needs it).
     let mut sealed: Vec<crate::tree::Seal> = Vec::new();
     // A conversation an earlier run recorded: what it had cost then.
+    // The plan step the last attempt started at (a retry of a multi-step
+    // flow starts where it failed).
+    let mut last_from = 0;
     let mut counted: Vec<(String, f64)> = spec
         .conversation
         .as_ref()
@@ -145,6 +148,14 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 .find(|a| !a.ok && !a.steps.is_empty())
                 .map(verify::attempt_feedback)
                 .or_else(|| spec.previous.clone());
+            // A retry with the same agent of a multi-step (`sequential`)
+            // flow starts at the step that failed, or at the last step when
+            // every step succeeded and what came after (the check, an
+            // output) failed: the earlier steps' work is in the files.
+            let from = attempts
+                .last()
+                .filter(|a| &a.brand == brand_id)
+                .map_or(0, |a| restart_at(a, last_from, plan.steps.len()));
             // `auto resume --continue`: back into the unit's own conversation,
             // once, with the agent it belongs to.
             let conversation = spec
@@ -156,18 +167,15 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     fork: brands::session::caps(brand_id).fork,
                     into: None,
                 })
-                // Only for one-step flows: the retry's first step goes back
-                // into that conversation, and with several steps the
-                // conversation is the last step's, not the first's.
                 // A resumed unit's conversation already holds the task: like
                 // a retry, it is sent only what went wrong (a chain link that
                 // continues the previous link's conversation has no
                 // `previous`, and gets its own prompt).
                 .map(|c| (c, spec.previous.is_some()))
+                // A retry goes back into the conversation of the step it
+                // starts at: the failed attempt's last step is that step.
                 .or_else(|| {
-                    (plan.steps.len() == 1)
-                        .then(|| retry_session(attempts.last(), brand.as_ref(), plan.retry_fresh))
-                        .flatten()
+                    retry_session(attempts.last(), brand.as_ref(), plan.retry_fresh)
                         .map(|c| (c, true))
                 });
             let (conversation, retry_in_conversation) = match conversation {
@@ -197,6 +205,7 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                     unit: spec.index,
                     label: &label,
                     attempt,
+                    from,
                     previous: previous.as_deref(),
                     conversation,
                     retry_in_conversation,
@@ -219,6 +228,7 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 .iter()
                 .any(|s| cant_start(s) || out_of_usage(s));
             counted.extend(conversation_costs(&result.steps));
+            last_from = from;
             attempts.push(result);
             if ok {
                 return finish(
@@ -252,6 +262,22 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     }
     let last = attempts.last().map(|a| a.brand.clone());
     finish(ctx, targets, last, attempts, started, &label)
+}
+
+/// The plan step a retry of `failed` (which started at step `from`) starts
+/// at: the step it failed in, or the last step when every step succeeded
+/// and what came after them failed. Steps continued after a note or the
+/// cost cap count once.
+pub(super) fn restart_at(failed: &Attempt, from: usize, steps: usize) -> usize {
+    let finished = |s: &&StepReport| !s.stopped_for_note && !s.stopped_for_cost;
+    let done = failed.steps.iter().filter(finished).count();
+    // The step it was in: the last one that finished, or one it was
+    // stopped in and never finished.
+    let at = match failed.steps.last() {
+        Some(last) if finished(&last) => from + done.saturating_sub(1),
+        _ => from + done,
+    };
+    at.min(steps.saturating_sub(1))
 }
 
 /// The conversation a retry goes back into: the failed attempt's own, with
@@ -401,7 +427,7 @@ pub(super) fn run_attempt(
     });
     let mut steps = Vec::new();
     let mut counted = t.counted.to_vec();
-    for (i, step) in plan.steps.iter().enumerate() {
+    for (i, step) in plan.steps.iter().enumerate().skip(t.from) {
         if ctx.output == Output::Tee {
             term::step_banner(i + 1, plan.steps.len(), &step.label);
         }
@@ -412,8 +438,10 @@ pub(super) fn run_attempt(
             },
             None => None,
         };
-        let base_prompt = match t.previous {
-            Some(feedback) if t.retry_in_conversation && i == 0 => retry_prompt(feedback),
+        // What went wrong goes to the step the attempt starts at; the
+        // steps after it get their own prompts.
+        let base_prompt = match t.previous.filter(|_| i == t.from) {
+            Some(feedback) if t.retry_in_conversation => retry_prompt(feedback),
             Some(feedback) => format!(
                 "{}\n\n# The previous attempt failed\n\n{feedback}\n\nThe files may already contain that attempt's changes. \
                  Inspect them and fix what failed rather than starting over.\n",
@@ -441,8 +469,8 @@ pub(super) fn run_attempt(
         }
         // auto chooses the conversation's id where the CLI lets it (a new
         // one, or a fork's copy), so the run can always print how to get back in.
-        let wanted = match (&t.conversation, i) {
-            (Some(c), 0) => c.clone(),
+        let wanted = match &t.conversation {
+            Some(c) if i == t.from => c.clone(),
             _ => step.request.session.clone(),
         };
         let mut req = AgentRequest {
@@ -456,7 +484,7 @@ pub(super) fn run_attempt(
             if let Some(json) = json.hook_settings(t.unit) {
                 live::add_hooks(&mut req, json);
                 // A retry in the same conversation was told this already.
-                if !(t.retry_in_conversation && i == 0) {
+                if !(t.retry_in_conversation && i == t.from) {
                     req.prompt.push_str(live::HOOKS_EXPLAINED);
                 }
             }

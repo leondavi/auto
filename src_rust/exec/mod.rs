@@ -258,12 +258,16 @@ struct Try<'a> {
     unit: usize,
     label: &'a str,
     attempt: u32,
-    /// What went wrong before (a retry, or a resumed unit's last run).
+    /// The plan step to start at (a retry of a multi-step flow starts at
+    /// the step that failed; the steps before it are done).
+    from: usize,
+    /// What went wrong before (a retry, or a resumed unit's last run),
+    /// for the step the attempt starts at.
     previous: Option<&'a str>,
-    /// Continue this conversation on the first step.
+    /// Continue this conversation on the step the attempt starts at.
     conversation: Option<brands::session::Session>,
-    /// `conversation` is the failed attempt's own (a retry): the first step
-    /// is sent only what went wrong, not the whole prompt again.
+    /// `conversation` is the failed attempt's own (a retry): the step it
+    /// starts at is sent only what went wrong, not the whole prompt again.
     retry_in_conversation: bool,
     /// What each conversation the unit ran in has cost in all, as reported:
     /// a step that continues one is charged only for what it added.
