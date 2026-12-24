@@ -61,7 +61,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a label to find the run later | `--tag <name>` (the dashboard filters by it) |
 | a pass/fail condition afterwards | `--check "npm test"` (runs after the flow's own `check`: how a project adds its tests to a shared flow) |
 | read-only behaviour | `--autonomy plan` |
-| the exact prompts, as data | `--dry-run --json` (every step's whole `prompt`, `system` text, command and `checks`; for a chain, every link's) |
+| the exact prompts, as data | `--dry-run --json` (every step's whole `prompt`, `system` text, command and `checks`; for a chain, every link's; with `--each`/`--batch`, the first unit's, and `units` says how many runs there will be) |
 
 **Run steps with auto, even from inside an agent:** auto applies the flow's checks, retries and KAT, and records the run with its cost. Don't copy prompts out of `--dry-run` into your own subagents; if a step really must run there, take its prompt from `--dry-run --json` (`steps[].prompt`, plus `system`) and run its `checks` yourself.
 
@@ -185,7 +185,7 @@ If something you need is on that list or has no recipe, tell the user. Don't bui
 **Mistakes agents make** (don't):
 
 - Re-running a failed flow from scratch, or with another `--brand`/`--model` the user didn't choose, instead of `auto resume <id>` (add `--note` with what to do differently).
-- Writing a flow that changes files but has no `must_edit`, `outputs` or `check`, so a run that did nothing passes.
+- Writing a flow that changes files but has no `must_edit`, `outputs` or `check`, so a run that did nothing passes (`auto show` and `--dry-run` warn about it).
 - Inventing values: `{{basename}}`, `{{date}}`, `"autonomy": "read-only"`, a tool called `write`. A flow file that doesn't parse is skipped: `auto show` then says only "no flow named"; plain `auto list` (not `--json`) names the file and why. `--dry-run` warns about placeholders nothing fills. Run `auto list`, `auto show` and `--dry-run` before you call a flow ready.
 - Starting a timer without checking `slots` (5 for all the user's projects), or without showing the preview first.
 - Running `auto handover --to <brand>` before you wrote the brief: another agent then writes it from the repository, without your context. Write it yourself first (section 6).

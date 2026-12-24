@@ -249,7 +249,30 @@ pub fn flow_gaps(ws: &Workspace, flow: &Flow) -> Vec<String> {
         out.push(commands_reach_read_only(&req.allow_commands));
     }
     out.extend(gaps.other);
+    out.extend(unchecked_edits(flow, autonomy, None));
     out
+}
+
+/// The warning for a flow whose agent can change files though nothing
+/// tells whether it did its work: no `must_edit`, `outputs` or `check`
+/// (nor `--check`, `extra_check`), so an agent that changed nothing, or
+/// broke something, is reported ok. Chains judge links by their own, and
+/// the built-in handover flows by `auto handover check`.
+pub fn unchecked_edits(flow: &Flow, autonomy: Autonomy, extra_check: Option<&str>) -> Option<String> {
+    let edits = flow
+        .tools
+        .as_ref()
+        .is_none_or(|t| t.contains(&crate::catalog::Tool::Edit));
+    let judged = flow.must_edit || !flow.outputs.is_empty() || flow.check.is_some() || extra_check.is_some();
+    let builtin = flow.source.to_string_lossy().starts_with("builtin:");
+    (edits && autonomy != Autonomy::Plan && !judged && !flow.is_chain() && !builtin).then(|| {
+        format!(
+            "flow '{}' can change files, but nothing checks its work (no \"must_edit\", \"outputs\" or \"check\"): \
+             a run that changed nothing would be reported ok — add \"must_edit\": true if it edits its targets, \
+             \"outputs\" for files it writes, or a \"check\" (\"autonomy\": \"plan\" for a read-only flow)",
+            flow.name
+        )
+    })
 }
 
 /// The `allow_commands` warning for a flow with read-only folders.

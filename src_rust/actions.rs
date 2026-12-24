@@ -210,6 +210,11 @@ fn dry_run_flow(
             plan.warnings.push(w);
         }
     }
+    if let Some(step) = plan.steps.first() {
+        let autonomy = step.request.autonomy;
+        let unchecked = compose::unchecked_edits(flow, autonomy, args.check.as_deref());
+        plan.warnings.extend(unchecked);
+    }
     plan.warnings
         .extend(exec::fallback_gaps(ws, cat, flow, base, &args.fallback));
     if args.json {

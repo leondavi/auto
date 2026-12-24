@@ -443,3 +443,30 @@ fn parse_var_requires_key() {
     assert!(parse_var("=x").is_err());
     assert!(parse_var("nokey").is_err());
 }
+
+#[test]
+fn a_flow_that_can_edit_unjudged_is_warned_about() {
+    use crate::catalog::Tool;
+    let flow = |tools: Option<Vec<Tool>>| Flow {
+        name: "f".into(),
+        tools,
+        ..Flow::default()
+    };
+    let edits = Autonomy::Edits;
+    let warned = |f: &Flow, a: Autonomy, check: Option<&str>| unchecked_edits(f, a, check).is_some();
+    assert!(warned(&flow(None), edits, None));
+    assert!(warned(&flow(Some(vec![Tool::Read, Tool::Edit])), edits, None));
+    // Read-only by its tools or its autonomy: nothing to judge.
+    assert!(!warned(&flow(Some(vec![Tool::Read])), edits, None));
+    assert!(!warned(&flow(None), Autonomy::Plan, None));
+    // Any one way of judging the work is enough, `--check` included.
+    assert!(!warned(&flow(None), edits, Some("npm test")));
+    for judged in [
+        Flow { must_edit: true, ..flow(None) },
+        Flow { outputs: vec!["out.md".into()], ..flow(None) },
+        Flow { check: Some("true".into()), ..flow(None) },
+        Flow { source: "builtin:handover".into(), ..flow(None) },
+    ] {
+        assert!(!warned(&judged, edits, None), "{judged:?}");
+    }
+}
