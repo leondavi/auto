@@ -210,10 +210,14 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             let ok = result.ok;
             // A changed read-only folder can't be undone by trying again.
             let sealed_broken = !result.read_only_changed.is_empty();
-            // An agent whose CLI can't be started at all, or refuses to
-            // start in this folder, fails the same way on every retry: on to
-            // the fallback agent, if there is one.
-            let cant_start = result.steps.iter().any(cant_start);
+            // An agent whose CLI can't be started at all, refuses to start
+            // in this folder, or whose account reached a usage limit, fails
+            // the same way on every retry: on to the fallback agent, if
+            // there is one.
+            let cant_start = result
+                .steps
+                .iter()
+                .any(|s| cant_start(s) || out_of_usage(s));
             counted.extend(conversation_costs(&result.steps));
             attempts.push(result);
             if ok {

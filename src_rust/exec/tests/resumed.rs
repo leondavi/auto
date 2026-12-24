@@ -61,3 +61,38 @@ fn a_resumed_unit_back_in_its_conversation_is_sent_only_what_went_wrong() {
     assert!(prompt.contains("This continues auto run r1"), "{prompt}");
     assert!(!prompt.contains("Do it to"), "no second copy of the task: {prompt}");
 }
+
+#[test]
+fn an_account_usage_limit_goes_straight_to_the_fallback_agent() {
+    let (ws, root) = fixture(
+        "usage-limit",
+        r#"cat > /dev/null; echo x >> "$(dirname "$0")/calls"; echo 'Error: RESOURCE_EXHAUSTED: quota' >&2; exit 1"#,
+    );
+    let x = ExecOptions {
+        capture: true,
+        quiet: true,
+        retries: Some(2),
+        retry_delay: Some(Duration::from_millis(1)),
+        fallback: vec!["good".into()],
+        ..Default::default()
+    };
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let base = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        ..Default::default()
+    };
+    let r = run(&ws, &cat, &flow, &base, &x).unwrap();
+    assert!(r.ok, "{r:?}");
+    // No retries with the agent that is out of usage: once, then the fallback.
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1);
+    let brands: Vec<&str> = r.units[0]
+        .attempts
+        .iter()
+        .map(|a| a.brand.as_str())
+        .collect();
+    assert_eq!(brands, ["fake", "good"]);
+    let why = r.units[0].attempts[0].steps[0].error.as_deref().unwrap();
+    assert!(why.contains("usage limit"), "{why}");
+}

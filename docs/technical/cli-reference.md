@@ -70,7 +70,7 @@ When auto won't find the new flow from the current home, it says how it will:
 | `--each` | One run per target instead of one for all. |
 | `--batch <N>` | Like `--each`, but each run gets up to N targets: fewer agents, each started once. The flow's prompt, outputs and check must use `{{files}}`, not `{{path}}` (auto refuses otherwise). |
 | `-j, --jobs <N>` | Parallel runs (with `--each` or `--batch`; without them auto warns that it does nothing). |
-| `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). An agent whose CLI can't be started at all (a broken install) isn't retried: the next `--fallback` agent takes over at once. |
+| `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). An agent whose CLI can't be started at all (a broken install), or whose account reached a usage limit, isn't retried: the next `--fallback` agent takes over at once. |
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
 | `--timeout <SECS>` | Stop an agent step after this long. Checks get the same limit, and have none without it. |
 | `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set). `{{placeholders}}` are inserted safely quoted (`{{files}}` = every target), as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. It runs in addition to the flow's own `check`, never instead of it (since 0.3.0). In a chain it runs after the last link. |

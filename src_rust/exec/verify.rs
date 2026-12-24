@@ -599,6 +599,9 @@ const USAGE_LIMIT_MARKERS: [&str; 6] = [
     "quota exceeded",
 ];
 
+/// How a step's error starts when the agent's account reached a usage limit.
+pub(super) const USAGE_LIMIT: &str = "the agent's account reached a usage limit";
+
 /// A failed step that stopped because the agent's account reached a usage
 /// limit, worded so the person knows it isn't the task: the agent's own
 /// message (e.g. when the limit resets), and what to do.
@@ -627,7 +630,7 @@ pub(super) fn usage_limit(stdout: &str, stderr: &str, message: Option<&str>) -> 
         .map(|m| format!(" ({m})"))
         .unwrap_or_default();
     Some(format!(
-        "the agent's account reached a usage limit{said} — this is not a problem with the task: \
+        "{USAGE_LIMIT}{said} — this is not a problem with the task: \
          continue later with `auto resume`, or use another agent (--brand / --fallback)"
     ))
 }

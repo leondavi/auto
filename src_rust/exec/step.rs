@@ -69,6 +69,14 @@ pub(super) fn cant_start(s: &StepReport) -> bool {
             .is_some_and(|e| e.starts_with(brands::CANT_START))
 }
 
+/// The step's agent's account reached a usage limit: every retry with
+/// that agent fails the same way until the limit resets.
+pub(super) fn out_of_usage(s: &StepReport) -> bool {
+    s.error
+        .as_deref()
+        .is_some_and(|e| e.starts_with(verify::USAGE_LIMIT))
+}
+
 /// The step never ran: its agent's CLI couldn't be started.
 pub(super) fn not_started(s: &StepReport) -> bool {
     s.exit_code.is_none()
