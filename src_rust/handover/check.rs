@@ -425,6 +425,10 @@ fn covers(repo: &Path, listed: &str, changed: &str, all: &[String]) -> bool {
         return false;
     }
     let l = l.strip_prefix(repo).map(Path::to_path_buf).unwrap_or(l);
+    // The repository itself names no file: listing it would cover them all.
+    if l.as_os_str().is_empty() {
+        return false;
+    }
     if f == l || l.ends_with(&f) {
         return true;
     }
@@ -533,5 +537,11 @@ mod tests {
         assert!(c("src/", "src/a/mod.rs"));
         assert!(c("docs/", "docs/x.md"));
         assert!(!c("doc/", "docs/x.md"));
+        // The repository itself, or `.`, names no file.
+        assert!(!c("/nonexistent-repo", "src/data.rs"));
+        assert!(!c("/nonexistent-repo/", "docs/x.md"));
+        assert!(!c("/nonexistent-repo/.", "docs/x.md"));
+        assert!(!c(".", "docs/x.md"));
+        assert!(!c("./", "docs/x.md"));
     }
 }

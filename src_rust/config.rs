@@ -565,12 +565,16 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
 ///    `auto.config.json` (a bare `flows/` folder is too common a name),
 /// 4. the nearest such ancestor of the executable (a repo checkout),
 /// 5. the per-user home `~/.auto` (installed copies; seeded on first use).
+///
+/// A relative `--home` or `$AUTO_HOME` is made absolute against the current
+/// folder: the home's folders (skills, say) are handed to agents, and
+/// Claude Code's permission rules only name absolute paths.
 pub fn resolve_home(explicit: Option<&Path>) -> PathBuf {
     if let Some(p) = explicit {
-        return p.to_path_buf();
+        return absolute(p);
     }
     if let Some(env) = std::env::var_os(HOME_ENV).filter(|v| !v.is_empty()) {
-        return PathBuf::from(env);
+        return absolute(Path::new(&env));
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     if let Some(found) = find_marked_ancestor(&cwd) {
@@ -583,6 +587,13 @@ pub fn resolve_home(explicit: Option<&Path>) -> PathBuf {
         return found;
     }
     user_home().unwrap_or(cwd)
+}
+
+/// `p` against the current folder, without `.` or `..` (not resolved on
+/// disk, so a symlinked home keeps the name it was given).
+fn absolute(p: &Path) -> PathBuf {
+    let joined = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    crate::compose::normalize(&joined)
 }
 
 pub(crate) fn find_marked_ancestor(start: &Path) -> Option<PathBuf> {
@@ -604,6 +615,16 @@ mod tests {
             parse_home_choice("C:\\Users\\me\\auto\r\n"),
             Some(HomeChoice::Folder(PathBuf::from("C:\\Users\\me\\auto")))
         );
+    }
+
+    #[test]
+    fn a_relative_home_is_made_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        let parent = cwd.parent().unwrap().to_path_buf();
+        assert_eq!(resolve_home(Some(Path::new(".."))), parent);
+        assert_eq!(resolve_home(Some(Path::new("./h/../x"))), cwd.join("x"));
+        let abs = cwd.join("given");
+        assert_eq!(resolve_home(Some(&abs)), abs);
     }
 
     #[test]

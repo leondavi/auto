@@ -369,7 +369,7 @@ pub fn detach(name: &str, log: Option<&str>, command: &[String]) -> Result<Strin
     Ok(format!(
         "### {name}\n- pid: {pid}\n- command: `{line}`\n- log: {log_rel}\n- status: `tail -n 5 {log_rel}`\n- stop: `{stop}`\n- expect: running\n- quiet_ok: 30m\n- done when: <how to tell it finished>\n- then: <what to do next>\n",
         pid = child.id(),
-        stop = if cfg!(windows) { format!("taskkill /PID {} /T", child.id()) } else { format!("kill -INT -{}", child.id()) },
+        stop = if cfg!(windows) { format!("taskkill /PID {} /T /F", child.id()) } else { format!("kill -INT -{}", child.id()) },
     ))
 }
 
@@ -391,10 +391,11 @@ pub fn mask(s: &str) -> String {
                 .any(|k| upper.contains(k))
             {
                 format!("{}=…", w.split('=').next().unwrap_or(""))
-            } else if ["sk-", "ghp_", "github_pat_", "AKIA", "AIza"]
-                .iter()
-                .any(|p| w.starts_with(p))
-                && w.len() > 16
+            } else if super::brief::jwt(w)
+                || (super::brief::TOKEN_PREFIXES
+                    .iter()
+                    .any(|(p, _)| w.starts_with(p))
+                    && w.len() > 16)
             {
                 format!("{}…", w.chars().take(4).collect::<String>())
             } else {
@@ -479,5 +480,13 @@ mod tests {
     fn masks_secrets_in_commands() {
         assert_eq!(mask("API_TOKEN=abc123 run"), "API_TOKEN=… run");
         assert_eq!(mask("curl -H ghp_abcdefghijklmnopqrstu"), "curl -H ghp_…");
+        assert_eq!(mask("push gho_abcdefghijklmnopqrstu"), "push gho_…");
+        assert_eq!(mask("glab glpat-abcdefghijklmnopqrst"), "glab glpa…");
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl";
+        assert_eq!(
+            mask(&format!("curl -H Bearer {jwt}")),
+            "curl -H Bearer eyJh…"
+        );
+        assert_eq!(mask("cargo test -p auto"), "cargo test -p auto");
     }
 }

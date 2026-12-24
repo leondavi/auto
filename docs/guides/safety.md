@@ -21,7 +21,7 @@ An agent can reach:
 - the folders of the files you point it at (`--path`);
 - the folders the flow lists in `dirs`, or that you add with `--dir`.
 
-auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh` and `~/.aws`, even if a flow asks for one. The work folder is never the filesystem root, your home folder (or above it) or a credentials folder: a flow whose `workdir` is one of them, or one run from your home folder without a `workdir`, stops before anything starts. `cd` into a project folder first. (A top-level work folder such as `/app` in a container is fine.)
+auto never gives an agent the filesystem root, a top-level folder, your home folder, or credential folders such as `~/.ssh`, `~/.aws` and the agent CLIs' own login and settings folders (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.copilot`), even if a flow asks for one. The work folder is never the filesystem root, your home folder (or above it) or a credentials folder: a flow whose `workdir` is one of them, or one run from your home folder without a `workdir`, stops before anything starts. `cd` into a project folder first. (A top-level work folder such as `/app` in a container is fine.)
 
 **Skill folders are read-only.** A skill's folder (its instructions and helper files) may be read but not changed: Claude Code is refused file edits there, and Codex gets no write access to it. Gemini and Copilot are told. A skill's folder isn't checked after the step: its own scripts may write caches there. A skill the work folder is in, or one inside the work folder, is left as part of the project.
 

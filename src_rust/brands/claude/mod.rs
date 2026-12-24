@@ -110,8 +110,10 @@ impl Brand for Claude {
         // A folder a rule can't name gets none: as a pattern it could match
         // other folders instead (`data[1]` matches `data1`), not itself.
         for dir in req.read_only_dirs.iter().filter(|d| nameable(d)) {
-            args.push("--disallowedTools".into());
-            args.push(format!("Edit({}/**)", rule_path(dir)));
+            for path in deny_paths(dir) {
+                args.push("--disallowedTools".into());
+                args.push(format!("Edit({}/**)", rule_path(&path)));
+            }
         }
         // Claude's patterns use the same glob style: Bash(python3 *check.py *).
         for pattern in &req.allow_commands {
@@ -282,6 +284,26 @@ fn rule_path(dir: &std::path::Path) -> String {
     }
 }
 
+/// The paths a read-only folder's deny rule names: as written and, when it
+/// differs, as resolved (`/tmp/x` is `/private/tmp/x` on macOS; a symlink
+/// leads elsewhere), so the rule holds whichever one Claude Code checks.
+fn deny_paths(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths = vec![dir.to_path_buf()];
+    if let Ok(real) = std::fs::canonicalize(dir) {
+        // Windows resolves to `\\?\C:\x`; rules name plain `C:\x`.
+        let text = real.display().to_string();
+        let real = match text.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with("UNC") => std::path::PathBuf::from(rest),
+            Some(_) => return paths,
+            None => real,
+        };
+        if nameable(&real) && real != dir {
+            paths.push(real);
+        }
+    }
+    paths
+}
+
 /// Can a permission rule name `dir`? Rules are gitignore-style patterns, so
 /// a folder named `data[1]` or `a*b` would be read as a pattern, not as
 /// itself. Escaping isn't relied on: such a folder is reported unenforced.
@@ -429,6 +451,39 @@ mod tests {
             Claude.read_only_gap(&PathBuf::from("/data/ref"), &req, &PathBuf::from("/w")),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_denied_by_its_written_and_its_real_path() {
+        let root = std::env::temp_dir().join(format!("auto-deny-{}", std::process::id()));
+        let (real, link) = (root.join("real"), root.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let req = AgentRequest {
+            read_only_dirs: vec![link.clone()],
+            ..Default::default()
+        };
+        let args = Claude.build(&req).args;
+        let denied: Vec<&String> = args
+            .windows(2)
+            .filter(|w| w[0] == "--disallowedTools")
+            .map(|w| &w[1])
+            .collect();
+        let rule = |p: &std::path::Path| format!("Edit({}/**)", rule_path(p));
+        let resolved = std::fs::canonicalize(&link).unwrap();
+        assert!(denied.contains(&&rule(&link)), "{denied:?}");
+        assert!(denied.contains(&&rule(&resolved)), "{denied:?}");
+        assert_eq!(denied.len(), 2, "{denied:?}");
+        // A folder that is already its real path gets one rule.
+        let resolved_req = AgentRequest {
+            read_only_dirs: vec![resolved],
+            ..Default::default()
+        };
+        let args = Claude.build(&resolved_req).args;
+        assert_eq!(args.iter().filter(|a| a.starts_with("Edit(")).count(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
