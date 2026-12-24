@@ -2,6 +2,49 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## 0.5.3 (2026-12-24)
+
+Another review release. Eight reviewers went through auto (the run engine, chains and KAT, resume and run history, the agent CLIs, timers and notes, the command line, prompt overhead, and safety with the benchmark harnesses). About sixty findings came out of it. Each one was reproduced before it was fixed, every fix has a test, and the benchmarks were run again on this version.
+
+- **Safer by default.**
+  - auto never gives an agent the agent CLIs' own login and settings folders (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.copilot`, `~/.config/github-copilot`) or other credential stores (`~/.cargo`, `~/.config/op`, `~/.local/share/keyrings`, `.netrc`, `.git-credentials`), even if a flow asks for them. An agent with write access to `~/.claude` could add hooks that run in every later session.
+  - Claude Code's read-only folders are protected under their real path too, so `/tmp` on macOS and symlinked folders stay read-only. A relative `--home` now gets read-only rules that actually match.
+  - Handover: listing the repository itself under "Changed files" no longer passes the "work saved" check. The secret check knows more GitHub, GitLab and Slack token shapes, JWTs, and `token: value` lines. The stop command printed on Windows force-stops the job.
+- **Retries and resumes waste less.**
+  - When a long check fails, the retry is pointed at the real first error, with the 10 lines after it. Before, it could land on `Compiling thiserror` or a passing test with "error" in its name.
+  - A sequential flow's retry starts at the step that failed, or runs only the last step when only the check failed. Before, every step ran again.
+  - `auto resume --continue` reopens conversations that the cost cap or a note stopped. It sends only what went wrong and your `--note`, not the whole task again.
+  - An agent that hit its account's usage limit hands over to the fallback agent at once instead of retrying.
+  - Resumes keep the notes you added to the earlier run. `--recheck` no longer marks units no agent worked on as done. A unit that just finished is saved at once, so Ctrl+C can't lose it and make you pay for it twice.
+  - `auto runs` agrees with `auto resume` about which runs can be resumed.
+- **Chains and KAT findings.**
+  - The quote check no longer accepts part of a word: `WINDOW=6` doesn't match a file that says `WINDOW=60`. It now finds quotes of wrapped comments copied without their `#` or `//`, and code quotes whose `\t` or `\n` JSON turned into real tabs or line breaks.
+  - A link with `"session": "continue"` isn't sent again what its conversation already holds: the large-file list, the shell rules, the notes explanation, notes it already had, and the whole findings packet. It gets only what auto's check changed.
+  - The next agent is told, right above the claims, to open each quoted line before acting on it. Claims the check demoted are kept ahead of the producer's own guesses when a packet is trimmed. `auto kat show` prints exactly what the next link receives.
+  - The large-files hint lists only large targets when you pass files, and never binaries or gitignored files.
+- **Agent CLIs.**
+  - Token counts for Claude Code include its subagents. They were missing, so totals were up to 40% short (cost was always right). A step that continues a conversation counts only the tokens it added.
+  - When background work makes Claude take another turn, auto reads the whole reply, so an `AUTO_FAILED` line or a findings block in an earlier turn isn't missed.
+  - A flow's `extra_args` and the arguments after `--` go only to the flow's own agent, so a fallback such as Gemini no longer fails on a Claude-only flag like `--effort`.
+  - `auto handover --source claude:<id>` gets its handover skill into the resumed conversation. Before, Claude kept the conversation's original system prompt and dropped it.
+  - Claude output from `--verbose` (a JSON array) is read correctly.
+  - Runs whose output is piped or read by a script no longer stream, so cost, errors and refused tools are reported for them too.
+- **The command line catches more mistakes.**
+  - `--dry-run` previews `--each` and `--batch` runs the way they'll really run: how many agents, the first one's own prompt and checks, and the same refusals. `--dry-run --json` shows the exact prompt sent.
+  - auto warns when a prompt written for one file would run over many without `--each`. Long target lists in a prompt stop at 50 names, with the rest in `$AUTO_TARGETS_FILE`.
+  - Typos are named with a "did you mean": a misspelt `--var`, an unknown key in `auto.config.json`, a wrong key in a chain link (which says which link).
+  - `auto show` and `--dry-run` warn about a flow that can edit files but has nothing to check its work. `auto new` adds `"must_edit": true`.
+  - `auto compare` respects `--max-cost` and the flow's `max_cost`, and has `--dry-run`. New: `auto scan --json`, and `auto runs --tag/--flow`.
+  - `--json` output is compact when a program reads it and indented in a terminal. The keys are unchanged, so agents spend fewer tokens on the same data.
+  - `auto guide` links point at this version's docs on GitHub, so they work from an installed binary.
+- **Timers.**
+  - Small spends read "$0.0046 of $2", not "$0.00 of $2", in the terminal and the dashboard. A spend is marked "(partial)" only when an agent ran without reporting its cost.
+  - A timer whose last run fails at its cost cap says it ended on the cap. Pausing during an `--if` check no longer counts the tick twice. Upgrading auto on Linux while a timer runs no longer breaks it.
+  - A timer with `--if` whose runs end up far apart uses the hour-long prompt cache.
+  - Starting a timer with `--json` prints its short summary, and `auto timer wait --json` doesn't repeat the newest run.
+  - The agents' limit of 10 notes is counted under the notes lock.
+- **Benchmarks.** The automation harness retries a refused chain resume with `--as-is` again. The KAT "stale" arms now really test findings that went stale. The timers harness no longer counts cache reads twice. Every harness finds transcripts under `$CLAUDE_CONFIG_DIR`. The prose investigators reply in one line after writing `findings.md`. The [benchmarks](docs/benchmarks/README.md) were run again on 0.5.3.
+
 ## 0.5.2 (2026-12-24)
 
 A review release. Seven reviews went through auto (the run engine, chains and KAT, run history, the agent CLIs, the dashboard and timers, the command line, and portability), and every confirmed finding is fixed here, with a test. Also: a friendlier `auto ui`, and clearer guidance for agents, tested on a fresh agent using auto.

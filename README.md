@@ -24,7 +24,9 @@
 
 <p align="center">Works with Claude Code, GitHub Copilot, Gemini, Codex or any other agent CLI, with your own sign-in.</p>
 
-An agent is great at one task in one conversation. It struggles when the job is sixty files long, has to pass the tests before it counts, or needs doing again every fifteen minutes. With auto you write the job down once, as a **flow**. auto then runs it on as many files as you like, checks every result with your own tests, retries what fails, and when something breaks, it tells you plainly and picks up from there.
+You've probably seen it happen. You ask an agent to fix "all of them". It does the first six carefully, skims the rest, and says it's done. Nobody ran the tests on file forty. Or the job is small but keeps coming back, every morning or every fifteen minutes, and you're the one who remembers to ask.
+
+An agent is great at one task in one conversation. auto is for everything around that. You write the job down once, as a **flow**. auto then runs it on as many files as you like, each with a fresh agent. Your own tests decide whether each result counts, not the agent's word. What fails gets retried with the failure in hand, and when something truly breaks, auto tells you plainly and picks up where it stopped, without paying again for what already worked.
 
 ## What it looks like
 
@@ -151,6 +153,12 @@ A flow isn't locked into auto. `auto export --to claude` turns your flows into C
 
 See [Flows inside your agents](docs/guides/flows-inside-agents.md) and [Automation and CI](docs/guides/automation-and-ci.md#github-actions).
 
+## Is it for you?
+
+auto earns its keep when the work is **big** (many files, or several steps that hand over to each other), **must be right** (a test or a script can say whether it worked), or **repeats** (every morning, every fifteen minutes, every pull request).
+
+It isn't worth it for a quick one-off. One agent fixing one small bug is cheaper and just as good, and our [benchmarks](#benchmarks) say so. auto adds checks and structure, not smarts.
+
 ## Get started
 
 **1. Install auto.**
@@ -203,7 +211,8 @@ More in [Creating flows](docs/guides/creating-flows.md) and the [architecture ov
 ## Safe by default
 
 - **Preview first:** `--dry-run` shows the exact prompt and command, and runs nothing.
-- **Only what it needs:** the folders, tools and commands you allow, never your home folder or `~/.ssh`.
+- **Only what it needs:** the folders, tools and commands you allow. Never your home folder, `~/.ssh`, or the agent CLIs' own logins and settings, even if a flow asks.
+- **Nothing leaves through auto:** auto makes no network calls and has no telemetry. Your prompts go only to the agent CLI you already use, with your own sign-in.
 - **Limits you set:** `--max-cost` caps spending, and `--timeout` stops a stuck agent.
 
 More in [Safety and permissions](docs/guides/safety.md).
@@ -230,7 +239,7 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 | **Small files go faster in groups** | `--batch 10` on 40 config files costs 57% less than one agent per file, and finishes in a third of the time. |
 | **A small job is still cheapest alone** | One agent fixes a small bug for $0.077. auto adds checks, not smarts, so skip it for quick one-offs. |
 
-New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a repeated check to a timer cut the main agent's turns from 17–31 to 7–9, and was the cheapest way mid-session. Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest.
+New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a repeated check to a timer cut the main agent's turns from 17–31 to 6–9, and was the cheapest way mid-session. Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest.
 
 Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
