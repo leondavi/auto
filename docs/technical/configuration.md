@@ -21,7 +21,7 @@ auto looks for its **home** in this order:
 
 ## `auto.config.json`
 
-Every field is optional; missing fields use the defaults below. Edit it in the UI (**Settings**), with `auto config set`, or by hand.
+Every field is optional; missing fields use the defaults below. Edit it in the UI (**Settings**), with `auto config set`, or by hand. A key auto doesn't know (at the top level or in `brands.<id>`) is ignored, and every command warns about it with the nearest known key (`"default_brnad" (did you mean "default_brand"?)`).
 
 ```json
 {

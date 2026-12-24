@@ -222,6 +222,10 @@ fn dispatch(mut cli: Cli) -> Result<()> {
         term::warn(&format!(
             "{err:#} — using defaults until it is fixed or reset"
         ));
+    } else if let Ok(text) = std::fs::read_to_string(ws.config_path()) {
+        for w in config::key_warnings(&text) {
+            term::warn(&w);
+        }
     }
     // The personal home (~/.auto, with starter flows) is created only by
     // commands a person uses to get going; read-only and agent-facing

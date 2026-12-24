@@ -233,6 +233,54 @@ impl Config {
     }
 }
 
+/// Every top-level key of `auto.config.json` (aliases included).
+const CONFIG_KEYS: &[&str] = &[
+    "flows_dirs",
+    "flows_dir",
+    "prompts_dirs",
+    "prompts_dir",
+    "skills_dirs",
+    "skills_dir",
+    "default_brand",
+    "autonomy",
+    "brands",
+    "custom_brands",
+    "mouse",
+    "include_user_home",
+];
+
+/// Every key of one `brands.<id>` entry.
+const BRAND_KEYS: &[&str] = &["binary", "model", "extra_args"];
+
+/// One warning per key of the config file `text` that auto doesn't know,
+/// with the nearest known key, as flows get: a misspelt `"default_brnad"`
+/// would otherwise be ignored without a word.
+pub fn key_warnings(text: &str) -> Vec<String> {
+    let Ok(serde_json::Value::Object(doc)) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let warn = |key: &str, shown: &str, known: &[&str]| {
+        let hint = crate::catalog::closest(key, known)
+            .map(|near| format!(" (did you mean \"{near}\"?)"))
+            .unwrap_or_default();
+        format!("{CONFIG_FILE} has a key auto doesn't know, \"{shown}\"{hint}: it is ignored")
+    };
+    let mut out: Vec<String> = doc
+        .keys()
+        .filter(|k| !CONFIG_KEYS.contains(&k.as_str()))
+        .map(|k| warn(k, k, CONFIG_KEYS))
+        .collect();
+    if let Some(serde_json::Value::Object(brands)) = doc.get("brands") {
+        for (id, settings) in brands {
+            let Some(settings) = settings.as_object() else { continue };
+            for k in settings.keys().filter(|k| !BRAND_KEYS.contains(&k.as_str())) {
+                out.push(warn(k, &format!("brands.{id}.{k}"), BRAND_KEYS));
+            }
+        }
+    }
+    out
+}
+
 /// A loaded configuration together with the home directory it belongs to.
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -604,6 +652,20 @@ mod tests {
             parse_home_choice("C:\\Users\\me\\auto\r\n"),
             Some(HomeChoice::Folder(PathBuf::from("C:\\Users\\me\\auto")))
         );
+    }
+
+    #[test]
+    fn unknown_config_keys_are_named_with_the_nearest_one() {
+        let w = key_warnings(
+            r#"{"default_brnad":"gemini","flows_dir":"x","brands":{"claude":{"modle":"opus","model":"x"}}}"#,
+        );
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[0].contains(r#""default_brnad" (did you mean "default_brand"?)"#), "{w:?}");
+        assert!(w[1].contains(r#""brands.claude.modle" (did you mean "model"?)"#), "{w:?}");
+        // Every key auto writes itself is known.
+        let saved = serde_json::to_string(&Config::default()).unwrap();
+        assert!(key_warnings(&saved).is_empty());
+        assert!(key_warnings("not json").is_empty());
     }
 
     #[test]
