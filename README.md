@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.2"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.3"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.2"><b>Download v0.5.2</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.3"><b>Download v0.5.3</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -26,7 +26,7 @@
 
 You've probably seen it happen. You ask an agent to fix "all of them". It does the first six carefully, skims the rest, and says it's done. Nobody ran the tests on file forty. Or the job is small but keeps coming back, every morning or every fifteen minutes, and you're the one who remembers to ask.
 
-An agent is great at one task in one conversation. auto is for everything around that. You write the job down once, as a **flow**. auto then runs it on as many files as you like, each with a fresh agent. Your own tests decide whether each result counts, not the agent's word. What fails gets retried with the failure in hand, and when something truly breaks, auto tells you plainly and picks up where it stopped, without paying again for what already worked.
+An agent is great at one task in one conversation. auto is for everything around that. You write the job down once, as a **flow**. auto then runs it on as many files as you like, with a fresh agent for each file or each small batch. Your own tests decide whether each result counts, not the agent's word. What fails gets retried with the failure in hand, and when something truly breaks, auto tells you plainly and picks up where it stopped, without paying again for what already worked.
 
 ## What it looks like
 
@@ -141,7 +141,7 @@ A timer always has a count, a lifetime (at most 24 hours), one cost cap for all 
 A flow isn't locked into auto. `auto export --to claude` turns your flows into Claude Code slash commands (Copilot, Gemini and Codex too), and one step runs a flow in GitHub Actions:
 
 ```yaml
-- uses: leondavi/auto@v0.5.2
+- uses: leondavi/auto@v0.5.3
   with:
     flow: unittest_to_pytest
     each: true
@@ -244,14 +244,14 @@ New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a
 
 Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
-## What's new in 0.5.2
+## What's new in 0.5.3
 
-A review release: every confirmed finding from seven reviews of auto is fixed, with tests.
+Eight reviews went through auto, and every finding they reproduced is fixed, with a test. The benchmarks ran again on the result.
 
-- **[A friendlier `auto ui`](CHANGELOG.md#052-2026-12-24):** a welcome with one key for each next step, a key bar that shows only what works now, each flow's last result, and layouts from narrow terminals to wide.
-- **[Agents are guided better](CHANGELOG.md#052-2026-12-24):** a "pick the part" table and the mistakes agents actually made, in `auto guide` and `auto teach`; `auto runs` lists run ids; every `--json` error is one JSON object.
-- **[Cost caps hold](CHANGELOG.md#052-2026-12-24):** a timed-out Claude step counts against `--max-cost`, and each chain link keeps its own cap.
-- **[Fixes](CHANGELOG.md#052-2026-12-24):** fallback agents no longer get the main agent's model, agents stop when the terminal closes, a chain's `--check` judges what the last link produced, and installers verify checksums.
+- **[Safer by default](CHANGELOG.md#053-2026-12-24):** the agent CLIs' own logins and settings (`~/.claude`, `~/.codex`, …) are never shared with an agent, and read-only folders hold under their real path.
+- **[Retries and resumes waste less](CHANGELOG.md#053-2026-12-24):** a retry sees the real first error and starts at the step that failed; `auto resume --continue` reopens the conversation and sends only what went wrong.
+- **[Sharper findings](CHANGELOG.md#053-2026-12-24):** KAT quotes must match whole words, and a link that continues a conversation isn't sent what it already holds.
+- **[Fewer surprises](CHANGELOG.md#053-2026-12-24):** `--dry-run` previews `--each` runs as they'll really run, typos get a "did you mean", and Claude's subagent tokens are counted.
 
 Timers arrived in [0.5.0](CHANGELOG.md#050-2026-12-22): `auto <flow> --every 15m --times 8 --max-cost 2` runs a flow again and again, within a count, a lifetime and one cost cap, approved once.
 
