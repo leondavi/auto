@@ -159,7 +159,11 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
                 // Only for one-step flows: the retry's first step goes back
                 // into that conversation, and with several steps the
                 // conversation is the last step's, not the first's.
-                .map(|c| (c, false))
+                // A resumed unit's conversation already holds the task: like
+                // a retry, it is sent only what went wrong (a chain link that
+                // continues the previous link's conversation has no
+                // `previous`, and gets its own prompt).
+                .map(|c| (c, spec.previous.is_some()))
                 .or_else(|| {
                     (plan.steps.len() == 1)
                         .then(|| retry_session(attempts.last(), brand.as_ref(), plan.retry_fresh))

@@ -8,6 +8,7 @@ mod access;
 mod checks;
 mod plan;
 mod read_only;
+mod resumed;
 mod runs;
 mod sessions;
 

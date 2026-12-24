@@ -483,7 +483,9 @@ fn dry_run(
         term::section("added to the prompt (first attempt)", text);
     }
     if let Some((brand, id)) = &first.spec.conversation {
-        term::dim(&format!("continues {brand} conversation {id}"));
+        term::dim(&format!(
+            "continues {brand} conversation {id}: only the text above is sent (the conversation already holds the task)"
+        ));
     }
     if matches!(first.before, Before::NotStarted) && work.redo.len() == 1 {
         term::dim("this unit never started, so it runs as it would have");
