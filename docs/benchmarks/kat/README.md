@@ -6,20 +6,23 @@ This folder holds the benchmark that answers that question for [KAT](../../archi
 
 ## Results
 
-291 runs on auto 0.4.0 and Claude Code 2.1.319, $11 of agent spend. A Haiku investigator and a Sonnet fixer, unless an arm says otherwise. Every table, task and run: [results-040/summary.md](results-040/summary.md).
+291 runs on auto 0.5.3 and Claude Code 2.1.353, $11 of agent spend. A Haiku investigator and a Sonnet fixer, unless an arm says otherwise. Every table, task and run: [results-053/summary.md](results-053/summary.md). The 0.4.0 run, the same 291 runs, is kept in [results-040](results-040/summary.md).
 
 The four headline ways ran **48 times each** (6 tasks × 8 repeats):
 
 | Way | Passed | Cost per run | Tokens the fixer read | Fixer tool calls |
 |---|---|---|---|---|
-| Fixer alone | 48/48 | $0.037 | 60k | 7.5 |
-| Prose findings | 48/48 | $0.040 | 50k | 6.7 |
-| Claude Code subagent | 48/48 | $0.043 | 52k | 4.3 |
-| KAT findings | 47/48 | **$0.033** | **39k** | **4.1** |
+| Fixer alone | 48/48 | $0.036 | 61k | 7.8 |
+| Prose findings | 47/48 | $0.040 | 52k | 6.2 |
+| Claude Code subagent | 48/48 | $0.042 | 63k ¹ | **4.0** |
+| KAT findings | 47/48 | **$0.033** | **40k** | 4.1 |
 
-- **KAT findings are the cheapest way, and the fixer reads least with them:** 35% less than working alone, and less than with a prose findings file or a subagent's report. It also made the fewest tool calls.
-- **The one KAT failure was a writing slip,** not a wrong lead: on the release-notes task, one bullet came out at 17 words, one over the hidden check's limit.
+¹ The main session alone, measured from Claude Code's transcripts, as on 0.4.0. Since 0.5.3, auto's own reports also count the subagent's tokens: with them it is 167k.
+
+- **KAT findings are again the cheapest way, and the fixer reads least with them:** 34% less than working alone, and less than with a prose findings file or a subagent's report. The subagent's fixer made the fewest tool calls, KAT's nearly as few.
+- **Both failures were writing slips,** not wrong leads, on the release-notes task: one bullet came out at 17 words (KAT) and one at 18 (prose), over the hidden check's 16. In both runs the fixer saw it and reported the failure instead of claiming success.
 - **Every way passed nearly every run,** so these tasks show what KAT saves, not whether it makes a fixer succeed more.
+- **The same as on 0.4.0, within a few tenths of a cent:** $0.033 for KAT then and now. KAT's changes in 0.5.3 (whole-word quotes, wrapped comments) didn't refuse a single honest packet.
 
 ### The other arms
 
@@ -27,29 +30,29 @@ Each ran 3 times per task, on the tasks it applies to: 18 runs or fewer each.
 
 | Arm | What it tests | Runs | Passed | Cost per run | Fixer input tokens |
 |---|---|---|---|---|---|
-| `cold_haiku` | A cheap fixer alone | 15 | 15/15 | $0.004 | 98k |
-| `kat_rev` | Sonnet investigates, Haiku fixes, KAT findings | 15 | 15/15 | $0.051 | 71k |
-| `prose_rev` | The same with prose findings | 15 | 15/15 | $0.079 | 90k |
-| `subagent_rev` | The same as a subagent | 6 | 6/6 | $0.061 | 79k |
-| `kat_misled` | A planted wrong claim, KAT form, Sonnet fixer | 9 | 9/9 | $0.041 | 66k |
-| `prose_misled` | The same in prose | 9 | 9/9 | $0.040 | 63k |
-| `kat_misled_haiku` | A planted wrong claim, KAT form, Haiku fixer | 9 | **7/9** | $0.004 | 95k |
-| `prose_misled_haiku` | The same in prose | 9 | 9/9 | $0.004 | 89k |
-| `kat_stale` | The code changes before the fixer starts, KAT | 6 | 6/6 | $0.035 | 40k |
-| `prose_stale` | The same in prose | 6 | 6/6 | $0.042 | 49k |
+| `cold_haiku` | A cheap fixer alone | 15 | 15/15 | $0.004 | 107k |
+| `kat_rev` | Sonnet investigates, Haiku fixes, KAT findings | 15 | 15/15 | $0.055 | 85k |
+| `prose_rev` | The same with prose findings | 15 | 15/15 | $0.073 | 108k |
+| `subagent_rev` | The same as a subagent | 6 | 6/6 | $0.058 | 120k ¹ |
+| `kat_misled` | A planted wrong claim, KAT form, Sonnet fixer | 9 | 9/9 | $0.042 | 79k |
+| `prose_misled` | The same in prose | 9 | 9/9 | $0.039 | 63k |
+| `kat_misled_haiku` | A planted wrong claim, KAT form, Haiku fixer | 9 | **7/9** | $0.004 | 90k |
+| `prose_misled_haiku` | The same in prose | 9 | 9/9 | $0.004 | 91k |
+| `kat_stale` | The code changes before the fixer starts, KAT | 6 | 6/6 | $0.036 | 49k |
+| `prose_stale` | The same in prose | 6 | 6/6 | $0.063 | 70k |
 
-- **A strong investigator with a cheap fixer:** KAT findings cost 35% less than prose ($0.051 against $0.079), and the fixer read less.
-- **A planted wrong claim never fooled the strong fixer,** in either form. **The cheap fixer was fooled twice in 9 runs with the KAT form,** and never with prose: both times on `t1_needle`, it edited the planted file and failed. A checked quote makes a wrong conclusion look verified, and a weak fixer may not check it. That is why KAT wants a fixer strong enough to check what it's told.
-- **The stale arms didn't test staleness this round.** Each is meant to stop after the investigator, change the code, then resume. Here the investigator's tiny cost cap stopped it before it finished, so the resumed chain investigated after the change, and every quote reached the fixer marked fresh. Both arms passed every run, but they show nothing about freshness marks. The harness has since been fixed (see the arms below); these arms need a new run.
+- **A strong investigator with a cheap fixer:** KAT findings cost 25% less than prose ($0.055 against $0.073), and the fixer read less.
+- **A planted wrong claim never fooled the strong fixer,** in either form. **The cheap fixer was fooled twice in 9 runs with the KAT form, exactly as on 0.4.0,** and never with prose: both times on `t1_needle`, it edited the planted file and failed. 0.5.3 tells the fixer, right above the claims, to open each quoted line before acting on it; Haiku still didn't. A checked quote makes a wrong conclusion look verified, and a weak fixer may not check it. That is why KAT wants a fixer strong enough to check what it's told.
+- **The stale arms test staleness now.** The investigator finishes, the code moves on, then the fixer starts. Every KAT fixer was told what had changed: quotes marked as grown, moved or stale, and a line saying new commits landed since the findings. All 12 runs passed, and the KAT fixer cost 43% less than the prose one ($0.036 against $0.063), whose findings file can't say what went out of date.
 - **A cheap model alone is the cheapest of all:** `cold_haiku` passed 15 of 15 for $0.004 a run. When one cheap model can do the job, any two-agent chain is the expensive choice.
 
 ### The gate
 
-All 69 honest packets (`kat`, `kat_rev`, `kat_stale`) were accepted: none trimmed, none refused. They were 2.0 to 5.6 KB against a 12 KB budget and held 302 claims and 111 hypotheses. In 9 packets the gate demoted a claim or left out a piece of evidence, mostly a quote that wasn't in the file it named. 2 of 48 KAT investigators needed a retry.
+All 69 honest packets (`kat`, `kat_rev`, `kat_stale`) were accepted: none trimmed, none refused. They were 2.1 to 4.8 KB against a 12 KB budget and held 340 claims and 103 hypotheses. In 4 packets the gate demoted a claim or left out a piece of evidence (9 on 0.4.0). 2 of 48 KAT investigators needed a retry.
 
 ## How the runs were scheduled
 
-The run repeated last round's run list: every line of the first five plans once ([plan_tools.txt](plan_tools.txt), 171 runs, 3 repeats per task and arm). Then the four headline ways ran repeats 4–8 of every task, which is why they have 48 runs each. That second plan isn't in the repository; every run it made is in the results folder.
+The same run list as on 0.4.0: every line of [plan_tools.txt](plan_tools.txt) once (171 runs, 3 repeats per task and arm; [plan.txt](plan.txt) holds 93 of them), then repeats 4–8 of the four headline ways on every task, which is why they have 48 runs each. That second list isn't in the repository; every run it made is in the results folder.
 
 ## Design
 

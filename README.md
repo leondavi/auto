@@ -219,7 +219,7 @@ More in [Safety and permissions](docs/guides/safety.md).
 
 ## Benchmarks
 
-We measure where auto helps and where it doesn't, on real tasks graded by a hidden check, and publish every run. All runs are on auto 0.4.0 with Claude Code, and every way of working gets the same narrow tools.
+We measure where auto helps and where it doesn't, on real tasks graded by a hidden check, and publish every run, good and bad. The cost, findings, retry and recovery numbers were measured again on auto 0.5.3; the long-job and batch numbers are from 0.4.0. Every way of working gets the same narrow tools.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-longjobs-dark.svg">
@@ -228,16 +228,17 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
-  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.077, subagent $0.184, auto chain $0.190, auto with KAT $0.163, auto continuing the conversation $0.137. Handing off findings: fixer alone $0.037, prose findings $0.040, subagent $0.043, KAT findings $0.033." width="820">
+  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.076, subagent $0.185, auto chain $0.174, auto with KAT $0.167, auto continuing the conversation $0.138. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
 </picture>
 
 | | |
 |---|---|
 | **Long jobs stay focused** | The main agent holds about 25k tokens with auto, against 128k doing every part itself. It gets full marks in 19 of 20 runs against 6 of 20, for no more than subagents cost. |
-| **A follow-up keeps what it knows** | A fixer that continues the investigator's conversation costs $0.137 a fix, 28% less than a fresh agent. |
-| **Retries and resumes don't start over** | A retry in its own conversation costs 31% less than starting fresh, and `auto resume` costs about a fifth of a rerun. |
+| **A follow-up keeps what it knows** | A fixer that continues the investigator's conversation costs $0.138 a fix, 21% less than a fresh agent and 25% less than a subagent. |
+| **Retries and resumes don't start over** | A retry in its own conversation costs 23% less than starting fresh. `auto resume` costs a tenth of rerunning a broken batch and a fifth of restarting a broken chain. |
 | **Small files go faster in groups** | `--batch 10` on 40 config files costs 57% less than one agent per file, and finishes in a third of the time. |
-| **A small job is still cheapest alone** | One agent fixes a small bug for $0.077. auto adds checks, not smarts, so skip it for quick one-offs. |
+| **Checked findings save the next agent work** | With KAT findings the fixer reads 34% less than working alone, and the whole hand-off is the cheapest way, $0.033 a run. |
+| **A small job is still cheapest alone** | One agent fixes a small bug for $0.076. auto adds checks, not smarts, so skip it for quick one-offs. |
 
 New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a repeated check to a timer cut the main agent's turns from 17–31 to 6–9, and was the cheapest way mid-session. Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest.
 

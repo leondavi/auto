@@ -61,24 +61,24 @@ The break's own cost and time are listed apart: every arm pays it once, before r
 
 ## Results
 
-10 breaks per task and 4 recoveries from each: 20 breaks and 80 recoveries, on auto 0.4.0 and Claude Code 2.1.319, every agent Haiku 5.5 at low effort. Every table and run: [results-040/summary.md](results-040/summary.md).
+10 breaks per task and 4 recoveries from each: 20 breaks and 80 recoveries, on auto 0.5.3 and Claude Code 2.1.353, every agent Haiku 5.5 at low effort. Every table and run: [results-053/summary.md](results-053/summary.md). The 0.4.0 run is kept in [results-040](results-040/summary.md).
 
 | Task | Recovery | All pass | Cost | Wall | Agents | Turns |
 |---|---|---|---|---|---|---|
-| Batch of 12 files, stopped by its cost cap | `auto resume` | 10/10 | $0.003 | **9 s** | 2 | 6.7 |
-| | Run the batch again with auto | 10/10 | $0.017 | 29 s | 12 | 40 |
-| | A plain session redoes it | 10/10 | $0.007 | 33 s | 1 | 5.2 |
-| | A plain session told what failed | 10/10 | **$0.002** | 13 s | 1 | 3.9 |
-| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.003** | 18 s | 1 | 5.3 |
-| | Restart the chain | 10/10 | $0.016 | 84 s | 3.2 | 18.4 |
-| | A plain session redoes it | 10/10 | $0.007 | 39 s | 1 | 10.5 |
-| | A plain session told what failed | 10/10 | **$0.003** | **17 s** | 1 | 6.1 |
+| Batch of 12 files, stopped by its cost cap | `auto resume` | 9/10 | $0.0015 | **6 s** | 1.2 | 3.6 |
+| | Run the batch again with auto | 10/10 | $0.015 | 20 s | 12 | 37.9 |
+| | A plain session redoes it | 10/10 | $0.006 | 25 s | 1 | 5.1 |
+| | A plain session told what failed | 9/10 | **$0.0014** | 7 s | 1 | 3.5 |
+| Three-link chain, broken at its last link | `auto resume` | 10/10 | **$0.002** | **10 s** | 1 | 4 |
+| | Restart the chain | 10/10 | $0.011 | 54 s | 3.1 | 15.7 |
+| | A plain session redoes it | 10/10 | $0.005 | 18 s | 1 | 7.1 |
+| | A plain session told what failed | 10/10 | $0.004 | 15 s | 1 | 6.9 |
 
-- **Every recovery passed, 80 of 80.** Nothing the agents did was wrong, so every way could finish the job.
-- **`auto resume` costs about a fifth of starting over with auto.** On the batch it kept 9 to 11 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
-- **It is cheaper than an agent redoing the work**, on both tasks, and the fastest way back on the batch. A plain session told exactly what failed is as cheap or a touch cheaper, but someone has to tell it, and what it's told is what auto's report says.
-- **Every chain resume needed `--as-is`** (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on.
-- **One break was made twice.** Rep 11's first chain break failed at the wrong link, not the last one. As the procedure below says, it was set aside and the rep was broken again; its four recoveries ran on the new break.
+- **`auto resume` costs a tenth of running the batch again, and a fifth of restarting the chain.** On the batch it kept 9 to 11 finished files and ran only the rest; on the chain it reused the first two links at no cost, and the resumed link got the earlier KAT findings again, every quote re-checked and marked fresh.
+- **It is cheaper than an agent redoing the work** on both tasks, and the fastest way back on both. On the chain it is now cheaper than a plain session told what failed ($0.002 against $0.004); on the batch the two cost the same, but someone has to tell the session, and what it's told is what auto's report says.
+- **Cheaper than on 0.4.0.** A resume cost $0.003 on both tasks then, and the chain resume took 18 s. Claude Code changed too (2.1.319 then, 2.1.353 now), and every arm got a little cheaper, so this run doesn't say how much of the saving is auto's.
+- **One rep failed in both arms that keep the broken run's work** (`resume` and `session_told`, rep 9 of the batch). Its break had converted two files with wrong values that passed the shape validator, so they counted as done, and both arms kept them. The arms that start over passed. A resume trusts the check that passed the work, so a check that only looks at the shape lets a wrong value through.
+- **Every chain resume needed `--as-is`** (10 of 10): the verifier writes its report before it fails, so the handed-over folder has changed, and auto asks before going on. The harness's retry with `--as-is` had stopped working with 0.5.2's JSON errors; it is fixed in 0.5.3.
 
 ## How the runs were scheduled
 
@@ -86,7 +86,7 @@ The run repeated last round's run list, [plan.txt](plan.txt): reps 2 to 11, ever
 
 ## What this benchmark can't tell
 
-- **Two failure modes.** A spending cap and an outage leave nothing the agent did wrong. When a recovery also has to correct the agent's work, a resume's units start from that work, and the comparison may differ.
+- **Two failure modes.** A spending cap and an outage are meant to leave nothing the agent did wrong (rep 9 above shows a weak check can still let a wrong file through). When a recovery also has to correct the agent's work, a resume's units start from that work, and the comparison may differ.
 - **Small jobs.** 12 files and a three-link chain on a small package. The saving from keeping finished work grows with the work kept; these sizes show the direction, not the scale.
 - **One model.** Only Claude Code was signed in on the benchmark machine.
 - **The told session is told what auto's report says.** Without auto, a person would have to find out which files were done; that work is not measured.

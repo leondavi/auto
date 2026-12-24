@@ -16,19 +16,20 @@ CHARTS = [
     {
         "file": "benchmark-cost",
         "title": "Cost per run",
+        "measured": "auto 0.5.3 and Claude Code 2.1.353",
         "lede": "Mean agent spend per run, every run graded by a hidden check. Lower is better.",
         "unit": "usd",
         "panels": [
             {
                 "title": "Bug fixes",
-                "sub": "Six bug fixes · Opus 5.5 at low effort · 240 runs",
-                "rows": [("One agent", 0.077), ("Subagent", 0.184), ("auto chain", 0.190), ("auto + KAT", 0.163), ("auto, continued", 0.137)],
+                "sub": "Six bug fixes · Opus 5.5 at low effort · 90 runs",
+                "rows": [("One agent", 0.076), ("Subagent", 0.185), ("auto chain", 0.174), ("auto + KAT", 0.167), ("auto, continued", 0.138)],
                 "auto": ["auto chain", "auto + KAT", "auto, continued"],
             },
             {
                 "title": "Handing off findings",
                 "sub": "Investigate, then fix · Haiku and Sonnet · 192 runs",
-                "rows": [("Fixer alone", 0.037), ("Prose findings", 0.040), ("Subagent", 0.043), ("KAT findings", 0.033)],
+                "rows": [("Fixer alone", 0.036), ("Prose findings", 0.040), ("Subagent", 0.042), ("KAT findings", 0.033)],
                 "auto": ["KAT findings"],
             },
         ],
@@ -36,6 +37,7 @@ CHARTS = [
     {
         "file": "benchmark-longjobs",
         "title": "Main agent's peak context on a long job",
+        "measured": "auto 0.4.0 and Claude Code 2.1.319",
         "lede": "The most the agent in charge ever held at once, mean of 10 runs. Lower is better.",
         "unit": "tokens",
         "panels": [
@@ -118,7 +120,7 @@ def draw(chart, theme):
             fill = t["title"] if best else t["muted"]
             out.append(f'<text x="{axis + v * scale + 10:.1f}" y="{y + h / 2 + 4.5:.1f}" font-size="12.5"{weight} '
                        f'fill="{fill}">{fmt(v)}</text>')
-    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. Measured on auto 0.4.0 and Claude Code 2.1.319. '
+    out.append(f'<text x="28" y="{height - 18}" font-size="12" fill="{t["muted"]}">auto\'s ways in colour. Measured on {chart["measured"]}. '
                f'Each panel has its own scale.</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
