@@ -212,7 +212,7 @@ pub struct Flow {
     pub kat: Option<crate::kat::KatSpec>,
     /// A chain: run these flows one after another instead of prompts, each
     /// working on what the previous one handed over (see `chain.rs`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "links_from_list")]
     pub chain: Vec<LinkRef>,
 
     /// Where this flow was loaded from (not serialized).
@@ -368,6 +368,66 @@ pub enum LinkSession {
     Continue,
 }
 
+/// Every key a chain link object may have (aliases included).
+const LINK_KEYS: &[&str] = &[
+    "flow",
+    "check",
+    "vars",
+    "brand",
+    "model",
+    "dirs",
+    "add_dirs",
+    "include_directories",
+    "kat",
+    "session",
+];
+
+/// `chain`, link by link, so a mistake names its link and key ("chain
+/// link 2: unknown key \"chek\" (did you mean \"check\"?)") instead of
+/// serde's "did not match any variant of untagged enum LinkRef".
+fn links_from_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<LinkRef>, D::Error> {
+    let list = Vec::<serde_json::Value>::deserialize(d)?;
+    list.into_iter()
+        .enumerate()
+        .map(|(i, v)| link_from_value(i + 1, v).map_err(serde::de::Error::custom))
+        .collect()
+}
+
+fn link_from_value(n: usize, v: serde_json::Value) -> Result<LinkRef, String> {
+    use serde_json::Value;
+    let map = match v {
+        Value::String(name) => return Ok(LinkRef::Named(name)),
+        Value::Object(map) => map,
+        other => {
+            return Err(format!(
+                "chain link {n} must be a flow name or an object with \"flow\", not {other}"
+            ))
+        }
+    };
+    if let Some(k) = map.keys().find(|k| !LINK_KEYS.contains(&k.as_str())) {
+        let hint = super::closest(k, LINK_KEYS)
+            .map(|near| format!(" (did you mean \"{near}\"?)"))
+            .unwrap_or_default();
+        return Err(format!("chain link {n}: unknown key \"{k}\"{hint}"));
+    }
+    serde_json::from_value::<LinkSpec>(Value::Object(map.clone()))
+        .map(LinkRef::Full)
+        .map_err(|e| {
+            // serde names no field for a wrong type: find the key that
+            // fails on its own.
+            let alone = |k: &String| {
+                let mut one = serde_json::Map::new();
+                one.insert("flow".into(), Value::String("x".into()));
+                one.insert(k.clone(), map[k].clone());
+                serde_json::from_value::<LinkSpec>(Value::Object(one)).is_err()
+            };
+            match map.keys().find(|k| alone(k)) {
+                Some(k) => format!("chain link {n}, \"{k}\": {e}"),
+                None => format!("chain link {n}: {e}"),
+            }
+        })
+}
+
 impl LinkRef {
     /// The link as a full spec (a bare name has no options).
     pub fn spec(&self) -> LinkSpec {
@@ -470,5 +530,27 @@ mod tests {
         assert!(flow.vars[0].required);
         assert_eq!(flow.vars[1].description, "shorthand");
         assert_eq!(flow.vars[2].default.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_bad_chain_link_names_its_place_and_key() {
+        let err = |chain: &str| {
+            serde_json::from_str::<Flow>(&format!(r#"{{"chain":{chain}}}"#))
+                .unwrap_err()
+                .to_string()
+        };
+        let e = err(r#"["a",{"flow":"b","chek":"true"}]"#);
+        assert!(e.contains(r#"chain link 2: unknown key "chek" (did you mean "check"?)"#), "{e}");
+        let e = err(r#"["a",{"flow":"b","session":"later"}]"#);
+        assert!(e.contains(r#"chain link 2, "session""#), "{e}");
+        assert!(err(r#"[{"check":"x"}]"#).contains("chain link 1: missing field `flow`"));
+        assert!(err(r#"["a",3]"#).contains("chain link 2 must be a flow name"));
+        // Good links still load, aliases included.
+        let flow: Flow = serde_json::from_str(
+            r#"{"chain":["a",{"flow":"b","add_dirs":["../logs"],"session":"continue"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(flow.chain[0], LinkRef::Named("a".into()));
+        assert_eq!(flow.chain[1].spec().session, Some(LinkSession::Continue));
     }
 }
