@@ -31,6 +31,42 @@ pub fn fallback_gaps(
     out
 }
 
+/// The warning for a run without `--each` or `--batch` whose flow names
+/// one target (`{{path}}`) though the run has several: the agent would be
+/// told to work on the first and given the whole list besides.
+pub fn one_target_warning(cat: &Catalog, flow: &Flow, plan: &Plan) -> Option<String> {
+    let [first, rest @ ..] = plan.targets.as_slice() else {
+        return None;
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    let prompts = crate::catalog::resolve_prompts(cat, flow).ok()?;
+    let place = compose::names_one_target(flow, &prompts)?;
+    Some(format!(
+        "{place} of {} names one file ({{{{path}}}}), but this run has {} targets: {{{{path}}}} is only the first ({}) — \
+         add --each to give each file its own agent",
+        flow.name,
+        plan.targets.len(),
+        first.display()
+    ))
+}
+
+/// "3 runs, one per file (--each)…": how a run with `--each` or `--batch`
+/// splits into units, shown above the first unit's plan.
+pub fn units_line(units: &[Vec<String>], batch: Option<u32>) -> String {
+    let how = match batch {
+        Some(n) => format!("of up to {n} files each (--batch {n})"),
+        None => "one per file (--each)".to_string(),
+    };
+    let runs = match units.len() {
+        1 => "1 run".to_string(),
+        n => format!("{n} runs"),
+    };
+    let first = units.first().map(|u| u.join(", ")).unwrap_or_default();
+    format!("{runs} {how}, each with its own agent and checks; the plan below is the first: {first}")
+}
+
 /// Print what would run without running it.
 pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
     let commands = command_lines(ws, plan)?;
@@ -54,8 +90,10 @@ pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
 
 /// `--dry-run --json`: the plan as data, so another launcher (an agent
 /// handing a step to its own subagent, a CI script) can use exactly what
-/// auto would send. `prompt` is the step's prompt as composed (everything
-/// the flow, its skills, variables, targets and any KAT findings add);
+/// auto would send. `prompt` is the step's prompt as auto sends it
+/// (everything the flow, its skills, variables, targets and any KAT
+/// findings add, and what it says about live notes when the agent gets
+/// them), the same text the plain `--dry-run` prints;
 /// `command` is how auto itself would start the agent; `checks` are the
 /// commands that must pass afterwards, placeholders filled in.
 pub fn dry_run_json(ws: &Workspace, plan: &Plan, checks: &[String]) -> Result<serde_json::Value> {
@@ -71,7 +109,7 @@ pub fn dry_run_json(ws: &Workspace, plan: &Plan, checks: &[String]) -> Result<se
             serde_json::json!({
                 "label": s.label,
                 "model": s.request.model,
-                "prompt": s.request.prompt,
+                "prompt": req.prompt,
                 "system": s.request.system,
                 "command": {
                     "program": inv.program,

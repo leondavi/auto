@@ -92,10 +92,7 @@ pub fn list_json(ws: &Workspace, what: ListWhat) -> Result<()> {
         .map(|i| serde_json::json!({ "path": i.path.display().to_string(), "message": i.message }))
         .collect();
     out.insert("issues".into(), serde_json::Value::Array(issues));
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&serde_json::Value::Object(out))?
-    );
+    crate::term::json(&serde_json::Value::Object(out))?;
     Ok(())
 }
 
@@ -116,7 +113,7 @@ pub fn show_json(ws: &Workspace, name: &str) -> Result<()> {
         );
         v["warnings"] = serde_json::Value::Array(all);
     }
-    println!("{}", serde_json::to_string_pretty(&v)?);
+    term::json(&v)?;
     Ok(())
 }
 

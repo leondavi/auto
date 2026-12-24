@@ -39,7 +39,7 @@ pub fn new(ws: &Workspace, to: Option<&str>, since: Option<&str>, json: bool) ->
     let st = create(ws, to, since)?;
     let repo = state::repo_here();
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary(&st, &repo))?);
+        term::json(&summary(&st, &repo))?;
     } else {
         term::success(&format!(
             "handover {} started — fill in {}",
@@ -325,7 +325,7 @@ pub fn status(id: Option<&str>, all: bool, json: bool) -> Result<()> {
     };
     if json {
         let v: Vec<_> = list.iter().map(|s| summary(s, &repo)).collect();
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
         return Ok(());
     }
     if list.is_empty() {
@@ -406,12 +406,7 @@ pub fn next(id: Option<&str>, role: Option<&str>, json: bool) -> Result<()> {
     let st = state::resolve(&repo, id)?;
     let text = next::text(&st, &repo, role);
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(
-                &json!({ "id": st.id, "stage": st.stage.label(), "role": next::role(&st, role), "steps": text })
-            )?
-        );
+        crate::term::json(&json!({ "id": st.id, "stage": st.stage.label(), "role": next::role(&st, role), "steps": text }))?;
     } else {
         println!("{text}");
     }

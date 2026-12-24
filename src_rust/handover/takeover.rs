@@ -36,9 +36,7 @@ pub fn takeover(ws: &Workspace, name: Option<&str>, json: bool) -> Result<()> {
     };
     if json {
         let row = |s: &&State| json!({"name": s.label(), "id": s.id, "title": s.title, "from": s.from.brand, "stage": s.stage.label(), "command": format!("auto takeover {}", s.label())});
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
+        crate::term::json(&json!({
                 "kind": "takeover_list",
                 "repo": repo.display().to_string(),
                 "waiting": waiting.iter().map(row).collect::<Vec<_>>(),
@@ -47,8 +45,7 @@ pub fn takeover(ws: &Workspace, name: Option<&str>, json: bool) -> Result<()> {
                     "name": v["name"].as_str().filter(|n| !n.is_empty()).or(v["id"].as_str()),
                     "title": v["title"], "from": v["from"]["brand"], "repo": v["repo"],
                 })).collect::<Vec<_>>(),
-            }))?
-        );
+            }))?;
         return Ok(());
     }
     if !waiting.is_empty() {
@@ -129,12 +126,7 @@ fn take(st: &State, repo: &std::path::Path, json: bool) -> Result<()> {
     }
     let text = next::text(st, repo, Some("target"));
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(
-                &json!({"kind": "takeover", "name": st.label(), "id": st.id, "title": st.title, "stage": st.stage.label(), "from": st.from, "next": text})
-            )?
-        );
+        crate::term::json(&json!({"kind": "takeover", "name": st.label(), "id": st.id, "title": st.title, "stage": st.stage.label(), "from": st.from, "next": text}))?;
     } else {
         println!(
             "{} taking over {} · {} (from {})",

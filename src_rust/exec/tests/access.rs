@@ -406,6 +406,31 @@ fn a_target_list_too_long_for_one_variable_goes_in_a_file() {
 }
 
 #[test]
+fn more_targets_than_the_prompt_lists_are_all_in_the_file() {
+    let (ws, root) = fixture("fiftyone", "cat > /dev/null");
+    let cat = Catalog::load(&ws);
+    let paths = |n: usize| -> Vec<String> {
+        (0..n)
+            .map(|i| root.join(format!("work/{i}.md")).display().to_string())
+            .collect()
+    };
+    let env_of = |n: usize| {
+        let base = RunOptions {
+            paths: paths(n),
+            ..Default::default()
+        };
+        let plan = compose::plan(&ws, &cat, cat.flow("f").unwrap(), &base).unwrap();
+        let scratch = Scratch::new().unwrap();
+        let env = env_for(&plan, Some(&scratch));
+        env.iter()
+            .find(|(k, _)| k == "AUTO_TARGETS_FILE")
+            .map(|(_, f)| fs::read_to_string(f).unwrap().lines().count())
+    };
+    assert_eq!(env_of(compose::PROMPT_TARGETS_MAX), None);
+    assert_eq!(env_of(compose::PROMPT_TARGETS_MAX + 1), Some(51));
+}
+
+#[test]
 fn agents_get_this_auto_first_on_their_path_and_nothing_else_before_it() {
     let (ws, root) = fixture("authshim", "cat > /dev/null");
     let cat = Catalog::load(&ws);

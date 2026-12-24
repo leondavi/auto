@@ -423,3 +423,36 @@ fn a_home_that_does_not_exist_is_warned_about() {
     assert!(stderr(&out).contains("does not exist"), "{}", stderr(&out));
     assert!(!Path::new(&missing).exists());
 }
+
+#[test]
+fn a_dry_run_splits_and_refuses_like_the_run() {
+    let f = Fixture::new("dry-units");
+    // --each: as many runs as files, the first one's own prompt and check.
+    let out = f.auto(&["fix", "-p", "*.md", "--each", "--dry-run", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // Compact for a program reading a pipe.
+    assert_eq!(stdout(&out).trim_end().lines().count(), 1);
+    let v = json(&out);
+    assert_eq!(v["units"], 3);
+    assert_eq!(v["targets"].as_array().unwrap().len(), 1);
+    assert!(v["checks"][0].as_str().unwrap().ends_with("a.md'"), "{v}");
+    let prompt = v["steps"][0]["prompt"].as_str().unwrap();
+    assert!(prompt.contains("a.md") && !prompt.contains("b.md"), "{prompt}");
+    let out = f.auto(&["fix", "-p", "*.md", "--each", "--dry-run"]);
+    assert!(stdout(&out).contains("3 runs one per file (--each)"), "{}", stdout(&out));
+    // --batch on a flow whose prompt names one file: refused, as the run is.
+    let out = f.auto(&["fix", "-p", "*.md", "--batch", "2", "--dry-run"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--batch gives each agent several files"), "{}", stderr(&out));
+    // Several files for a prompt that names one, without --each: warned.
+    let out = f.auto(&["fix", "-p", "*.md", "--dry-run", "--json"]);
+    let v = json(&out);
+    assert_eq!(v["units"], 1);
+    assert!(v["batch"].is_null());
+    let warned = |w: &serde_json::Value| w.as_str().unwrap().contains("add --each");
+    assert!(v["warnings"].as_array().unwrap().iter().any(warned), "{v}");
+    assert_eq!((f.prompts(), f.records()), (0, 0));
+    // The real run warns too.
+    let out = f.auto(&["fix", "-p", "*.md"]);
+    assert!(stderr(&out).contains("add --each"), "{}", stderr(&out));
+}

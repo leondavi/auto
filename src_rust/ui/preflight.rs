@@ -67,6 +67,10 @@ pub fn check(
             // agent can't do of what the run asks), then the fallbacks'.
             let base = crate::actions::run_options(args);
             let mut plan = compose::plan(ws, cat, flow, &base).map_err(|e| worded(&e))?;
+            if !args.per_unit() {
+                let one = crate::exec::one_target_warning(cat, flow, &plan);
+                plan.warnings.extend(one);
+            }
             let fallbacks = crate::exec::fallback_gaps(ws, cat, flow, &base, &args.fallback);
             plan.warnings.extend(fallbacks);
             Ok(plan.warnings)

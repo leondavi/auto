@@ -296,7 +296,7 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
         }
     };
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&started)?);
+        term::json(&started)?;
     } else {
         term::success(&format!(
             "timer {} started: {}",
@@ -329,7 +329,7 @@ fn print_dry_run(
             "needs_person": p.needs_person,
             "preview": p.lines, "warnings": p.warnings,
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
     } else {
         preview::print(p);
         term::dim("dry run: no timer was started");

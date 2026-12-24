@@ -87,23 +87,19 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     warn_ignored(&args, flow.max_cost.is_some());
 
     if args.dry_run {
-        let mut plan =
-            compose::plan(ws, &cat, flow, &base).map_err(|e| explain_missing(e, &args.paths))?;
-        let fallback = exec::fallback_gaps(ws, &cat, flow, &base, &args.fallback);
-        plan.warnings.extend(fallback);
-        if args.json {
-            let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
-            let value = exec::dry_run_json(ws, &plan, &checks)?;
-            println!("{}", serde_json::to_string_pretty(&value)?);
-            return Ok(());
-        }
-        return exec::dry_run(ws, &plan);
+        return dry_run_flow(ws, &cat, flow, &base, &args);
     }
 
     exec::check_depth()?;
     // What the command line must give (a target, a variable) is checked
     // before the run is recorded: a mistake there is no failed run.
-    compose::plan(ws, &cat, flow, &base).map_err(|e| explain_missing(e, &args.paths))?;
+    let whole =
+        compose::plan(ws, &cat, flow, &base).map_err(|e| explain_missing(e, &args.paths))?;
+    if !args.per_unit() {
+        if let Some(w) = exec::one_target_warning(&cat, flow, &whole) {
+            term::warn(&w);
+        }
+    }
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     // What the end of the run needs, before `args` is taken apart.
     let ending = FlowArgs {
@@ -177,6 +173,56 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     };
 
     conclude(report, recorder.as_ref(), flow, &ending)
+}
+
+/// `auto <flow> --dry-run`: the plan of the run's first unit (with
+/// `--each` or `--batch`, how many there are), refused where the real run
+/// would refuse.
+fn dry_run_flow(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &crate::catalog::Flow,
+    base: &RunOptions,
+    args: &FlowArgs,
+) -> Result<()> {
+    let whole = compose::plan(ws, cat, flow, base).map_err(|e| explain_missing(e, &args.paths))?;
+    let batch = args.batch.map_or(1, |n| n as usize);
+    let (units, mut warnings) = exec::split_units(
+        cat,
+        flow,
+        base,
+        args.per_unit(),
+        batch,
+        args.check.as_deref(),
+    )?;
+    let mut plan = if args.per_unit() {
+        let first = RunOptions {
+            paths: units[0].clone(),
+            ..base.clone()
+        };
+        compose::plan(ws, cat, flow, &first)?
+    } else {
+        warnings.extend(exec::one_target_warning(cat, flow, &whole));
+        whole
+    };
+    for w in warnings {
+        if !plan.warnings.contains(&w) {
+            plan.warnings.push(w);
+        }
+    }
+    plan.warnings
+        .extend(exec::fallback_gaps(ws, cat, flow, base, &args.fallback));
+    if args.json {
+        let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
+        let mut value = exec::dry_run_json(ws, &plan, &checks)?;
+        value["units"] = units.len().into();
+        value["batch"] = args.batch.into();
+        return term::json(&value);
+    }
+    if args.per_unit() {
+        term::dim(&exec::units_line(&units, args.batch));
+    }
+    exec::dry_run(ws, &plan)
 }
 
 /// Options given that do nothing in this run: say so instead of ignoring

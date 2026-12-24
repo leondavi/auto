@@ -135,6 +135,17 @@ fn target_section_only_when_not_mentioned() {
 }
 
 #[test]
+fn a_long_target_list_names_fifty_and_points_at_the_file() {
+    let t: Vec<PathBuf> = (0..60).map(|i| PathBuf::from(format!("/x/{i}.md"))).collect();
+    let text = finish_prompt("Fix them", &t, &Extras::default());
+    assert!(text.contains("- /x/49.md\n"), "{text}");
+    assert!(!text.contains("/x/50.md"), "{text}");
+    assert!(text.contains("and 10 more") && text.contains("AUTO_TARGETS_FILE"), "{text}");
+    let short = finish_prompt("Fix them", &t[..PROMPT_TARGETS_MAX], &Extras::default());
+    assert!(!short.contains("more:"), "{short}");
+}
+
+#[test]
 fn the_agent_is_told_which_commands_it_may_run() {
     let allowed = vec!["git -C * log *".to_string()];
     use crate::brands::Brand;

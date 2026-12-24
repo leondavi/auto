@@ -82,12 +82,15 @@ pub(crate) fn env_for(plan: &Plan, scratch: Option<&Scratch>) -> Vec<(String, St
     // agent couldn't even start. The whole list goes in a file named by
     // AUTO_TARGETS_FILE (in the private scratch folder, never a guessable
     // path in a shared temp folder), and AUTO_TARGETS keeps the targets
-    // that fit.
+    // that fit. The file is also there when the prompt lists only some of
+    // the targets (it names the variable for the rest).
     let mut file_env = None;
-    let listed = if all.len() > TARGETS_ENV_MAX {
+    if all.len() > TARGETS_ENV_MAX || targets.len() > compose::PROMPT_TARGETS_MAX {
         if let Some(file) = scratch.and_then(|s| s.write("targets.txt", &all).ok()) {
             file_env = Some(("AUTO_TARGETS_FILE".to_string(), file.display().to_string()));
         }
+    }
+    let listed = if all.len() > TARGETS_ENV_MAX {
         let mut cut = 0;
         for t in &targets {
             if cut + t.len() + 1 > TARGETS_ENV_MAX {
