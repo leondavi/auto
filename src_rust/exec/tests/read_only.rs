@@ -359,5 +359,8 @@ fn with_jobs_a_changed_read_only_folder_may_be_another_units_doing() {
     assert!(!r.ok);
     let error = r.units[0].attempts[0].error.as_deref().unwrap();
     assert!(error.starts_with("read-only folder changed:"), "{error}");
-    assert!(error.contains("another unit running at the same time"), "{error}");
+    assert!(
+        error.contains("another unit running at the same time"),
+        "{error}"
+    );
 }

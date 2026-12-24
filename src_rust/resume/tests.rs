@@ -345,12 +345,22 @@ fn notes_from_the_earlier_run_go_to_the_units_they_were_for() {
     assert_eq!(notes(3, "/w/d.md"), ["use tabs"]);
     // Under the notes heading, after what went wrong; a unit the run never
     // got to is told so.
-    let failed = units::with_notes("r1", Some("This continues auto run r1.".into()), &notes(1, "/w/b.md"));
+    let failed = units::with_notes(
+        "r1",
+        Some("This continues auto run r1.".into()),
+        &notes(1, "/w/b.md"),
+    );
     let failed = failed.unwrap();
-    assert!(failed.starts_with("This continues auto run r1."), "{failed}");
+    assert!(
+        failed.starts_with("This continues auto run r1."),
+        "{failed}"
+    );
     assert!(failed.contains(crate::notes::HEADING) && failed.contains("- b needs a title"));
     let unstarted = units::with_notes("r1", None, &notes(3, "/w/d.md")).unwrap();
-    assert!(unstarted.contains("stopped before it got to this work"), "{unstarted}");
+    assert!(
+        unstarted.contains("stopped before it got to this work"),
+        "{unstarted}"
+    );
     assert_eq!(units::with_notes("r1", None, &[]), None);
 }
 

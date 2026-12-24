@@ -291,8 +291,9 @@ pub(super) fn conversations(
                 // have saved the conversation. One stopped at the cost cap
                 // (Claude Code exits 1 then) or for a note saved it too:
                 // the run itself goes on in it (`live::reopen`).
-                let saved = (step.exit_code == Some(0) || step.stopped_for_cost || step.stopped_for_note)
-                    && !step.timed_out;
+                let saved =
+                    (step.exit_code == Some(0) || step.stopped_for_cost || step.stopped_for_note)
+                        && !step.timed_out;
                 Some((a.brand.clone(), id, cost, saved))
             })
         });

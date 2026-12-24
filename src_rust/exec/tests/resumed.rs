@@ -59,7 +59,10 @@ fn a_resumed_unit_back_in_its_conversation_is_sent_only_what_went_wrong() {
         "{prompt}"
     );
     assert!(prompt.contains("This continues auto run r1"), "{prompt}");
-    assert!(!prompt.contains("Do it to"), "no second copy of the task: {prompt}");
+    assert!(
+        !prompt.contains("Do it to"),
+        "no second copy of the task: {prompt}"
+    );
 }
 
 #[test]
@@ -179,7 +182,11 @@ echo done"#,
     let prompts = prompts_of(&root);
     assert_eq!(prompts.len(), 3, "p, q (failed), then q again: {prompts:?}");
     assert!(prompts[2].starts_with("Then check"), "{}", prompts[2]);
-    assert!(prompts[2].contains("previous attempt failed"), "{}", prompts[2]);
+    assert!(
+        prompts[2].contains("previous attempt failed"),
+        "{}",
+        prompts[2]
+    );
 }
 
 #[test]
@@ -196,10 +203,7 @@ fn where_a_retry_restarts() {
     // Every step passed (the check failed): the last step.
     assert_eq!(restart_at(&attempt(vec![step(true), step(true)]), 0, 2), 1);
     // The second of three failed: there.
-    assert_eq!(
-        restart_at(&attempt(vec![step(true), step(false)]), 0, 3),
-        1
-    );
+    assert_eq!(restart_at(&attempt(vec![step(true), step(false)]), 0, 3), 1);
     // A step continued after a note counts once.
     let noted = StepReport {
         stopped_for_note: true,

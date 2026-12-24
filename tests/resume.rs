@@ -460,10 +460,16 @@ fn a_continued_unit_is_sent_only_what_went_wrong_and_the_note() {
     assert_eq!(prompts.len(), 4, "one more agent run");
     let again = &prompts[3];
     // Back in its own conversation: the failure and the note, not the task.
-    assert!(again.starts_with("# The previous attempt failed"), "{again}");
+    assert!(
+        again.starts_with("# The previous attempt failed"),
+        "{again}"
+    );
     assert!(again.contains("grep -q ok"), "the failed check: {again}");
     assert!(again.contains("When resuming: use the fixture"), "{again}");
-    assert!(!again.contains("Fix /"), "no second copy of the task: {again}");
+    assert!(
+        !again.contains("Fix /"),
+        "no second copy of the task: {again}"
+    );
 }
 
 #[test]

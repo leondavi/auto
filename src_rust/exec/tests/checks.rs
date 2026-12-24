@@ -159,7 +159,10 @@ fn a_long_failing_check_is_saved_whole_for_the_retry() {
         "{retry}"
     );
     assert!(retry.contains("error: the first problem"));
-    assert!(retry.contains("The lines after it:\n\n```\n1\n2\n"), "{retry}");
+    assert!(
+        retry.contains("The lines after it:\n\n```\n1\n2\n"),
+        "{retry}"
+    );
     // The unit passed: its saved output is gone, and the folder with it.
     assert!(!work.join(LOG_DIR).exists());
 }

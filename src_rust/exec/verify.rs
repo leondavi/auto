@@ -220,9 +220,7 @@ pub fn attempt_feedback(a: &super::report::Attempt) -> String {
                         " The first line that reports a failure is {first}"
                     ));
                     if let Some(context) = &c.failure_context {
-                        text.push_str(&format!(
-                            "\n\nThe lines after it:\n\n```\n{context}\n```"
-                        ));
+                        text.push_str(&format!("\n\nThe lines after it:\n\n```\n{context}\n```"));
                     }
                 }
                 text.push_str(&format!(

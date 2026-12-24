@@ -100,7 +100,11 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         // A reopened conversation is sent only what went wrong (it has the
         // task and the run's note already): a note added now goes with it.
         if let Some(note) = &correction {
-            for r in work.redo.iter_mut().filter(|r| r.spec.conversation.is_some()) {
+            for r in work
+                .redo
+                .iter_mut()
+                .filter(|r| r.spec.conversation.is_some())
+            {
                 let text = r.spec.previous.get_or_insert_with(String::new);
                 text.push_str(&format!("\n\nWhen resuming: {}", note.trim()));
             }
