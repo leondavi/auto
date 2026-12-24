@@ -49,6 +49,13 @@ pub struct StepReport {
     /// is this step's own share.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_cost_usd: Option<f64>,
+    /// The tokens every agent in the conversation (subagents included) has
+    /// used in all, as the agent CLI reported them (Claude Code's
+    /// `modelUsage`), when that includes earlier steps; `usage`'s tokens are
+    /// this step's own share. Set only for a step that continued a
+    /// conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_tokens: Option<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
     /// Tool calls the agent was refused because they needed an approval a

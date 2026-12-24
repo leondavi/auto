@@ -264,6 +264,8 @@ pub(super) fn step_report(brand: &dyn Brand, label: &str, r: ProcessResult) -> S
         usage: parsed.as_ref().map(|p| p.usage).unwrap_or_default(),
         session: parsed.as_ref().and_then(|p| p.session_id.clone()),
         session_cost_usd: None,
+        // Every agent's tokens: `charge_own_share` takes this step's share.
+        session_tokens: parsed.as_ref().and_then(|p| p.all_agents),
         resume: None,
         model: None,
         denied: parsed

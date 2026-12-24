@@ -91,6 +91,7 @@ fn each_agent_is_credited_with_its_own_attempts() {
             error: None,
             session: None,
             session_cost_usd: None,
+            session_tokens: None,
             resume: None,
             denied: vec![],
         }],

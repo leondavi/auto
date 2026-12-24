@@ -53,6 +53,43 @@ impl Usage {
     pub fn is_empty(&self) -> bool {
         *self == Usage::default()
     }
+
+    /// The token counts only (no cost).
+    pub fn tokens(self) -> Usage {
+        Usage {
+            cost_usd: None,
+            ..self
+        }
+    }
+
+    /// These token counts with `other`'s taken away, field by field: what
+    /// was added since `other` was counted. `None` when `other` holds a
+    /// count this one lacks or exceeds (then this can't include it). Cost is
+    /// left out.
+    pub fn tokens_since(self, other: Usage) -> Option<Usage> {
+        fn minus(a: Option<u64>, b: Option<u64>) -> Option<Option<u64>> {
+            match (a, b) {
+                (a, None) => Some(a),
+                (Some(a), Some(b)) if a >= b => Some(Some(a - b)),
+                _ => None,
+            }
+        }
+        Some(Usage {
+            input_tokens: minus(self.input_tokens, other.input_tokens)?,
+            output_tokens: minus(self.output_tokens, other.output_tokens)?,
+            cost_usd: None,
+            cache_read_tokens: minus(self.cache_read_tokens, other.cache_read_tokens)?,
+            cache_write_tokens: minus(self.cache_write_tokens, other.cache_write_tokens)?,
+        })
+    }
+
+    /// This usage's cost with `tokens`' token counts.
+    pub fn with_tokens(self, tokens: Usage) -> Usage {
+        Usage {
+            cost_usd: self.cost_usd,
+            ..tokens
+        }
+    }
 }
 
 /// The useful parts of an agent's captured output.
@@ -60,7 +97,14 @@ impl Usage {
 pub struct Parsed {
     /// The agent's final message (or the raw output if it was not JSON).
     pub text: String,
+    /// This run's usage. Claude Code's tokens here are its main agent's
+    /// alone (its result's `usage`); see `all_agents`.
     pub usage: Usage,
+    /// Claude Code's `modelUsage` summed over its models: the tokens of
+    /// every agent in the conversation, its subagents included, counted
+    /// from the conversation's start (a resumed conversation's include the
+    /// one it continued, as its cost does). No cost.
+    pub all_agents: Option<Usage>,
     /// The conversation id the CLI reported (Claude/Gemini `session_id`,
     /// Codex `thread_id`), so the conversation can be resumed.
     pub session_id: Option<String>,
@@ -106,6 +150,9 @@ const TEXT_KEYS: [&str; 4] = ["result", "response", "text", "message"];
 pub fn parse(stdout: &str) -> Parsed {
     let trimmed = stdout.trim();
     if let Ok(doc) = serde_json::from_str::<Value>(trimmed) {
+        // Claude Code with `--verbose` prints every message of the run as one
+        // JSON array: its result is the element of type "result".
+        let doc = claude_result_of(&doc).cloned().unwrap_or(doc);
         // No message field: the JSON document itself is the message.
         let mut parsed = from_docs(&[doc]);
         if parsed.text.is_empty() {
@@ -136,12 +183,22 @@ pub fn parse(stdout: &str) -> Parsed {
     from_docs(&docs)
 }
 
+/// The last `{"type": "result"}` object of a JSON array (Claude Code's
+/// `--output-format json --verbose`).
+fn claude_result_of(doc: &Value) -> Option<&Value> {
+    doc.as_array()?
+        .iter()
+        .rev()
+        .find(|v| v.get("type").and_then(Value::as_str) == Some("result"))
+}
+
 /// The CLI's one JSON document in captured stdout: all of it, or an object
 /// that starts a line and carries a result field, found among other output.
 pub fn json_doc(stdout: &str) -> Option<Value> {
     let trimmed = stdout.trim();
     serde_json::from_str::<Value>(trimmed)
         .ok()
+        .map(|doc| claude_result_of(&doc).cloned().unwrap_or(doc))
         .or_else(|| embedded_doc(trimmed))
 }
 
@@ -192,6 +249,7 @@ fn from_docs(docs: &[Value]) -> Parsed {
             text = Some(t); // the last message wins
         }
     }
+    let all_agents = docs.iter().rev().find_map(model_usage);
     let session_id = docs.iter().find_map(|d| {
         ["session_id", "sessionId", "thread_id"]
             .iter()
@@ -202,6 +260,7 @@ fn from_docs(docs: &[Value]) -> Parsed {
     Parsed {
         text: text.unwrap_or_default(),
         usage,
+        all_agents,
         session_id,
         denied: docs.iter().flat_map(denials).collect(),
         budget_stop: docs
@@ -211,6 +270,29 @@ fn from_docs(docs: &[Value]) -> Parsed {
             .iter()
             .any(|d| d.get("is_error").and_then(Value::as_bool) == Some(true)),
     }
+}
+
+/// Claude Code's `modelUsage` (`{"<model>": {"inputTokens", "outputTokens",
+/// "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD"}}`)
+/// summed over its models, the cache counted into input as with `usage`.
+/// Unlike `usage` (the main agent's alone) it counts the subagents too.
+fn model_usage(doc: &Value) -> Option<Usage> {
+    let models = doc.get("modelUsage")?.as_object()?;
+    let mut total: Option<Usage> = None;
+    for m in models.values().filter(|m| m.is_object()) {
+        let n = |k: &str| m.get(k).and_then(Value::as_u64);
+        let (read, write) = (n("cacheReadInputTokens"), n("cacheCreationInputTokens"));
+        let input = n("inputTokens").map(|i| i + read.unwrap_or(0) + write.unwrap_or(0));
+        let one = Usage {
+            input_tokens: input,
+            output_tokens: n("outputTokens"),
+            cost_usd: None,
+            cache_read_tokens: read,
+            cache_write_tokens: write,
+        };
+        total = Some(total.map_or(one, |t| t.add(one)));
+    }
+    total.filter(|t| t.input_tokens.is_some() || t.output_tokens.is_some())
 }
 
 /// The tool calls one document says were refused for want of an approval
@@ -307,7 +389,7 @@ fn message_text(doc: &Value) -> Option<String> {
     let map = doc.as_object()?;
     for k in TEXT_KEYS {
         if let Some(s) = map.get(k).and_then(Value::as_str) {
-            return Some(s.to_string());
+            return Some(with_earlier_results(map, s));
         }
     }
     let item = map.get("item")?.as_object()?;
@@ -316,6 +398,29 @@ fn message_text(doc: &Value) -> Option<String> {
         return item.get("text").and_then(Value::as_str).map(str::to_string);
     }
     None
+}
+
+/// Claude Code's `result` holds only the last turn's text when work in the
+/// background (a subagent) started another turn; the earlier turns' text is
+/// in `earlier_results`. All of it is the agent's reply, in order, so an
+/// `AUTO_FAILED` line or a findings block in an earlier turn is not missed.
+fn with_earlier_results(map: &serde_json::Map<String, Value>, last: &str) -> String {
+    let Some(earlier) = map.get("earlier_results").and_then(Value::as_array) else {
+        return last.to_string();
+    };
+    let mut parts: Vec<&str> = earlier
+        .iter()
+        .filter_map(|e| {
+            e.as_str().or_else(|| {
+                ["result", "text"]
+                    .iter()
+                    .find_map(|k| e.get(*k).and_then(Value::as_str))
+            })
+        })
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    parts.push(last);
+    parts.join("\n\n")
 }
 
 /// The first JSON object embedded in free text (agents often wrap JSON in
@@ -370,12 +475,99 @@ mod tests {
         assert_eq!(p.usage.cost_usd, Some(0.0123));
         assert_eq!(p.usage.cache_read_tokens, Some(90));
         assert_eq!(p.usage.cache_write_tokens, None);
+        // `usage` is the main agent's alone; `modelUsage` counts every
+        // agent (its subagents too), kept apart for the step to take its
+        // share. Its cost is not read: `total_cost_usd` is the cost.
+        let all = p.all_agents.unwrap();
+        assert_eq!(all.input_tokens, Some(999));
+        assert_eq!(all.output_tokens, Some(999));
+        assert_eq!(all.cost_usd, None);
         let p = parse(
             r#"{"result":"ok","usage":{"input_tokens":3,"cache_creation_input_tokens":4000,"cache_read_input_tokens":9000,"output_tokens":5}}"#,
         );
         assert_eq!(p.usage.input_tokens, Some(13003));
         assert_eq!(p.usage.cache_write_tokens, Some(4000));
         assert_eq!(p.usage.cache_read_tokens, Some(9000));
+    }
+
+    #[test]
+    fn subagent_tokens_are_read_from_model_usage() {
+        // Claude Code 2.1.353, trimmed (a run that started five subagents):
+        // `usage` 375,382 in / 3,642 out is the main agent's alone.
+        let out = r#"{"type":"result","subtype":"success","is_error":false,
+            "session_id":"aa47f080-1461-48de-bef4-18749bb61373","total_cost_usd":0.014348654999999997,
+            "usage":{"input_tokens":42,"cache_creation_input_tokens":23159,"cache_read_input_tokens":352181,
+              "output_tokens":3642,"output_tokens_details":{"thinking_tokens":61},
+              "iterations":[{"input_tokens":2,"output_tokens":293,"cache_read_input_tokens":22605,
+                "cache_creation_input_tokens":554,"type":"message"}]},
+            "modelUsage":{"claude-haiku-5-5":{"inputTokens":72,"outputTokens":7100,
+              "cacheReadInputTokens":501408,"cacheCreationInputTokens":46219,"webSearchRequests":0,
+              "costUSD":0.014348654999999997,"contextWindow":1000000,"maxOutputTokens":128000}},
+            "subagent_stats":{"spawned":5,"completed":5},
+            "result":"All six tickets are triaged."}"#;
+        let p = parse(out);
+        assert_eq!(p.usage.input_tokens, Some(375_382));
+        assert_eq!(p.usage.output_tokens, Some(3_642));
+        let all = p.all_agents.unwrap();
+        assert_eq!(all.input_tokens, Some(547_699));
+        assert_eq!(all.output_tokens, Some(7_100));
+        assert_eq!(all.cache_read_tokens, Some(501_408));
+        assert_eq!(all.cache_write_tokens, Some(46_219));
+        // Several models are added up.
+        let p = parse(
+            r#"{"result":"ok","usage":{"input_tokens":1,"output_tokens":1},"modelUsage":{
+              "a":{"inputTokens":10,"outputTokens":5,"cacheReadInputTokens":100},
+              "b":{"inputTokens":1,"outputTokens":2,"cacheCreationInputTokens":7}}}"#,
+        );
+        let all = p.all_agents.unwrap();
+        assert_eq!(all.input_tokens, Some(118));
+        assert_eq!(all.output_tokens, Some(7));
+        assert_eq!(all.cache_read_tokens, Some(100));
+        assert_eq!(all.cache_write_tokens, Some(7));
+        // Other agents report none.
+        assert!(parse(r#"{"response":"Hi","stats":{}}"#)
+            .all_agents
+            .is_none());
+    }
+
+    #[test]
+    fn earlier_turns_are_part_of_the_reply() {
+        // Background work (a subagent) started another turn: `result` holds
+        // the last turn's text, the earlier ones are in `earlier_results`.
+        let out = r#"{"type":"result","result":"Final summary.",
+            "earlier_results":["Started two helpers.\nAUTO_FAILED: tests missing",{"result":"More."}]}"#;
+        let p = parse(out);
+        assert_eq!(
+            p.text,
+            "Started two helpers.\nAUTO_FAILED: tests missing\n\nMore.\n\nFinal summary."
+        );
+        assert_eq!(
+            parse(r#"{"result":"Only.","earlier_results":[]}"#).text,
+            "Only."
+        );
+    }
+
+    #[test]
+    fn a_verbose_json_array_is_read_for_its_result() {
+        // `claude -p --output-format json --verbose` prints every message.
+        let out = r#"[{"type":"system","subtype":"init","session_id":"s9"},
+            {"type":"assistant","message":{"content":[{"type":"text","text":"Working"}],
+              "usage":{"input_tokens":5000,"output_tokens":900}}},
+            {"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s9",
+              "result":"Stopped.","total_cost_usd":0.02,
+              "usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":4},
+              "permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm x"}}]}]"#;
+        let p = parse(out);
+        assert_eq!(p.text, "Stopped.");
+        assert!(p.is_error);
+        assert_eq!(p.session_id.as_deref(), Some("s9"));
+        assert_eq!(p.usage.input_tokens, Some(100));
+        assert_eq!(p.usage.output_tokens, Some(4));
+        assert_eq!(p.usage.cost_usd, Some(0.02));
+        assert_eq!(p.denied, ["Bash(rm x)"]);
+        assert_eq!(json_doc(out).unwrap()["result"], "Stopped.");
+        // An array without a result is still kept as text.
+        assert_eq!(parse("[1, 2]").text, "[1, 2]");
     }
 
     #[test]

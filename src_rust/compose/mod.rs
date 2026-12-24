@@ -312,7 +312,6 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     // Canonical id, so `--brand Claude` still finds `brands.claude` settings.
     let brand =
         crate::brands::find(&ws.config, &requested).map_or(requested, |b| b.id().to_string());
-    let settings = ws.config.brand(&brand);
     let autonomy = opts
         .autonomy
         .or(flow.autonomy)
@@ -346,13 +345,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         read_only_dirs: Vec::new(),
         model: model_for(ws, flow, opts, &brand, &mut warnings),
         autonomy,
-        extra_args: settings
-            .extra_args
-            .iter()
-            .chain(&flow.extra_args)
-            .chain(&opts.passthrough)
-            .cloned()
-            .collect(),
+        extra_args: extra_args_for(ws, flow, opts, &brand, &mut warnings),
     };
 
     // Declared outputs, rendered like prompts (e.g. "{{out}}").
@@ -675,6 +668,25 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
     if let (Some(inherited), Some(first)) = (&opts.continues, steps.first_mut()) {
         continue_in(&mut first.request, inherited.clone());
     }
+    // A conversation the caller picked (a person's own, in `auto handover
+    // --source`), whose system text auto can't know: Claude Code keeps the
+    // system text a conversation started with when it is resumed, so skills
+    // sent as system text would be dropped. They go at the top of the
+    // prompt instead.
+    if opts.continues.is_none()
+        && matches!(
+            opts.session,
+            Some(
+                crate::brands::session::Session::Resume { .. }
+                    | crate::brands::session::Session::Last { .. }
+            )
+        )
+    {
+        for step in &mut steps {
+            step.request.prompt = step.request.full_prompt();
+            step.request.system = None;
+        }
+    }
     if let Some(a) = &adapter {
         // A command line the system can't start: stop now, with the fix.
         if let Some(why) = steps.iter().find_map(|s| a.argv_problem(&s.request)) {
@@ -754,6 +766,58 @@ fn model_for(
         }
     }
     model.or(settings.model)
+}
+
+/// The extra arguments for `brand`: its own `brands.<id>.extra_args`, then
+/// the flow's `extra_args` when `brand` is the flow's own agent (as with its
+/// model: another agent's CLI would reject them, `--effort` sent to Gemini,
+/// say), then the arguments after `--` (a fallback agent never gets them:
+/// the engine plans those without them). Says so when they are left out.
+fn extra_args_for(
+    ws: &Workspace,
+    flow: &Flow,
+    opts: &RunOptions,
+    brand: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
+    let canonical = |id: &str| {
+        crate::brands::find(&ws.config, id).map_or_else(|| id.to_string(), |b| b.id().to_string())
+    };
+    let own = canonical(flow.brand.as_deref().unwrap_or(&ws.config.default_brand));
+    let flow_args: &[String] = if own == brand {
+        &flow.extra_args
+    } else {
+        if !flow.extra_args.is_empty() {
+            warnings.push(format!(
+                "the flow's extra_args ({}) are for {own}: {brand} doesn't get them",
+                flow.extra_args.join(" ")
+            ));
+        }
+        &[]
+    };
+    let given: Vec<&String> = flow_args.iter().chain(&opts.passthrough).collect();
+    let others: Vec<String> = flow
+        .fallback
+        .iter()
+        .map(|f| canonical(f))
+        .filter(|f| f != brand)
+        .collect();
+    if !given.is_empty() && !others.is_empty() {
+        let given: Vec<&str> = given.iter().map(|a| a.as_str()).collect();
+        warnings.push(format!(
+            "the extra arguments ({}) are for {brand} only: its fallback agents ({}) run without them",
+            given.join(" "),
+            others.join(", ")
+        ));
+    }
+    ws.config
+        .brand(brand)
+        .extra_args
+        .iter()
+        .chain(flow_args)
+        .chain(&opts.passthrough)
+        .cloned()
+        .collect()
 }
 
 /// An agent's configured model in words, for the warnings above.

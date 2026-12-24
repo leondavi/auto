@@ -115,6 +115,71 @@ fn skill_text_can_name_its_own_folder() {
 }
 
 #[test]
+fn skills_reach_a_conversation_auto_did_not_start_in_its_prompt() {
+    // `auto handover --source claude:<id>`: Claude Code keeps the system
+    // text the conversation started with, so skills appended as system text
+    // would be dropped. They go on stdin with the prompt instead.
+    use brands::session::Session;
+    let (ws, root) = fixture("resumed-skills", "cat > /dev/null");
+    fs::create_dir_all(root.join("skills/brief")).unwrap();
+    fs::write(
+        root.join("skills/brief/SKILL.md"),
+        "---\nname: brief\ndescription: d\n---\nWrite the brief like this.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/s.json"),
+        r#"{"prompts":["p"],"skills":["brief"]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let claude = brands::find(&Config::default(), "claude").unwrap();
+    let built = |session: Option<Session>| {
+        let base = RunOptions {
+            paths: vec![root.join("work/a.md").display().to_string()],
+            session,
+            ..Default::default()
+        };
+        let plan = compose::plan(&ws, &cat, cat.flow("s").unwrap(), &base).unwrap();
+        let req = AgentRequest {
+            // As a real run: the system text (if any) in a file.
+            system_file: plan.steps[0]
+                .request
+                .system
+                .as_ref()
+                .map(|_| root.join("system.md")),
+            ..plan.steps[0].request.clone()
+        };
+        claude.build(&req)
+    };
+    for session in [
+        Session::Resume {
+            id: "theirs".into(),
+            fork: true,
+            into: None,
+        },
+        Session::Last {
+            fork: true,
+            into: None,
+        },
+    ] {
+        let spec = built(Some(session.clone()));
+        assert!(
+            !spec.args.iter().any(|a| a == "--append-system-prompt-file"),
+            "{session:?}: {:?}",
+            spec.args
+        );
+        let stdin = spec.stdin.unwrap();
+        assert!(stdin.contains("Write the brief like this."), "{stdin}");
+        assert!(stdin.contains("Do it to"), "{stdin}");
+    }
+    // A new conversation: the skills are system text, as always.
+    let spec = built(None);
+    assert!(spec.args.iter().any(|a| a == "--append-system-prompt-file"));
+    assert!(!spec.stdin.unwrap().contains("Write the brief like this."));
+}
+
+#[test]
 fn a_retry_that_keeps_the_first_attempts_edit_is_not_unchanged() {
     // Attempt 1 edits the target, then its check fails (say, a flaky test).
     // Attempt 2 finds the edit already right and changes nothing: the unit
@@ -412,6 +477,96 @@ fn a_continued_conversation_is_charged_only_for_what_it_added() {
     let mut after = step("g", 0.0026);
     charge_own_share(&mut after, &resumed("f"), &mut counted);
     assert!((after.usage.cost_usd.unwrap() - 0.0006).abs() < 1e-12);
+}
+
+#[test]
+fn a_step_is_charged_every_agent_s_tokens_but_only_what_it_added() {
+    use crate::usage::Usage;
+    use brands::session::Session;
+    let tokens = |input: u64, output: u64| Usage {
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        ..Default::default()
+    };
+    // As Claude Code 2.1.353 reports them: `usage` is the main agent's for
+    // this run, `modelUsage` (`session_tokens` here) every agent's from the
+    // conversation's start.
+    let step = |session: &str, cost: f64, main: Usage, all: Usage| StepReport {
+        session: Some(session.into()),
+        usage: Usage {
+            cost_usd: Some(cost),
+            ..main
+        },
+        session_tokens: Some(all),
+        ..StepReport::default()
+    };
+    let resumed = |id: &str| Session::Resume {
+        id: id.into(),
+        fork: true,
+        into: None,
+    };
+    let mut counted = Vec::new();
+    // A new conversation that started subagents: all their tokens count.
+    let mut first = step("a", 0.06, tokens(70_000, 1_000), tokens(120_000, 2_500));
+    charge_own_share(&mut first, &Session::New, &mut counted);
+    assert_eq!(first.usage.input_tokens, Some(120_000));
+    assert_eq!(first.usage.output_tokens, Some(2_500));
+    assert_eq!(
+        first.session_tokens, None,
+        "a new conversation's are its own"
+    );
+    // A retry forks it: the conversation's totals include the first's.
+    let mut retry = step("b", 0.10, tokens(80_000, 900), tokens(200_000, 3_400));
+    charge_own_share(&mut retry, &resumed("a"), &mut counted);
+    assert_eq!(retry.usage.input_tokens, Some(80_000));
+    assert_eq!(retry.usage.output_tokens, Some(900));
+    assert_eq!(retry.session_tokens, Some(tokens(200_000, 3_400)));
+    assert!((retry.usage.cost_usd.unwrap() - 0.04).abs() < 1e-12);
+    // A fork a hard note killed carries the totals forward.
+    let mut killed = StepReport {
+        session: Some("c".into()),
+        ..StepReport::default()
+    };
+    charge_own_share(&mut killed, &resumed("b"), &mut counted);
+    assert_eq!(killed.session_tokens, Some(tokens(200_000, 3_400)));
+    let mut after = step("d", 0.12, tokens(10_000, 50), tokens(230_000, 3_500));
+    charge_own_share(&mut after, &resumed("c"), &mut counted);
+    assert_eq!(after.usage.input_tokens, Some(30_000));
+    assert_eq!(after.usage.output_tokens, Some(100));
+    // A conversation auto didn't count (a person's own): its earlier
+    // tokens are not this step's, so the main agent's own stand in.
+    let mut theirs = step("e", 0.5, tokens(9_000, 300), tokens(900_000, 40_000));
+    charge_own_share(&mut theirs, &resumed("zzz"), &mut counted);
+    assert_eq!(theirs.usage.input_tokens, Some(9_000));
+    assert_eq!(theirs.session_tokens, Some(tokens(900_000, 40_000)));
+    let mut last = step("f", 0.5, tokens(9_000, 300), tokens(900_000, 40_000));
+    let latest = Session::Last {
+        fork: true,
+        into: None,
+    };
+    charge_own_share(&mut last, &latest, &mut counted);
+    assert_eq!(last.usage.output_tokens, Some(300));
+}
+
+#[test]
+fn a_failure_declared_in_an_earlier_turn_fails_the_step() {
+    let claude = brands::find(&Config::default(), "claude").unwrap();
+    let result = process::ProcessResult {
+        exit_code: Some(0),
+        success: true,
+        timed_out: false,
+        stopped: false,
+        signal: None,
+        stdout: r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1",
+            "earlier_results":["I can't do this.\nAUTO_FAILED: the input file is missing"],
+            "result":"The helper finished."}"#
+            .into(),
+        stderr: String::new(),
+        duration: Duration::from_secs(1),
+    };
+    let step = step_report(claude.as_ref(), "fix", result);
+    assert!(!step.ok);
+    assert!(step.error.unwrap().contains("the input file is missing"));
 }
 
 #[test]

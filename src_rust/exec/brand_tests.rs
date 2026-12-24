@@ -121,6 +121,72 @@ fn a_fallback_agent_never_gets_the_main_agent_s_model() {
 }
 
 #[test]
+fn a_fallback_agent_never_gets_the_main_agent_s_extra_arguments() {
+    // The main agent fails; the fallback (Gemini) records its arguments.
+    let script = r#"cat > /dev/null; echo "$@" > "$(dirname "$0")/args"; echo '{"response":"ok"}'"#;
+    let flow = r#"{"prompts":["p"],"brand":"good","extra_args":["--effort","high"],"fallback":["gemini"]}"#;
+    let (mut ws, root) = fixture("fb-args", "gemini", script, flow);
+    ws.config.custom_brands[0].binary = "/bin/false".into();
+    ws.config.brand_mut("gemini").extra_args = vec!["--own-flag".into()];
+    let base = RunOptions {
+        passthrough: vec!["--thinking".into()],
+        ..Default::default()
+    };
+    let r = run_flow(&ws, &root, base, quiet(0, &["gemini"]));
+    assert!(r.ok, "{r:?}");
+    let args = fs::read_to_string(root.join("args")).unwrap();
+    assert!(!args.contains("--effort"), "{args}");
+    assert!(!args.contains("--thinking"), "{args}");
+    assert!(
+        args.contains("--own-flag"),
+        "its own settings still apply: {args}"
+    );
+    // The main agent's plan gets them and says the fallback won't.
+    let cat = Catalog::load(&ws);
+    let flow = cat.flow("f").unwrap().clone();
+    let opts = RunOptions {
+        paths: vec![root.join("work/a.md").display().to_string()],
+        passthrough: vec!["--thinking".into()],
+        ..Default::default()
+    };
+    let main = compose::plan(&ws, &cat, &flow, &opts).unwrap();
+    assert_eq!(
+        main.steps[0].request.extra_args,
+        ["--effort", "high", "--thinking"]
+    );
+    assert!(
+        main.warnings.iter().any(|w| w
+            == "the extra arguments (--effort high --thinking) are for good only: its fallback agents (gemini) run without them"),
+        "{:?}",
+        main.warnings
+    );
+    // `--brand` another agent: the flow's arguments are its own agent's.
+    let other = compose::plan(
+        &ws,
+        &cat,
+        &flow,
+        &RunOptions {
+            brand: Some("gemini".into()),
+            ..opts
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        other.steps[0].request.extra_args,
+        ["--own-flag", "--thinking"]
+    );
+    assert!(
+        other
+            .warnings
+            .iter()
+            .any(|w| w
+                == "the flow's extra_args (--effort high) are for good: gemini doesn't get them"),
+        "{:?}",
+        other.warnings
+    );
+}
+
+#[test]
 fn a_flow_s_model_is_its_own_agent_s_and_the_plan_says_so() {
     let flow = r#"{"prompts":["p"],"brand":"claude","model":"opus","fallback":["codex"]}"#;
     let (ws, root) = fixture("plan-model", "claude", "true", flow);
