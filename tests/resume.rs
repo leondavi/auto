@@ -421,3 +421,47 @@ fn a_run_where_no_agent_started_is_not_offered_a_resume() {
         "nothing ran, so nothing is recorded"
     );
 }
+
+/// Make the stand-in Claude Code (a session id in a JSON result) and the
+/// flow its: `--continue` reopens only the conversations of agents that can.
+fn as_claude(f: &Fixture) {
+    let agent = f.root.join("agent.sh");
+    let script = AGENT.replace(
+        "echo \"edited $target\"",
+        r#"printf '{"type":"result","is_error":false,"result":"edited","session_id":"sess-%s"}\n' "$(basename "$target")""#,
+    );
+    fs::write(&agent, script).unwrap();
+    fs::write(
+        f.root.join("home/auto.config.json"),
+        format!(
+            r#"{{"default_brand":"claude","brands":{{"claude":{{"binary":"{}"}}}}}}"#,
+            agent.display()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_continued_unit_is_sent_only_what_went_wrong_and_the_note() {
+    let f = Fixture::new("continue");
+    as_claude(&f);
+    let id = failed_run(&f);
+    let out = f.auto(&[
+        "resume",
+        &id,
+        "--continue",
+        "--note",
+        "use the fixture",
+        "--json",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(json(&out)["totals"]["ok"], 3);
+    let prompts = f.prompts();
+    assert_eq!(prompts.len(), 4, "one more agent run");
+    let again = &prompts[3];
+    // Back in its own conversation: the failure and the note, not the task.
+    assert!(again.starts_with("# The previous attempt failed"), "{again}");
+    assert!(again.contains("grep -q ok"), "the failed check: {again}");
+    assert!(again.contains("When resuming: use the fixture"), "{again}");
+    assert!(!again.contains("Fix /"), "no second copy of the task: {again}");
+}
