@@ -247,7 +247,7 @@ fn dispatch(mut cli: Cli) -> Result<()> {
     }
 
     if cli.scan {
-        return commands::scan(&mut ws, false);
+        return commands::scan(&mut ws, false, false);
     }
     if cli.list {
         commands::list(&ws, ListWhat::All);
@@ -439,7 +439,7 @@ fn dispatch(mut cli: Cli) -> Result<()> {
             limit,
             json,
         }) => runs::list(&ws, here, status, limit, json),
-        Some(Command::Scan { apply }) => commands::scan(&mut ws, apply),
+        Some(Command::Scan { apply, json }) => commands::scan(&mut ws, apply, json),
         Some(Command::Ui) => open_ui(ws),
         Some(Command::Config { action }) => commands::config(&mut ws, action),
         Some(Command::Init) => commands::init(&ws),

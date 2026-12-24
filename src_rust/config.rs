@@ -272,8 +272,13 @@ pub fn key_warnings(text: &str) -> Vec<String> {
         .collect();
     if let Some(serde_json::Value::Object(brands)) = doc.get("brands") {
         for (id, settings) in brands {
-            let Some(settings) = settings.as_object() else { continue };
-            for k in settings.keys().filter(|k| !BRAND_KEYS.contains(&k.as_str())) {
+            let Some(settings) = settings.as_object() else {
+                continue;
+            };
+            for k in settings
+                .keys()
+                .filter(|k| !BRAND_KEYS.contains(&k.as_str()))
+            {
                 out.push(warn(k, &format!("brands.{id}.{k}"), BRAND_KEYS));
             }
         }
@@ -660,8 +665,14 @@ mod tests {
             r#"{"default_brnad":"gemini","flows_dir":"x","brands":{"claude":{"modle":"opus","model":"x"}}}"#,
         );
         assert_eq!(w.len(), 2, "{w:?}");
-        assert!(w[0].contains(r#""default_brnad" (did you mean "default_brand"?)"#), "{w:?}");
-        assert!(w[1].contains(r#""brands.claude.modle" (did you mean "model"?)"#), "{w:?}");
+        assert!(
+            w[0].contains(r#""default_brnad" (did you mean "default_brand"?)"#),
+            "{w:?}"
+        );
+        assert!(
+            w[1].contains(r#""brands.claude.modle" (did you mean "model"?)"#),
+            "{w:?}"
+        );
         // Every key auto writes itself is known.
         let saved = serde_json::to_string(&Config::default()).unwrap();
         assert!(key_warnings(&saved).is_empty());

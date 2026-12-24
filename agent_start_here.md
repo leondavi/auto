@@ -31,7 +31,7 @@ Run these first. None of them starts an agent or costs money.
 auto --version                 # is auto installed? (else: see "Install" below)
 auto list --json               # flows, prompts, skills + the auto home and default agent
 auto show <flow> --json        # one flow in full: vars, files, prompt and skill texts, command, warnings
-auto --scan                    # which agent CLIs are installed
+auto scan --json               # which agent CLIs are installed (`agents[]`: `id`, `found`, `version`, `default`)
 ```
 
 `auto list --json` gives, per flow, its `name`, `description`, `command`, `vars` (`required`, `default`), default `files`, `prompts`, `skills`, `autonomy`, `tools` (absent: every tool), `check` and `source` file. Pick the flow whose `description` matches the request. If none does, compose one (sections 3 and 5).

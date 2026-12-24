@@ -359,7 +359,10 @@ fn print_flow(ws: &Workspace, cat: &Catalog, flow: &Flow) {
 }
 
 /// `auto scan` / `auto --scan`
-pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
+pub fn scan(ws: &mut Workspace, apply: bool, json: bool) -> Result<()> {
+    if json {
+        return scan_json(ws, apply);
+    }
     term::banner();
     println!("\n{}", term::muted("Scanning for agent CLIs…"));
     let results = scan::scan(&ws.config);
@@ -423,6 +426,55 @@ pub fn scan(ws: &mut Workspace, apply: bool) -> Result<()> {
         term::success(&format!("saved {}", ws.config_path().display()));
     }
     Ok(())
+}
+
+/// `auto scan --json`: every agent CLI auto knows, found or not (with
+/// `--apply`, saved as the text form saves it).
+fn scan_json(ws: &mut Workspace, apply: bool) -> Result<()> {
+    let results = scan::scan(&ws.config);
+    let found: Vec<_> = results.iter().filter(|d| d.found()).collect();
+    let mut default = ws.config.default_brand.clone();
+    let default_ok = found.iter().any(|d| d.id == default);
+    let suggested = (!default_ok)
+        .then(|| found.first().map(|d| d.id.clone()))
+        .flatten();
+    if apply {
+        if let Some(first) = &suggested {
+            ws.config.default_brand = first.clone();
+            default = first.clone();
+        }
+        for d in &found {
+            if which::which(&d.binary).is_err() {
+                if let Some(path) = &d.path {
+                    ws.config.brand_mut(&d.id).binary = Some(path.display().to_string());
+                }
+            }
+        }
+        ws.save()?;
+    }
+    let agents: Vec<serde_json::Value> = results
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id,
+                "name": d.name,
+                "found": d.found(),
+                "binary": d.binary,
+                "path": d.path,
+                "version": d.version,
+                "custom": d.custom,
+                "default": d.id == default,
+            })
+        })
+        .collect();
+    term::json(&serde_json::json!({
+        "kind": "scan",
+        "default_brand": default,
+        "default_installed": found.iter().any(|d| d.id == default),
+        "suggested_default": if apply { None } else { suggested },
+        "applied": apply,
+        "agents": agents,
+    }))
 }
 
 /// `auto config [action]`

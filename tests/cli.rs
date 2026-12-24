@@ -393,6 +393,18 @@ fn json_kinds_and_parseable_outputs() {
     assert_eq!(v["verdict"], "refused");
     let out = f.auto(&["show", "fix", "--json"]);
     assert_eq!(json(&out)["command"], "auto fix --path <file>");
+    let out = f.auto(&["scan", "--json"]);
+    let v = json(&out);
+    assert_eq!(v["kind"], "scan");
+    let fake = v["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "fake");
+    assert_eq!(
+        fake.map(|a| (a["found"].clone(), a["default"].clone())),
+        Some((true.into(), true.into()))
+    );
 }
 
 #[test]

@@ -88,6 +88,9 @@ pub enum Command {
         /// Save discovered binary paths and pick an installed default brand if needed.
         #[arg(long)]
         apply: bool,
+        /// Print what was found as JSON (`kind: "scan"`).
+        #[arg(long)]
+        json: bool,
     },
     /// Open the interactive UI to browse flows and edit settings.
     Ui,
@@ -509,6 +512,7 @@ impl Cli {
             | Command::Takeover { json, .. }
             | Command::Note { json, .. }
             | Command::Compare { json, .. }
+            | Command::Scan { json, .. }
             | Command::Runs { json, .. } => *json,
             Command::Run { args, .. } => args.json,
             Command::Resume { overrides, .. } => overrides.json,
