@@ -339,10 +339,10 @@ impl Timer {
             String::new()
         };
         format!(
-            "{state} · {} of {} runs{skipped} · ${:.2} of ${}{}",
+            "{state} · {} of {} runs{skipped} · ${} of ${}{}",
             self.runs.len(),
             self.times,
-            self.spent,
+            super::spent_usd(self.spent),
             super::trim_usd(self.max_cost),
             if self.cost_partial { " (partial)" } else { "" }
         )

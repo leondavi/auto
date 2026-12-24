@@ -90,10 +90,18 @@ pub fn serve(ws: &Workspace, id: &str) -> Result<()> {
     t.heartbeat_at = history::now_ms();
     super::write(&home, &t);
     log(&format!("timer {id} started for flow {}", t.flow));
-    let ending = match run(&home, &mut t) {
-        Ok(Some(ending)) => ending,
-        Ok(None) => return Ok(()),
-        Err(e) => (EndReason::Error, format!("{e:#}")),
+    // Found once, now: on Linux, once auto is upgraded while the timer
+    // waits, the running binary's path reads "… (deleted)".
+    let ending = match std::env::current_exe() {
+        Ok(exe) => match run(&home, &mut t, &exe) {
+            Ok(Some(ending)) => ending,
+            Ok(None) => return Ok(()),
+            Err(e) => (EndReason::Error, format!("{e:#}")),
+        },
+        Err(e) => (
+            EndReason::Error,
+            format!("couldn't find the auto executable to run the flow with: {e}"),
+        ),
     };
     end(&home, &mut t, ending);
     Ok(())
@@ -234,7 +242,7 @@ fn wait_until(home: &Path, t: &mut Timer, at: u64) -> Next {
 }
 
 /// The timer's loop. `Ok(None)`: stop without closing the record.
-fn run(home: &Path, t: &mut Timer) -> Result<Option<Ending>> {
+fn run(home: &Path, t: &mut Timer, exe: &Path) -> Result<Option<Ending>> {
     let ws = Workspace::load(Some(Path::new(&t.home)))
         .or_else(|_| Workspace::load(Some(home)))
         .context("loading the auto home")?;
@@ -245,12 +253,14 @@ fn run(home: &Path, t: &mut Timer) -> Result<Option<Ending>> {
             Next::End(ending) => return Ok(Some(ending)),
             Next::Closed => return Ok(None),
         }
-        t.ticks += 1;
+        // A tick counts once it is decided (skipped or run): a pause or a
+        // stop seen during the `--if` check leaves it due, uncounted.
         if let Some(cmd) = t.if_cmd.clone() {
             match probe(home, t, &cmd) {
                 Probed::Passed => {}
                 Probed::Failed => {
                     // `--if` didn't pass: skip this tick (no run).
+                    t.ticks += 1;
                     t.skipped += 1;
                     t.next_at = Some(history::now_ms() + t.every_s * 1000);
                     if !save(home, t) {
@@ -273,12 +283,13 @@ fn run(home: &Path, t: &mut Timer) -> Result<Option<Ending>> {
         }
         let remaining = t.max_cost - t.spent;
         let cap = t.flow_max_cost.map_or(remaining, |f| f.min(remaining));
+        t.ticks += 1;
         t.status = Status::Running;
         t.next_at = None;
         if !save(home, t) {
             return Ok(None);
         }
-        let Some(r) = run_once(home, t, cap)? else {
+        let Some(r) = run_once(home, t, cap, exe)? else {
             return Ok(None);
         };
         match after_run(home, t, r) {
@@ -318,7 +329,8 @@ fn before_run(home: &Path, ws: &Workspace, t: &mut Timer) -> Next {
 
 /// After a run: record it, then decide whether the timer goes on. The
 /// most truthful ending wins: a stop asked for; the lifetime, if it cut
-/// the run short; failed runs; `--until`; all runs made; the cap spent.
+/// the run short; the cap, if the run failed on it; failed runs;
+/// `--until`; all runs made; the cap spent.
 fn after_run(home: &Path, t: &mut Timer, r: TimerRun) -> Next {
     log(&format!(
         "run {} of {}: {} {}",
@@ -327,10 +339,9 @@ fn after_run(home: &Path, t: &mut Timer, r: TimerRun) -> Next {
         if r.ok { "ok" } else { "failed" },
         r.reason.as_deref().unwrap_or("")
     ));
-    match r.cost_usd {
-        Some(c) => t.spent += c,
-        None => t.cost_partial = true,
-    }
+    // A run with no cost cost nothing ([`run_once`] marks the spend
+    // partial when an agent that reports no cost ran).
+    t.spent += r.cost_usd.unwrap_or(0.0);
     t.fails_in_a_row = if r.ok { 0 } else { t.fails_in_a_row + 1 };
     let (last_ok, last_cut, last_reason) = (r.ok, r.interrupted, r.reason.clone());
     t.runs.push(r);
@@ -343,6 +354,11 @@ fn after_run(home: &Path, t: &mut Timer, r: TimerRun) -> Next {
     }
     if last_cut && history::now_ms() >= t.deadline {
         return Next::End(expired(t));
+    }
+    // A run that failed because it hit the cap that was left: the timer
+    // ended on its cap, not on failures.
+    if !last_ok && cap_reached(t) && last_reason.as_deref().is_some_and(at_cap) {
+        return Next::End((EndReason::Cost, spent_detail(t)));
     }
     if !last_ok && (t.fails_in_a_row >= t.max_failures || t.runs_left() == 0) {
         return Next::End((
@@ -361,6 +377,11 @@ fn after_run(home: &Path, t: &mut Timer, r: TimerRun) -> Next {
         Next::Go if cap_reached(t) => Next::End((EndReason::Cost, spent_detail(t))),
         other => other,
     }
+}
+
+/// A run's failure reason says it stopped at its cost cap.
+fn at_cap(reason: &str) -> bool {
+    reason.contains("cost limit reached") || reason.contains("cost cap")
 }
 
 /// `--until` passed: end. (Checked before every tick and after each run.)
@@ -387,8 +408,8 @@ fn done(t: &Timer) -> Ending {
 
 fn spent_detail(t: &Timer) -> String {
     format!(
-        "${:.2} spent of its ${} cap",
-        t.spent,
+        "${} spent of its ${} cap",
+        super::spent_usd(t.spent),
         super::trim_usd(t.max_cost)
     )
 }
@@ -503,7 +524,91 @@ fn probe(home: &Path, t: &mut Timer, cmd: &str) -> Probed {
 
 #[cfg(test)]
 mod tests {
-    use super::cannot_run;
+    use super::{after_run, cannot_run, Next};
+    use crate::timer::{EndReason, Timer, TimerRun};
+
+    fn ending(n: Next) -> Option<EndReason> {
+        match n {
+            Next::End((reason, _)) => Some(reason),
+            Next::Go => None,
+            Next::Closed => panic!("closed"),
+        }
+    }
+
+    #[test]
+    fn after_a_run_the_cap_and_missing_costs_are_read_right() {
+        let home = std::env::temp_dir().join(format!("auto-timer-after-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut t = Timer {
+            kind: "timer".into(),
+            id: "20261224-120000-0000000-cafe".into(),
+            times: 5,
+            max_cost: 1.0,
+            max_failures: 3,
+            deadline: u64::MAX,
+            ..Timer::default()
+        };
+        let run = |ok: bool, cost: Option<f64>, reason: Option<&str>| TimerRun {
+            ok,
+            cost_usd: cost,
+            reason: reason.map(str::to_string),
+            ..TimerRun::default()
+        };
+        // A run with no cost (nothing ran) costs nothing; nothing is
+        // left out of the spend.
+        assert_eq!(
+            ending(after_run(
+                &home,
+                &mut t,
+                run(false, None, Some("folder gone"))
+            )),
+            None
+        );
+        assert_eq!(t.spent, 0.0);
+        assert!(!t.cost_partial);
+        // Runs that spend the cap end the timer on it.
+        assert_eq!(
+            ending(after_run(&home, &mut t, run(true, Some(0.6), None))),
+            None
+        );
+        assert_eq!(
+            ending(after_run(&home, &mut t, run(true, Some(0.4), None))),
+            Some(EndReason::Cost)
+        );
+        // A last run that failed at the cap ends on the cap, not on failures.
+        let mut last = Timer {
+            times: 1,
+            spent: 0.5,
+            ..t.clone()
+        };
+        last.runs.clear();
+        let at_cap = "cost limit reached: $0.50 spent of the $0.50 cap (--max-cost)";
+        assert_eq!(
+            ending(after_run(
+                &home,
+                &mut last,
+                run(false, Some(0.5), Some(at_cap))
+            )),
+            Some(EndReason::Cost)
+        );
+        // One that failed for another reason ends on failures.
+        let mut other = Timer {
+            times: 1,
+            spent: 0.5,
+            ..t.clone()
+        };
+        other.runs.clear();
+        assert_eq!(
+            ending(after_run(
+                &home,
+                &mut other,
+                run(false, Some(0.5), Some("check failed"))
+            )),
+            Some(EndReason::Failures)
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn a_probe_that_cannot_run_is_told_from_one_that_says_no() {

@@ -18,8 +18,16 @@ function dur(s) {
   return m ? `${hh}h ${m}m` : `${hh}h`;
 }
 
-function money(v) {
-  return `$${(v || 0).toFixed(2)}`;
+// Spent: 4 decimals under 10 cents, so a cheap timer doesn't read "$0.00"
+// (the same rule as `auto timer status`).
+function spent(v) {
+  const n = v || 0;
+  return n > 0 && n < 0.1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+}
+
+// The cap as it was set: "$2", "$0.5".
+function cap(v) {
+  return `$${Number((v || 0).toFixed(2))}`;
 }
 
 /** Waiting · Running · ended, as a badge. */
@@ -68,7 +76,7 @@ export function timersView(ctx) {
         r.failed ? h("span", { class: "faint" }, ` · ${r.failed} failed`) : null,
         r.skipped ? h("span", { class: "faint" }, ` · ${r.skipped} skipped`) : null),
       h("td", { class: "nowrap" }, t.every_s ? `every ${dur(t.every_s)}` : "once", h("div", { class: "faint" }, `within ${dur(t.lifetime_s)}`)),
-      h("td", { class: "nowrap" }, `${money(cost.spent)} of ${money(cost.cap)}`, cost.partial ? h("span", { class: "faint", title: "Some runs' agent reports no cost" }, " (partial)") : null),
+      h("td", { class: "nowrap" }, `${spent(cost.spent)} of ${cap(cost.cap)}`, cost.partial ? h("span", { class: "faint", title: "Some runs' agent reports no cost" }, " (partial)") : null),
       h("td", { class: "nowrap" }, when(t)));
   });
   const th = (label) => h("th", { scope: "col" }, label);

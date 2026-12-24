@@ -219,8 +219,8 @@ fn status_line(s: &super::Summary) -> String {
         parts.push(format!("{} skipped", r.skipped));
     }
     parts.push(format!(
-        "${:.2} of ${}{}",
-        s.cost.spent,
+        "${} of ${}{}",
+        super::spent_usd(s.cost.spent),
         super::trim_usd(s.cost.cap),
         if s.cost.partial { " (partial)" } else { "" }
     ));
@@ -351,10 +351,15 @@ pub fn wait(
     };
     let new_runs = t.runs.get(seen.min(t.runs.len())..).unwrap_or_default();
     if json_out {
+        let mut summary = t.summary(history::now_ms());
+        // The newest run is in `new_runs` already: not twice.
+        if !new_runs.is_empty() {
+            summary.last_run = None;
+        }
         let v = json!({
             "kind": "timer_wait",
             "exit": code,
-            "timer": t.summary(history::now_ms()),
+            "timer": summary,
             "new_runs": new_runs,
             "seen": t.runs.len(),
         });

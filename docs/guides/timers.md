@@ -48,7 +48,7 @@ Each run is an ordinary auto run of the flow (`auto <flow> … --json`), tagged 
 
 The cap covers the whole timer. Each run is started with a `--max-cost` of what is left, or the flow's own `max_cost` if that is lower (for a chain: its own cap, else the sum of its links' caps, or none if a link has no cap). As with any `--max-cost`, the cap is checked before each agent step: a step in progress can go over it, and so can several steps running at once under `--jobs`. Only agents that report a cost are counted (today, Claude Code), and the preview says when an agent's runs would go uncapped.
 
-**The prompt cache.** auto normally asks Claude Code for a 5-minute prompt cache, since one run's calls come seconds apart. A timer whose runs are at least 4.5 minutes apart asks for the one-hour cache instead, so a tick reads the shared start of the conversation (Claude Code's own prompt, the tools, the flow's prompt and skills) at a tenth of the price instead of writing it again. It doesn't do this when you have chosen a lifetime yourself, through `CLAUDE_CODE_PROMPT_CACHE_TTL` or Claude Code's `promptCacheTtl` setting.
+**The prompt cache.** auto normally asks Claude Code for a 5-minute prompt cache, since one run's calls come seconds apart. A timer whose runs are at least 4.5 minutes apart (by `--every`, or with `--if` once every gap between its runs so far has been that long) asks for the one-hour cache instead, so a tick reads the shared start of the conversation (Claude Code's own prompt, the tools, the flow's prompt and skills) at a tenth of the price instead of writing it again. It doesn't do this when you have chosen a lifetime yourself, through `CLAUDE_CODE_PROMPT_CACHE_TTL` or Claude Code's `promptCacheTtl` setting.
 
 A timer ends when the first of these happens:
 
@@ -92,11 +92,11 @@ An id can be shortened to any unique start or end of it.
 
 | Field | What it says |
 |---|---|
-| `kind` | always `timer` (the same shape `stop`, `pause`, `resume` and `wait` print) |
+| `kind` | always `timer` (the same shape a timer started with `--json`, `stop`, `pause`, `resume` and `wait` print) |
 | `status` | `waiting`, `running`, `paused` or `ended`; `not_responding: true` when its process is alive but silent (the computer may have slept) |
 | `runs` | `times` (its count), `done`, `ok`, `failed` (of those, `timed_out` and `interrupted`), `skipped` (ticks `--if` skipped) and `left` |
 | `time` | `left_s` of its lifetime, `expired`, `next_at` and `next_in_s` (no next run while paused) |
-| `cost` | `spent`, `cap`, `left`, and `partial` when an agent reports no cost |
+| `cost` | `spent`, `cap`, `left`, and `partial` when a run's agent ran without reporting its cost (a run where no agent ran costs nothing) |
 | `end` | how it ended: `reason` (`done`, `until`, `flushed`, `stopped`, `expired`, …), `at` and `detail` |
 | `stop` | who asked for a stop or a flush (`by`: `folder`, `terminal` or `ui`), when, and from which folder |
 | `paused_since`, `pauses` | paused now and since when, and every pause with when it was resumed |
@@ -106,7 +106,7 @@ An id can be shortened to any unique start or end of it.
 
 By default `status` lists every active timer and only the newest ended one of each flow; `--ended` lists every ended one too. `auto timer show <id> --json` prints the whole record, every run included.
 
-**Waiting.** `auto timer wait <id>` blocks until the timer ends: exit 0 when it ended `done` or `until`, 1 otherwise, 2 when `--timeout` came first. `--next` returns as soon as a run finishes that you haven't seen: exit 0 when the new runs passed, 1 when any failed, 3 when the timer ended with no new run. Its JSON has the timer's summary, `new_runs` and `seen`; pass `seen` back as `--after N` and no run is ever missed between two waits, however long you took in between:
+**Waiting.** `auto timer wait <id>` blocks until the timer ends: exit 0 when it ended `done` or `until`, 1 otherwise, 2 when `--timeout` came first. `--next` returns as soon as a run finishes that you haven't seen: exit 0 when the new runs passed, 1 when any failed, 3 when the timer ended with no new run. Its JSON has the timer's summary, `new_runs` and `seen` (the summary leaves out `last_run` when `new_runs` has runs: the newest is there); pass `seen` back as `--after N` and no run is ever missed between two waits, however long you took in between:
 
 ```bash
 seen=0
@@ -136,7 +136,7 @@ A timer replaces a loop you would otherwise keep yourself, polling or re-running
 
 1. Write or pick the flow. Give it narrow `tools`, a `check`, and an `--until` or `--if` condition when there is one.
 2. Check that a slot is free (`slots` in `auto timer list --json`: 5 for all the user's projects, see below). Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
-3. Start it with `--yes --json` and keep the `id`.
+3. Start it with `--yes --json` and keep the `id`. It prints the timer's summary, the shape `status` gives.
 4. While it works, `auto timer status <flow> --json` says how far it got: runs done, failed, timed out and left, time and money left, and whether it was paused, stopped or flushed. Run `auto timer wait <id>` (in Claude Code, as a background command), or `auto timer wait <id> --next` to react after each run. A tick that `--if` skips doesn't wake `--next`. Don't poll `auto timer show` in a loop: that is the cost the timer saves.
 5. When you are done early, run `auto timer stop <id>` from the folder you started it in.
 
@@ -148,12 +148,12 @@ Nested timers are refused: an agent started by auto (`AUTO_DEPTH > 0`) or by a t
 
 In the [timer benchmark](../benchmarks/timers/README.md) (a support inbox: six tickets over 12 minutes, checked every minute, Claude Haiku at low effort), every way of keeping the loop triaged all six tickets. What changed was the main agent's own work:
 
-- With a timer, the main agent made 7–9 turns, against 17–31 when it kept the loop itself, and re-read about 95k tokens of its conversation in all, against 314–372k.
-- With about 20k tokens of earlier context, as an agent has mid-session, the timers were the cheapest per job: $0.017 with `--if` and $0.0195 without, against $0.0196 for the agent's own loop, $0.021 for its loop calling auto, and $0.0235 with subagents.
+- With a timer, the main agent made 6–9 turns per run, against 17–31 when it kept the loop itself. With a fresh context it re-read about 95k tokens of its conversation in all, against 314–372k.
+- With about 20k tokens of earlier context, as an agent has mid-session, a timer with `--if` was the cheapest per job: $0.0172, against $0.0183 for the agent's own loop, $0.0198 for a timer without `--if`, $0.0222 for its loop calling auto, and $0.0231 with subagents. Without `--if`, its idle runs made the timer cost a little more than the agent's own loop.
 - With a fresh, small context, the agent's own loop was cheapest: $0.007 per job, against $0.0087 for a timer with `--if`. For short, frequent checks in a new session, a timer buys limits and records, not savings.
 - Work handed to a timer goes on when the agent that started it stops.
 
-Longer intervals (every 5 and 10 minutes, over 30 and 60 minutes): every arm triaged 6 of 6 and no agent quit early or skipped a check. With a fresh, small context the agent's own loop stayed the cheapest ($0.006 and $0.008 per job, against $0.0096 and $0.0122 for a timer with `--if`), while the timer made 10–14 main-agent turns against 17–20 and re-read a third to a half less.
+Longer intervals (every 5 and 10 minutes, over 30 and 60 minutes): every arm triaged 6 of 6 and no agent quit early or skipped a check. With a fresh, small context the agent's own loop stayed the cheapest ($0.006 and $0.008 per job, against $0.0096 and $0.0122 for a timer with `--if`), while the timer made 10–14 main-agent turns against 15–20 (averages per arm) and re-read a third to a half less.
 
 ## In the dashboard and the UI
 

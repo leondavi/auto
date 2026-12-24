@@ -438,6 +438,16 @@ fn state_line_reads_well() {
     assert!(t.state_line().starts_with("ended: until met"));
     assert_eq!(trim_usd(2.5), "2.5");
     assert_eq!(trim_usd(0.25), "0.25");
+    // A cheap timer's spend doesn't read "$0.00".
+    t.spent = 0.0046;
+    assert!(
+        t.state_line().ends_with("· $0.0046 of $1"),
+        "{}",
+        t.state_line()
+    );
+    assert_eq!(spent_usd(0.0), "0.00");
+    assert_eq!(spent_usd(0.1), "0.10");
+    assert_eq!(spent_usd(1.234), "1.23");
 }
 
 #[test]
