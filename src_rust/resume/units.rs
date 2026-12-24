@@ -197,6 +197,63 @@ pub(super) fn context(from: &str, before: &Before) -> Option<String> {
     }
 }
 
+/// The notes added to run `record` while it ran (`auto note`), and to the
+/// runs it resumed, that were meant for unit `index` (with `paths`): the
+/// unit is done again, so they still apply. Oldest first, each once.
+pub(super) fn old_notes(
+    home: &std::path::Path,
+    record: &RunRecord,
+    index: usize,
+    paths: &[String],
+) -> Vec<String> {
+    let unit = crate::notes::UnitState {
+        unit: index,
+        targets: paths.to_vec(),
+        ..Default::default()
+    };
+    let runs = crate::history::runs_dir(home);
+    let mut texts: Vec<String> = Vec::new();
+    let mut run = Some(record.clone());
+    // A resume of a resume: its notes, then its predecessor's (bounded).
+    for _ in 0..20 {
+        let Some(r) = run.take() else { break };
+        // A run that never ended (killed) still has them in its notes file.
+        let notes = if r.live_notes.is_empty() {
+            crate::notes::store::Store::new(&runs, &r.id)
+                .and_then(|s| s.read())
+                .map(|f| f.notes)
+                .unwrap_or_default()
+        } else {
+            r.live_notes.clone()
+        };
+        let mine: Vec<String> = notes
+            .iter()
+            .filter(|n| n.applies_to(&unit))
+            .map(|n| n.text.trim().to_string())
+            .filter(|t| !t.is_empty() && !texts.contains(t))
+            .collect();
+        texts.splice(0..0, mine);
+        run = r
+            .resumed_from
+            .as_deref()
+            .and_then(|id| crate::history::get(home, id));
+    }
+    texts
+}
+
+/// Add the earlier runs' notes for a redone unit to what its first
+/// attempt is told, under the notes heading.
+pub(super) fn with_notes(from: &str, previous: Option<String>, notes: &[String]) -> Option<String> {
+    if notes.is_empty() {
+        return previous;
+    }
+    let mut text = previous.unwrap_or_else(|| {
+        format!("auto run {from} stopped before it got to this work, so none of it was done yet.")
+    });
+    text.push_str(&crate::notes::prompt_block(notes));
+    Some(text)
+}
+
 /// `--continue`: give each redone unit its own conversation back, where the
 /// agent can. Returns warnings for the units that start fresh instead.
 pub(super) fn conversations(

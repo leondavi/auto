@@ -53,6 +53,8 @@ Options such as `--brand`, `--model`, `--var`, `--retries`, `--fallback`, `--job
 | Was stopped by the cost cap | Runs again, told it was stopped partway (not that it "failed"). |
 | Never started | Runs as it would have. |
 
+Notes added to the earlier run with `auto note` (and to the runs it resumed) still apply to the work: each unit that runs again gets the ones meant for it (all units, its file, or that unit) under *"Notes from the person running auto"*, whether or not they reached an agent before.
+
 Files are **not** restored: the agent continues from what the failed attempt left, which is usually what you want for a small fix. (A chain is different: it restores what the broken link received; see [Chains](chains.md#resuming-a-broken-chain).)
 
 ## `--recheck`: judged honestly

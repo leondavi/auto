@@ -325,3 +325,31 @@ fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
     );
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn notes_from_the_earlier_run_go_to_the_units_they_were_for() {
+    let mut record = interrupted_run();
+    record.live_notes = serde_json::from_value(json!([
+        { "id": 1, "level": "soft", "text": "use tabs", "added_at": 1,
+          "deliveries": [], "status": "delivered" },
+        { "id": 2, "level": "soft", "text": "b needs a title", "file": "/w/b.md",
+          "added_at": 2, "deliveries": [], "status": "not delivered" },
+        { "id": 3, "level": "hard", "text": "stop renaming", "units": [{ "unit": 2 }],
+          "added_at": 3, "deliveries": [], "status": "delivered" }
+    ]))
+    .unwrap();
+    let home = std::env::temp_dir().join(format!("auto-resume-notes-{}", std::process::id()));
+    let notes = |i: usize, path: &str| units::old_notes(&home, &record, i, &[path.to_string()]);
+    assert_eq!(notes(1, "/w/b.md"), ["use tabs", "b needs a title"]);
+    assert_eq!(notes(2, "/w/c.md"), ["use tabs", "stop renaming"]);
+    assert_eq!(notes(3, "/w/d.md"), ["use tabs"]);
+    // Under the notes heading, after what went wrong; a unit the run never
+    // got to is told so.
+    let failed = units::with_notes("r1", Some("This continues auto run r1.".into()), &notes(1, "/w/b.md"));
+    let failed = failed.unwrap();
+    assert!(failed.starts_with("This continues auto run r1."), "{failed}");
+    assert!(failed.contains(crate::notes::HEADING) && failed.contains("- b needs a title"));
+    let unstarted = units::with_notes("r1", None, &notes(3, "/w/d.md")).unwrap();
+    assert!(unstarted.contains("stopped before it got to this work"), "{unstarted}");
+    assert_eq!(units::with_notes("r1", None, &[]), None);
+}

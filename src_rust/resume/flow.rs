@@ -76,7 +76,8 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         );
     }
     for r in &mut work.redo {
-        r.spec.previous = units::context(&id, &r.before);
+        let notes = units::old_notes(&ws.home, record, r.spec.index, &r.spec.paths);
+        r.spec.previous = units::with_notes(&id, units::context(&id, &r.before), &notes);
     }
     // The agent the resume starts with, by its canonical id (`--brand
     // Claude` is `claude`), to match the agents recorded on the units.
