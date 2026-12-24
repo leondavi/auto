@@ -53,6 +53,8 @@ Every agent is `claude-opus-5-5` at `--effort low`, with Claude Code's auto-comp
 
 Every arm is started by auto (`--json`), so all share the same prompt, permissions, allowed commands (`sh bin/*`, `sh lib/*`, `awk *`) and timeout. `single` and `subagent` are one-step flows: auto just runs `claude -p` once. Each flow sets [`tools`](../../technical/flow-format.md) to the least its agent needs: a fixer `["read", "edit", "shell"]`, an investigator `["read", "shell"]`, the subagent arm adds `"agents"`. Every flow that fixes sets `"must_edit": true`, so a fixer that changes nothing fails and is retried once with the reason.
 
+How each investigator ends: the prose investigator writes `findings.md`, then replies in one line ([prompts/write_findings.md](prompts/write_findings.md)); the KAT investigator's reply is its findings block, which auto checks and hands over. Neither writes a summary nobody reads. The prompt's one-line instruction was added after the published results: before it, a prose investigator often wrote a few hundred tokens of summary after the file (443 output tokens in `t7_invoice.auto.1`), so those results charge the prose arms slightly more (about $0.006–0.009 a run).
+
 One cost difference is built in: every `claude -p` session writes its prompt cache for an hour, Claude Code's subagents for 5 minutes, and an hour's cache write costs more. auto leaves that to the flow (`"extra_args": ["--settings", "{\"promptCacheTtl\":\"5m\"}"]` or `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`). It isn't changed here, so every arm runs with its default.
 
 ### Tasks
@@ -87,7 +89,7 @@ Everything comes from Claude Code's own transcripts, one per agent (subagents in
 
 Per run the summary reports the whole run (all agents), the agent that made the fix (the only one, the main session, or chain link 2), and the agent that investigated for it (the subagent, or chain link 1).
 
-**A continued conversation is counted once.** A link that continues the previous one's conversation runs in a fork, and Claude Code copies every earlier message into the fork's transcript. For `auto_continue`, [run.sh](run.sh) keeps only the forked transcript's own messages (those whose id it hasn't already seen), so the investigation isn't counted twice. The retry extension does the same by request id ([summarize_ext.sh](summarize_ext.sh)), and its costs are auto's own: a continued conversation is charged only what it added.
+**A continued conversation is counted once.** A link that continues the previous one's conversation runs in a fork, and Claude Code copies every earlier message into the fork's transcript. [run.sh](run.sh) keeps only each transcript's own messages (those whose id it hasn't already seen in the run), so the investigation isn't counted twice in `auto_continue`, nor a first attempt in a retry that resumed its conversation (`retry_resume`). (Before, only `auto_continue` was filtered: `agents.jsonl` of earlier `retry_resume` runs counts attempt 1's turns again; the published numbers come from summarize_ext.sh and aren't affected.) The retry extension does the same by request id ([summarize_ext.sh](summarize_ext.sh)), and its costs are auto's own: a continued conversation is charged only what it added.
 
 ### Procedure
 

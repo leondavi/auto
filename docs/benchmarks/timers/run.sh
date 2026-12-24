@@ -146,18 +146,20 @@ bash "$t/check.sh" "$w" "$out/arrivals.txt" "$t/key.json" > "$out/check.json"
 mkdir -p "$out/worker-runs" "$out/timers"
 cp "$hist"/*.json "$out/worker-runs/" 2>/dev/null
 cp "$hist"/timers/*.json "$out/timers/" 2>/dev/null
+# auto's usage.input_tokens already counts the cache reads and writes
+# (cache_read_tokens and cache_write_tokens are its parts).
 workers=$(cat "$hist"/*.json 2>/dev/null | jq -s -c '
   map(select(.kind == "flow" and (.parent // null) == null))
   | {runs: length,
      cost: (map(.usage.cost_usd // 0) | add // 0),
-     input_tokens: (map((.usage.input_tokens // 0) + (.usage.cache_read_tokens // 0) + (.usage.cache_creation_tokens // 0)) | add // 0),
+     input_tokens: (map(.usage.input_tokens // 0) | add // 0),
      idle: (map(select([.units[]?.attempts[-1].steps[-1].output // "" | test("nothing to triage"; "i")] | any)) | length),
      started_after_close: 0}')
 [ -n "$workers" ] || workers='{"runs":0,"cost":0,"input_tokens":0,"idle":0}'
 session=$(jq -r '.session_id // empty' "$out/main.json" 2>/dev/null)
 main_cost=$(jq '.total_cost_usd // 0' "$out/main.json" 2>/dev/null || echo 0)
 main_turns_reported=$(jq '.num_turns // null' "$out/main.json" 2>/dev/null || echo null)
-proj="$HOME/.claude/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
 main_measure='{}'
 checks='{"checks":0,"max_gap_s":null}'
 if [ -n "$session" ] && [ -f "$proj/$session.jsonl" ]; then
@@ -174,6 +176,8 @@ if [ -n "$session" ] && [ -f "$proj/$session.jsonl" ]; then
     "$proj/$session.jsonl" 2>/dev/null || echo '{"checks":0,"max_gap_s":null}')
   # Subagent transcripts (Claude Code keeps them next to the session).
   [ -d "$proj/$session/subagents" ] && cp -R "$proj/$session/subagents" "$out/subagents"
+elif [ -n "$session" ]; then
+  echo "warning: $id: no Claude Code transcript found in $proj (set CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere); the main agent's token measures are missing" >&2
 fi
 closed_at=$(awk '$2 == "CLOSED" {print $1}' "$out/arrivals.txt")
 jq -n --arg task "$task" --arg arm "$arm" --argjson rep "$rep" \

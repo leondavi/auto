@@ -114,8 +114,9 @@ fi
 # Every agent of the run, measured from Claude Code's transcripts (auto never
 # reads them): auto's report names each step's conversation id; Claude Code
 # keeps it at ~/.claude/projects/<work folder, non-alphanumerics as ->/<id>.jsonl
-# and a subagent's beside it, in <id>/subagents/.
-proj="$HOME/.claude/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+# and a subagent's beside it, in <id>/subagents/ ($CLAUDE_CONFIG_DIR, when
+# set, in place of ~/.claude).
+proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
 : > "$out/agents.jsonl"
 jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
        | to_entries[] | .key as $i | (.value // {}) | .units[]?.attempts[]? as $a
@@ -130,14 +131,15 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
     subagent:*) role=main ;;
     *) role=solo ;;
   esac
-  # A link that continued the previous one's conversation is a fork: its
+  # A link that continued the previous one's conversation (auto_continue),
+  # or a retry that resumed its attempt's (retry_resume), is a fork: its
   # transcript repeats every earlier message (same uuid). Only its own count.
   own=$tr
-  if [ "$arm" = auto_continue ] && [ -s "$out/.seen" ]; then
+  if [ -s "$out/.seen" ]; then
     jq -c --rawfile seen "$out/.seen" \
       '([$seen | split("\n")[] | select(. != "") | {(.): true}] | add) as $s | select($s[.uuid // ""] | not)' \
-      "$tr" > "$out/.own.$link.jsonl"
-    own="$out/.own.$link.jsonl"
+      "$tr" > "$out/.own.$link.$attempt.jsonl"
+    own="$out/.own.$link.$attempt.jsonl"
   fi
   jq -r '.uuid // empty' "$tr" >> "$out/.seen"
   tr=$own
@@ -157,6 +159,9 @@ jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
 done
 
 rm -f "$out/.seen" "$out"/.own.*.jsonl
+if [ ! -s "$out/agents.jsonl" ] && jq -e '[.. | .session? // empty] | length > 0' "$out/report.json" > /dev/null 2>&1; then
+  echo "warning: $id: no Claude Code transcript found in $proj (set CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere); agents.jsonl is empty" >&2
+fi
 
 jq -n --arg task "$task" --arg arm "$arm" --argjson rep "$rep" --arg flow "$flow" \
   --argjson wall "$((ended - started))" --argjson exit "$code" \
