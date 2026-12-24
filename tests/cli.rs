@@ -312,8 +312,8 @@ fn runs_lists_the_history() {
         runs.map(|r| r["id"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(only(&["--tag", "nightly"]), [ok_id.clone()]);
-    assert_eq!(only(&["--flow", "picky"]), [bad_id.clone()]);
+    assert_eq!(only(&["--tag", "nightly"]), [ok_id.as_str()]);
+    assert_eq!(only(&["--flow", "picky"]), [bad_id.as_str()]);
     assert!(only(&["--flow", "picky", "--tag", "nightly"]).is_empty());
     // The resume hint points at it.
     let out = f.auto(&["resume", "zzz"]);
