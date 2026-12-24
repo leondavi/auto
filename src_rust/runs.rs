@@ -42,11 +42,12 @@ fn tail_of(ws: &Workspace, id: &str) -> Tail {
         .unwrap_or_default()
 }
 
-/// `auto runs [--here] [--status S] [--limit N] [--json]`.
+/// `auto runs [--here] [--status S] [--tag T] [--flow F] [--limit N] [--json]`.
 pub fn list(
     ws: &Workspace,
     here_only: bool,
     status: Option<RunStatus>,
+    (tag, flow): (Option<&str>, Option<&str>),
     limit: usize,
     json_out: bool,
 ) -> Result<()> {
@@ -63,6 +64,8 @@ pub fn list(
         .filter(|r| r.parent.is_none())
         .filter(|r| !here_only || here.holds(&r.cwd))
         .filter(|r| wanted.is_none() || r.status == wanted)
+        .filter(|r| tag.is_none_or(|t| r.tags.iter().any(|x| x == t)))
+        .filter(|r| flow.is_none_or(|f| r.flow == f))
         .take(if limit == 0 { usize::MAX } else { limit })
         .map(|head| Line {
             tail: tail_of(ws, &head.id),
@@ -78,11 +81,13 @@ pub fn list(
         }));
     }
     if runs.is_empty() {
-        term::dim(if here_only || status.is_some() {
-            "no runs match"
-        } else {
-            "no runs recorded yet — run a flow: auto <flow> -p <file>"
-        });
+        term::dim(
+            if here_only || status.is_some() || tag.is_some() || flow.is_some() {
+                "no runs match"
+            } else {
+                "no runs recorded yet — run a flow: auto <flow> -p <file>"
+            },
+        );
         return Ok(());
     }
     for Line { head: r, tail } in &runs {

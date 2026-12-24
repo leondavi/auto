@@ -259,6 +259,12 @@ pub enum Command {
         /// Only runs with this status.
         #[arg(long, value_enum, value_name = "STATUS")]
         status: Option<RunStatus>,
+        /// Only runs labelled with this tag (`--tag` when they ran).
+        #[arg(long, value_name = "NAME")]
+        tag: Option<String>,
+        /// Only runs of this flow (or chain).
+        #[arg(long, value_name = "NAME")]
+        flow: Option<String>,
         /// At most this many runs (default 20; 0 = all).
         #[arg(long, value_name = "N", default_value_t = 20)]
         limit: usize,

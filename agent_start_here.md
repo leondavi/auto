@@ -58,7 +58,7 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a hard time limit per agent step (seconds) | `--timeout 600` |
 | a spending cap | `--max-cost 2` (without a terminal, the run stops at the cap) |
 | a folder outside the work folder (logs, data) | `--dir ../logs`, or `--read-dir ../data` to forbid changes |
-| a label to find the run later | `--tag <name>` (the dashboard filters by it) |
+| a label to find the run later | `--tag <name>` (the dashboard filters by it; so does `auto runs --tag <name> --json`) |
 | a pass/fail condition afterwards | `--check "npm test"` (runs after the flow's own `check`: how a project adds its tests to a shared flow) |
 | read-only behaviour | `--autonomy plan` |
 | the exact prompts, as data | `--dry-run --json` (every step's whole `prompt`, `system` text, command and `checks`; for a chain, every link's; with `--each`/`--batch`, the first unit's, and `units` says how many runs there will be) |
@@ -140,7 +140,7 @@ Before you script around auto or ask for a new feature, map the need onto these 
 | **`auto resume <id> --recheck`** | Re-runs a broken link's checks without paying for its agent again, then continues. This is how a chain waits for a person. |
 | **a skill folder** | A home for shared helper scripts, reachable as `{{skill_dir:<skill>}}` in prompts and checks. |
 | **a timer** | The same flow again later or every N minutes, bounded and approved once, with no agent waiting in between. |
-| **run history** (`--tag`, the `<id>.json` files) | A record of every run, e.g. to count results per tag. |
+| **run history** (`--tag`, `auto runs --tag T --json`, the `<id>.json` files) | A record of every run, e.g. to count results per tag. |
 
 **Split only when it pays.** In auto's [benchmarks](docs/benchmarks/README.md), one agent alone was the cheapest way to do a job one agent can do: every split adds turns and cost. Split when the steps need different models, tools or permissions, when a person approves between them, when the evidence is expensive to find (KAT findings cut what the next agent read by about a third), or when the work crosses sessions, agents or hours. For a short follow-up link (investigate then fix), `"session": "continue"` continues the previous link's conversation instead of paying for a new agent.
 

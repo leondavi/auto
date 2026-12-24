@@ -280,7 +280,7 @@ fn create_without_a_terminal_refuses_before_the_agent_drafts() {
 #[test]
 fn runs_lists_the_history() {
     let f = Fixture::new("runs");
-    let out = f.auto(&["fix", "-p", "a.md", "--json"]);
+    let out = f.auto(&["fix", "-p", "a.md", "--json", "--tag", "nightly"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let ok_id = json(&out)["id"].as_str().unwrap().to_string();
     let out = f.auto(&["picky", "-p", "b.md", "--json"]);
@@ -305,6 +305,16 @@ fn runs_lists_the_history() {
     assert_eq!(v["runs"][0]["id"], ok_id.as_str());
     let out = f.auto(&["runs", "--json", "--limit", "1"]);
     assert_eq!(json(&out)["runs"].as_array().unwrap().len(), 1);
+    // By tag, by flow.
+    let only = |args: &[&str]| -> Vec<String> {
+        let v = json(&f.auto(&[&["runs", "--json"], args].concat()));
+        let runs = v["runs"].as_array().unwrap().iter();
+        runs.map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(only(&["--tag", "nightly"]), [ok_id.clone()]);
+    assert_eq!(only(&["--flow", "picky"]), [bad_id.clone()]);
+    assert!(only(&["--flow", "picky", "--tag", "nightly"]).is_empty());
     // The resume hint points at it.
     let out = f.auto(&["resume", "zzz"]);
     assert!(stderr(&out).contains("auto runs"), "{}", stderr(&out));
