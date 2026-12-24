@@ -392,17 +392,44 @@ pub fn sha(path: &Path) -> Option<String> {
     Some(super::git::fnv(&text.replace("\r\n", "\n"))[..12].to_string())
 }
 
+/// Word prefixes of well-known keys and tokens, most specific first.
+pub(super) const TOKEN_PREFIXES: [(&str, &str); 16] = [
+    ("sk-ant-", "Anthropic key"),
+    ("sk-", "API key"),
+    ("ghp_", "GitHub token"),
+    ("gho_", "GitHub token"),
+    ("ghs_", "GitHub token"),
+    ("ghu_", "GitHub token"),
+    ("ghr_", "GitHub token"),
+    ("github_pat_", "GitHub token"),
+    ("glpat-", "GitLab token"),
+    ("AKIA", "AWS key"),
+    ("AIza", "Google API key"),
+    ("xoxb-", "Slack token"),
+    ("xoxp-", "Slack token"),
+    ("xoxa-", "Slack token"),
+    ("xoxr-", "Slack token"),
+    ("xapp-", "Slack token"),
+];
+
+/// A JSON Web Token: three base64url parts joined by dots, the first two
+/// JSON objects (so both start `eyJ`, base64 for `{"`).
+pub(super) fn jwt(word: &str) -> bool {
+    let parts: Vec<&str> = word.split('.').collect();
+    let b64 = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '=')
+    };
+    parts.len() == 3
+        && parts[0].starts_with("eyJ")
+        && parts[1].starts_with("eyJ")
+        && parts.iter().all(|p| b64(p))
+        && word.len() >= 36
+}
+
 /// Lines that look like secrets, masked for display: `line 4: GitHub token (ghp_…)`.
 pub fn secrets(text: &str) -> Vec<String> {
-    const PREFIXES: [(&str, &str); 7] = [
-        ("sk-ant-", "Anthropic key"),
-        ("sk-", "API key"),
-        ("ghp_", "GitHub token"),
-        ("github_pat_", "GitHub token"),
-        ("AKIA", "AWS key"),
-        ("AIza", "Google API key"),
-        ("xoxb-", "Slack token"),
-    ];
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if line.contains("PRIVATE KEY-----") {
@@ -412,7 +439,13 @@ pub fn secrets(text: &str) -> Vec<String> {
         let hit = line
             .split(|c: char| c.is_whitespace() || "\"'`=:,()".contains(c))
             .find_map(|w| {
-                PREFIXES
+                if jwt(w) {
+                    return Some(format!(
+                        "line {}: looks like a JSON web token (eyJ…)",
+                        n + 1
+                    ));
+                }
+                TOKEN_PREFIXES
                     .iter()
                     .find(|(p, _)| w.starts_with(p) && w.len() >= p.len() + 16)
                     .map(|(p, kind)| format!("line {}: looks like a {kind} ({p}…)", n + 1))
@@ -423,16 +456,54 @@ pub fn secrets(text: &str) -> Vec<String> {
         }
         let upper = line.to_ascii_uppercase();
         if let Some((k, v)) = line.split_once('=') {
-            let key = k.trim().to_ascii_uppercase();
-            let secretish = ["SECRET", "TOKEN", "PASSWORD", "API_KEY"]
-                .iter()
-                .any(|s| key.ends_with(s) || key.contains(s));
-            if secretish && v.trim().len() >= 8 && !v.contains('<') && !upper.contains("XXX") {
+            if secretish(k) && v.trim().len() >= 8 && !v.contains('<') && !upper.contains("XXX") {
                 out.push(format!("line {}: {} has a value (…)", n + 1, k.trim()));
+                continue;
             }
+        }
+        if let Some(key) = yaml_secret(line) {
+            out.push(format!("line {}: {key} has a value (…)", n + 1));
         }
     }
     out
+}
+
+/// Does a setting's name say it holds a secret (`GITHUB_TOKEN`, `password`)?
+fn secretish(key: &str) -> bool {
+    let key = key.trim().to_ascii_uppercase();
+    ["SECRET", "TOKEN", "PASSWORD", "API_KEY"]
+        .iter()
+        .any(|s| key.contains(s))
+}
+
+/// A YAML-style `token: value` line with a real-looking value: the key a
+/// plain name (`- password:` too, not a path such as `src/token.rs:`), the
+/// value one word of at least 8 characters with a letter and a digit or
+/// symbol (not prose, `required`, a URL, a `${VAR}` or a `<placeholder>`).
+fn yaml_secret(line: &str) -> Option<&str> {
+    let (k, v) = line.split_once(':')?;
+    let key = k
+        .trim()
+        .trim_start_matches("- ")
+        .trim()
+        .trim_matches(['"', '\'']);
+    let plain = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !plain || !secretish(key) {
+        return None;
+    }
+    let value = v.trim().trim_matches(['"', '\'']);
+    let looks_real = value.len() >= 8
+        && !value.contains(char::is_whitespace)
+        && !value.contains("://")
+        && !value.starts_with(['$', '{', '<', '*', '&', '!'])
+        && !value.contains('<')
+        && !value.to_ascii_uppercase().contains("XXX")
+        && value.chars().any(|c| c.is_ascii_alphabetic())
+        && value.chars().any(|c| !c.is_ascii_alphabetic());
+    looks_real.then_some(key)
 }
 
 #[cfg(test)]
@@ -507,5 +578,47 @@ mod tests {
         let hits = secrets("ok line\ntoken ghp_abcdefghijklmnopqrstuvwxyz\nGITHUB_TOKEN=abcdef123456\nAPI_KEY=<your key>");
         assert_eq!(hits.len(), 2);
         assert!(hits[0].contains("GitHub token (ghp_…)") && !hits[0].contains("abcdef"));
+    }
+
+    #[test]
+    fn finds_more_token_shapes_and_yaml_settings() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        for (text, kind) in [
+            (
+                "gh auth: gho_abcdefghijklmnopqrstuvwx",
+                "GitHub token (gho_…)",
+            ),
+            ("GH=ghs_abcdefghijklmnopqrstuvwx", "GitHub token (ghs_…)"),
+            ("ghu_abcdefghijklmnopqrstuvwx", "GitHub token (ghu_…)"),
+            ("ghr_abcdefghijklmnopqrstuvwx", "GitHub token (ghr_…)"),
+            ("glpat-abcdefghijklmnopqrst", "GitLab token (glpat-…)"),
+            ("slack xoxp-1234567890-abcdefghij", "Slack token (xoxp-…)"),
+            ("xoxa-2-1234567890-abcdefghij", "Slack token (xoxa-…)"),
+            (&format!("Authorization: Bearer {jwt}"), "JSON web token"),
+            ("token: s3cr3t-v4lue-123", "token has a value"),
+            ("  - password: 'hunter2hunter2'", "password has a value"),
+            ("api_key: \"AbCd1234EfGh\"", "api_key has a value"),
+        ] {
+            let hits = secrets(text);
+            assert_eq!(hits.len(), 1, "{text}: {hits:?}");
+            assert!(hits[0].contains(kind), "{text}: {hits:?}");
+            assert!(!hits[0].contains("abcdefgh") && !hits[0].contains("s3cr3t"));
+        }
+        // Prose, placeholders, references and paths are not secrets.
+        for text in [
+            "Password: must be at least 8 characters",
+            "- password: required",
+            "token: <your token>",
+            "token: ${{ secrets.GITHUB_TOKEN }}",
+            "token: $GITHUB_TOKEN",
+            "token_url: https://example.com/oauth/token",
+            "max_tokens: 100000000",
+            "- src/token.rs: fix_v2_hash",
+            "password.rs: fix_v2_hash",
+            "see eyJ.notreally.atoken and v1.2.3",
+            "token: xxxxxxxx1",
+        ] {
+            assert!(secrets(text).is_empty(), "{text}: {:?}", secrets(text));
+        }
     }
 }
