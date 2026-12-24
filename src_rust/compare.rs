@@ -210,7 +210,13 @@ pub fn compare(
 /// `auto compare --dry-run`: each agent's plan (its prompt and command)
 /// for the flow's targets, nothing run or copied. A real comparison gives
 /// each agent its own copy of the targets.
-pub fn dry_run(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &CompareOptions, json: bool) -> Result<()> {
+pub fn dry_run(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    opts: &CompareOptions,
+    json: bool,
+) -> Result<()> {
     if flow.is_chain() {
         bail!("compare runs one flow on several agents; {} is a chain — compare its flows one at a time", flow.name);
     }
@@ -251,8 +257,12 @@ pub fn dry_run(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &CompareOptions
     }
     term::dim(&format!(
         "dry run: each agent would work on its own copy of the targets (under ./{OUTPUT_DIR}/){}{}",
-        opts.judge.as_ref().map(|j| format!(", then {j} judges the results")).unwrap_or_default(),
-        cap.map(|c| format!(", all within ${c:.2}")).unwrap_or_default(),
+        opts.judge
+            .as_ref()
+            .map(|j| format!(", then {j} judges the results"))
+            .unwrap_or_default(),
+        cap.map(|c| format!(", all within ${c:.2}"))
+            .unwrap_or_default(),
     ));
     for plan in &plans {
         println!();

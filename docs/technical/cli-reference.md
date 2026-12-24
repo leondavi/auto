@@ -59,7 +59,7 @@ When auto won't find the new flow from the current home, it says how it will:
 | Option | Meaning |
 |---|---|
 | `-p, --path <PATH>` | Target file, folder or glob; repeatable. Replaces the flow's `files`. A glob doesn't go into hidden folders, or into `node_modules`, `target`, `venv` and `__pycache__` unless the pattern names that folder as a whole path part (`target/**/*.rs`); auto says how many files it skipped there. A glob that matches no file, a flow that needs a target and got none, or a missing required `--var` is refused before the run starts (and isn't recorded as a run). A plain path that doesn't exist yet is only warned about ("the agent may create it"), since a flow may write a new file. A word after the flow name without `-p` is refused with a hint (`auto fix a.md` → `auto fix -p a.md`). |
-| `--var KEY=VALUE` | Fill `{{KEY}}` in prompts; repeatable. |
+| `--var KEY=VALUE` | Fill `{{KEY}}` in prompts; repeatable. A key the flow (or no link of a chain) declares or uses anywhere (`{{KEY}}`, or `$AUTO_VAR_KEY` in a check) is warned about, with the nearest name it uses: a misspelt key would otherwise be ignored. |
 | `-b, --brand <BRAND>` | Agent for this run. |
 | `-m, --model <MODEL>` | Model for this run. |
 | `--autonomy plan\|edits\|full` | What the agent may do without asking. |

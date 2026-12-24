@@ -406,7 +406,9 @@ pub fn next(id: Option<&str>, role: Option<&str>, json: bool) -> Result<()> {
     let st = state::resolve(&repo, id)?;
     let text = next::text(&st, &repo, role);
     if json {
-        crate::term::json(&json!({ "id": st.id, "stage": st.stage.label(), "role": next::role(&st, role), "steps": text }))?;
+        crate::term::json(
+            &json!({ "id": st.id, "stage": st.stage.label(), "role": next::role(&st, role), "steps": text }),
+        )?;
     } else {
         println!("{text}");
     }

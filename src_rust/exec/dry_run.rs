@@ -64,7 +64,9 @@ pub fn units_line(units: &[Vec<String>], batch: Option<u32>) -> String {
         n => format!("{n} runs"),
     };
     let first = units.first().map(|u| u.join(", ")).unwrap_or_default();
-    format!("{runs} {how}, each with its own agent and checks; the plan below is the first: {first}")
+    format!(
+        "{runs} {how}, each with its own agent and checks; the plan below is the first: {first}"
+    )
 }
 
 /// Print what would run without running it.

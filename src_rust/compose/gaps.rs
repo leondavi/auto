@@ -258,12 +258,17 @@ pub fn flow_gaps(ws: &Workspace, flow: &Flow) -> Vec<String> {
 /// (nor `--check`, `extra_check`), so an agent that changed nothing, or
 /// broke something, is reported ok. Chains judge links by their own, and
 /// the built-in handover flows by `auto handover check`.
-pub fn unchecked_edits(flow: &Flow, autonomy: Autonomy, extra_check: Option<&str>) -> Option<String> {
+pub fn unchecked_edits(
+    flow: &Flow,
+    autonomy: Autonomy,
+    extra_check: Option<&str>,
+) -> Option<String> {
     let edits = flow
         .tools
         .as_ref()
         .is_none_or(|t| t.contains(&crate::catalog::Tool::Edit));
-    let judged = flow.must_edit || !flow.outputs.is_empty() || flow.check.is_some() || extra_check.is_some();
+    let judged =
+        flow.must_edit || !flow.outputs.is_empty() || flow.check.is_some() || extra_check.is_some();
     let builtin = flow.source.to_string_lossy().starts_with("builtin:");
     (edits && autonomy != Autonomy::Plan && !judged && !flow.is_chain() && !builtin).then(|| {
         format!(

@@ -100,6 +100,14 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
             term::warn(&w);
         }
     }
+    for w in compose::unused_vars(
+        &cat,
+        &[flow],
+        &args.vars,
+        &args.check.as_deref().into_iter().collect::<Vec<_>>(),
+    ) {
+        term::warn(&w);
+    }
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     // What the end of the run needs, before `args` is taken apart.
     let ending = FlowArgs {
@@ -195,6 +203,8 @@ fn dry_run_flow(
         batch,
         args.check.as_deref(),
     )?;
+    let extra: Vec<&str> = args.check.as_deref().into_iter().collect();
+    warnings.extend(compose::unused_vars(cat, &[flow], &args.vars, &extra));
     let mut plan = if args.per_unit() {
         let first = RunOptions {
             paths: units[0].clone(),

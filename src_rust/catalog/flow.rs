@@ -212,7 +212,10 @@ pub struct Flow {
     pub kat: Option<crate::kat::KatSpec>,
     /// A chain: run these flows one after another instead of prompts, each
     /// working on what the previous one handed over (see `chain.rs`).
-    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "links_from_list")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "links_from_list"
+    )]
     pub chain: Vec<LinkRef>,
 
     /// Where this flow was loaded from (not serialized).
@@ -540,7 +543,10 @@ mod tests {
                 .to_string()
         };
         let e = err(r#"["a",{"flow":"b","chek":"true"}]"#);
-        assert!(e.contains(r#"chain link 2: unknown key "chek" (did you mean "check"?)"#), "{e}");
+        assert!(
+            e.contains(r#"chain link 2: unknown key "chek" (did you mean "check"?)"#),
+            "{e}"
+        );
         let e = err(r#"["a",{"flow":"b","session":"later"}]"#);
         assert!(e.contains(r#"chain link 2, "session""#), "{e}");
         assert!(err(r#"[{"check":"x"}]"#).contains("chain link 1: missing field `flow`"));

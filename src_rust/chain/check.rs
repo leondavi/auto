@@ -75,6 +75,22 @@ pub fn plan_ahead(
         .and_then(|n| cat.flow(n))
         .map(Flow::key_warnings)
         .unwrap_or_default();
+    // A `--var` no link (nor the chain) declares or uses: a misspelt key.
+    let mut extra: Vec<&str> = chain
+        .links
+        .iter()
+        .filter_map(|l| l.check.as_deref())
+        .collect();
+    extra.extend(
+        chain
+            .links
+            .iter()
+            .flat_map(|l| l.vars.values().map(String::as_str)),
+    );
+    extra.extend(args.check.as_deref());
+    let mut all: Vec<&Flow> = flows.to_vec();
+    all.extend(chain.saved.as_deref().and_then(|n| cat.flow(n)));
+    warnings.extend(compose::unused_vars(cat, &all, &args.vars, &extra));
     let mut continues = vec![false; flows.len()];
     let mut paths = input.to_vec();
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();

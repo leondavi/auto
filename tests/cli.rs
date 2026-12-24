@@ -437,13 +437,24 @@ fn a_dry_run_splits_and_refuses_like_the_run() {
     assert_eq!(v["targets"].as_array().unwrap().len(), 1);
     assert!(v["checks"][0].as_str().unwrap().ends_with("a.md'"), "{v}");
     let prompt = v["steps"][0]["prompt"].as_str().unwrap();
-    assert!(prompt.contains("a.md") && !prompt.contains("b.md"), "{prompt}");
+    assert!(
+        prompt.contains("a.md") && !prompt.contains("b.md"),
+        "{prompt}"
+    );
     let out = f.auto(&["fix", "-p", "*.md", "--each", "--dry-run"]);
-    assert!(stdout(&out).contains("3 runs one per file (--each)"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("3 runs one per file (--each)"),
+        "{}",
+        stdout(&out)
+    );
     // --batch on a flow whose prompt names one file: refused, as the run is.
     let out = f.auto(&["fix", "-p", "*.md", "--batch", "2", "--dry-run"]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("--batch gives each agent several files"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("--batch gives each agent several files"),
+        "{}",
+        stderr(&out)
+    );
     // Several files for a prompt that names one, without --each: warned.
     let out = f.auto(&["fix", "-p", "*.md", "--dry-run", "--json"]);
     let v = json(&out);
@@ -469,7 +480,16 @@ fn compare_has_a_dry_run_and_a_cost_cap() {
         ),
     )
     .unwrap();
-    let out = f.auto(&["compare", "fix", "-b", "fake,fake2", "-p", "a.md", "--dry-run", "--json"]);
+    let out = f.auto(&[
+        "compare",
+        "fix",
+        "-b",
+        "fake,fake2",
+        "-p",
+        "a.md",
+        "--dry-run",
+        "--json",
+    ]);
     assert!(out.status.success(), "{}", stderr(&out));
     let v = json(&out);
     assert_eq!(v["kind"], "compare_dry_run");
@@ -479,8 +499,21 @@ fn compare_has_a_dry_run_and_a_cost_cap() {
     assert!(!f.root.join("work/auto-compare").exists());
     // A real comparison counts its cost against the cap (these agents
     // report none, which auto says rather than pretend).
-    let out = f.auto(&["compare", "fix", "-b", "fake,fake2", "-p", "a.md", "--max-cost", "1"]);
+    let out = f.auto(&[
+        "compare",
+        "fix",
+        "-b",
+        "fake,fake2",
+        "-p",
+        "a.md",
+        "--max-cost",
+        "1",
+    ]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stderr(&out).contains("--max-cost can't count"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("--max-cost can't count"),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(f.prompts(), 2);
 }
