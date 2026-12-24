@@ -595,3 +595,65 @@ pub fn check_brand(ws: &Workspace, brand: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+
+/// `auto guide`: agent_start_here.md, with its links into the repository
+/// made absolute (to this version's files on GitHub): an installed binary
+/// has no `docs/` folder next to it.
+pub fn guide_text() -> String {
+    absolute_links(
+        include_str!("../agent_start_here.md"),
+        &format!(
+            "{}/blob/v{}/",
+            env!("CARGO_PKG_REPOSITORY"),
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+}
+
+/// Markdown links to repository files (`](docs/…)`, `](README.md)`) made
+/// absolute under `base`; web links and links within the page (`](#…)`)
+/// stay as they are.
+fn absolute_links(text: &str, base: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        let (before, after) = rest.split_at(at + 2);
+        out.push_str(before);
+        let relative = !(after.starts_with('#')
+            || after.starts_with("http://")
+            || after.starts_with("https://")
+            || after.starts_with("mailto:"));
+        if relative {
+            out.push_str(base);
+            rest = after.strip_prefix("./").unwrap_or(after);
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_links_to_this_versions_files() {
+        let base = "https://github.com/leondavi/auto/blob/v1.2.3/";
+        assert_eq!(
+            absolute_links(
+                "See [chains](docs/guides/chains.md#recipes), [x](./README.md), [top](#1-find), [web](https://example.com).",
+                base
+            ),
+            "See [chains](https://github.com/leondavi/auto/blob/v1.2.3/docs/guides/chains.md#recipes), \
+             [x](https://github.com/leondavi/auto/blob/v1.2.3/README.md), [top](#1-find), [web](https://example.com)."
+        );
+        let guide = guide_text();
+        assert!(!guide.contains("](docs/"), "a relative link is left");
+        assert!(guide.contains(&format!(
+            "](https://github.com/leondavi/auto/blob/v{}/docs/guides/",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
+}

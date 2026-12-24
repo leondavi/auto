@@ -34,7 +34,7 @@ auto show <flow> --json        # one flow in full: vars, files, prompt and skill
 auto --scan                    # which agent CLIs are installed
 ```
 
-`auto list --json` gives, per flow, its `name`, `description`, `command`, `vars` (`required`, `default`), default `files`, `prompts`, `skills`, `autonomy`, `tools` (absent: every tool), `check` and `source` file. Pick the flow whose `description` matches the request. If none does, compose one (sections 3 and 5).
+`auto list --json` gives, per flow, its `name`, `description`, `command`, `vars` (`required`, `default`), default `files`, `prompts`, `skills`, `autonomy`, `tools` (`null`: every tool), `check` and `source` file. A chain (`"kind": "chain"`) also has `links`, and `requires_vars`: the variables its links need (its own `vars` is empty). Pick the flow whose `description` matches the request. If none does, compose one (sections 3 and 5).
 
 ## 2. Run a flow
 
@@ -95,7 +95,7 @@ Use a soft note by default, `--now` when the agent is about to do the wrong thin
 **Repeat a flow on a timer; don't loop or poll yourself.** When work repeats (check the inbox every 15 minutes, re-run until CI is green, one run in half an hour), start a timer instead of waiting and re-running in your own conversation, which re-reads your whole context on every check:
 
 ```bash
-auto timer list --json          # first: "slots" {active, max_active}; at most 5 for ALL the user's projects
+auto timer list --json          # first: "slots" {active, max_active}
 auto triage --every 15m --times 8 --max-cost 2 --until 'test -f DONE' --dry-run   # show the user this preview
 auto triage --every 15m --times 8 --max-cost 2 --until 'test -f DONE' --yes --json # after their go-ahead; keep "id"
 auto timer status triage --json # runs {done, ok, failed, left}, time {left_s, next_in_s}, cost {spent, left}, status, end, last_run
@@ -186,8 +186,8 @@ If something you need is on that list or has no recipe, tell the user. Don't bui
 
 - Re-running a failed flow from scratch, or with another `--brand`/`--model` the user didn't choose, instead of `auto resume <id>` (add `--note` with what to do differently).
 - Writing a flow that changes files but has no `must_edit`, `outputs` or `check`, so a run that did nothing passes.
-- Inventing values: `{{basename}}`, `{{date}}`, `"autonomy": "read-only"`, a tool called `write`. A flow file that doesn't parse is skipped: `auto show` then says only "no flow named"; plain `auto list` (not `--json`) names the file and why. `--dry-run` warns about placeholders nothing fills. Run `auto list`, `auto show` and `--dry-run` before you call a flow ready.
-- Starting a timer without checking `slots` (5 for all the user's projects), or without showing the preview first.
+- Inventing values: `{{basename}}`, `{{date}}`, `"autonomy": "read-only"`, a tool called `write`. A flow file that doesn't parse is skipped: `auto show <flow>` says why it can't be loaded, and `auto list --json` names each such file and why in `issues`. `--dry-run` warns about placeholders nothing fills. Run `auto list`, `auto show` and `--dry-run` before you call a flow ready.
+- Starting a timer without checking `slots` or showing the user the preview first.
 - Running `auto handover --to <brand>` before you wrote the brief: another agent then writes it from the repository, without your context. Write it yourself first (section 6).
 - Proposing a new auto feature for something a chain, check, gate or timer already does.
 
