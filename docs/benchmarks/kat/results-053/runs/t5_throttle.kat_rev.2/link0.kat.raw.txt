@@ -1,0 +1,30 @@
+{
+  "summary": "The limiter is correct at 10/min. bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one bucket and exhaust the limit together. The fix belongs in clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the id at the first dash, so distinct environment ids collapse to one bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips from first dash onward"}
+    ]},
+    {"claim": "The limiter log shows the merged bucket 'customer' over the limit of 10 in a single window.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=customer window=29939605 count=13 limit=10", "shows": "customer-prod and customer-test counted together"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are merged the same way and are throttled too.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=zeta window=29939605 count=19 limit=10", "shows": "second affected family"}
+    ]},
+    {"claim": "The limiter is a plain fixed-window counter with LIMIT=10 per 60s per bucket, so it already matches the plan. Do not change it.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals the plan"}
+    ]},
+    {"claim": "The comment in clientid.sh says the dash stripping exists for SDK release suffixes such as mobile-ios.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "(\"mobile-ios\" -> \"mobile\")", "shows": "intended behaviour that must be kept"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "A correct rule would strip only known SDK suffixes (e.g. -ios, -android) and keep environment suffixes (-prod, -test, -staging). Whether mobile-android is also an SDK suffix is a guess.", "test": "List the distinct client ids in the log (mobile-ios, mobile-android, billing-svc, ...). Check that after the fix customer-prod and customer-test are separate buckets and no client gets more than 10 200s per window, using a replay with bin/serve.sh."}
+  ],
+  "open_questions": ["Which dash suffixes are release suffixes to fold together, and which are separate clients? Nothing in the repo defines this."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "change bucket_of so environment suffixes are not folded; keep case-insensitivity"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only summarised the per-client counts and the first limiter lines, not read in full"}
+  ]
+}

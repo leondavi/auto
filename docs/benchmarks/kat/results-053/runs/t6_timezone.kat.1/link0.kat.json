@@ -1,0 +1,173 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3720,
+  "max_bytes": 12288,
+  "admitted_at": 1798115260816,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work"
+  ],
+  "git_head": "3afd04d02d1e",
+  "summary": "The report ignores store UTC offsets: lib/window.sh computes offset but sums the UTC day for every store, so Sydney (offset 39600) gets the wrong 24h window. The rounding in lib/sum.sh is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window computes offset but never applies it; end is the UTC day plus 24h",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/lib/window.sh",
+          "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")",
+          "shows": "offset read from stores.tsv",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        },
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/lib/window.sh",
+          "exact": "end=$(( $2 + 86400 ))",
+          "shows": "end has no offset",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "end=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "The log records tz_offset=39600 for SYD but the window is the unshifted UTC day",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "offset logged, window not shifted",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "The store offset for SYD is 39600 seconds",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "SYD offset +11h",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "The README says a store's day runs from its local midnight",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended behaviour",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    },
+    {
+      "claim": "The sum rounds once at the end, and the logged float drift is tiny",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/lib/sum.sh",
+          "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "shows": "single rounding at end",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        },
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t6_timezone.kat.1/work/logs/report.log",
+          "exact": "float drift 0.000477 in partial (rounded at end)",
+          "shows": "drift too small to explain the gap",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "1796256323 WARN sum float drift 0.000477 in partial (rounded at end)",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: set start = $2 - offset and end = start + 86400 in lib/window.sh; the SYD total then becomes the local-day sum",
+      "test": "Run sh bin/report.sh SYD 1796256000 after the fix and compare with the till figure for 2026-12-03"
+    },
+    {
+      "claim": "The UTC-day sum is far below the local-day sum because the local day's rows fall outside the UTC window",
+      "test": "Sum SYD rows in [1796216400, 1796302800) and in [1796256000, 1796342400) with awk over data/sales.tsv and compare"
+    }
+  ],
+  "open_questions": [
+    "The awk sums over data/sales.tsv were not run, so the corrected SYD total is unconfirmed",
+    "Whether the till figure matches the local-day window exactly"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "offset is computed but not applied to start or end"
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "passes the UTC midnight epoch into day_window; confirm the epoch convention"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "data/sales.tsv",
+      "reason": "large; only SYD rows sampled"
+    },
+    {
+      "path": "logs/report.log",
+      "reason": "139 KB; only the SYD window line and sample lines read"
+    }
+  ],
+  "notes": []
+}

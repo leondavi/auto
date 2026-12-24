@@ -1,0 +1,26 @@
+{
+  "summary": "Customer-prod and customer-test share one limiter bucket because bucket_of strips everything after the first dash, so their combined traffic hits the 10/min limit. The limiter and LIMIT=10 are correct; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "The limiter bucket for customer-test is 'customer', the same as customer-prod", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "customer-test 429 uses bucket customer"}
+    ]},
+    {"claim": "customer-prod gets 429 from the shared bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "bucket_of strips everything after the first dash", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "dash suffix removed from id"}
+    ]},
+    {"claim": "The stripping was meant only for SDK suffixes like mobile-ios", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "\"mobile-ios\" -> \"mobile\"", "shows": "intended purpose of suffix stripping"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging also share a bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta environments merged"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so environment-suffixed ids keep their full name will stop the customer 429s without changing LIMIT", "test": "Replay customer-prod and customer-test requests through bin/serve.sh after the change and confirm each gets its own 10/min budget"}
+  ],
+  "open_questions": ["Which dash suffixes are SDK release suffixes and should still be stripped (full list unknown)"],
+  "next_focus": [{"path": "lib/clientid.sh", "why": "bucket_of decides the shared bucket"}],
+  "not_examined": [{"path": "logs/gateway.log", "reason": "262 KB; only targeted greps were run"}]
+}

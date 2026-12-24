@@ -1,0 +1,141 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3620,
+  "max_bytes": 12288,
+  "admitted_at": 1798115066915,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work"
+  ],
+  "git_head": "8656ef1d56c6",
+  "summary": "The limiter is correct. bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one bucket and one 10/min budget. The fix belongs in clientid.sh, with LIMIT left at 10.",
+  "claims": [
+    {
+      "claim": "bucket_of strips all text after the first dash, so customer-prod and customer-test both map to 'customer'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "everything after the first dash is dropped",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter keys its state file by bucket name only, so merged clients share one counter.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "f=\"$1/$2\"",
+          "shows": "per-bucket state file",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "f=\"$1/$2\"",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter limit is 10 per 60 s window, matching the plan, so it should not be changed.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit already equals the plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows both customer environments as distinct client ids.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=200",
+          "shows": "customer-test is a separate client id",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 122,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says suffixes such as mobile-ios must collapse to mobile, which constrains the fix.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "\"mobile-ios\" -> \"mobile\"",
+          "shows": "intended suffix collapsing",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Other dashed ids also collide: zeta-prod and zeta-staging, and mobile-ios and mobile-android (which may be intended).",
+      "test": "Run sh bin/serve.sh on a generated request file of 6 requests each for customer-prod and customer-test in one minute, and expect 429s from the 11th request."
+    },
+    {
+      "claim": "A fix that keeps the full lowercased id, and strips only known SDK release suffixes, satisfies both the comment and the report.",
+      "test": "Replay with the ids above and check that customer-prod and customer-test get separate buckets."
+    }
+  ],
+  "open_questions": [
+    "What distinguishes a release suffix (mobile-ios) from an environment name (customer-prod, zeta-staging)? The repo doesn't say.",
+    "Is mobile-ios and mobile-android sharing one bucket intended?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of so environment-style ids stay distinct, and keep it case-insensitive."
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "Use it to replay a test request file and verify the fix."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "Only the distinct client ids and a few lines were checked. I did not count 429s per client."
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,176 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4226,
+  "max_bytes": 12288,
+  "admitted_at": 1798116064690,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work"
+  ],
+  "git_head": "0bbafa11465b",
+  "summary": "Limiter is a plain 10/min fixed window and is correct. The real cause is lib/clientid.sh bucket_of, which truncates client ids at the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one bucket with a combined limit of 10/min. The fix belongs in bucket_of, but it must still merge real SDK suffixes like mobile-ios into mobile.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the client id at the first dash, so distinct environments collapse into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix after first dash is dropped",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says the truncation is meant for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "intended purpose of stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself applies a fixed 10-per-60s limit per bucket with no client-id logic",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit is 10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The gateway log shows customer-prod and customer-test requests both counted in the single customer bucket",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "shared bucket over limit",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test and customer-prod both received 429 from the gateway in the same window",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "test env throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "prefix": "1796376342 WARN  gateway req=001520 ",
+          "shows": "prod env throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "The same truncation affects zeta-prod and zeta-staging, which share a zeta bucket",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.7/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "zeta bucket over limit",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Giving each full client id its own bucket (no dash stripping) restores per-environment 10/min and fixes the 429s",
+      "test": "Replay customer-prod and customer-test requests from the log through bin/serve.sh after the change; each should get up to 10 200s per minute"
+    },
+    {
+      "claim": "Some clients genuinely rely on suffix merging (e.g. mobile-ios and mobile), so a blanket removal could split one client's quota",
+      "test": "Check which client ids in logs/gateway.log contain a dash and whether suffixes like -ios are real SDK variants versus environment names"
+    }
+  ],
+  "open_questions": [
+    "How to tell an SDK suffix (merge) from an environment suffix (keep separate) in bucket_of; the id format rule is not documented in README.md",
+    "When bucket_of changed (git log was refused, so not checked)"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of truncation at line 6 is the root cause"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replay harness to verify the fix against logged requests"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only targeted greps run, not a full pass over the Tuesday-onward requests"
+    }
+  ],
+  "notes": []
+}

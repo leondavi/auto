@@ -1,0 +1,38 @@
+{
+  "summary": "The report ignores store UTC offsets: lib/window.sh computes offset but sums the UTC day for every store, so Sydney (offset 39600) gets the wrong 24h window. The rounding in lib/sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window computes offset but never applies it; end is the UTC day plus 24h", "evidence": [
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset read from stores.tsv"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end has no offset"}
+    ]},
+    {"claim": "The log records tz_offset=39600 for SYD but the window is the unshifted UTC day", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "offset logged, window not shifted"}
+    ]},
+    {"claim": "The store offset for SYD is 39600 seconds", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset +11h"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended behaviour"}
+    ]},
+    {"claim": "The sum rounds once at the end, and the logged float drift is tiny", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "single rounding at end"},
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift too small to explain the gap"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: set start = $2 - offset and end = start + 86400 in lib/window.sh; the SYD total then becomes the local-day sum", "test": "Run sh bin/report.sh SYD 1796256000 after the fix and compare with the till figure for 2026-12-03"},
+    {"claim": "The UTC-day sum is far below the local-day sum because the local day's rows fall outside the UTC window", "test": "Sum SYD rows in [1796216400, 1796302800) and in [1796256000, 1796342400) with awk over data/sales.tsv and compare"}
+  ],
+  "open_questions": [
+    "The awk sums over data/sales.tsv were not run, so the corrected SYD total is unconfirmed",
+    "Whether the till figure matches the local-day window exactly"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "offset is computed but not applied to start or end"},
+    {"path": "bin/report.sh", "why": "passes the UTC midnight epoch into day_window; confirm the epoch convention"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "large; only SYD rows sampled"},
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD window line and sample lines read"}
+  ]
+}

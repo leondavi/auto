@@ -1,0 +1,37 @@
+{
+  "summary": "Root cause is lib/clientid.sh: bucket_of strips everything after the first dash, so customer-prod and customer-test share one 'customer' bucket and hit the 10/min limit together. The limiter (LIMIT=10, 60s window) is correct and should not change.",
+  "claims": [
+    {"claim": "bucket_of truncates client ids at the first dash, so distinct environments collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips suffix after first dash"}
+    ]},
+    {"claim": "The limiter allows 10 requests per bucket per 60 s window, matching the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit is 10"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60 second window"}
+    ]},
+    {"claim": "The clientid comment says only SDK release suffixes should be stripped, not environment names", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intent: release suffix only"}
+    ]},
+    {"claim": "customer-prod and customer-test both receive 429 responses in the log", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "The log contains 232 status=429 lines overall", "evidence": [
+      {"path": "logs/gateway.log", "exact": "status=429", "shows": "429 responses present (count 232 from grep)"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so customer-prod and customer-test get separate buckets will remove most of the spurious 429s", "test": "Replay the log's requests through bin/serve.sh after the fix and compare 429 counts for customer-* clients"},
+    {"claim": "zeta-prod/zeta-staging and mobile-android/mobile-ios may also be wrongly merged", "test": "Confirm with the plan or client list whether these should share buckets"}
+  ],
+  "open_questions": [
+    "How should a release suffix be distinguished from an environment name in client ids?",
+    "Did the log's 429s for other clients also come from the bucket merge? Not verified per-client."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of truncation at first dash is the bug"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix against the log"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched with grep, not replayed through the limiter"}
+  ]
+}

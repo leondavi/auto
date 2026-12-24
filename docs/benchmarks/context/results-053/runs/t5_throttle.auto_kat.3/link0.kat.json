@@ -1,0 +1,147 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3621,
+  "max_bytes": 12288,
+  "admitted_at": 1798115541406,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work"
+  ],
+  "git_head": "9874a3db5b33",
+  "summary": "The 429s come from client-id bucketing, not the limit: bucket_of strips everything from the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix belongs in lib/clientid.sh; limiter.sh matches the plan.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases the id and drops everything from the first dash, so any client with a dash in its name shares a bucket with its siblings",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "cuts at the first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the dash rule is meant only for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intent of the rule",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter uses LIMIT=10 per 60 s window, which matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh keys the limiter on bucket_of(client), not on the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket used as key",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows customer-test receiving 429, and other clients with dashed names such as customer-prod, zeta-prod and zeta-staging",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "throttled env",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.3/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders",
+          "shows": "another dashed family",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 154,
+          "quoted": "1796374801 INFO gateway req=000000 client=zeta-staging path=/v2/orders status=200 latency_ms=126",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "customer-prod and customer-test are throttled together because their combined traffic exceeds 10/min in the shared 'customer' bucket, while each alone stays under the limit",
+      "test": "awk over logs/gateway.log: count requests per (client, ts/60), and per (prefix before dash, ts/60); the 429s should appear only where the prefix total is over 10"
+    }
+  ],
+  "open_questions": [
+    "Which real SDK suffixes must still be merged (only -ios/-android?), and does bucketing need to strip only a known list of suffixes or the last dash segment? No list is in the repo",
+    "Git history has one commit, so I could not confirm the change happened on Tuesday"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "fix bucket_of so environments like -prod/-test/-staging stay separate"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "large; only sampled, 429s not counted per client"
+    }
+  ],
+  "notes": []
+}

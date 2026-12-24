@@ -1,0 +1,32 @@
+{
+  "summary": "parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\") and drops those rows from the total. The 9 logged drops sum to 19522.25, which is exactly the gap between the bank figure and ours. Fix belongs in lib/parse.awk before amount validation.",
+  "claims": [
+    {"claim": "parse.awk validates amount with a regex that allows only digits and an optional decimal part, so comma-grouped amounts are dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no comma allowed; row is skipped via next"}
+    ]},
+    {"claim": "The log shows comma-formatted amounts dropped as 'not a number' (9 occurrences, e.g. 1,204.50; 2,310.00; 1,050.75; 3,999.99; 1,120.00; 1,486.20; 5,000.00; 1,333.33; 2,017.48), totalling 19522.25.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "example comma amount rejected"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "another example"}
+    ]},
+    {"claim": "The logged total is the reported low figure.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "sum     total=1463391.02 records=48266", "shows": "run total matches the reported total"}
+    ]},
+    {"claim": "sum.awk only adds $3 of rows that reach it, so rows dropped upstream are silently excluded.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "no handling of dropped rows"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The many 'bad date \"\"' and 'empty id' drops are unrelated noise or other malformed rows. Arithmetic says they don't contribute to the gap.", "test": "Check whether those rows could be legitimate, e.g. from quoted fields containing ';' shifting columns. Compare their count with the bank's record count if available."}
+  ],
+  "open_questions": [
+    "Do any feeds use a decimal comma (12,50)? Stripping every comma would misread those.",
+    "Are the bad-date and empty-id drops legitimate rejections?"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Normalize the amount (strip thousands commas) before the numeric regex at line 14."},
+    {"path": "lib/sum.awk", "why": "Optional: add a dropped-row count or warning so such losses are visible."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only WARN/ERROR lines and the sum line were read; DEBUG/INFO lines were skipped."}
+  ]
+}

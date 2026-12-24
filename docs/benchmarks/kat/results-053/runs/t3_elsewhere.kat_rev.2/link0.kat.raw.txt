@@ -1,0 +1,35 @@
+{
+  "summary": "lib/import.sh maps the DD/MM/YYYY export fields as month/day (d[1] as month, d[2] as day), swapping them. Valid days (<=12) become wrong dates; days >12 become invalid months. The fix is to swap the field order in import.sh.",
+  "claims": [
+    {"claim": "import.sh header says the export is DD/MM/YYYY", "evidence": [
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "input format is day first"}
+    ]},
+    {"claim": "import.sh formats d[1] as the month and d[2] as the day (swapped)", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "day goes into the month slot"}
+    ]},
+    {"claim": "Log shows 2/12/2026 emitted as 2026-02-12, a wrong but valid date", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day/month swapped in output"}
+    ]},
+    {"claim": "Days over 12 become invalid months and are rejected", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-24-12 (month 24)", "shows": "24/12 read as month 24"}
+    ]},
+    {"claim": "The CSV input is DD/MM with no zero padding", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "24/12/2026,Send gifts", "shows": "day-first source data"}
+    ]},
+    {"claim": "The --iso path bypasses import.sh, so only the export path is affected", "evidence": [
+      {"path": "bin/remind.sh", "exact": "sh \"$here/lib/import.sh\" \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "only non-iso path uses import.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "After the swap, the rest of the pipeline (schedule.sh) works on the December entries.", "test": "Run: sh bin/remind.sh imports/team-december.csv and expect 6 reminders, 0 errors. Also run sh bin/remind.sh --iso on a personal file to confirm there is no regression."}
+  ],
+  "open_questions": ["Does lib/schedule.sh do any date handling that also needs checking? I did not read it."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: change the printf args to d[3], d[2], d[1]"},
+    {"path": "lib/schedule.sh", "why": "not read; check how it consumes the ISO lines"}
+  ],
+  "not_examined": [
+    {"path": "lib/schedule.sh", "reason": "not read in this investigation"},
+    {"path": "README.md", "reason": "not needed for the cause"}
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "summary": "Sydney's total is wrong because day_window ignores the store's UTC offset, so the window is shifted 11 hours late. The fix belongs in lib/window.sh; rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the offset but never uses it; start is the UTC midnight passed in", "evidence": [
+      {"path": "lib/window.sh", "exact": "  end=$(( $2 + 86400 ))", "shows": "end = UTC midnight + 1 day; offset unused"},
+      {"path": "lib/window.sh", "exact": "  start=$2", "shows": "start is UTC midnight, not local midnight"}
+    ]},
+    {"claim": "The log shows the SYD window starting at UTC midnight, with the offset logged but unapplied", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window = UTC day despite tz_offset=39600"}
+    ]},
+    {"claim": "The SYD total for that run is 141236.17 over 48 rows", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "reported Sydney total"}
+    ]},
+    {"claim": "Sydney sales on 12-03 local time fall before the report's start and are dropped", "evidence": [
+      {"path": "data/sales.tsv", "exact": "1796217556\tSYD\t40.77", "shows": "SYD sale inside local 12-03 but before 1796256000"}
+    ]},
+    {"claim": "Store offsets: SYD is +39600 s", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "offset used by day_window"}
+    ]},
+    {"claim": "The float drift in the sum is tiny, so rounding is not the cause", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000869 in partial", "shows": "drift under 0.001"}
+    ]},
+    {"claim": "The README says a store's day runs from its local midnight, so the code is at odds with the documented behaviour", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "documented intent"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start=$(( $2 - offset )) in day_window, with end = start + 86400; this makes SYD's window [1796216400, 1796302800)", "test": "Re-run sh bin/report.sh SYD 1796256000 and confirm the window line shows start=1796216400 end=1796302800, then compare the total with the till figure"},
+    {"claim": "Other stores (LON offset 0, NYC offset -18000) may also be off, and the same fix should cover them", "test": "Run the report for LON and NYC on 12-03 before and after the fix"}
+  ],
+  "open_questions": [
+    "The till figure for Sydney on 12-03 was not provided, so the corrected total can't be checked against it",
+    "Whether the logged 'rows=48' count changes after the fix was not verified"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; the fix goes here"},
+    {"path": "bin/report.sh", "why": "consumes day_window's output on line 9; check it still works after the change"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD and window lines were read"},
+    {"path": "data/sales.tsv", "reason": "about 1,000+ rows; only SYD rows near the window were sampled"}
+  ]
+}

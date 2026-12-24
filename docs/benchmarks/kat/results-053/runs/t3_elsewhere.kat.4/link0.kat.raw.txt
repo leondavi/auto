@@ -1,0 +1,44 @@
+{
+  "summary": "Calendar import swaps day and month: lib/import.sh prints DD/MM as YYYY-MM-DD with the fields reversed. Entries with day>12 are rejected as bad months; the rest are emitted on the wrong date. The fix belongs in lib/import.sh line 11, and it should not touch the --iso path, which bypasses import.",
+  "claims": [
+    {"claim": "The export is DD/MM/YYYY, and the first CSV row is 2/12/2026 (2 December 2026).", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "day/month order in the export"},
+      {"path": "README.md", "exact": "writes the dates the European", "shows": "README says dates are day/month/year"}
+    ]},
+    {"claim": "import.sh emits the fields as year, month, day from d[3], d[1], d[2], so the DD and MM positions are reversed.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "field order used for output"}
+    ]},
+    {"claim": "The run log shows 2/12/2026 became REMIND 2026-02-12 (should be 2026-12-02).", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "wrong date from the swap"}
+    ]},
+    {"claim": "Entries with day>12 are rejected as invalid months: 15/12 became month 15, 24/12 month 24, 31/12 month 31.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "rejection from the swap"}
+    ]},
+    {"claim": "Running the script now reproduces the same output: three wrong REMIND lines and three errors.", "evidence": [
+      {"path": "logs/remind.log", "exact": "done: 3 reminders, 3 errors", "shows": "December run summary"}
+    ]},
+    {"claim": "The validator lib/dates.sh is behaving correctly; it rejects month 15 and reports the day/month values it is given.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "invalid date $1 (month $m)", "shows": "validator reports month error"}
+    ]},
+    {"claim": "The --iso path skips import.sh (bin/remind.sh runs cat for --iso), so an import.sh fix leaves already-working ISO input unaffected.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso bypasses import"}
+    ]},
+    {"claim": "Only one commit touches lib/import.sh (649598c, the initial task commit), so there is no prior history showing a change.", "evidence": [
+      {"path": "lib/import.sh", "absent": "git history", "shows": "git log lists only 649598c"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the output order to d[3], d[2], d[1] fixes all six December rows (2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31).", "test": "After the change, run sh bin/remind.sh imports/team-december.csv and check that all six rows print as REMIND 2026-12-xx with no errors; run sh bin/remind.sh --iso on an ISO file and confirm output is unchanged."},
+    {"claim": "The earlier 2026-11 personal.txt runs show the ISO path working, so the --iso output should be byte-identical after the fix.", "test": "Compare the ISO path output before and after the change; personal.txt is not in the repo, so use an ISO fixture."}
+  ],
+  "open_questions": [
+    "Whether the team wants the year (2026) and the unpadded day/month to be validated against leap years and month length in import; the current import does no such check beyond the ISO validator.",
+    "personal.txt referenced in logs is not in the repo; I could not test the --iso path against it."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11: output order d[3], d[1], d[2] must become d[3], d[2], d[1] to match DD/MM input."}
+  ],
+  "not_examined": [
+    {"path": "lib/schedule.sh", "reason": "Read; it only forwards valid dates, so it is not the cause."}
+  ]
+}

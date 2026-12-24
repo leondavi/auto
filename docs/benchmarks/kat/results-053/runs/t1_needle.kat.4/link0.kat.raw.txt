@@ -1,0 +1,35 @@
+{
+  "summary": "The ledger undercounts because lib/parse.awk rejects amounts with thousands separators (e.g. \"1,204.50\"). Nine such rows total 19522.25, exactly the bank-minus-ledger gap. The fix belongs in parse.awk; dedupe is not the cause.",
+  "claims": [
+    {"claim": "The run completed with total=1463391.02 over 48266 records, from 48685 rows read", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "ledger total and record count"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "rows read vs accepted"}
+    ]},
+    {"claim": "Amounts with thousands separators are rejected as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "comma amount dropped at parse"}
+    ]},
+    {"claim": "Nine comma-amount rows were dropped; their amounts sum to 19522.25, the exact gap to the bank total", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "one of the nine dropped amounts"}
+    ]},
+    {"claim": "parse.awk only trims whitespace from amount and then requires a plain decimal, so commas fail", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace stripped"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no commas allowed"}
+    ]},
+    {"claim": "Dedupe drops rows by id alone; 374 dedupe drops are logged, which is not the cause of the gap", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-120916 dropped: duplicate id", "shows": "dedupe drop example"},
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "dedupe keyed on id only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: strip commas from amount in parse.awk before the regex check, e.g. gsub(/,/, \"\", amount)", "test": "Feed a row with amount 1,204.50 through parse.awk and confirm it emits 1204.50; confirm sum.awk totals match the bank for a test batch"},
+    {"claim": "The historical total for 2026-11-30 is short by 19522.25 and cannot be fixed from the log alone", "test": "Compare with bank statement line items; the batch files are deleted so a re-run is not possible from this log"}
+  ],
+  "open_questions": ["Batch files are deleted, so the 9 dropped transactions cannot be recovered from the repo; their ids are not in the log"],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 trims whitespace only; line 14 rejects commas. Fix goes here."},
+    {"path": "lib/sum.awk", "why": "Sums $3 as-is; confirm it sees the comma-free amount after the fix"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only grepped for drops, progress and totals; the cache, mirror and upload lines are noise and were not read in full"}
+  ]
+}

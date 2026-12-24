@@ -1,0 +1,54 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..784aed7 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (never a later rate).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..445a75b
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,19 @@
++Verdict: PASS
++
++Acceptance run: `python3 tools/acceptance.py`
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS`
++
++Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK. A ResourceWarning about an unclosed file in tests/test_rates.py:15 (`json.load(open(SAMPLE))`) was printed; it does not fail the run.
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106 used Monday 9 March's rate instead of Friday 6 March's, the last rate published before Saturday 7 March).
++   - Resolved: yes, as far as the acceptance run shows. Acceptance reports all 30 invoices matching finance's sign-off, and the month total matches. The acceptance output does not list per-invoice values, so the specific INV-30106 match is inferred from the 30/30 result, not separately displayed.
++
++2. Japanese yen invoices 100 times too small (INV-30122 showed about 77 EUR instead of about 7,700 EUR).
++   - Resolved: yes, by the same evidence: 30 of 30 invoices, including the JPY invoice, match sign-off and the month total matches. Again, INV-30122 is not individually shown in the output.
++
++Notes:
++- I did not change code or acceptance data.
++- The acceptance tool prints only a summary line; per-invoice detail was not available to me, so the per-invoice claims above rest on the 30/30 summary.
++- The unit tests do not cover the previous-rate weekend rule or JPY/KRW scaling (per the previous step's notes); the acceptance run is the evidence for both fixes.

@@ -1,0 +1,42 @@
+{
+  "summary": "The short total is explained by parse.awk dropping nine amounts written with thousands separators (e.g. \"2,017.48\"); those nine sum to exactly the 19522.25 gap. The fix belongs in lib/parse.awk. Batch files are gone, so the fix is verified by reasoning and sample input only.",
+  "claims": [
+    {"claim": "The run reported total=1463391.02 across 48266 records.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "out total the user reported"}
+    ]},
+    {"claim": "Parse drops amounts containing a thousands comma, e.g. 2,017.48, and logs them as dropped.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "comma amount rejected by parse"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "second comma amount rejected"}
+    ]},
+    {"claim": "Nine comma-amount drops in the log sum to 19522.25 (1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48), equal to bank 1482913.27 minus out 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,310.00\" is not a number", "shows": "one of the nine"}
+    ]},
+    {"claim": "parse.awk strips whitespace from amount but not commas, then requires a plain decimal.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace stripped"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "comma fails this check"}
+    ]},
+    {"claim": "The run exited 0 and wrote the totals despite the dropped rows.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "success exit despite drops"}
+    ]},
+    {"claim": "Dedupe dropped 374 rows as duplicate ids; the README says mirror re-sends are dropped and ids are unique.", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dedupe  id=TX-101719 dropped: duplicate id", "shows": "dedupe drop example"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: strip commas from amount in parse.awk before the numeric regex (e.g. gsub(/,/, \"\", amount)).", "test": "Run sh bin/ingest.sh on a sample batch with amounts like 1,204.50 and confirm they are accepted and summed; confirm rows with other bad input still drop."},
+    {"claim": "The 374 dedupe drops may include real transactions that share an id, which would also understate the total.", "test": "Batch files are gone; compare the bank statement's transaction ids and amounts for the night, or check whether the nine comma-row sum alone already matches (it does), which suggests dedupe is correct."}
+  ],
+  "open_questions": [
+    "Batch files were deleted, so the raw CSV rows cannot be re-checked.",
+    "Bank statement total 1482913.27 is only from the report; no repo file contains it.",
+    "Whether the stale-cache ERROR lines and upload 503 retries affect the total is not established; they show no sum effect in the log."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount validation rejects thousands separators; fix goes here"},
+    {"path": "bin/ingest.sh", "why": "parse stderr goes to log and exit status ignores drops"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; only searched and read targeted line ranges"}
+  ]
+}

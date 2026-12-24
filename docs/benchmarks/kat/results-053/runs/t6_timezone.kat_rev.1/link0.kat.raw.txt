@@ -1,0 +1,35 @@
+{
+  "summary": "day_window in lib/window.sh reads the store's tz offset but never applies it, so every store's day is the UTC day. SYD (+11h) and NYC (-5h) get the wrong window; LON is fine. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window computes the offset but start/end ignore it (UTC midnight to +86400).", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "prefix": "start=$2\n  ", "shows": "window not shifted by $offset"},
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset read but unused"}
+    ]},
+    {"claim": "The log shows the SYD window equal to the UTC day despite tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "unshifted window for SYD"}
+    ]},
+    {"claim": "NYC has the same unshifted window with a nonzero offset.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000", "shows": "NYC also wrong"}
+    ]},
+    {"claim": "README says a store's day is local midnight to local midnight; stores.tsv gives SYD +39600.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"},
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset"}
+    ]},
+    {"claim": "Summing is a float awk sum rounded once at the end; the TODO about rounding is a red herring (drift ~0.0005 in the log).", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "single rounding at end"},
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial", "shows": "drift is tiny"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct window is start = day - offset, end = start + 86400. SYD 2026-12-03 should be 2192.90 (current code gives 2106.81).", "test": "Edit day_window, then run sh bin/report.sh SYD 1796256000 and expect 2192.90; also check NYC and LON. I ran this sum only as an awk one-liner, not through the fixed code."}
+  ],
+  "open_questions": ["Whether the till figure for SYD on 2026-12-03 equals 2192.90 (not verified).", "Whether sales.tsv timestamps are all UTC epoch seconds (assumed from README)."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "Apply $offset: start=$(( $2 - offset )); end=$(( start + 86400 ))."},
+    {"path": "lib/sum.sh", "why": "Optional only; rounding is not the cause."}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the window lines and the first 15 lines were read"},
+    {"path": "data/sales.tsv", "reason": "only queried via awk, not read; DST and other timezone edge cases not checked"}
+  ]
+}

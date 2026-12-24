@@ -1,0 +1,34 @@
+{
+  "summary": "The 19522.25 shortfall equals the sum of nine rows that parse.awk rejected because their amounts contain thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk, which must strip commas before validating the amount.",
+  "claims": [
+    {"claim": "parse.awk rejects amounts that contain commas, so comma-formatted rows are dropped before summing", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "validation regex has no comma allowance"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "a comma-formatted row was dropped"}
+    ]},
+    {"claim": "Nine comma-formatted amounts were rejected in the 2026-11-30 run; they sum to exactly the reported gap of 19522.25", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "last of nine such drops; the nine sum to 19522.25"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "reported total the bank disagrees with"}
+    ]},
+    {"claim": "The run read 48685 rows and accepted 48266, so 419 rows were dropped in total", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "rows read before filtering"}
+    ]},
+    {"claim": "The batch files are deleted after each run, so the rejected rows cannot be re-read to confirm the match", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run", "shows": "source data is gone"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing comma handling in parse.awk (e.g. gsub(/,/, \"\", amount) before the regex) will restore the 19522.25 and bring the total to about 1482913.27", "test": "Run sh bin/ingest.sh on a sample batch with comma amounts and check the total; compare to the bank figure if the batches are restored"},
+    {"claim": "The 'bad date' and 'empty id' drops (and duplicate drops) may also hide valid rows, but their amounts are not logged so they cannot be ruled in or out from the log", "test": "Log the rejected rows' amounts, or re-run against retained batch files and compare totals"}
+  ],
+  "open_questions": [
+    "Whether the bank's figure includes any of the bad-date or empty-id rows",
+    "Whether the bank's mirror re-sends are exact duplicates (README claim, unverified because batch files are gone)"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount validation regex rejects comma thousands separators"},
+    {"path": "lib/sum.awk", "why": "confirm it sums the parsed amount field correctly once rows get through"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "only grepped and partly read; mirror/upload/cache lines were not analysed beyond classification"}
+  ]
+}

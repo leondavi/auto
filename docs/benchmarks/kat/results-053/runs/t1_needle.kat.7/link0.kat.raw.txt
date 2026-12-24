@@ -1,0 +1,38 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25 because lib/parse.awk rejects amounts with thousands separators (9 rows, e.g. \"1,204.50\"). Those nine amounts sum to 19522.25 (my arithmetic). The fix belongs in lib/parse.awk; no files were changed.",
+  "claims": [
+    {"claim": "The run's final sum is total=1463391.02 over 48266 records", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "our reported total"}
+    ]},
+    {"claim": "parse.awk rejects any amount not matching a plain decimal, so comma-separated amounts fail", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex has no comma allowance"}
+    ]},
+    {"claim": "Rows with thousands-separated amounts are dropped at parse time", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "row dropped, not summed"}
+    ]},
+    {"claim": "Nine such drops occur; they sum to 19522.25, the exact gap to the bank figure (my arithmetic: 1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48)", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,017.48\" is not a number", "shows": "last of nine comma-amount drops"}
+    ]},
+    {"claim": "The run's rows reconcile: 374 dedupe drops and 45 parse drops account for 48685 - 48266 = 419 rows", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "done    exit=0 rows_read=48685", "shows": "rows read before filtering"}
+    ]},
+    {"claim": "The dedupe step drops rows by id alone and logs no amount, so its drops can't be checked from the log", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "dedupe keyed on id only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing the comma handling in parse.awk (e.g. gsub(/,/, \"\", amount) before the regex check) should bring the total to 1482913.27", "test": "Re-run the fixed ingest on the same batches (if available) and compare total to 1482913.27; or add a test row with \"1,204.50\" and confirm it sums to 1204.50"},
+    {"claim": "The 374 dedupe drops are legitimate mirror re-sends, since the nine comma rows already explain the whole gap", "test": "Check that the dropped rows are exact duplicates in the bank statement"}
+  ],
+  "open_questions": [
+    "29 rows dropped as 'bad date \"\"' (empty date) are not explained by this gap; check whether they are real transactions",
+    "Batch files were deleted after the run, so the dropped rows can't be re-read directly"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 14 amount regex rejects comma separators; fix belongs here (line 5 trims whitespace only)"},
+    {"path": "lib/dedupe.awk", "why": "Id-only dedupe; confirm it is not dropping legitimate rows"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read only the summary, WARN lines and the end of the run; the full 197 KB log was not read line by line"}
+  ]
+}

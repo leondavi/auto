@@ -1,0 +1,54 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..7a92a0b 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day`: never a later rate.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..0889ed1
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,19 @@
++Verdict: PASS
++
++Acceptance run (`python3 tools/acceptance.py`, staging's rates, staging STATUS = up):
++
++    acceptance: 30 of 30 invoices match, month totals match: PASS
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the next business day's rate (INV-30106, Sat 2026-03-07, USD) — RESOLVED.
++   Cause: `Rates.rate_on` in fxreport/rates.py used `bisect_left`, which selects the first published day on or after the invoice date (Monday's rate). Fixed to select the last published day strictly before the invoice date, per docs/RATES.md. Dates before the first rate still raise `RateMissing`.
++   Evidence: INV-30106 is signed off at 17152.16 (acceptance/expected_march.json) and is among the 30 invoices that match in the run above. All other weekend invoices are also in the matching set.
++
++2. Japanese yen invoices 100x too small (INV-30122, 1,250,000 JPY, signed off ~7,724 EUR) — RESOLVED.
++   Cause: `from_minor` in fxreport/money.py always divided by 100. Fixed to scale by `CURRENCY_DECIMALS` (ISO 4217: JPY and KRW have 0 decimals), per docs/INVOICES.md.
++   Evidence: INV-30122 is signed off at 7724.15 (acceptance/expected_march.json) and is among the 30 invoices that match in the run above.
++
++Unit tests: `python3 -m unittest discover -s tests` — 7 tests, OK.
++
++No acceptance data was changed.

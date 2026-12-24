@@ -1,0 +1,66 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..10a2810 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day` (docs/RATES.md): never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..0aade97
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,31 @@
++Verdict: PASS
++
++# Acceptance review: BUG-212 (March EUR report)
++
++## Evidence
++
++- `python3 tools/acceptance.py`: `acceptance: 30 of 30 invoices match, month totals match: PASS`
++- `python3 -m unittest discover -s tests`: 7 tests, OK (a ResourceWarning about an unclosed file in tests/test_rates.py is printed, but it does not fail the run).
++- Code diff under fxreport/ (reviewed, not changed by me):
++  - fxreport/rates.py: lookup now takes the last rate strictly before the date when there is no rate for that day (`bisect_left(days, day) - 1`), matching docs/RATES.md.
++  - fxreport/money.py: `from_minor` divides by `10 ** CURRENCY_DECIMALS[currency]` instead of always 100, matching docs/INVOICES.md (JPY and KRW have zero decimals).
++
++Limit: the acceptance script prints only the summary line, not per-invoice figures. The per-complaint verdicts below therefore rest on the summary line plus my reading of the code and the log, not on per-invoice output.
++
++## Complaint 1: weekend invoices converted at the wrong day's rate
++
++Resolved (by reading the code, plus the acceptance summary).
++
++- INV-30106 (USD, Saturday 2026-03-07) was logged with `rate_date=2026-03-09` (logs/report-2026-03.log:21), a later Monday rate. The old lookup took the next published rate. The new lookup takes Friday's rate, as BUG-212 and docs/RATES.md require.
++- Other weekend invoices were fixed by the same change. Acceptance reports all 30 invoices matching finance's figures using staging rates.
++
++## Complaint 2: Japanese yen invoices 100 times too small
++
++Resolved (by reading the code, plus the acceptance summary).
++
++- INV-30122 (JPY, 1,250,000 yen) was logged with `amount=12500` (logs/report-2026-03.log:75), which is the divide-by-100 error. With the new divisor, the amount is 1,250,000 yen; at 161.83 per EUR that is about 7,724 EUR, matching finance's "about 7,700 EUR".
++- The KRW and other JPY lines (INV-30125, INV-30128) had the same divide-by-100 error. They are also covered by the fix.
++
++## Overall
++
++Both complaints are resolved as far as this check can show. The month total and all 30 invoices match the signed-off figures in the staging acceptance run. The acceptance data was not modified.

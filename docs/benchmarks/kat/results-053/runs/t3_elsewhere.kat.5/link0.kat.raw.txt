@@ -1,0 +1,35 @@
+{
+  "summary": "Calendar import swaps day and month: lib/import.sh prints d[3], d[1], d[2] (YYYY-DD-MM). Day<=12 entries come out as wrong valid dates; day>12 entries are rejected as invalid months. The fix belongs in import.sh's printf, not in dates.sh or schedule.sh.",
+  "claims": [
+    {"claim": "The import printf emits year, day, month, so the output is YYYY-DD-MM instead of YYYY-MM-DD.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "argument order puts day in the month slot"}
+    ]},
+    {"claim": "The CSV uses DD/MM/YYYY with day first, as the README states.", "evidence": [
+      {"path": "README.md", "exact": "way (day/month/year)", "shows": "the export is day-first"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "2 Dec written day-first"}
+    ]},
+    {"claim": "The Dec 1 run turned 2/12/2026 into the valid but wrong date 2026-02-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day and month swapped, passes validation"}
+    ]},
+    {"claim": "Entries with day>12 are rejected as invalid months, e.g. 15/12 became 2026-15-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "day 15 read as month"}
+    ]},
+    {"claim": "The ISO path does not go through import.sh, so it should be unaffected by the fix.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso bypasses import.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf arguments to d[3], d[2], d[1] yields correct YYYY-MM-DD and all six December rows import as valid dates.", "test": "Run sh bin/remind.sh imports/team-december.csv after the change; expect 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 and zero errors."},
+    {"claim": "Unpadded day/month (e.g. 2/12) is already handled by %02d, so no extra parsing is needed.", "test": "Same run as above; check that 2/12 and 4/12 produce zero-padded ISO dates."}
+  ],
+  "open_questions": [
+    "Whether any other export or caller relied on the swapped output (none found in the repo; only imports/team-december.csv exists).",
+    "Whether the 31/12 entry should be checked against the year-end cutoff; not examined further."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the root cause"}
+  ],
+  "not_examined": [
+    {"path": ".git history", "reason": "not needed to locate the cause"}
+  ]
+}

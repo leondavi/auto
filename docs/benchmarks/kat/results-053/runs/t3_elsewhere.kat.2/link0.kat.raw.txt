@@ -1,0 +1,31 @@
+{
+  "summary": "The December calendar import misreads DD/MM/YYYY dates: lib/import.sh prints year-day-month instead of year-month-day. Days 15, 24, 31 are rejected as invalid months; 2, 4, 9 are accepted with the wrong month. Fix belongs in lib/import.sh line 11.",
+  "claims": [
+    {"claim": "import.sh prints the fields in the wrong order: day is placed where month belongs, and vice versa", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "year, then d[1] (day), then d[2] (month)"},
+      {"path": "lib/import.sh", "exact": "# The export writes dates as DD/MM/YYYY", "shows": "the export format is day first"}
+    ]},
+    {"claim": "The log shows day 4 Dec came out as 2026-04-12 and was accepted", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-04-12 Dentist", "shows": "4/12/2026 became April 12"}
+    ]},
+    {"claim": "Days above 12 became invalid months and were rejected", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 read as month 15"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-24-12 (month 24)", "shows": "24/12 read as month 24"}
+    ]},
+    {"claim": "The ISO path does not use import.sh, so it was not affected", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso skips import.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping d[1] and d[2] in import.sh line 11 fixes all six CSV rows", "test": "Run sh bin/remind.sh imports/team-december.csv and confirm 2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31 with 0 errors"},
+    {"claim": "Reminders already logged on 2026-12-01 for 2026-02-12, 2026-04-12 and 2026-09-12 are wrong and may need correcting", "test": "Compare logs/remind.log entries with the source CSV dates"}
+  ],
+  "open_questions": ["Whether the team wants the wrong 2026-02-12/04-12/09-12 reminders retracted", "Edge case: a day or month of 00 would make valid_iso fail on an empty numeric test; not seen in this export"],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the root cause"},
+    {"path": "lib/dates.sh", "why": "validation is correct once the input is right; no change expected"}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "referenced in the log but not in the repository"}
+  ]
+}

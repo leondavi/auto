@@ -1,0 +1,184 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3454,
+  "max_bytes": 12288,
+  "admitted_at": 1798114827362,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work"
+  ],
+  "git_head": "9f9d104a3f0f",
+  "summary": "Three independent code bugs, none related to queue timeout: validate rejects negative (refund) amounts; discounts.csv has 'Umbrella' vs case-sensitive match; dedupe keys on customer|day|dollars instead of order_id, dropping distinct orders.",
+  "claims": [
+    {
+      "claim": "validate.sh rejects any amount not matching ^[0-9]+$, so negatives are dropped",
+      "evidence": [
+        {
+          "path": "lib/validate.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/lib/validate.sh",
+          "exact": "$4 !~ /^[0-9]+$/ { print \"validate: line \" NR \": bad amount \"",
+          "shows": "no minus sign allowed",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "$4 !~ /^[0-9]+$/ { print \"validate: line \" NR \": bad amount \" $4 > \"/dev/stderr\"; next }",
+          "size": 590,
+          "hash": "d84e5e19bc4f7499"
+        },
+        {
+          "path": "logs/billing.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/logs/billing.log",
+          "exact": "validate: line 96: bad amount -1300",
+          "shows": "refunds rejected last night",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:00:01Z billing WARN validate: line 96: bad amount -1300",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    },
+    {
+      "claim": "discounts.csv lists 'Umbrella' capitalised; price.awk matches $2 exactly",
+      "evidence": [
+        {
+          "path": "config/discounts.csv",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/config/discounts.csv",
+          "exact": "Umbrella,15",
+          "shows": "capital U",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "Umbrella,15",
+          "size": 73,
+          "hash": "b1fc6a05aa12de5a"
+        },
+        {
+          "path": "lib/price.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/lib/price.awk",
+          "exact": "if ($2 in pct)",
+          "shows": "case-sensitive lookup",
+          "lines": [
+            12,
+            12
+          ],
+          "matches": 1,
+          "quoted": "if ($2 in pct) $4 = int($4 * (100 - pct[$2]) / 100 + 0.5)",
+          "size": 359,
+          "hash": "88bb83924348583f"
+        }
+      ]
+    },
+    {
+      "claim": "dedupe key is customer|day|whole dollars, not order id",
+      "evidence": [
+        {
+          "path": "lib/dedupe.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/lib/dedupe.awk",
+          "exact": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "shows": "order_id not in key",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "key = $2 \"|\" $3 \"|\" int($4 / 100)",
+          "size": 404,
+          "hash": "39365f2e8f759108"
+        }
+      ]
+    },
+    {
+      "claim": "dedupe dropped orders with different ids than the kept one",
+      "evidence": [
+        {
+          "path": "logs/billing.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-76315 as resubmission of ORD-76312",
+          "shows": "distinct order dropped",
+          "lines": [
+            685,
+            685
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:05:29Z billing INFO dedupe: dropped ORD-76315 as resubmission of ORD-76312",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    },
+    {
+      "claim": "real resubmissions keep the same order id",
+      "evidence": [
+        {
+          "path": "logs/billing.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t8_three_faults.auto_kat.1/work/logs/billing.log",
+          "exact": "dedupe: dropped ORD-75004 as resubmission of ORD-75004",
+          "shows": "dedupe on $1 suffices",
+          "lines": [
+            54,
+            54
+          ],
+          "matches": 1,
+          "quoted": "2026-12-05T05:00:52Z billing INFO dedupe: dropped ORD-75004 as resubmission of ORD-75004",
+          "size": 72173,
+          "hash": "66550d889bd1824b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "One of the 5 cross-id drops is northwind's second order",
+      "test": "grep ORD-76315/ORD-75728/ORD-76402/ORD-76421 in logs/worker.log for customer"
+    },
+    {
+      "claim": "invoice.awk mis-formats negative totals (int/% on negative cents)",
+      "test": "run nightly.sh on CSV with a customer whose net is negative"
+    }
+  ],
+  "open_questions": [
+    "Should discounts apply to refunds too (price.awk applies to all rows)?"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/dedupe.awk",
+      "why": "key on $1 only"
+    },
+    {
+      "path": "lib/validate.sh",
+      "why": "allow ^-?[0-9]+$"
+    },
+    {
+      "path": "lib/price.awk",
+      "why": "tolower customer names on load and lookup"
+    },
+    {
+      "path": "lib/invoice.awk",
+      "why": "negative total formatting"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/worker.log",
+      "reason": "large; not needed for root causes"
+    },
+    {
+      "path": "logs/sync.log",
+      "reason": "large"
+    },
+    {
+      "path": "lib/queue.sh",
+      "reason": "timeout not a cause"
+    }
+  ],
+  "notes": []
+}

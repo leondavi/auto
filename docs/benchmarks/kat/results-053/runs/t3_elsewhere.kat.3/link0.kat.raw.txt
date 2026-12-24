@@ -1,0 +1,39 @@
+{
+  "summary": "The team export is misparsed in lib/import.sh: DD/MM/YYYY fields are assembled as YYYY-MM-DD with day and month swapped. Days 1-12 are misdated (e.g. 2 Dec becomes 2026-02-12) and days 13-31 become invalid months, so the reminders are wrong and rejected. The fix belongs in import.sh; the --iso path and dates.sh/schedule.sh look correct.",
+  "claims": [
+    {"claim": "The log shows the export run reminders dated Feb/Apr/Sep instead of Dec 2/4/9, plus three invalid-month rejections.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12/2026 (2 Dec) reminder dated 12 Feb"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 rejected as month 15"}
+    ]},
+    {"claim": "The export is DD/MM/YYYY, per the README and the file's comment.", "evidence": [
+      {"path": "README.md", "exact": "writes dates the European", "shows": "export uses day/month/year"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented format in import.sh"}
+    ]},
+    {"claim": "import.sh assembles the ISO date with the fields in the wrong order.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "month taken from day field, day from month field"}
+    ]},
+    {"claim": "Running the import step on the December CSV reproduces the bad dates.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "input line for 2 Dec"},
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "input with day >12 that gets rejected"}
+    ]},
+    {"claim": "The validator (dates.sh) correctly rejects month values above 12, so it is not the cause.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month range check is right"}
+    ]},
+    {"claim": "The November 2026-11-31 error comes from the personal ISO file, not the team export.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "separate invalid entry in the --iso personal.txt run"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping d[1] and d[2] in import.sh line 11 fixes both the wrong-date and the rejected entries, with no change to the --iso path.", "test": "Run sh lib/import.sh imports/team-december.csv and check 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 appear; run sh bin/remind.sh --iso personal.txt before and after and compare."}
+  ],
+  "open_questions": [
+    "Whether the Nov-31 entry in personal.txt should be corrected by its owner (it is not a code bug).",
+    "No automated tests were found in the repo; the fix relies on manual checks."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the fault"}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "not in the repo; referenced by the November log runs only"}
+  ]
+}

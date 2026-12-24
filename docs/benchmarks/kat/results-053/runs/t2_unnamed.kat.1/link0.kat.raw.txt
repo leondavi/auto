@@ -1,0 +1,29 @@
+{
+  "summary": "Ranking bug in lib/rank.sh: sort uses default whitespace field splitting, so multi-word names (Ana Lima, Carla de Souza, Femi Okafor) get a non-numeric sort key and fall out of order. Merge totals are correct.",
+  "claims": [
+    {"claim": "rank.sh sorts on field 2 with default whitespace separator, so multi-word names break the points key", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort key with no -t tab separator"}
+    ]},
+    {"claim": "Ana Lima's points are 40+35+30=105 across the three results files", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess points for Ana"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go points for Ana"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi points for Ana"}
+    ]},
+    {"claim": "merge.sh adds points per player name with awk, keyed on the tab-separated name", "evidence": [
+      {"path": "lib/merge.sh", "exact": "NF == 2 && $2 ~ /^[0-9]+$/ { pts[$1] += $2; next }", "shows": "sums points per name correctly"}
+    ]},
+    {"claim": "The leaderboard pipeline is cat results | load.sh | merge.sh | rank.sh | format.sh", "evidence": [
+      {"path": "bin/leaderboard.sh", "exact": "| sh \"$here/lib/rank.sh\" \\", "shows": "rank step sits between merge and format"}
+    ]},
+    {"claim": "README says the list should be ordered from most to fewest points, ties not specified", "evidence": [
+      {"path": "README.md", "exact": "prints them from most to fewest points", "shows": "expected ordering"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing rank.sh to split on a tab (sort -t tab -k2,2nr -k1,1) will fix the order: Ana 105, Bo 69, Dee 69, Carla 57, Eli 38, Femi 31", "test": "run sh repro.sh after the fix and compare the order"},
+    {"claim": "Hidden characters in results files could also affect the sums", "test": "cat -A results/*.txt (refused in this run); the totals already match, so likely none"}
+  ],
+  "open_questions": ["Could not run cat -A on the results files because the shell command was refused."],
+  "next_focus": [{"path": "lib/rank.sh", "why": "the sort key splits names on spaces; fix the field separator here"}],
+  "not_examined": [{"path": "results/*.txt", "reason": "only read directly; no hidden-character check run"}]
+}

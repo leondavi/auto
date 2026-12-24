@@ -1,0 +1,38 @@
+{
+  "summary": "lib/import.sh prints the ISO date as year-day-month because it swaps the DD/MM parts of the DD/MM/YYYY export. Dates with day>12 fail validation; the rest are silently scheduled in the wrong month. The fix belongs in lib/import.sh.",
+  "claims": [
+    {"claim": "The import converter writes the parts in the order year, day, month", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "printf argument order swaps day and month"}
+    ]},
+    {"claim": "The README says the export writes dates day/month/year", "evidence": [
+      {"path": "README.md", "exact": "writes dates the European", "shows": "source format is DD/MM/YYYY"}
+    ]},
+    {"claim": "The CSV dates are DD/MM/YYYY, e.g. 2/12/2026 is 2 December", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "day first in the export"}
+    ]},
+    {"claim": "The run log shows 2/12 scheduled as 2026-02-12 and 15/12, 24/12, 31/12 rejected as months 15, 24, 31", "evidence": [
+      {"path": "logs/remind.log", "exact": "2026-12-01T07:00:01Z REMIND 2026-02-12 Sprint planning", "shows": "day and month swapped, passes validation"},
+      {"path": "logs/remind.log", "exact": "invalid date 2026-24-12 (month 24)", "shows": "day 24 read as month"}
+    ]},
+    {"claim": "The validator checks the month range 1-12 and the day against the month length", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "rejects month values above 12"}
+    ]},
+    {"claim": "The scheduler passes valid ISO dates straight through and skips invalid ones", "evidence": [
+      {"path": "lib/schedule.sh", "exact": "printf 'REMIND %s %s\\n' \"$date\" \"$text\"", "shows": "no date logic of its own"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "After swapping d[1] and d[2] in import.sh, all six December entries become valid and correctly ordered", "test": "Run sh bin/remind.sh imports/team-december.csv and confirm six REMIND lines dated 2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31 with no errors"},
+    {"claim": "The --iso path (personal.txt entries) is unaffected by an import.sh change", "test": "Run sh bin/remind.sh --iso on a sample file before and after the fix and diff the output"}
+  ],
+  "open_questions": [
+    "When and why import.sh was changed to d[3], d[1], d[2] is not visible in the working tree; git history was not checked",
+    "Whether any other export files (not in imports/) use a different date order"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the root cause"}
+  ],
+  "not_examined": [
+    {"path": ".git", "reason": "history not inspected; not needed to locate the bug"}
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25, which equals the sum of the 9 amounts with thousands separators (e.g. \"1,204.50\") that lib/parse.awk rejected as not a number. Fix belongs in lib/parse.awk: strip commas from amount before validating.",
+  "claims": [
+    {"claim": "The run reported total=1463391.02 over 48266 records, while the bank says 1482913.27 (difference 19522.25).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  sum     total=1463391.02 records=48266", "shows": "reported total and record count"}
+    ]},
+    {"claim": "Nine rows with comma-grouped amounts were dropped by parse; their amounts sum to 19522.25 (matches the gap).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma amount rejected; others: 2,310.00; 1,050.75; 3,999.99; 1,120.00; 1,486.20; 5,000.00; 1,333.33; 2,017.48"}
+    ]},
+    {"claim": "The parse validation regex only accepts amounts without commas.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex rejects commas; amount is never comma-stripped"}
+    ]},
+    {"claim": "Amounts are trimmed of whitespace but not of commas before validation.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace trimmed"}
+    ]},
+    {"claim": "Run totals reconcile: 48685 rows read, 48266 accepted; the 419 difference is 374 dedupe drops plus 45 parse drops.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  done    exit=0 rows_read=48685", "shows": "rows read"}
+    ]},
+    {"claim": "Dedupe drops 374 rows by transaction id; these are not what explains the money gap, since the 9 comma amounts exactly match it.", "evidence": [
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "dedupe keyed on id only, logs id but not amount"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas in parse.awk will make the 2026-11-30 total equal 1482913.27.", "test": "Add gsub(/,/, \"\", amount) before the regex and rerun on a reconstructed batch with those 9 rows; check total = 1482913.27 if the dedupe drops are correct."},
+    {"claim": "The 36 'bad date' / 'empty id' parse drops could hide further real transactions.", "test": "Log the raw row content for those drops (the log only records row numbers). Not needed for the reconciliation, which closes exactly without them."}
+  ],
+  "open_questions": [
+    "Batch files were deleted, so the raw rows cannot be inspected; the 9 amounts come only from the log.",
+    "Whether the 374 duplicate-id drops are all genuine mirror re-sends (README says ids are unique) is unverified; the bank total suggests they are."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 trims whitespace but line 14 rejects commas; strip commas before validation."},
+    {"path": "lib/dedupe.awk", "why": "Confirm the id-only dedupe is correct; it logs no amounts."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; searched for drop, sum and done lines rather than read in full"}
+  ]
+}

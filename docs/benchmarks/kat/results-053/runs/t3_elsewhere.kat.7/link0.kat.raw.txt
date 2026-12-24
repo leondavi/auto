@@ -1,0 +1,35 @@
+{
+  "summary": "Calendar import writes DD/MM dates as YYYY-DD-MM because lib/import.sh passes day and month in the wrong order. This makes December entries wrong (2/12 becomes Feb 12) or invalid (15/12 becomes month 15). The fix belongs in lib/import.sh line 11; the validator and --iso path are fine.",
+  "claims": [
+    {"claim": "import.sh formats the output as year, then d[1], then d[2], but the export is DD/MM/YYYY so d[1] is the day", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "day/month order swapped in output"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "header comment: input is day first"}
+    ]},
+    {"claim": "The December export row 2/12/2026 is Sprint planning, and the log shows it became 2026-02-12", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "source row, day first"},
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day and month swapped in output"}
+    ]},
+    {"claim": "Entries whose day is above 12 are rejected as invalid months", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15/12 read as month 15"},
+      {"path": "logs/remind.log", "exact": "done: 3 reminders, 3 errors", "shows": "run summary"}
+    ]},
+    {"claim": "The validator correctly rejects the bad dates it receives; it is not the cause", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "validator reports the date it was given"}
+    ]},
+    {"claim": "Earlier personal.txt runs through --iso work and do not involve the import step", "evidence": [
+      {"path": "logs/remind.log", "exact": "2026-11-27T07:00:01Z run: sh bin/remind.sh --iso personal.txt", "shows": "pre-December runs use the --iso path"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping d[1] and d[2] in import.sh line 11 fixes all December entries with no other changes", "test": "Run sh bin/remind.sh imports/team-december.csv after the change; expect 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 and zero errors. Also run sh bin/remind.sh --iso on logs/personal input to confirm it is unchanged."}
+  ],
+  "open_questions": [
+    "The personal.txt file is not in the repo, so the --iso regression check needs an input file to be provided or created outside the repo"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the bug"}
+  ],
+  "not_examined": [
+    {"path": ".git history", "reason": "not needed; the cause is clear from the current code"}
+  ]
+}

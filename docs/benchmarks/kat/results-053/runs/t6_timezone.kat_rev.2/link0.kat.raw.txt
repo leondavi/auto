@@ -1,0 +1,34 @@
+{
+  "summary": "Not a rounding problem: lib/window.sh computes the store's UTC offset but never applies it, so every store is summed over the UTC day instead of its local day. Fix belongs in day_window.",
+  "claims": [
+    {"claim": "day_window reads the store offset, then sets start/end to the UTC midnight and +86400 without using the offset.", "evidence": [
+      {"path": "lib/window.sh", "exact": "  start=$2", "shows": "start ignores offset"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end ignores offset"}
+    ]},
+    {"claim": "SYD offset is +39600 s (UTC+11), so its local day 2026-12-03 starts 11h before UTC midnight; the window used is shifted by 11h.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "SYD offset"}
+    ]},
+    {"claim": "The log shows the window for SYD was exactly the UTC day, even though tz_offset=39600 was known.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window equals UTC midnight to +86400"}
+    ]},
+    {"claim": "README defines a store's day as local midnight to next local midnight, with offsets in seconds from UTC.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "The rounding TODO in sum.sh is a red herring candidate: it sums floats and rounds once at the end, which is fine for 2dp totals at this scale.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "single rounding at end"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start=$(( $2 - offset )), end=start+86400 (local midnight = UTC midnight minus offset). Fixed offsets look fine for Dec (SYD +11, NYC -5), but DST is not modelled.", "test": "After the fix, run bin/report.sh SYD 1796256000; the window should start at 1796256000-39600=1796216400. Compare with the till total, and check LON (offset 0) is unchanged and NYC shifts by +18000."},
+    {"claim": "NYC and any non-zero-offset store are also wrong in the same way (LON is correct by luck).", "test": "Run the report for NYC before and after the fix and compare it with the till."}
+  ],
+  "open_questions": ["Why my local run gives SYD 2106.81 while the log shows 141236.17 for the same window: possibly a different SALES data set. Not checked.", "Whether the callers pass the UTC midnight of the store's local date (README says so) and whether DST matters for the stores."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "Apply $offset to start and end in day_window (the only code change needed)."},
+    {"path": "data/sales.tsv", "why": "Check rows near the SYD day boundaries to verify the corrected total."}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD lines were read, other stores' windows not checked"},
+    {"path": "data/sales.tsv", "reason": "not read; only used via the script run"}
+  ]
+}

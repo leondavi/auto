@@ -1,0 +1,151 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3740,
+  "max_bytes": 12288,
+  "admitted_at": 1798114499142,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work"
+  ],
+  "git_head": "6061dfa16b0e",
+  "summary": "The 19522.25 gap equals the sum of nine rows the parser dropped because their amounts contain thousands separators (e.g. \"1,204.50\"). lib/parse.awk never strips commas before validating amounts. Fix belongs there.",
+  "claims": [
+    {
+      "claim": "Parser dropped row 72 because its amount has a comma",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/logs/ingest-2026-11-30.log",
+          "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number",
+          "shows": "comma amount rejected",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Nine such drops logged; amounts sum to 19522.25, the reported gap",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/logs/ingest-2026-11-30.log",
+          "exact": "WARN  parse   row=104 dropped: amount \"5,000.00\" is not a number",
+          "shows": "one of nine drops; list: 1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33, 2017.48",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Validation regex rejects commas and nothing strips them",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "regex has no comma allowance",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        },
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/lib/parse.awk",
+          "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)",
+          "shows": "only whitespace is trimmed",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "Dedupe drops 374 rows by id and logs no amount for them",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/logs/ingest-2026-11-30.log",
+          "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id",
+          "shows": "dedupe log has id only",
+          "lines": [
+            16,
+            16
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:00:29Z WARN dedupe id=TX-101286 dropped: duplicate id",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Pipeline order: parse validation runs before dedupe and sum",
+      "evidence": [
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.2/work/bin/ingest.sh",
+          "exact": "  | awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "shows": "parse stage precedes dedupe and sum",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: strip commas from amount in parse.awk before the regex check, then re-run totals for 2026-11-30 if batches exist (they are deleted per README)",
+      "test": "Feed a row with \"1,204.50\" through the pipeline and confirm total includes 1204.50; confirm the 9 rows sum to 19522.25"
+    },
+    {
+      "claim": "The 374 dedupe drops are genuine mirror re-sends and not counted in the gap",
+      "test": "Compare dedupe-dropped ids with batch files if recoverable; a dropped id with a different amount would indicate a real loss"
+    }
+  ],
+  "open_questions": [
+    "Batch files were deleted, so the nine rows and dedupe drops cannot be re-checked against source",
+    "The 'total' line in out/totals.txt was not present in the work folder; the 1463391.02 figure is taken from the report"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "amount validation rejects thousands separators; add comma stripping before the regex"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "197 KB; only the WARN/ERROR lines and the parse-drop lines were searched, not the full trace"
+    }
+  ],
+  "notes": []
+}

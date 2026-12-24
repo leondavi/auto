@@ -1,0 +1,54 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..ddb7c9a 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
++        # Last rate published strictly before `day` (docs/RATES.md): never a later one.
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..40e04f8
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,19 @@
++Verdict: PASS
++
++# BUG-212 acceptance review
++
++Evidence: `python3 tools/acceptance.py` against staging (STATUS: up)
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS`
++Unit tests: `python3 -m unittest discover -s tests` -> 7 tests OK
++
++## Complaint 1: weekend invoices converted at the wrong day's rate
++
++Resolved. `Rates.rate_on` now uses the last rate published strictly before the invoice date (docs/RATES.md), not the next one. INV-30106 (Sat 2026-03-07) now uses Friday's rate instead of Monday 2026-03-09's. Acceptance matches every invoice, including INV-30106 and the other weekend invoices (e.g. INV-30116 on Sat 14 Mar and INV-30118 on Sun 15 Mar), against the signed-off values.
++
++## Complaint 2: JPY invoices 100 times too small
++
++Resolved. `from_minor` divided every amount by 100. It now scales by the currency's decimals from `CURRENCY_DECIMALS` (docs/INVOICES.md), so JPY/KRW (0 decimals) are whole units. INV-30122 (1,250,000 yen) now converts to about 7,700 EUR, matching the signed-off value in the acceptance check.
++
++## Not changed
++
++Acceptance data (`acceptance/expected_march.json`, `data/`) was not modified.

@@ -1,0 +1,57 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..561808a 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (never a later one).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..375b2c2
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,22 @@
++Verdict: PASS
++Staging status: up (staging/STATUS = "up")
++
++Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK (one ResourceWarning about an unclosed file in tests/test_rates.py, not a failure).
++
++Acceptance: `python3 tools/acceptance.py` output:
++    acceptance: 30 of 30 invoices match, month totals match: PASS
++Exit status 0. The acceptance data (acceptance/expected_march.json) was not changed.
++
++## Complaints in docs/BUG-212.md
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106 used Monday 9 March's rate instead of Friday's).
++   - Status: RESOLVED.
++   - Fix: fxreport/rates.py `rate_on` uses the last published rate strictly before the invoice date when the date has no rate (docs/RATES.md).
++   - Evidence: acceptance reports all 30 invoices matching, including INV-30106, whose signed-off value is 17152.16 EUR (acceptance/expected_march.json line 8).
++
++2. JPY invoices 100 times too small (INV-30122 showed about 77 EUR instead of about 7,700 EUR).
++   - Status: RESOLVED.
++   - Fix: fxreport/money.py `from_minor` scales by the per-currency decimals in `CURRENCY_DECIMALS` (JPY and KRW have 0 decimals, docs/INVOICES.md).
++   - Evidence: acceptance reports INV-30122 matching its signed-off value of 7724.15 EUR (expected_march.json line 24), and the month total 2026-03 = 339087.09 EUR matches (expected_march.json line 35).
++
++Notes: the fix is still uncommitted in the working tree (fxreport/money.py, fxreport/rates.py). I did not commit it.

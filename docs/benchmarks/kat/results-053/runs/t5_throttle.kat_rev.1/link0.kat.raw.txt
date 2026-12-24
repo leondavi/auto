@@ -1,0 +1,20 @@
+{
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, so distinct clients such as customer-prod and customer-test share one bucket 'customer' and share the 10/min limit. The limiter itself (LIMIT=10, 60s) matches the plan and should stay as is.",
+  "claims": [
+    {"claim": "bucket_of lowercases the id and drops everything after the first dash, not just a release suffix, so customer-prod and customer-test both map to 'customer'.", "evidence": [{"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "greedy strip from first dash"}]},
+    {"claim": "The limiter keys its state file and counter on the bucket name only, with LIMIT=10 as the plan says. It is not too strict.", "evidence": [{"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "state per bucket"}, {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"}]},
+    {"claim": "The log shows both customer environments as separate client ids, and they get 429s. zeta-prod and zeta-staging are hit too, so the bug is not specific to customer.", "evidence": [{"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test throttled"}, {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "another affected pair"}]}
+  ],
+  "hypotheses": [
+    {"claim": "The intended 'release suffix' case (mobile-ios -> mobile) is what the dash-stripping was meant for. Since Tuesday's change it also merges unrelated clients, such as env suffixes.", "test": "Run git log -p on lib/clientid.sh (the repo has one commit, so likely nothing to find). Then replay a requests file with 11 mixed customer-prod and customer-test lines using sh bin/serve.sh."}
+  ],
+  "open_questions": ["Which suffixes count as SDK release suffixes? The code has no list, so the fix needs a rule that still merges 'mobile-ios' into 'mobile' if that is required, or else stops stripping."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of. Keep the full lowercased id as the bucket, or strip only a known SDK suffix. Do not change LIMIT."},
+    {"path": "bin/serve.sh", "why": "Check how it calls bucket_of and allow, and whether anything else normalizes ids."}
+  ],
+  "not_examined": [
+    {"path": "bin/serve.sh", "reason": "not read"},
+    {"path": "logs/gateway.log", "reason": "only grepped. I did not check which client ids hit the limit or the timing of the first 429s."}
+  ]
+}

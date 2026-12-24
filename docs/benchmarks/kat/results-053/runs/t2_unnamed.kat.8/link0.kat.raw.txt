@@ -1,0 +1,29 @@
+{
+  "summary": "Points totals are correct (Ana Lima 40+35+30=105). The ordering is wrong because lib/rank.sh sorts with the default whitespace separator, so for names with spaces the sort key is the second word of the name (e.g. 'Lima') rather than the points. Fix belongs in lib/rank.sh. No files were changed.",
+  "claims": [
+    {"claim": "rank.sh sorts on field 2 with default whitespace separation, but merge output is tab-separated and names contain spaces", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "no -t tab separator given"},
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "merge emits tab-separated name and points"}
+    ]},
+    {"claim": "Ana Lima's points sum correctly across the three games", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess score"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go score"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi score; total 105"}
+    ]},
+    {"claim": "Single-word names (Bo, Dee, Eli) sort correctly by points, while multi-word names sort at 0 and fall to alphabetical order", "evidence": [
+      {"path": "bin/leaderboard.sh", "exact": "| sh \"$here/lib/rank.sh\" \\", "shows": "rank step sits between merge and format"}
+    ]},
+    {"claim": "Output shows Ana Lima (105) ranked 4th, below Bo and Dee (69) and Eli (38), which is the reported symptom", "evidence": [
+      {"path": "repro.sh", "exact": "sh bin/leaderboard.sh results", "shows": "repro runs the full pipeline on results/"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Root cause: sort key -k2 picks the second whitespace word (e.g. 'Lima', 'de', 'Okafor') for multi-word names, which numerically sorts as 0; the fix is to set the field separator to a tab in lib/rank.sh (e.g. sort -t tab -k2,2nr -k1,1)", "test": "Run the pipeline up to rank.sh with the tab separator added to see Ana Lima at the top with 105; or check that 'sort -k2,2nr' on 'Ana Lima<TAB>105' gives key 'Lima'"},
+    {"claim": "Possible second issue: merge.sh iterates awk's 'for (p in pts)' with no order, so output order before sorting is arbitrary; this is harmless only if the sort is fully deterministic", "test": "Confirm the final sort has a total order (it does: -k1,1 breaks ties) after the separator fix"}
+  ],
+  "open_questions": ["Whether any other code path (format.sh, load.sh) also mishandles names with spaces; load.sh and format.sh looked correct on reading"],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "sort uses default whitespace separator; needs a tab separator (-t) so field 2 is the points"}
+  ],
+  "not_examined": []
+}

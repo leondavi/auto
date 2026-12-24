@@ -1,0 +1,39 @@
+{
+  "summary": "Limiter is a plain 10/min fixed window and is correct. The real cause is lib/clientid.sh bucket_of, which truncates client ids at the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one bucket with a combined limit of 10/min. The fix belongs in bucket_of, but it must still merge real SDK suffixes like mobile-ios into mobile.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so distinct environments collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash is dropped"}
+    ]},
+    {"claim": "The code comment says the truncation is meant for SDK release suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended purpose of stripping"}
+    ]},
+    {"claim": "The limiter itself applies a fixed 10-per-60s limit per bucket with no client-id logic", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit is 10"}
+    ]},
+    {"claim": "The gateway log shows customer-prod and customer-test requests both counted in the single customer bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "shared bucket over limit"}
+    ]},
+    {"claim": "customer-test and customer-prod both received 429 from the gateway in the same window", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "test env throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "prefix": "1796376342 WARN  gateway req=001520 ", "shows": "prod env throttled"}
+    ]},
+    {"claim": "The same truncation affects zeta-prod and zeta-staging, which share a zeta bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta bucket over limit"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Giving each full client id its own bucket (no dash stripping) restores per-environment 10/min and fixes the 429s", "test": "Replay customer-prod and customer-test requests from the log through bin/serve.sh after the change; each should get up to 10 200s per minute"},
+    {"claim": "Some clients genuinely rely on suffix merging (e.g. mobile-ios and mobile), so a blanket removal could split one client's quota", "test": "Check which client ids in logs/gateway.log contain a dash and whether suffixes like -ios are real SDK variants versus environment names"}
+  ],
+  "open_questions": [
+    "How to tell an SDK suffix (merge) from an environment suffix (keep separate) in bucket_of; the id format rule is not documented in README.md",
+    "When bucket_of changed (git log was refused, so not checked)"
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of truncation at line 6 is the root cause"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix against logged requests"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only targeted greps run, not a full pass over the Tuesday-onward requests"}
+  ]
+}

@@ -1,0 +1,94 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..d6486b3 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last rate published strictly before `day` (docs/RATES.md): never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..f9e4785
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,16 @@
++Verdict: PASS
++
++Acceptance run: `python3 tools/acceptance.py` (staging STATUS: up)
++Output: `acceptance: 30 of 30 invoices match, month totals match: PASS` (exit 0; no MISMATCH lines printed).
++
++Unit tests: `python3 -m unittest discover -s tests` ran 13 tests, all OK. (Not acceptance evidence.)
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106 used Monday 9 March's rate instead of Friday's).
++   Status: RESOLVED. `Rates.rate_on` (fxreport/rates.py) now uses the last rate strictly before a date without a published rate, per docs/RATES.md. Evidence: the acceptance run matches every invoice, including INV-30106, against the finance-signed-off figures.
++
++2. Japanese yen invoices 100x too small (INV-30122 showed about 77 EUR instead of about 7,700).
++   Status: RESOLVED. `from_minor` (fxreport/money.py) now divides by the ISO 4217 decimals in `CURRENCY_DECIMALS` (JPY: 0), per docs/INVOICES.md. Evidence: the acceptance run matches INV-30122 and the month total against the signed-off figures.
++
++Note: the acceptance script prints only mismatches, so per-invoice evidence is the "30 of 30 match" line rather than individual lines for INV-30106 and INV-30122.
+diff --git a/tests/test_regressions.py b/tests/test_regressions.py
+new file mode 100644
+index 0000000..6136d02
+--- /dev/null
++++ b/tests/test_regressions.py
+@@ -0,0 +1,37 @@
++import unittest
++from datetime import date
++from decimal import Decimal
++
++from fxreport.money import from_minor
++from fxreport.rates import Rates, RateMissing
++
++
++class WeekendRateTest(unittest.TestCase):
++    def setUp(self):
++        self.rates = Rates({"USD": {"2026-03-06": "1.10", "2026-03-09": "1.20"}})
++
++    def test_weekend_uses_last_rate_before(self):
++        # Saturday 2026-03-07 must use Friday's rate, not Monday's.
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 7)), Decimal("1.10"))
++
++    def test_exact_day_uses_its_rate(self):
++        self.assertEqual(self.rates.rate_on("USD", date(2026, 3, 9)), Decimal("1.20"))
++
++    def test_before_first_rate_is_missing(self):
++        with self.assertRaises(RateMissing):
++            self.rates.rate_on("USD", date(2026, 3, 1))
++
++
++class ZeroDecimalCurrencyTest(unittest.TestCase):
++    def test_jpy_is_whole_yen(self):
++        self.assertEqual(from_minor(1250000, "JPY"), Decimal("1250000"))
++
++    def test_krw_is_whole_won(self):
++        self.assertEqual(from_minor(187000, "KRW"), Decimal("187000"))
++
++    def test_two_decimal_currency_unchanged(self):
++        self.assertEqual(from_minor(1843000, "USD"), Decimal("18430"))
++
++
++if __name__ == "__main__":
++    unittest.main()

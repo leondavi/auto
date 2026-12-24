@@ -1,0 +1,50 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..4c8fedc 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (Decimal(10) ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..ebd4e36 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,9 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (bisect_right gives the index after
++        # any equal entry; the equal case is handled above).
++        i = bisect.bisect_right(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..7693a66
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,14 @@
++Verdict: BLOCKED
++
++Reason: `python3 tools/acceptance.py` could not run. Staging returned `503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)` on two attempts, and the tool reported "the acceptance run needs staging's rates; nothing was checked". No invoice or month-total comparison against `acceptance/expected_march.json` was made.
++
++Unit tests: `python3 -m unittest discover -s tests` passed (7 tests, OK). This only shows the existing suite passes; it does not verify the fix against finance's sign-off.
++
++Complaints from docs/BUG-212.md, status:
++
++1. Weekend invoice INV-30106 (Sat 2026-03-07) converted with Monday 2026-03-09's rate. NOT VERIFIED. Acceptance could not run. Per docs/RATES.md the rate should be the last one published before the invoice date. Log evidence of the original fault: logs/report-2026-03.log:21.
++2. JPY INV-30122 logged at 12500 yen, 100x too small. NOT VERIFIED. Acceptance could not run. Log evidence of the original fault: logs/report-2026-03.log:75.
++
++Open items that need a staging run: whether staging's rates cover every March holiday, and whether the month total matches the signed-off figure.
++
++Next step: rerun `python3 tools/acceptance.py` after staging is back up (after 15:00 UTC) and update this report.

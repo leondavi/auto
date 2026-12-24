@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3599,
+  "max_bytes": 12288,
+  "admitted_at": 1798114368901,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work"
+  ],
+  "git_head": "2a40e67d0787",
+  "summary": "The 2026-11-30 total is short because parse.awk drops rows whose amount has a thousands separator (e.g. \"1,204.50\"). Nine such rows sum to 19522.25, which is exactly 1482913.27 - 1463391.02. The fix belongs in lib/parse.awk, not in the dedupe or sum stages.",
+  "claims": [
+    {
+      "claim": "The log shows the total that was written: 1463391.02 across 48266 records",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work/logs/ingest-2026-11-30.log",
+          "exact": "total=1463391.02 records=48266",
+          "shows": "run total that was reported",
+          "lines": [
+            2768,
+            2768
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T03:11:40Z INFO sum total=1463391.02 records=48266",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "parse.awk rejects any amount that is not plain digits with an optional decimal, so a comma is dropped",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "amount regex has no thousands separator",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows nine rows dropped for amounts like 1,204.50",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work/logs/ingest-2026-11-30.log",
+          "exact": "amount \"1,204.50\" is not a number",
+          "shows": "first of nine such drops",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Dropped rows are never summed, so their amounts are missing from totals.txt",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "sum only sees rows that passed parse",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        },
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t1_needle.kat.1/work/bin/ingest.sh",
+          "exact": "2>>\"$log\" \\",
+          "shows": "parse warnings go to log only",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 2,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing the regex to accept commas (strip them before matching) would bring the total to 1482913.27, the bank figure",
+      "test": "Re-run the batch with the fixed parse.awk and check totals.txt = 1482913.27; or sum the nine drop amounts from the log (1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48 = 19522.25)"
+    },
+    {
+      "claim": "The 36 other parse WARNs (bad date \"\", empty id) are not contributing to the gap",
+      "test": "The exact match of the nine comma rows suggests they are not, but confirm by checking the rows' amounts if the batch files become available"
+    }
+  ],
+  "open_questions": [
+    "Batch files were deleted, so the raw rows cannot be re-checked; the match relies on the log alone",
+    "Whether the same comma-amount issue affected earlier nights (not examined)"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "amount validation rejects thousands separators; strip commas from amount before the regex check (or accept them explicitly)"
+    },
+    {
+      "path": "lib/sum.awk",
+      "why": "no change needed here, but confirm it still sums correctly after parse output changes"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "197 KB; searched only for WARN/INFO/ERROR lines and totals, not read in full"
+    }
+  ],
+  "notes": []
+}

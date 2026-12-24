@@ -1,0 +1,147 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3362,
+  "max_bytes": 12288,
+  "admitted_at": 1798115258568,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work"
+  ],
+  "git_head": "6426f67003fc",
+  "summary": "429s come from bucket_of() in lib/clientid.sh cutting each id at its first dash, so different clients (customer-prod and customer-test, zeta-prod and zeta-staging) share one bucket of 10/min. The limiter (10 per 60 s) is correct; fix bucket_of, not LIMIT.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases the id, then removes everything from the first dash",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both become customer",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says dash suffixes are SDK release suffixes, giving mobile-ios as the example",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash",
+          "shows": "why the stripping was added",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter allows 10 per bucket per 60 s fixed window, as the plan says",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10\nWINDOW=60",
+          "shows": "limit matches plan",
+          "lines": [
+            3,
+            4
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10\nWINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh applies limits per bucket_of(client), not per raw client",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket key comes from bucket_of",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log contains client ids with dashes that are separate environments, which get 429s close together",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/ctx-work/t5_throttle.auto_kat.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled 12 s later",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Most 429s in the log go away when each full lowercased id has its own bucket",
+      "test": "build a 'ts client' file from the log with awk, run sh bin/serve.sh on it before and after the fix, and compare 429 counts per client"
+    }
+  ],
+  "open_questions": [
+    "Which release suffixes SDKs actually append (only 'mobile-ios' is named)",
+    "What changed on Tuesday (no git history)"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "fix bucket_of: keep lowercasing; strip only known release suffixes, not anything after the first dash"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only sampled; 429s not counted per client"
+    }
+  ],
+  "notes": []
+}

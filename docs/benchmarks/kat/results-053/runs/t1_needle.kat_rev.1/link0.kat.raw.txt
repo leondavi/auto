@@ -1,0 +1,29 @@
+{
+  "summary": "lib/parse.awk drops rows whose amount has a thousands separator (e.g. \"1,204.50\"). The 9 such rows in the log sum to 19522.25, exactly the gap between the bank total and out/totals.txt.",
+  "claims": [
+    {"claim": "The amount validation regex accepts only plain digits with an optional decimal part, so a comma fails it and the row is dropped.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no thousands-separator support"}
+    ]},
+    {"claim": "The log shows rows dropped with comma-formatted amounts (9 in total, from 1,204.50 to 2,017.48).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "first comma amount dropped"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "last of the 9 dropped"}
+    ]},
+    {"claim": "Dropped amounts are 1204.50, 2310.00, 1050.75, 3999.99, 1120.00, 1486.20, 5000.00, 1333.33 and 2017.48. They sum to 19522.25, which equals 1482913.27 minus 1463391.02.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "one of the nine, the largest"}
+    ]},
+    {"claim": "sum.awk splits on ';' and adds $3 directly, so an unstripped comma would be mis-summed. The cleaned amount must be what parse.awk prints.", "evidence": [
+      {"path": "lib/sum.awk", "exact": "total += $3", "shows": "no comma handling downstream"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Rows dropped for empty id (7) and empty date (29) may hide further under-counting, but the nine comma rows already explain the gap exactly.", "test": "Check with the bank or source whether these rows are legitimate transactions. The batch files are gone, so this can't be checked from the log."}
+  ],
+  "open_questions": ["Whether any other number formats (e.g. European 1.204,50) can appear in future batches."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip ',' from amount (after line 5 trim) before the regex check at line 14, so the cleaned value is printed at line 18. Add a test input with 1,204.50 to verify."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; searched WARN/ERROR patterns only, not read in full"},
+    {"path": "README.md", "reason": "not needed for the cause"}
+  ]
+}

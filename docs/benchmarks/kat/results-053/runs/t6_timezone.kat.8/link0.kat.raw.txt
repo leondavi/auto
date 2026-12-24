@@ -1,0 +1,41 @@
+{
+  "summary": "day_window in lib/window.sh computes the window from UTC midnight and never applies the store's UTC offset, so Sydney (offset 39600) is summed over the wrong 24 hours. Rounding is not the main cause; the log's float-drift warnings are below 0.001.",
+  "claims": [
+    {"claim": "day_window sets the window end as start plus 86400 with no offset applied", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight + 1 day, no offset"}
+    ]},
+    {"claim": "The offset is read from stores.tsv but never used", "evidence": [
+      {"path": "lib/window.sh", "exact": ": \"${offset:=0}\"", "shows": "offset defaulted, then unused"}
+    ]},
+    {"claim": "The log records a nonzero offset for SYD yet the window starts at UTC midnight", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "tz_offset 39600 logged, start is UTC midnight"}
+    ]},
+    {"claim": "Running the report for SYD at the UTC midnight epoch gives 2106.81 for the uncorrected window", "evidence": [
+      {"path": "logs/report.log", "exact": "SYD rows=48 total=141236.17", "shows": "a logged SYD total for a different run; does not match the current run"}
+    ]},
+    {"claim": "Float drift in the log is tiny, so rounding does not explain the gap", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift under 0.001"}
+    ]},
+    {"claim": "The rounding TODO is an open finance question, separate from the window bug", "evidence": [
+      {"path": "lib/sum.sh", "exact": "TODO(finance): check rounding; awk adds floats and %.2f rounds once at the end.", "shows": "known rounding question, not the main cause"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in day_window, start = $2 - offset (store's local midnight in UTC epoch) and end = start + 86400, so Sydney's window becomes 1796216400-1796302800 for the 2026-12-03 local day", "test": "Apply the change to lib/window.sh, then run sh bin/report.sh SYD 1796256000 and check the window line and total against the till figure"},
+    {"claim": "Some stores' day may be off by the same offset, so LON (offset 0) should be unaffected and NYC (-18000) should shift", "test": "Compare the window output and totals for LON and NYC before and after the fix"}
+  ],
+  "open_questions": [
+    "Does the till's 2026-12-03 Sydney figure match the corrected window total? Not yet computed.",
+    "data/sales.tsv timestamps I sampled cluster around 2026-12-01 UTC; confirm which rows fall in the 2026-12-03 windows.",
+    "The logged SYD total (141236.17, 48 rows) does not match the current run (2106.81); the log may come from a different data snapshot.",
+    "Git history of lib/window.sh was not checked (command needed approval)."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; the fix goes here"},
+    {"path": "data/stores.tsv", "why": "offset values in seconds; sign convention (SYD positive, NYC negative) decides the direction of the shift"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the window, SYD total and drift lines were searched, not read in full"},
+    {"path": "data/sales.tsv", "reason": "only the first 60 rows read; the SYD rows for 2026-12-03 were not isolated"}
+  ]
+}

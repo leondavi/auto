@@ -1,0 +1,37 @@
+{
+  "summary": "Sydney's day window is computed from UTC midnight because lib/window.sh reads the store offset into a variable and never applies it. Sydney (+39600 s) therefore loses its first 11 local hours and gets the wrong rows. Rounding in sum.sh is a secondary suspect only.",
+  "claims": [
+    {"claim": "day_window reads the store offset but the end and start are computed from the raw UTC midnight, so the offset is unused.", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end is UTC midnight + 1 day, no offset"},
+      {"path": "lib/window.sh", "exact": "offset=$(awk -v s=\"$1\" '$1 == s { print $2 }' \"$3\")", "shows": "offset is read but never used"}
+    ]},
+    {"claim": "The run log records Sydney's window as starting at the UTC midnight epoch, while printing tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start equals the UTC midnight, offset 39600 is logged but not applied"}
+    ]},
+    {"claim": "stores.tsv gives Sydney an offset of +39600 seconds, i.e. UTC+11, so its local midnight is 39600 s before UTC midnight.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset is +39600 s"}
+    ]},
+    {"claim": "README says a store's day runs from its local midnight to the next one, and the offset is in seconds from UTC.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended window is local, not UTC"}
+    ]},
+    {"claim": "sum_amounts adds floats in awk and rounds once with %.2f; the code carries a TODO about rounding.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk adds floats and %.2f rounds once at the end.", "shows": "rounding is a TODO, not the window bug"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: in day_window, set start=$(( $2 - offset )) and end=$(( start + 86400 )) so the window is Sydney's local day. This should bring SYD 2026-12-03 up to the till figure, since the 11 hours it misses are the ones added to the total.", "test": "Run sh bin/report.sh SYD 1796256000 with the fix and compare with the till total; also check LON (offset 0) and NYC (negative offset) are unchanged."},
+    {"claim": "Cent-level rounding is a minor issue; float addition error across ~48 rows is unlikely to explain a large gap.", "test": "Sum the SYD rows for the day with exact decimal arithmetic (e.g. integer cents) and compare with the awk total."}
+  ],
+  "open_questions": [
+    "The till figure for Sydney 2026-12-03 is not in the repo, so the size of the gap is unverified.",
+    "The log shows total=141236.17 for SYD with 48 rows, but the matching till total is not available to check against."
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "day_window ignores the offset; this is the fix point"},
+    {"path": "bin/report.sh", "why": "calls day_window and passes the UTC midnight; confirm the epoch convention"}
+  ],
+  "not_examined": [
+    {"path": "logs/report.log", "reason": "139 KB; only the SYD lines were checked (lines ~1212-1214)"},
+    {"path": "data/sales.tsv", "reason": "large; only sampled SYD rows"}
+  ]
+}

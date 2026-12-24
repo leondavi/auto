@@ -1,0 +1,39 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly the nine comma-formatted amounts that lib/parse.awk rejected as 'not a number' (sum 19522.25 = bank minus ledger). Fix belongs in lib/parse.awk: strip thousands separators before validating amount.",
+  "claims": [
+    {"claim": "Run total is 1463391.02 over 48266 records; the run read 48685 rows, so 419 were dropped (374 dedupe + 45 parse).", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "reported total and count"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "rows read, 48266+374+45"}
+    ]},
+    {"claim": "Parse rejects comma-formatted amounts as not a number; nine such rows were dropped and sum to 19522.25, equal to the gap.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "comma amount dropped at parse"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"2,017.48\" is not a number", "shows": "another dropped comma amount; 9 such lines in total"}
+    ]},
+    {"claim": "The validation regex in parse.awk accepts only plain digits with an optional decimal, and amount is not comma-stripped before the check.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(", "shows": "regex rejects commas"},
+      {"path": "lib/parse.awk", "exact": "id = $1; date = $2; amount = $4", "shows": "amount taken raw from field 4"}
+    ]},
+    {"claim": "Dedupe drops rows by transaction id alone, 374 times this run; the README says ids are unique across batches.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id", "shows": "dedupe drop logged"},
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption"}
+    ]},
+    {"claim": "Mirror timeouts and archive 503s appear in the log, but every batch was parsed and the summary covers all 260 batches.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "progress 260/260 batches, 48266 rows accepted so far", "shows": "all batches processed"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing the comma handling in parse.awk (strip commas before the regex) will restore the missing 19522.25, giving 1482913.27.", "test": "Run the fixed pipeline on a sample containing '1,204.50' and check the amount is summed as 1204.50."},
+    {"claim": "The 374 dedupe drops are correct mirror re-sends, not distinct transactions sharing an id.", "test": "Cannot check now (batch files deleted). Since the gap matches the comma rows exactly, the dedupe drops are probably fine."}
+  ],
+  "open_questions": [
+    "Are the nine comma amounts positive, and do the bank amounts use the same sign convention?",
+    "Are there other amount formats (e.g. currency symbols, parentheses for negatives) that the bank may use? The log shows only comma cases."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Amount validation at line 14 must accept comma thousands separators; strip them from amount before the check."},
+    {"path": "lib/dedupe.awk", "why": "Id-only dedupe; checked and appears not to cause the gap."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Read only the WARN/INFO/summary lines via search; 2,770 lines in total, no per-row content."}
+  ]
+}

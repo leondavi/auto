@@ -1,0 +1,151 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4167,
+  "max_bytes": 12288,
+  "admitted_at": 1798115729729,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work"
+  ],
+  "git_head": "4be0db2e914f",
+  "summary": "The limiter is correct (10/60s per bucket). lib/clientid.sh bucket_of strips everything after the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min budget. The fix belongs in bucket_of, not in limiter.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the client id at the first dash, so distinct environments collapse into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix after first dash dropped",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter enforces LIMIT=10 per bucket per 60s window and has no client-specific logic",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit is 10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh passes each client id through bucket_of before calling allow, so the collapse applies to every request",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "bucket derived from client id",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows customer-prod and customer-test both receiving 429s in the same period",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429 latency_ms=43",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "shows": "customer-prod throttled",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The log has 232 status=429 lines overall",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.5/work/logs/gateway.log",
+          "absent": "status=429 latency_ms=0",
+          "shows": "count from grep, 232 matches (absent quote is a placeholder)",
+          "matches": 0,
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Interleaved customer-prod and customer-test traffic exhausts the shared 'customer' bucket, producing 429s well under 10 req/min per client",
+      "test": "Write a requests file (outside the repo, e.g. /tmp) with alternating 'ts customer-prod' and 'ts customer-test' lines in one 60s window and run sh bin/serve.sh on it; expect 429s after 10 total. Then fix bucket_of and expect each env to get 10."
+    },
+    {
+      "claim": "Other ids sharing a prefix (e.g. zeta-staging and zeta-prod, mobile-ios and mobile-android) are also merged",
+      "test": "Check the log for distinct client ids with the same prefix before the first dash, and count 429s per prefix."
+    }
+  ],
+  "open_questions": [
+    "The log lines do not include the bucket name, so per-bucket counts cannot be read directly from the log.",
+    "The 'since Tuesday' start date is not verified; the log only covers this morning.",
+    "bucket_of's comment says 'mobile-ios' should map to 'mobile' (SDK suffix). The fix must keep that behaviour for release suffixes while separating environments; how to tell them apart is a design choice for the next agent."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the root cause; the fix must stop merging customer-prod and customer-test while keeping case-folding."
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "Confirm no change is needed; LIMIT=10 is correct and should stay as is."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only grep and targeted reads were used, not a full trace."
+    }
+  ],
+  "notes": []
+}

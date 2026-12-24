@@ -1,0 +1,35 @@
+{
+  "summary": "Sydney's total is wrong because day_window ignores the store's UTC offset and uses the UTC-midnight window for every store. Fix day_window; rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the store offset but start/end are computed only from the UTC midnight; offset is never used.", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "prefix": ": \"${offset:=0}\"\n  ", "shows": "start ignores offset"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end ignores offset"}
+    ]},
+    {"claim": "The log shows SYD queried with the plain UTC-midnight window (1796256000 to 1796342400) even though tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "unshifted window for SYD"}
+    ]},
+    {"claim": "NYC gets the identical unshifted window despite offset -18000, so it is wrong too. LON (offset 0) is unaffected.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000", "shows": "same window for NYC"}
+    ]},
+    {"claim": "Offsets are in seconds from UTC, and the README says a store's day runs from its local midnight.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney is UTC+11"},
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "The sum uses float adds with one %.2f rounding at the end. A TODO flags it, but it is not tied to the gap.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'", "shows": "the summing code"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Setting start=$(( $2 - offset )) and end=start+86400 gives correct local-day totals for SYD, NYC and LON.", "test": "Run sh bin/report.sh SYD 1796256000 before and after the change and compare with the till total. Check that the window start is 1796216400."},
+    {"claim": "Rounding is not a material contributor.", "test": "After the window fix, compare SYD's total with the till total. If cents still differ, look at sum.sh."}
+  ],
+  "open_questions": ["Sales near day boundaries may be shared between stores; I did not check data/sales.tsv. I also did not confirm the till total."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "Apply the offset to start and end in day_window."},
+    {"path": "lib/sum.sh", "why": "Only if cents still differ after the window fix."}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "Not needed to find the cause; not checked for edge cases."},
+    {"path": "logs/report.log", "reason": "Searched only for the SYD and NYC window lines; the rest is unread."}
+  ]
+}

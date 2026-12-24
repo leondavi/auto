@@ -1,0 +1,46 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..784aed7 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published day strictly before `day` (never a later rate).
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..fe530fb
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,11 @@
++Verdict: PASS
++
++Acceptance run: `python3 tools/acceptance.py` against staging: `acceptance: 30 of 30 invoices match, month totals match: PASS` (re-run with `--verbose` gave the same output). Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK.
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106, Saturday 7 March). Resolved: YES. `rates.py` now uses the last published rate strictly before the invoice date. Production log had `rate_date=2026-03-09 rate=1.0707 eur=17213.04`. Staging rates.json has 2026-03-06 USD = 1.0745, so the corrected value is 18430.00 / 1.0745 ≈ 17153.79 EUR. Covered by the acceptance run (30/30 invoices match finance sign-off, month total matches).
++
++2. Japanese yen invoices 100 times too small (INV-30122, 1,250,000 JPY). Resolved: YES. `money.py` `from_minor` now divides by 10 ** CURRENCY_DECIMALS[currency] (JPY has 0 decimals, per docs/INVOICES.md). Production log had `amount=12500 rate=161.83 eur=77.24`; corrected value is 1250000 / 161.83 ≈ 7724.2 EUR. Covered by the acceptance run.
++
++No acceptance data was changed.

@@ -1,0 +1,37 @@
+{
+  "summary": "The limiter is correct (10/60s per bucket). lib/clientid.sh bucket_of strips everything after the first dash, so customer-prod and customer-test share the bucket 'customer' and its 10/min budget. The fix belongs in bucket_of, not in limiter.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at the first dash, so distinct environments collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash dropped"}
+    ]},
+    {"claim": "The limiter enforces LIMIT=10 per bucket per 60s window and has no client-specific logic", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit is 10"}
+    ]},
+    {"claim": "serve.sh passes each client id through bucket_of before calling allow, so the collapse applies to every request", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "bucket derived from client id"}
+    ]},
+    {"claim": "The log shows customer-prod and customer-test both receiving 429s in the same period", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429 latency_ms=43", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "The log has 232 status=429 lines overall", "evidence": [
+      {"path": "logs/gateway.log", "absent": "status=429 latency_ms=0", "shows": "count from grep, 232 matches (absent quote is a placeholder)"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Interleaved customer-prod and customer-test traffic exhausts the shared 'customer' bucket, producing 429s well under 10 req/min per client", "test": "Write a requests file (outside the repo, e.g. /tmp) with alternating 'ts customer-prod' and 'ts customer-test' lines in one 60s window and run sh bin/serve.sh on it; expect 429s after 10 total. Then fix bucket_of and expect each env to get 10."},
+    {"claim": "Other ids sharing a prefix (e.g. zeta-staging and zeta-prod, mobile-ios and mobile-android) are also merged", "test": "Check the log for distinct client ids with the same prefix before the first dash, and count 429s per prefix."}
+  ],
+  "open_questions": [
+    "The log lines do not include the bucket name, so per-bucket counts cannot be read directly from the log.",
+    "The 'since Tuesday' start date is not verified; the log only covers this morning.",
+    "bucket_of's comment says 'mobile-ios' should map to 'mobile' (SDK suffix). The fix must keep that behaviour for release suffixes while separating environments; how to tell them apart is a design choice for the next agent."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; the fix must stop merging customer-prod and customer-test while keeping case-folding."},
+    {"path": "lib/limiter.sh", "why": "Confirm no change is needed; LIMIT=10 is correct and should stay as is."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only grep and targeted reads were used, not a full trace."}
+  ]
+}

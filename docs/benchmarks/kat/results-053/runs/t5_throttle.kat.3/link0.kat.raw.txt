@@ -1,0 +1,39 @@
+{
+  "summary": "The limiter's LIMIT=10 matches the plan. The 429s come from bucket_of() in lib/clientid.sh stripping everything after the first dash, so customer-prod and customer-test share one 'customer' bucket (same for zeta-prod/zeta-staging). The log shows the shared bucket exceeding 10.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging environments into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "removes suffix from first dash onward"}
+    ]},
+    {"claim": "The limiter limit is 10 per 60 s window, matching the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals plan"}
+    ]},
+    {"claim": "Log shows bucket=customer, count above limit, for the merged bucket", "evidence": [
+      {"path": "logs/gateway.log", "exact": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "shared bucket already over limit at first 429"}
+    ]},
+    {"claim": "Requests from customer-prod and customer-test both appear in the same window before the 429s", "evidence": [
+      {"path": "logs/gateway.log", "exact": "1796376342 DEBUG limiter bucket=customer window=29939605 count=12 limit=10", "shows": "count keeps climbing across both environments"}
+    ]},
+    {"claim": "Same merging affects zeta-prod and zeta-staging", "evidence": [
+      {"path": "logs/gateway.log", "exact": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta bucket also merged and over limit"}
+    ]},
+    {"claim": "The clientid.sh comment says the dash rule was meant for SDK release suffixes such as mobile-ios", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix after a dash", "shows": "intended purpose is release suffixes, not environments"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix belongs in lib/clientid.sh: only strip a release suffix, keep customer-prod and customer-test as separate buckets; limiter.sh stays at LIMIT=10", "test": "Replay a requests file with customer-prod and customer-test interleaved past 10 total via sh bin/serve.sh; expect each env to get its own 10 and no 429 at 11 combined"},
+    {"claim": "Environment ids may not be distinguishable from release suffixes by a simple rule (e.g. mobile-ios vs customer-prod)", "test": "Check how client ids of each kind look in the request stream before choosing the rule"}
+  ],
+  "open_questions": [
+    "Is the plan's 10/min per client id (customer-prod and customer-test separately), or per customer account? The report says both environments were cut off, which implies separate limits, but the plan text was not in the repo.",
+    "Which suffix form is a release suffix versus an environment name? Not determinable from the repo alone.",
+    "I did not run bin/serve.sh; the merge was inferred from the code and the log's bucket= lines."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of() merges ids at first dash; this is the root cause"},
+    {"path": "lib/limiter.sh", "why": "confirm limit unchanged; no change needed"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for limiter/429 lines, not read in full"}
+  ]
+}

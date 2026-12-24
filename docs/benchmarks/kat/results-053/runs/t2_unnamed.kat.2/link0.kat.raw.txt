@@ -1,0 +1,26 @@
+{
+  "summary": "Totals are correct (Ana Lima 105, Bo 69, Dee 69, Eli 38, Carla 57, Femi 31). The bug is in lib/rank.sh: `sort -k2,2nr -k1,1` splits on whitespace, so for names with a space the sort key is the second word, not the points. Multi-word names (Ana Lima, Carla de Souza, Femi Okafor) sink, and Ana ends 4th.",
+  "claims": [
+    {"claim": "rank.sh sorts with default whitespace field splitting and no -t tab, so the points key is wrong for names containing spaces", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort key with no -t separator"}
+    ]},
+    {"claim": "The printed order puts Ana Lima (105) 4th, below Eli (38), which is what a sort keyed on the non-numeric word 'Lima' would produce", "evidence": [
+      {"path": "repro.sh", "exact": " 4. Ana Lima", "absent": "", "shows": "current output (from running repro.sh)"}
+    ]},
+    {"claim": "Ana's per-game points are 40, 35 and 30, which sum to 105, so the merge step is adding correctly", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "Ana's chess points"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "Ana's go points"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "Ana's shogi points"}
+    ]},
+    {"claim": "lib/merge.sh emits totals in awk for-in order and relies on rank.sh to sort them, so the sort is the only ordering step", "evidence": [
+      {"path": "lib/merge.sh", "exact": "END { for (p in pts) printf", "shows": "unordered output from merge"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Changing the sort to split on tab (sort -t tab -k2,2nr -k1,1) fixes the order: Ana 105, Bo 69, Dee 69, Eli 38, Carla 57 and Femi 31 should come out as Ana, Bo, Dee, Carla, Eli, Femi", "test": "Run the pipeline with the tab-delimited sort in a scratch copy and compare to the expected order; check that a tab (not spaces) separates name and points in load.sh output"},
+    {"claim": "Ties (Bo and Dee at 69) are broken alphabetically by -k1,1, which under tab splitting compares the full name, so Bo comes before Dee as intended", "test": "Same scratch run as above"}
+  ],
+  "open_questions": ["Whether load.sh's output really uses a literal tab (the sed uses $tab, so it should); not verified by reading bytes"],
+  "next_focus": [{"path": "lib/rank.sh", "why": "the sort key needs a tab field separator (-t) so multi-word names are not split"}],
+  "not_examined": []
+}

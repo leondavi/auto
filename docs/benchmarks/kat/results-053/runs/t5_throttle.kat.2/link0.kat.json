@@ -1,0 +1,160 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3836,
+  "max_bytes": 12288,
+  "admitted_at": 1798115038074,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work"
+  ],
+  "git_head": "1c183d526db4",
+  "summary": "Client ids are bucketed by stripping everything after the first dash in lib/clientid.sh, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one 10/min limiter bucket. The fix belongs in bucket_of; LIMIT=10 in lib/limiter.sh is correct.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging distinct environments into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix stripping in bucket_of",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The stripping is intended to merge SDK release suffixes, which is the reason it was added",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "comment: intent for mobile-ios",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter allows 10 requests per bucket per 60 s, which matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "plan limit is 10",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test is throttled with 429 this morning",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod is also throttled with 429 in the same period",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod 429",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-prod and zeta-staging are throttled too, consistent with the same shared-bucket effect",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta-staging 429",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "customer-prod and customer-test share the bucket 'customer' (and zeta-* share 'zeta'), so each customer's combined traffic is capped at 10/min",
+      "test": "Run sh bin/serve.sh on a request file with alternating customer-prod/customer-test lines within one minute; expect 429 after 10 total. Then fix bucket_of and rerun: each should get 10."
+    },
+    {
+      "claim": "Fix: keep case-folding but only strip known SDK suffixes (e.g. -ios, -android), not every dash suffix",
+      "test": "Check that mobile-ios and mobile-android still map to one bucket, and customer-prod/customer-test map to different buckets."
+    }
+  ],
+  "open_questions": [
+    "Which suffixes are real SDK suffixes that should merge? Needs the README or ops input.",
+    "The log has no bucket field, so the shared-bucket behaviour is inferred from the code, not observed."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the root cause; fix here"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "calls bucket_of per request; use it to repro"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "580 customer/zeta 429 lines; sampled via grep, not read in full"
+    }
+  ],
+  "notes": []
+}

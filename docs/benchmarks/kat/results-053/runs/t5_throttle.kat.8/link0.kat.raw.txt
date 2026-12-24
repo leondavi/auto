@@ -1,0 +1,41 @@
+{
+  "summary": "Client ids are reduced to a bucket by cutting at the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. The limiter's count logic is correct; the fix belongs in lib/clientid.sh bucket_of.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at its first dash, so both customer environments map to the same bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after first dash"}
+    ]},
+    {"claim": "The limiter counts per bucket with LIMIT=10 per 60 s window, and it is not the source of the extra throttling", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit 10 per window"},
+      {"path": "lib/limiter.sh", "exact": "[ \"$count\" -le \"$LIMIT\" ]", "shows": "allow test per bucket"}
+    ]},
+    {"claim": "The gateway log shows customer-test requests throttled while the shared bucket 'customer' is over the limit of 10", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test got 429"},
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "one bucket 'customer' counting past 10 across both environments"}
+    ]},
+    {"claim": "Earlier in the same log, customer-prod and customer-test requests were both accepted, so the bucket is shared, not a per-environment limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200", "shows": "customer-prod accepted"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=200", "shows": "customer-test accepted in same bucket"}
+    ]},
+    {"claim": "The same collapse affects zeta-prod and zeta-staging, which share bucket 'zeta' and also hit the limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "bucket zeta over limit"}
+    ]},
+    {"claim": "The clientid.sh comment says the intent is that release suffixes like mobile-ios should fold into mobile, which is in tension with splitting environment suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "\"mobile-ios\" -> \"mobile\"", "shows": "documented intent of the dash rule"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: make bucket_of keep the full lowercased id (or strip only a known release-suffix pattern) so customer-prod and customer-test get separate buckets; the limiter stays at 10 per client per minute", "test": "Replay requests with customer-prod and customer-test interleaved through bin/serve.sh; each should get 10 accepted per window, not 10 combined. Also check mobile-ios and mobile-android still fold as intended."},
+    {"claim": "The 'Since Tuesday' start likely matches a change to bucket_of, but the repo has only one commit so this cannot be confirmed from git", "test": "Check deployment or change history for lib/clientid.sh around Tuesday."}
+  ],
+  "open_questions": [
+    "Which dash-suffix rule is correct: fold only release suffixes (e.g. -ios, -android) or fold nothing? The current rule cannot tell mobile-ios from customer-prod.",
+    "Is the plan's 10/min per client id, or per customer? The task text says per client, which points to separate buckets per full id."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the cause; the fix belongs here"},
+    {"path": "lib/limiter.sh", "why": "confirm no change needed; it correctly enforces LIMIT per bucket"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "1,253 matching lines; only the customer, zeta and limiter lines were sampled, not the full trace"}
+  ]
+}

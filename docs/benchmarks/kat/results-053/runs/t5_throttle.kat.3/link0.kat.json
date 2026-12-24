@@ -1,0 +1,161 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4208,
+  "max_bytes": 12288,
+  "admitted_at": 1798115047492,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work"
+  ],
+  "git_head": "6bf117e868db",
+  "summary": "The limiter's LIMIT=10 matches the plan. The 429s come from bucket_of() in lib/clientid.sh stripping everything after the first dash, so customer-prod and customer-test share one 'customer' bucket (same for zeta-prod/zeta-staging). The log shows the shared bucket exceeding 10.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, merging environments into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "removes suffix from first dash onward",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter limit is 10 per 60 s window, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "Log shows bucket=customer, count above limit, for the merged bucket",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "shared bucket already over limit at first 429",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Requests from customer-prod and customer-test both appear in the same window before the 429s",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376342 DEBUG limiter bucket=customer window=29939605 count=12 limit=10",
+          "shows": "count keeps climbing across both environments",
+          "lines": [
+            1540,
+            1540
+          ],
+          "matches": 1,
+          "quoted": "1796376342 DEBUG limiter bucket=customer window=29939605 count=12 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Same merging affects zeta-prod and zeta-staging",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "zeta bucket also merged and over limit",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The clientid.sh comment says the dash rule was meant for SDK release suffixes such as mobile-ios",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash",
+          "shows": "intended purpose is release suffixes, not environments",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix belongs in lib/clientid.sh: only strip a release suffix, keep customer-prod and customer-test as separate buckets; limiter.sh stays at LIMIT=10",
+      "test": "Replay a requests file with customer-prod and customer-test interleaved past 10 total via sh bin/serve.sh; expect each env to get its own 10 and no 429 at 11 combined"
+    },
+    {
+      "claim": "Environment ids may not be distinguishable from release suffixes by a simple rule (e.g. mobile-ios vs customer-prod)",
+      "test": "Check how client ids of each kind look in the request stream before choosing the rule"
+    }
+  ],
+  "open_questions": [
+    "Is the plan's 10/min per client id (customer-prod and customer-test separately), or per customer account? The report says both environments were cut off, which implies separate limits, but the plan text was not in the repo.",
+    "Which suffix form is a release suffix versus an environment name? Not determinable from the repo alone.",
+    "I did not run bin/serve.sh; the merge was inferred from the code and the log's bucket= lines."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of() merges ids at first dash; this is the root cause"
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "confirm limit unchanged; no change needed"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for limiter/429 lines, not read in full"
+    }
+  ],
+  "notes": []
+}

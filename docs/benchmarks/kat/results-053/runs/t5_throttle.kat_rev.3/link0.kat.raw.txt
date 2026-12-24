@@ -1,0 +1,32 @@
+{
+  "summary": "The limiter is correct. bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and zeta-prod and zeta-staging) share one bucket and one 10/min budget. The fix belongs in clientid.sh, with LIMIT left at 10.",
+  "claims": [
+    {"claim": "bucket_of strips all text after the first dash, so customer-prod and customer-test both map to 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "everything after the first dash is dropped"}
+    ]},
+    {"claim": "The limiter keys its state file by bucket name only, so merged clients share one counter.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "f=\"$1/$2\"", "shows": "per-bucket state file"}
+    ]},
+    {"claim": "The limiter limit is 10 per 60 s window, matching the plan, so it should not be changed.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit already equals the plan"}
+    ]},
+    {"claim": "The log shows both customer environments as distinct client ids.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=200", "shows": "customer-test is a separate client id"}
+    ]},
+    {"claim": "The code comment says suffixes such as mobile-ios must collapse to mobile, which constrains the fix.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "\"mobile-ios\" -> \"mobile\"", "shows": "intended suffix collapsing"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Other dashed ids also collide: zeta-prod and zeta-staging, and mobile-ios and mobile-android (which may be intended).", "test": "Run sh bin/serve.sh on a generated request file of 6 requests each for customer-prod and customer-test in one minute, and expect 429s from the 11th request."},
+    {"claim": "A fix that keeps the full lowercased id, and strips only known SDK release suffixes, satisfies both the comment and the report.", "test": "Replay with the ids above and check that customer-prod and customer-test get separate buckets."}
+  ],
+  "open_questions": ["What distinguishes a release suffix (mobile-ios) from an environment name (customer-prod, zeta-staging)? The repo doesn't say.", "Is mobile-ios and mobile-android sharing one bucket intended?"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of so environment-style ids stay distinct, and keep it case-insensitive."},
+    {"path": "bin/serve.sh", "why": "Use it to replay a test request file and verify the fix."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "Only the distinct client ids and a few lines were checked. I did not count 429s per client."}
+  ]
+}

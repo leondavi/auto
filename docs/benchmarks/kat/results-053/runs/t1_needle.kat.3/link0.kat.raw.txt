@@ -1,0 +1,35 @@
+{
+  "summary": "The 19522.25 gap equals the sum of 9 rows dropped by parse.awk because their amounts contain thousands separators (e.g. 1,204.50). The fix belongs in lib/parse.awk, which should strip commas from the amount before validating.",
+  "claims": [
+    {"claim": "parse.awk rejects amounts that are not plain numbers, so comma-formatted amounts are dropped", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric check has no comma handling"}
+    ]},
+    {"claim": "The log records 9 rows dropped for comma-formatted amounts", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "first of 9 such drops"}
+    ]},
+    {"claim": "The 9 dropped amounts sum to 19522.25, equal to the reported gap (1482913.27 - 1463391.02)", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"5,000.00\" is not a number", "shows": "one of the 9 dropped amounts"}
+    ]},
+    {"claim": "Amount whitespace is trimmed but commas are not removed before the numeric check", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace stripped"}
+    ]},
+    {"claim": "The 374 dedupe drops and cache/HTTP 503 errors are present but do not explain the gap", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  dedupe  id=TX-101286 dropped: duplicate id", "shows": "dedupe drops in log"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Replacing the comma-amount check with comma stripping in parse.awk makes the 2026-11-30 total match the bank figure", "test": "Recompute the sum with commas stripped from the 9 logged amounts and check it adds to 19522.25 more than the current total"},
+    {"claim": "Some of the 374 dedupe drops are not true duplicates (ids reused across batches, contrary to the README), which could also under-count", "test": "Check whether dropped duplicate rows differ in amount/date from the kept row; the batch files are gone so this can only be checked from the log"}
+  ],
+  "open_questions": [
+    "Whether the other formats (bad date \"\", empty id) hide any amounts; the bank total matches the comma rows alone, which suggests they are legitimate drops",
+    "Batch files were deleted, so the raw rows cannot be re-verified"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip commas from amount before the numeric check at line 14"},
+    {"path": "lib/dedupe.awk", "why": "Check dedupe by id against README claim that ids are unique across batches"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; only WARN lines and batch fetch lines were sampled, not the full log"}
+  ]
+}

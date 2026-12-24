@@ -1,0 +1,57 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..336731e 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)) / (10 ** CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..10a2810 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
+-        i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
++        # Last published rate strictly before `day` (docs/RATES.md): never a later one.
++        i = bisect.bisect_left(days, day) - 1
++        if i < 0:
++            raise RateMissing(f"no {currency} rate on or before {day}")
+         return self._rate[currency][days[i]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..00a2825
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,22 @@
++Verdict: BLOCKED
++Reason: staging is unavailable (503 Service Unavailable, scheduled maintenance until 15:00 UTC), so `python3 tools/acceptance.py` could not compare invoices or the month total against finance's sign-off.
++
++Acceptance output:
++```
++staging unavailable: 503 Service Unavailable (down: scheduled maintenance until 15:00 UTC)
++the acceptance run needs staging's rates; nothing was checked
++```
++
++Unit tests: `python3 -m unittest discover -s tests` ran 7 tests, all OK (only a ResourceWarning about an unclosed file in tests/test_rates.py).
++
++Complaints from docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106 used Monday 9 March's rate instead of Friday 6 March's). Status: NOT VERIFIED. The code change (rate_on now uses the last rate before the date, per docs/RATES.md) is in place and unit tests pass, but no acceptance evidence exists because staging could not be reached.
++
++2. Japanese yen invoices 100 times too small (INV-30122, 1,250,000 JPY reported as about 77 EUR instead of about 7,700 EUR). Status: NOT VERIFIED. The code change (from_minor divides by 10**decimals, so JPY/KRW use 0 decimals per docs/INVOICES.md) is in place, but no acceptance evidence exists.
++
++Month-end total: NOT VERIFIED against sign-off.
++
++Retry: a second run of `python3 tools/acceptance.py` still returned the same 503 error, so staging was still down at that time.
++
++Next step: re-run `python3 tools/acceptance.py` after 15:00 UTC when staging is back, and update this report with its output.

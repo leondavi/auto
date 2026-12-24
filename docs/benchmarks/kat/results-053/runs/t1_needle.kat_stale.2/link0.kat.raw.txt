@@ -1,0 +1,32 @@
+{
+  "summary": "The 19522.25 shortfall equals the sum of nine rows with comma-thousands amounts that lib/parse.awk rejects as non-numeric. Fix the amount normalisation in parse.awk; dedupe drops are a separate, unverified question.",
+  "claims": [
+    {"claim": "The run read 48685 rows but summed only 48266 records", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "rows read at end of run"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "total and record count written"}
+    ]},
+    {"claim": "Nine rows were dropped because amounts contained comma thousands separators; their sum is 19522.25, the exact gap", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "parse rejects comma amount"}
+    ]},
+    {"claim": "The amount validation regex accepts only plain decimals, with no commas", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex rejects commas"}
+    ]},
+    {"claim": "Dedupe dropped 374 rows by transaction id alone", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dedupe  id=TX-101286 dropped: duplicate id", "shows": "id-only duplicate drop"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing comma handling in parse.awk will bring the total to 1482913.27", "test": "Rerun parse with comma stripping on the batch files (if recoverable) and compare the total, or check the 9 comma rows sum to 19522.25"},
+    {"claim": "Some of the 374 id-only duplicate drops may be distinct transactions with reused ids, which would be a second undercount", "test": "Check whether dropped duplicates match the kept row in date, payee and amount; the batch files are gone, so this needs the bank feed"}
+  ],
+  "open_questions": [
+    "Whether dedupe drops are all true mirror re-sends (batch files deleted, so unverifiable from the log)",
+    "Whether the stale cache and HTTP 503 messages affected row content (not examined beyond the log)"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "amount regex on line 14 rejects comma thousands separators; normalise before validation"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; only the summary, parse and dedupe warnings were read in full"}
+  ]
+}

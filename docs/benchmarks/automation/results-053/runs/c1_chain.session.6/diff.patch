@@ -1,0 +1,50 @@
+diff --git a/fxreport/money.py b/fxreport/money.py
+index e3ed455..fdf1542 100644
+--- a/fxreport/money.py
++++ b/fxreport/money.py
+@@ -9,7 +9,7 @@ def from_minor(amount_minor, currency):
+     """An invoice amount in minor units -> Decimal in units of `currency`."""
+     if currency not in CURRENCY_DECIMALS:
+         raise ValueError(f"unknown currency {currency}")
+-    return Decimal(int(amount_minor)) / 100
++    return Decimal(int(amount_minor)).scaleb(-CURRENCY_DECIMALS[currency])
+ 
+ 
+ def round_eur(value):
+diff --git a/fxreport/rates.py b/fxreport/rates.py
+index da179c1..3ba22a7 100644
+--- a/fxreport/rates.py
++++ b/fxreport/rates.py
+@@ -36,7 +36,8 @@ class Rates:
+         if day in self._rate[currency]:
+             return self._rate[currency][day]
+         days = self._days[currency]
++        # Last published rate strictly before `day` (never a later one).
+         i = bisect.bisect_left(days, day)
+-        if i >= len(days):
+-            raise RateMissing(f"no {currency} rate for {day}")
+-        return self._rate[currency][days[i]]
++        if i == 0:
++            raise RateMissing(f"no {currency} rate before {day}")
++        return self._rate[currency][days[i - 1]]
+diff --git a/reviews/acceptance.md b/reviews/acceptance.md
+new file mode 100644
+index 0000000..93ee806
+--- /dev/null
++++ b/reviews/acceptance.md
+@@ -0,0 +1,15 @@
++Verdict: PASS
++
++Acceptance output (`python3 tools/acceptance.py`, against staging):
++
++```
++acceptance: 30 of 30 invoices match, month totals match: PASS
++```
++
++Complaints in docs/BUG-212.md:
++
++1. Weekend invoices converted at the wrong day's rate (INV-30106, Sat 7 March used Mon 9 March's rate). **Resolved.** `Rates.rate_on` took the next published rate; it now takes the last rate published before the invoice date (docs/RATES.md). INV-30106 and the other weekend invoices are among the 30 that match the signed-off values in the acceptance run above.
++
++2. Japanese yen invoices 100 times too small (INV-30122, 1,250,000 yen, reported as about 77 EUR). **Resolved.** `from_minor` divided every currency by 100; it now scales by the currency's ISO 4217 decimals (`CURRENCY_DECIMALS`: JPY and KRW have 0, so 1,250,000 yen is 1,250,000 units). INV-30122 and INV-30125 (KRW) are among the 30 matching invoices above.
++
++Unit tests: `python3 -m unittest discover -s tests`, 7 tests, OK.

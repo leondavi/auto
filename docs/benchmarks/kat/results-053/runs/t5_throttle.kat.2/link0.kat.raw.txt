@@ -1,0 +1,38 @@
+{
+  "summary": "Client ids are bucketed by stripping everything after the first dash in lib/clientid.sh, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one 10/min limiter bucket. The fix belongs in bucket_of; LIMIT=10 in lib/limiter.sh is correct.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, merging distinct environments into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix stripping in bucket_of"}
+    ]},
+    {"claim": "The stripping is intended to merge SDK release suffixes, which is the reason it was added", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "comment: intent for mobile-ios"}
+    ]},
+    {"claim": "The limiter allows 10 requests per bucket per 60 s, which matches the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "plan limit is 10"}
+    ]},
+    {"claim": "customer-test is throttled with 429 this morning", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test 429"}
+    ]},
+    {"claim": "customer-prod is also throttled with 429 in the same period", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod 429"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are throttled too, consistent with the same shared-bucket effect", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging 429"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "customer-prod and customer-test share the bucket 'customer' (and zeta-* share 'zeta'), so each customer's combined traffic is capped at 10/min", "test": "Run sh bin/serve.sh on a request file with alternating customer-prod/customer-test lines within one minute; expect 429 after 10 total. Then fix bucket_of and rerun: each should get 10."},
+    {"claim": "Fix: keep case-folding but only strip known SDK suffixes (e.g. -ios, -android), not every dash suffix", "test": "Check that mobile-ios and mobile-android still map to one bucket, and customer-prod/customer-test map to different buckets."}
+  ],
+  "open_questions": [
+    "Which suffixes are real SDK suffixes that should merge? Needs the README or ops input.",
+    "The log has no bucket field, so the shared-bucket behaviour is inferred from the code, not observed."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; fix here"},
+    {"path": "bin/serve.sh", "why": "calls bucket_of per request; use it to repro"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "580 customer/zeta 429 lines; sampled via grep, not read in full"}
+  ]
+}

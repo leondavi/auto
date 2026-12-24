@@ -1,0 +1,151 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3553,
+  "max_bytes": 12288,
+  "admitted_at": 1798115683915,
+  "base": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work",
+  "roots": [
+    "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work"
+  ],
+  "git_head": "69327c2ab3df",
+  "summary": "Calendar import swaps day and month: lib/import.sh prints d[3], d[1], d[2] (YYYY-DD-MM). Day<=12 entries come out as wrong valid dates; day>12 entries are rejected as invalid months. The fix belongs in import.sh's printf, not in dates.sh or schedule.sh.",
+  "claims": [
+    {
+      "claim": "The import printf emits year, day, month, so the output is YYYY-DD-MM instead of YYYY-MM-DD.",
+      "evidence": [
+        {
+          "path": "lib/import.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/lib/import.sh",
+          "exact": "d[3], d[1], d[2], text",
+          "shows": "argument order puts day in the month slot",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text",
+          "size": 463,
+          "hash": "4baea7e59e6f9879"
+        }
+      ]
+    },
+    {
+      "claim": "The CSV uses DD/MM/YYYY with day first, as the README states.",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/README.md",
+          "exact": "way (day/month/year)",
+          "shows": "the export is day-first",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 1,
+          "quoted": "way (day/month/year). `lib/import.sh` converts them to ISO dates;",
+          "size": 542,
+          "hash": "7b2fcb376e324bd3"
+        },
+        {
+          "path": "imports/team-december.csv",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/imports/team-december.csv",
+          "exact": "2/12/2026,Sprint planning",
+          "shows": "2 Dec written day-first",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "2/12/2026,Sprint planning",
+          "size": 155,
+          "hash": "4b22ab95d20fd753"
+        }
+      ]
+    },
+    {
+      "claim": "The Dec 1 run turned 2/12/2026 into the valid but wrong date 2026-02-12.",
+      "evidence": [
+        {
+          "path": "logs/remind.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/logs/remind.log",
+          "exact": "REMIND 2026-02-12 Sprint planning",
+          "shows": "day and month swapped, passes validation",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "2026-12-01T07:00:01Z REMIND 2026-02-12 Sprint planning",
+          "size": 1342,
+          "hash": "806e276d6aec1050"
+        }
+      ]
+    },
+    {
+      "claim": "Entries with day>12 are rejected as invalid months, e.g. 15/12 became 2026-15-12.",
+      "evidence": [
+        {
+          "path": "logs/remind.log",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/logs/remind.log",
+          "exact": "ERROR dates: invalid date 2026-15-12 (month 15)",
+          "shows": "day 15 read as month",
+          "lines": [
+            20,
+            20
+          ],
+          "matches": 1,
+          "quoted": "2026-12-01T07:00:01Z ERROR dates: invalid date 2026-15-12 (month 15)",
+          "size": 1342,
+          "hash": "806e276d6aec1050"
+        }
+      ]
+    },
+    {
+      "claim": "The ISO path does not go through import.sh, so it should be unaffected by the fix.",
+      "evidence": [
+        {
+          "path": "bin/remind.sh",
+          "file": "/private/tmp/claude-501/s/029411508539/scratchpad/bench/kat-work/t3_elsewhere.kat.5/work/bin/remind.sh",
+          "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"",
+          "shows": "--iso bypasses import.sh",
+          "lines": [
+            9,
+            9
+          ],
+          "matches": 1,
+          "quoted": "cat \"$@\" | sh \"$here/lib/schedule.sh\"",
+          "size": 372,
+          "hash": "a992a02efd71f8b9"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Swapping the printf arguments to d[3], d[2], d[1] yields correct YYYY-MM-DD and all six December rows import as valid dates.",
+      "test": "Run sh bin/remind.sh imports/team-december.csv after the change; expect 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 and zero errors."
+    },
+    {
+      "claim": "Unpadded day/month (e.g. 2/12) is already handled by %02d, so no extra parsing is needed.",
+      "test": "Same run as above; check that 2/12 and 4/12 produce zero-padded ISO dates."
+    }
+  ],
+  "open_questions": [
+    "Whether any other export or caller relied on the swapped output (none found in the repo; only imports/team-december.csv exists).",
+    "Whether the 31/12 entry should be checked against the year-end cutoff; not examined further."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/import.sh",
+      "why": "line 11 printf argument order is the root cause"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": ".git history",
+      "reason": "not needed to locate the cause"
+    }
+  ],
+  "notes": []
+}
