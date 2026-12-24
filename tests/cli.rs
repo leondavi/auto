@@ -456,3 +456,31 @@ fn a_dry_run_splits_and_refuses_like_the_run() {
     let out = f.auto(&["fix", "-p", "*.md"]);
     assert!(stderr(&out).contains("add --each"), "{}", stderr(&out));
 }
+
+#[test]
+fn compare_has_a_dry_run_and_a_cost_cap() {
+    let f = Fixture::new("compare-cap");
+    let agent = f.root.join("agent.sh");
+    fs::write(
+        f.root.join("home/auto.config.json"),
+        format!(
+            r#"{{"default_brand":"fake","include_user_home":false,"custom_brands":[{{"id":"fake","binary":"{0}","args":[]}},{{"id":"fake2","binary":"{0}","args":[]}}]}}"#,
+            agent.display()
+        ),
+    )
+    .unwrap();
+    let out = f.auto(&["compare", "fix", "-b", "fake,fake2", "-p", "a.md", "--dry-run", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v = json(&out);
+    assert_eq!(v["kind"], "compare_dry_run");
+    assert_eq!(v["plans"].as_array().unwrap().len(), 2);
+    assert_eq!(v["plans"][1]["brand"], "fake2");
+    assert_eq!((f.prompts(), f.records()), (0, 0));
+    assert!(!f.root.join("work/auto-compare").exists());
+    // A real comparison counts its cost against the cap (these agents
+    // report none, which auto says rather than pretend).
+    let out = f.auto(&["compare", "fix", "-b", "fake,fake2", "-p", "a.md", "--max-cost", "1"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("--max-cost can't count"), "{}", stderr(&out));
+    assert_eq!(f.prompts(), 2);
+}

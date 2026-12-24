@@ -349,6 +349,14 @@ pub enum Command {
         /// Keep the per-agent results here (default: ./auto-compare/<flow>-<time>).
         #[arg(long, value_name = "DIR")]
         keep: Option<PathBuf>,
+        /// Stop starting agent steps once the comparison (every agent and
+        /// the judge) has spent this many US dollars; default: the flow's
+        /// `max_cost`. Without a terminal the run stops at the cap.
+        #[arg(long, value_name = "USD", value_parser = parse_usd)]
+        max_cost: Option<f64>,
+        /// Print each agent's plan (prompt and command) and run nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Label this run (repeatable, or comma-separated).
         #[arg(long = "tag", value_name = "NAME", value_delimiter = ',', value_parser = parse_tag)]
         tags: Vec<String>,

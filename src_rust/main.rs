@@ -506,6 +506,8 @@ fn dispatch(mut cli: Cli) -> Result<()> {
             judge,
             timeout,
             keep,
+            max_cost,
+            dry_run,
             tags,
             json,
             report,
@@ -519,6 +521,9 @@ fn dispatch(mut cli: Cli) -> Result<()> {
                 judge,
                 timeout: timeout.map(std::time::Duration::from_secs),
                 keep,
+                max_cost,
+                dry_run,
+                budget: None,
             };
             actions::compare(
                 &ws,

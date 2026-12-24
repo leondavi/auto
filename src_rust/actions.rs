@@ -387,7 +387,7 @@ fn resume_hint(report: &exec::Report, cmd: &str, flow: &crate::catalog::Flow, ch
 pub fn compare(
     ws: &Workspace,
     flow: &str,
-    opts: CompareOptions,
+    mut opts: CompareOptions,
     tags: &[String],
     json: bool,
     report: Option<&Path>,
@@ -395,7 +395,6 @@ pub fn compare(
 ) -> Result<()> {
     let cat = Catalog::load(ws);
     let flow = cat.require_flow(flow)?;
-    exec::check_depth()?;
     // Validate before recording, so mistakes don't show up as failed runs.
     if opts.brands.len() < 2 {
         bail!("compare needs at least two agents, e.g. --brands claude,gemini");
@@ -403,6 +402,11 @@ pub fn compare(
     for b in &opts.brands {
         crate::commands::check_brand(ws, Some(b))?;
     }
+    if opts.dry_run {
+        return compare::dry_run(ws, &cat, flow, &opts, json);
+    }
+    exec::check_depth()?;
+    opts.budget = exec::budget::from_options(opts.max_cost, flow.max_cost, None, json)?;
     let recorder = Recorder::start(
         &ws.home,
         RunRecord {
@@ -418,6 +422,7 @@ pub fn compare(
             meta: RunMeta {
                 paths: opts.paths.clone(),
                 check: opts.check.clone(),
+                max_cost: opts.max_cost.or(flow.max_cost),
                 ..RunMeta::default()
             },
             ..RunRecord::default()
