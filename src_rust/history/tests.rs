@@ -251,6 +251,28 @@ fn a_failed_run_records_why_it_failed() {
 }
 
 #[test]
+fn a_finished_unit_is_on_disk_at_once() {
+    // A Ctrl+C right after a unit passed must not lose it (and make the
+    // resume pay for it again): it is written when it finishes.
+    let home = temp_home("unit-at-once");
+    let rec = Recorder::start(
+        &home,
+        RunRecord {
+            flow: "f".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    rec.unit_started(0, "a.md");
+    rec.unit_finished(0, "a.md", &unit(true, "claude", &[("claude", 1)]));
+    let on_disk = get(&home, &rec.id()).unwrap();
+    assert_eq!(on_disk.units.len(), 1);
+    assert_eq!(on_disk.units_ok, 1);
+    assert!(on_disk.current.is_empty());
+    drop(rec);
+}
+
+#[test]
 fn lifecycle_index_and_summary() {
     let home = temp_home("life");
     let rec = Recorder::start(

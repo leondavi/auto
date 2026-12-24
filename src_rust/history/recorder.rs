@@ -17,6 +17,10 @@ pub(super) struct Shared {
 pub struct Recorder {
     path: PathBuf,
     shared: Arc<Mutex<Shared>>,
+    /// Held while a snapshot is taken and written, so two writers (the
+    /// writer thread, a finished unit) never share the temporary file or
+    /// put an older snapshot over a newer one.
+    writing: Arc<Mutex<()>>,
     stop: Mutex<Option<Sender<()>>>,
     writer: Mutex<Option<JoinHandle<()>>>,
 }
@@ -53,8 +57,10 @@ impl Recorder {
             dirty: false,
             closed: false,
         }));
+        let writing = Arc::new(Mutex::new(()));
         let (tx, rx) = mpsc::channel::<()>();
         let (thread_shared, thread_path) = (Arc::clone(&shared), path.clone());
+        let thread_writing = Arc::clone(&writing);
         let writer = thread::spawn(move || {
             let mut last_write = std::time::Instant::now();
             loop {
@@ -64,6 +70,7 @@ impl Recorder {
                 }
                 // Snapshot under the lock, write outside it, so workers
                 // reporting progress never wait for the disk.
+                let _writing = lock(&thread_writing);
                 let snapshot = {
                     let mut s = lock(&thread_shared);
                     if s.closed {
@@ -83,6 +90,7 @@ impl Recorder {
         Some(Recorder {
             path,
             shared,
+            writing,
             stop: Mutex::new(Some(tx)),
             writer: Mutex::new(Some(writer)),
         })
@@ -92,13 +100,30 @@ impl Recorder {
         lock(&self.shared).record.id.clone()
     }
 
-    /// Change the record; the writer thread persists it within a second.
+    /// Change the record; the writer thread persists it within a second
+    /// (a finished unit is written at once).
     fn update(&self, f: impl FnOnce(&mut RunRecord)) {
         let mut s = lock(&self.shared);
         if !s.closed {
             f(&mut s.record);
             s.dirty = true;
         }
+    }
+
+    /// Write the record now, if it changed (a finished unit: on disk at
+    /// once, so a Ctrl+C right after it doesn't lose work already paid for).
+    fn flush(&self) {
+        let _writing = lock(&self.writing);
+        let snapshot = {
+            let mut s = lock(&self.shared);
+            if s.closed || !s.dirty {
+                return;
+            }
+            s.record.updated_at = now_ms();
+            s.dirty = false;
+            s.record.clone()
+        };
+        write_atomic(&self.path, &snapshot);
     }
 
     /// Change the live record (written out by the writer thread).
@@ -114,6 +139,7 @@ impl Recorder {
         if let Some(handle) = lock(&self.writer).take() {
             let _ = handle.join();
         }
+        let _writing = lock(&self.writing);
         let mut s = lock(&self.shared);
         if s.closed {
             return;
@@ -275,6 +301,7 @@ impl Observer for Recorder {
                 ],
             ));
         });
+        self.flush();
     }
 }
 
