@@ -82,7 +82,7 @@ git_init() {
 # or a reused link shows its old conversation). $1 = run folder.
 measure_agents() {
   d=$1 skip=$2
-  proj="$HOME/.claude/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+  proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
   : > "$d/agents.jsonl"
   : > "$d/sessions.txt"
   jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
@@ -98,6 +98,9 @@ measure_agents() {
       | jq -c --argjson link "$link" --argjson attempt "$attempt" --arg session "$session" \
           '{link: $link, attempt: $attempt, session: $session} + .' >> "$d/agents.jsonl"
   done
+  if [ -s "$d/sessions.txt" ] && [ ! -s "$d/agents.jsonl" ]; then
+    echo "warning: $d: no Claude Code transcript found in $proj (set CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere); its token measures are missing" >&2
+  fi
 }
 
 # auto's report -> the cost this run spent itself (a resumed chain's reused
@@ -212,8 +215,12 @@ case "$arm" in
     ( cd "$w" && "$AUTO" --home "$bench" resume "$run_id" --json --max-cost "$cap" ) > "$out/report.json" 2> "$out/stderr.txt"
     code=$?
     # A chain on a whole folder: when the broken link changed the folder,
-    # auto keeps no copy of it and asks for --as-is (see README).
-    if [ "$code" != 0 ] && grep -q -- "--as-is" "$out/stderr.txt" && ! jq -e '.kind' "$out/report.json" > /dev/null 2>&1; then
+    # auto keeps no copy of it and asks for --as-is (see README). That
+    # refusal prints no run report: since 0.5.2 its --json output is an
+    # {"kind": "error"} object (before, nothing). A real report (a chain
+    # that ran and failed) is kept.
+    if [ "$code" != 0 ] && grep -q -- "--as-is" "$out/stderr.txt" \
+       && ! jq -e 'has("kind") and .kind != "error"' "$out/report.json" > /dev/null 2>&1; then
       as_is=true
       mv "$out/stderr.txt" "$out/stderr-first.txt"
       ( cd "$w" && "$AUTO" --home "$bench" resume "$run_id" --as-is --json --max-cost "$cap" ) > "$out/report.json" 2> "$out/stderr.txt"

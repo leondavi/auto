@@ -88,6 +88,12 @@ impl Fixture {
         let out = c.output().unwrap();
         assert!(out.status.success(), "start failed: {}", text(&out.stderr));
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        // The timer's summary, not its whole record.
+        assert_eq!(v["kind"], "timer", "{v:#}");
+        assert!(
+            v["runs"]["times"].is_u64() && v.get("fingerprint").is_none(),
+            "{v:#}"
+        );
         v["id"].as_str().unwrap().to_string()
     }
 
@@ -151,6 +157,8 @@ fn runs_its_count_and_tags_every_run() {
     assert_eq!(reason(&t), "done", "{t:#}");
     assert_eq!(t["runs"].as_array().unwrap().len(), 3);
     assert_eq!(f.count(), 3);
+    // The stand-in agent reports no cost: the spend says it is partial.
+    assert_eq!(t["cost_partial"], true, "{t:#}");
     // Every run is an ordinary recorded run, tagged with the timer.
     for r in t["runs"].as_array().unwrap() {
         let run_id = r["run_id"].as_str().unwrap();
@@ -548,6 +556,8 @@ fn wait_next_returns_after_the_run_in_progress() {
     assert_eq!(t["new_runs"].as_array().unwrap().len(), 1, "{t:#}");
     assert_eq!(t["seen"], 1, "{t:#}");
     assert_eq!(t["timer"]["kind"], "timer");
+    // The new run is given once, in `new_runs`.
+    assert!(t["timer"].get("last_run").is_none(), "{t:#}");
     assert!(f.auto(&["timer", "stop", &id, "--now"]).status.success());
 }
 
@@ -753,7 +763,18 @@ fn a_pause_during_a_check_holds_the_next_run() {
     assert!(f.auto(&["timer", "pause", &id]).status.success());
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(f.count(), 0, "no run after the pause");
-    assert_eq!(f.show(&id)["status"], "paused");
+    let t = f.show(&id);
+    assert_eq!(t["status"], "paused");
+    // The tick the pause interrupted isn't counted yet…
+    assert_eq!(t["ticks"].as_u64().unwrap_or(0), 0, "{t:#}");
+    // …and counts once when it runs after the resume.
+    assert!(f.auto(&["timer", "resume", &id]).status.success());
+    let out = f.auto(&["timer", "wait", &id, "--next", "--timeout", "20"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let t = f.show(&id);
+    let runs = t["runs"].as_array().unwrap().len() as u64;
+    let skipped = t["skipped"].as_u64().unwrap_or(0);
+    assert_eq!(t["ticks"].as_u64().unwrap_or(0), runs + skipped, "{t:#}");
     assert!(f.auto(&["timer", "stop", &id]).status.success());
 }
 
@@ -913,4 +934,33 @@ fn timers_started_at_the_same_moment_respect_the_limit() {
     for t in list["timers"].as_array().unwrap() {
         f.auto(&["timer", "stop", t["id"].as_str().unwrap()]);
     }
+}
+
+#[test]
+fn a_timer_ends_when_its_cap_is_spent() {
+    let f = Fixture::new("costcap");
+    // A stand-in for Claude Code, which reports what each run cost.
+    let claude = f.root.join("claude.sh");
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s1","total_cost_usd":0.4}"#;
+    fs::write(
+        &claude,
+        format!("#!/bin/sh\ncat > /dev/null\necho '{result}'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        f.root.join("home/auto.config.json"),
+        format!(
+            r#"{{"default_brand":"claude","brands":{{"claude":{{"binary":"{}"}}}}}}"#,
+            claude.display()
+        ),
+    )
+    .unwrap();
+    let id = f.start(&["--every", "1s", "--times", "5", "--max-cost", "1"], &[]);
+    let t = f.ended(&id, 60);
+    assert_eq!(reason(&t), "cost", "{t:#}");
+    assert_eq!(t["runs"].as_array().unwrap().len(), 3, "{t:#}");
+    assert!(t["spent"].as_f64().unwrap() >= 1.0, "{t:#}");
+    // Every run reported its cost: the spend leaves nothing out.
+    assert_ne!(t["cost_partial"], true, "{t:#}");
 }

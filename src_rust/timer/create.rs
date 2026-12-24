@@ -296,7 +296,12 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
         }
     };
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&started)?);
+        // Its summary (the shape `status` and `wait` print), not the whole
+        // record: an agent re-reads this on every later turn.
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&started.summary(history::now_ms()))?
+        );
     } else {
         term::success(&format!(
             "timer {} started: {}",

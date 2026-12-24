@@ -122,11 +122,7 @@ pub fn add(
         from_agent,
         ..Note::default()
     };
-    let file = store.update(std::time::Duration::from_secs(3), |f| {
-        new.id = f.next_id();
-        f.notes.push(new.clone());
-        f.clone()
-    })?;
+    let file = push(&store, &mut new, &target.id)?;
     let via_link =
         (record.id != target.id).then(|| (record.id.clone(), record.link.map_or(0, |l| l + 1)));
     let later = later_pause(&ws.home, target, &file);
@@ -317,14 +313,32 @@ fn agent_rules(target: &RunRecord, named: &str, file: &NotesFile, level: Level) 
             target.id
         );
     }
+    agent_cap(file, &target.id)
+}
+
+/// Agents have added [`AGENT_CAP`] notes to run `id` already: refused.
+fn agent_cap(file: &NotesFile, id: &str) -> Result<()> {
     let added = file.notes.iter().filter(|n| n.from_agent).count();
     if added >= AGENT_CAP {
         bail!(
-            "agents have already added {added} notes to run {} (the most allowed): leave the rest to the person running it",
-            target.id
+            "agents have already added {added} notes to run {id} (the most allowed): leave the rest to the person running it"
         );
     }
     Ok(())
+}
+
+/// Add `new` to run `id`'s notes, giving it its id; the file as it is
+/// then. An agent's note is counted against [`AGENT_CAP`] again under the
+/// store's lock, so agents adding notes at the same moment can't go past it.
+fn push(store: &Store, new: &mut Note, id: &str) -> Result<NotesFile> {
+    store.update(std::time::Duration::from_secs(3), |f| {
+        if new.from_agent {
+            agent_cap(f, id)?;
+        }
+        new.id = f.next_id();
+        f.notes.push(new.clone());
+        Ok(f.clone())
+    })?
 }
 
 /// `--file`: the absolute path of one unit's target, which must be one of
@@ -762,5 +776,35 @@ mod tests {
         assert!(with.contains("12000 input tokens ($0.0123)"), "{with}");
         assert!(with.contains("5 minutes"));
         assert!(hard_cost(None).contains("no estimate"));
+    }
+
+    #[test]
+    fn the_agent_cap_is_counted_under_the_lock() {
+        let dir = std::env::temp_dir().join(format!("auto-notes-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(crate::notes::deliver::open_run(&dir, "r1", None));
+        let store = Store::new(&dir, "r1").unwrap();
+        let agent = |text: &str| Note {
+            text: text.into(),
+            from_agent: true,
+            ..Note::default()
+        };
+        // Two agents that both read the file with room left: the last
+        // one to take the lock is refused, not let past the cap.
+        for i in 0..AGENT_CAP {
+            push(&store, &mut agent(&format!("n{i}")), "r1").unwrap();
+        }
+        let e = push(&store, &mut agent("one too many"), "r1").unwrap_err();
+        assert!(e.to_string().contains("the most allowed"), "{e}");
+        assert_eq!(store.read().unwrap().notes.len(), AGENT_CAP);
+        // A person's note isn't counted.
+        let mut person = Note {
+            text: "from the person".into(),
+            ..Note::default()
+        };
+        push(&store, &mut person, "r1").unwrap();
+        assert_eq!(person.id as usize, AGENT_CAP + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

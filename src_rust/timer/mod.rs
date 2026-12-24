@@ -146,6 +146,16 @@ pub fn trim_usd(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// Money spent: `0.31`, or `0.0046` under 10 cents, so a cheap timer
+/// doesn't read `$0.00`.
+pub fn spent_usd(v: f64) -> String {
+    if v > 0.0 && v < 0.1 {
+        format!("{v:.4}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
 pub fn tag_of(id: &str) -> String {
     format!("timer:{id}")
 }

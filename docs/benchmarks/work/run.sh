@@ -98,8 +98,9 @@ fi
 # Every agent of the run, measured from Claude Code's transcripts (auto never
 # reads them). Claude Code keeps a session at
 # ~/.claude/projects/<work folder, non-alphanumerics as ->/<id>.jsonl and its
-# subagents beside it, in <id>/subagents/.
-proj="$HOME/.claude/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+# subagents beside it, in <id>/subagents/ ($CLAUDE_CONFIG_DIR, when set, in
+# place of ~/.claude).
+proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
 : > "$out/agents.jsonl"
 jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
        | to_entries[] | .key as $i | (.value // {}) | .units[]? | (.targets[0] // "") as $tg | .attempts[]? as $a
@@ -150,6 +151,9 @@ for rec in "$hist"/*.json; do
           '{role: "worker", link: 0, attempt: $attempt, session: $session} + .' >> "$out/agents.jsonl"
   done
 done
+if [ ! -s "$out/agents.jsonl" ] && jq -e '[.. | .session? // empty] | length > 0' "$out/report.json" > /dev/null 2>&1; then
+  echo "warning: $id: no Claude Code transcript found in $proj (set CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere); agents.jsonl is empty" >&2
+fi
 
 set -- $score
 jq -n --arg task "$task" --arg kind "$kind" --arg arm "$arm" --argjson rep "$rep" --arg flow "$flow" \

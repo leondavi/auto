@@ -40,7 +40,7 @@ Each ran 3 times per task, on the tasks it applies to: 18 runs or fewer each.
 
 - **A strong investigator with a cheap fixer:** KAT findings cost 35% less than prose ($0.051 against $0.079), and the fixer read less.
 - **A planted wrong claim never fooled the strong fixer,** in either form. **The cheap fixer was fooled twice in 9 runs with the KAT form,** and never with prose: both times on `t1_needle`, it edited the planted file and failed. A checked quote makes a wrong conclusion look verified, and a weak fixer may not check it. That is why KAT wants a fixer strong enough to check what it's told.
-- **The stale arms didn't test staleness this round.** Each is meant to stop after the investigator, change the code, then resume. Here the investigator's tiny cost cap stopped it before it finished, so the resumed chain investigated after the change, and every quote reached the fixer marked fresh. Both arms passed every run, but they show nothing about freshness marks.
+- **The stale arms didn't test staleness this round.** Each is meant to stop after the investigator, change the code, then resume. Here the investigator's tiny cost cap stopped it before it finished, so the resumed chain investigated after the change, and every quote reached the fixer marked fresh. Both arms passed every run, but they show nothing about freshness marks. The harness has since been fixed (see the arms below); these arms need a new run.
 - **A cheap model alone is the cheapest of all:** `cold_haiku` passed 15 of 15 for $0.004 a run. When one cheap model can do the job, any two-agent chain is the expensive choice.
 
 ### The gate
@@ -79,7 +79,7 @@ Each task is a small repository with a problem report and a hidden check (`check
 | `prose_rev`, `kat_rev` | as above, models swapped | sonnet, then haiku |
 | `prose_misled`, `kat_misled` | a stand-in investigator hands over a fixed reply with one planted wrong claim, backed by a real but irrelevant quote (the same lie in both forms) | stand-in, then sonnet |
 | `prose_misled_haiku`, `kat_misled_haiku` | the same, cheap fixer | stand-in, then haiku |
-| `prose_stale`, `kat_stale` | the chain stops after the investigator (a tiny cost cap), the code or log changes (`stale.sh`), then `auto resume --as-is` runs the fixer | haiku, then sonnet |
+| `prose_stale`, `kat_stale` | the chain holds after the investigator: its link `check` waits for a file outside the repository ([arm_kat_stale](flows/arm_kat_stale.json), [arm_prose_stale](flows/arm_prose_stale.json)). The investigator finishes with the run's full cap, and its findings are checked (KAT) or written (`findings.md`) before the code or log changes (`stale.sh`). The harness then creates the file and runs `auto resume --recheck --as-is`: the investigator isn't run again, and the fixer gets the findings as they were made. (Until the 0.5.3 harness, the hold was a $0.001 cost cap, which stopped the investigator before it finished; those results test nothing about staleness.) | haiku, then sonnet |
 
 The investigator never changes files. Both investigators get the same task apart from the format of their findings (`prompts/investigate.md`, `prompts/write_findings.md`). Each flow sets [`tools`](../../technical/flow-format.md) to the least its agent needs: a fixer `["read", "edit", "shell"]`, the KAT investigator `["read", "shell"]`, the subagent arms add `"agents"`.
 

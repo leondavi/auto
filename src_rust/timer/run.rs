@@ -29,8 +29,30 @@ const LONG_CACHE_FROM_S: u64 = 270;
 
 /// The cache lifetime to ask for, if any: `1h` for runs far apart, unless
 /// the person chose a lifetime (the variable, or Claude Code's settings).
-fn cache_ttl_for(every_s: u64, chosen: bool) -> Option<&'static str> {
-    (every_s >= LONG_CACHE_FROM_S && !chosen).then_some("1h")
+fn cache_ttl_for(far_apart: bool, chosen: bool) -> Option<&'static str> {
+    (far_apart && !chosen).then_some("1h")
+}
+
+/// The run starting `now` is one of runs [`LONG_CACHE_FROM_S`] apart: by
+/// its interval, or, for a timer with `--if` (whose runs come when there
+/// is work, often far apart even at a short interval), by every gap so
+/// far, this one included.
+fn far_apart(t: &Timer, now: u64) -> bool {
+    if t.every_s >= LONG_CACHE_FROM_S {
+        return true;
+    }
+    if t.if_cmd.is_none() || t.runs.is_empty() {
+        return false;
+    }
+    let ends = t.runs.iter().map(|r| r.finished_at);
+    let starts = t
+        .runs
+        .iter()
+        .skip(1)
+        .map(|r| r.started_at)
+        .chain(std::iter::once(now));
+    ends.zip(starts)
+        .all(|(end, start)| start.saturating_sub(end) >= LONG_CACHE_FROM_S * 1000)
 }
 
 /// How often the watcher looks for a stop request (and the child's end).
@@ -65,9 +87,10 @@ enum Watched {
     Closed,
 }
 
-/// Run the flow once and read its report. `None`: a reader closed the
-/// record meanwhile (the run was stopped).
-pub fn run_once(home: &Path, t: &mut Timer, cap: f64) -> Result<Option<TimerRun>> {
+/// Run the flow once with `exe` (auto itself, found when the timer
+/// started) and read its report. `None`: a reader closed the record
+/// meanwhile (the run was stopped).
+pub fn run_once(home: &Path, t: &mut Timer, cap: f64, exe: &Path) -> Result<Option<TimerRun>> {
     let started_at = history::now_ms();
     if !Path::new(&t.cwd).is_dir() {
         return Ok(Some(failed(
@@ -75,7 +98,6 @@ pub fn run_once(home: &Path, t: &mut Timer, cap: f64) -> Result<Option<TimerRun>
             format!("the timer's folder {} no longer exists", t.cwd),
         )));
     }
-    let exe = std::env::current_exe().context("finding the auto executable")?;
     let tags = match std::env::var("AUTO_TAGS") {
         Ok(v) if !v.trim().is_empty() => format!("{v},{}", t.tag()),
         _ => t.tag(),
@@ -91,7 +113,7 @@ pub fn run_once(home: &Path, t: &mut Timer, cap: f64) -> Result<Option<TimerRun>
         "--max-cost".to_string(),
         format!("{cap:.4}"),
     ];
-    let mut cmd = Command::new(&exe);
+    let mut cmd = Command::new(exe);
     cmd.arg("--home")
         .arg(&t.home)
         .arg("run")
@@ -103,7 +125,8 @@ pub fn run_once(home: &Path, t: &mut Timer, cap: f64) -> Result<Option<TimerRun>
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log_file);
-    if let Some(ttl) = cache_ttl_for(t.every_s, crate::brands::claude::ttl_chosen()) {
+    let far = far_apart(t, started_at);
+    if let Some(ttl) = cache_ttl_for(far, crate::brands::claude::ttl_chosen()) {
         cmd.env(crate::brands::claude::CACHE_TTL, ttl);
     }
     let mut child = match cmd.spawn() {
@@ -131,12 +154,16 @@ pub fn run_once(home: &Path, t: &mut Timer, cap: f64) -> Result<Option<TimerRun>
         Watched::Closed => return Ok(None),
         Watched::Finished(cut) => cut,
     };
-    let report = from_report(&out);
-    if report.is_some() && report_partial(&out) {
+    let (mut r, partial) = match from_report(&out) {
+        Some(r) => (r, report_partial(&out)),
+        None => from_history(home, t, pid, status, last_error(&log_path, log_start)),
+    };
+    // A run with no cost and no agent step that ran without reporting one
+    // (its folder was gone, it couldn't start, it stopped before any
+    // agent) cost nothing: its spend isn't partial.
+    if partial {
         t.cost_partial = true;
     }
-    let mut r = report
-        .unwrap_or_else(|| from_history(home, t, pid, status, last_error(&log_path, log_start)));
     r.started_at = started_at;
     r.finished_at = history::now_ms();
     if r.record.is_none() {
@@ -327,12 +354,35 @@ fn cut(s: &str, max: usize) -> String {
     out
 }
 
-/// The report says its cost leaves out an agent that reports none.
+/// The report's cost leaves out an agent step: the report says so, or an
+/// agent step ran without reporting a cost (an agent that reports none:
+/// the report's own flag is only set when some other step reported one).
 fn report_partial(out: &str) -> bool {
-    serde_json::from_str::<Value>(out.trim())
-        .ok()
-        .and_then(|v| v["totals"]["cost_partial"].as_bool())
-        .unwrap_or(false)
+    let Ok(v) = serde_json::from_str::<Value>(out.trim()) else {
+        return false;
+    };
+    let units: Vec<&Value> = if v["kind"] == "chain" {
+        v["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["report"]["units"].as_array())
+            .flatten()
+            .collect()
+    } else {
+        v["units"].as_array().into_iter().flatten().collect()
+    };
+    v["totals"]["cost_partial"].as_bool().unwrap_or(false) || ran_uncosted(units)
+}
+
+/// Some agent step in these unit reports (as JSON) ran without reporting
+/// its cost ([`crate::exec::report::uncosted`]).
+fn ran_uncosted<'a>(units: impl IntoIterator<Item = &'a Value>) -> bool {
+    let units: Vec<crate::exec::report::UnitReport> = units
+        .into_iter()
+        .filter_map(|u| serde_json::from_value(u.clone()).ok())
+        .collect();
+    !crate::exec::report::uncosted(&units).is_empty()
 }
 
 /// The last line the run wrote to the timer's log (its error, when it
@@ -355,31 +405,43 @@ fn last_error(log_path: &Path, from: u64) -> Option<String> {
 
 /// A run that printed no report (interrupted, or auto stopped early):
 /// find its top-level record (a chain's, not one of its links') in the
-/// history by its tag and process id.
+/// history by its tag and process id. True: its cost leaves out an agent
+/// step (see [`report_partial`]); a run never recorded started no agent.
 fn from_history(
     home: &Path,
     t: &Timer,
     pid: u32,
     status: Option<std::process::ExitStatus>,
     last_line: Option<String>,
-) -> TimerRun {
-    let rec = super::store::runs_of(home, t)
-        .into_iter()
-        .find(|r| r.parent.is_none() && r.pid == Some(pid));
+) -> (TimerRun, bool) {
+    let runs = super::store::runs_of(home, t);
+    let rec = runs
+        .iter()
+        .find(|r| r.parent.is_none() && r.pid == Some(pid))
+        .cloned();
+    let partial = rec.as_ref().is_some_and(|top| {
+        // A chain's units are in its links' records.
+        let units = runs
+            .iter()
+            .filter(|r| r.id == top.id || r.parent.as_deref() == Some(top.id.as_str()))
+            .flat_map(|r| &r.units);
+        ran_uncosted(units)
+    });
     let status = status.map_or(String::new(), |s| format!(" ({s})"));
     let why = match last_line {
         Some(line) => format!("the run ended without a report{status}: {line}"),
         None => format!("the run ended without a report{status}"),
     };
     let reason = rec.as_ref().and_then(|r| r.error.clone()).unwrap_or(why);
-    TimerRun {
+    let run = TimerRun {
         run_id: rec.as_ref().map(|r| r.id.clone()),
         ok: false,
         timed_out: reason.contains("timed out"),
         reason: Some(reason),
         cost_usd: rec.as_ref().and_then(|r| r.usage.cost_usd),
         ..TimerRun::default()
-    }
+    };
+    (run, partial)
 }
 
 #[cfg(test)]
@@ -415,10 +477,61 @@ mod tests {
     }
 
     #[test]
+    fn spend_is_partial_only_when_an_agent_ran_without_a_cost() {
+        // Nothing ran: no cost, and nothing left out.
+        assert!(!report_partial(
+            r#"{"kind":"flow","ok":false,"totals":{},"units":[{"attempts":[]}]}"#
+        ));
+        // An agent that reports no cost ran a step.
+        let uncosted = r#"{"kind":"flow","ok":true,"totals":{},
+            "units":[{"attempts":[{"brand":"copilot","steps":[{"exit_code":0}]}]}]}"#;
+        assert!(report_partial(uncosted));
+        // Every step reported its cost.
+        assert!(!report_partial(
+            r#"{"kind":"flow","ok":true,"totals":{"usage":{"cost_usd":0.1}},
+            "units":[{"attempts":[{"brand":"claude","steps":[{"exit_code":0,"usage":{"cost_usd":0.1}}]}]}]}"#
+        ));
+        // A chain: its links' units count.
+        assert!(report_partial(
+            r#"{"kind":"chain","ok":true,"totals":{},"links":[{"report":{"units":[]}},
+            {"report":{"units":[{"attempts":[{"brand":"x","steps":[{"timed_out":true}]}]}]}}]}"#
+        ));
+        // The report's own flag.
+        assert!(report_partial(
+            r#"{"kind":"flow","ok":true,"totals":{"cost_partial":true}}"#
+        ));
+        assert!(!report_partial("not json"));
+    }
+
+    #[test]
     fn runs_far_apart_get_the_hour_long_cache_unless_one_was_chosen() {
-        assert_eq!(cache_ttl_for(60, false), None);
-        assert_eq!(cache_ttl_for(300, false), Some("1h"));
-        assert_eq!(cache_ttl_for(600, true), None);
+        assert_eq!(cache_ttl_for(false, false), None);
+        assert_eq!(cache_ttl_for(true, false), Some("1h"));
+        assert_eq!(cache_ttl_for(true, true), None);
+        let mut t = Timer {
+            every_s: 60,
+            ..Timer::default()
+        };
+        assert!(!far_apart(&t, 1_000_000));
+        t.every_s = 300;
+        assert!(far_apart(&t, 1_000_000));
+        // `--if` at a short interval: far apart once every gap so far was.
+        t.every_s = 60;
+        t.if_cmd = Some("sh pending.sh".into());
+        assert!(!far_apart(&t, 1_000_000), "no gap seen yet");
+        let run = |started_at, finished_at| TimerRun {
+            started_at,
+            finished_at,
+            ..TimerRun::default()
+        };
+        t.runs = vec![run(0, 10_000)];
+        assert!(far_apart(&t, 10_000 + 300_000));
+        assert!(!far_apart(&t, 10_000 + 60_000));
+        t.runs.push(run(400_000, 410_000));
+        assert!(far_apart(&t, 410_000 + 280_000));
+        t.runs.push(run(700_000, 710_000));
+        t.runs[2].started_at = 450_000; // one gap of 40 s
+        assert!(!far_apart(&t, 710_000 + 600_000));
     }
 
     #[test]

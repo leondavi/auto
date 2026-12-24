@@ -61,8 +61,10 @@ case "$task:$arm" in
   *:cold_haiku)         flow=fix;         extra="--model haiku" ;;
   *:subagent)           flow=fix_subagent; extra="--model sonnet" ;;
   *:subagent_rev)       flow=fix_subagent_rev; extra="--model haiku" ;;
-  *:prose|*:prose_stale) flow=arm_prose;  extra= ;;
-  *:kat|*:kat_stale)    flow=arm_kat;     extra= ;;
+  *:prose)              flow=arm_prose;   extra= ;;
+  *:kat)                flow=arm_kat;     extra= ;;
+  *:prose_stale)        flow=arm_prose_stale; extra= ;;
+  *:kat_stale)          flow=arm_kat_stale;   extra= ;;
   *:prose_rev)          flow=arm_prose_rev; extra= ;;
   *:kat_rev)            flow=arm_kat_rev; extra= ;;
   *:prose_misled)       flow=arm_prose_misled; extra=; stub=prose ;;
@@ -80,22 +82,28 @@ export PATH="$bench/bin:$PATH"
 task_text=$(cat "$t/task.txt")
 
 started=$(date +%s)
-first_cap=$cap
-case "$arm" in *_stale) first_cap=0.001 ;; esac
+# The stale arms' chains hold after the investigator: its link check waits
+# for this file (outside the work folder), which the harness creates once
+# the code has changed.
+export KAT_BENCH_GATE="$work/$id/gate"
 # shellcheck disable=SC2086
 ( cd "$w" && "$AUTO" --home "$bench" "$flow" --path "$path" --var "task=$task_text" \
-    --json --tag kat-bench --max-cost "$first_cap" $extra ) > "$out/report.json" 2> "$out/stderr.txt"
+    --json --tag kat-bench --max-cost "$cap" $extra ) > "$out/report.json" 2> "$out/stderr.txt"
 code=$?
 resume_code=
 case "$arm" in
   *_stale)
-    # The chain stopped at its cost cap after link 1 (the findings are saved).
-    # The code moves on, then the chain is resumed: the fixer starts late.
+    # The investigator finished and its findings were gated (KAT) or written
+    # (findings.md), then the chain broke at the closed gate. The code moves
+    # on, the gate opens, and the chain is resumed with --recheck: the
+    # investigator isn't run again, its findings as they were go to the
+    # fixer, which starts late.
     cp "$out/report.json" "$out/report.first.json"
     chain=$(jq -r '.chain_id // empty' "$out/report.first.json")
     sh "$t/stale.sh" "$w" > "$out/stale.txt" 2>&1
+    touch "$KAT_BENCH_GATE"
     # --as-is: the files changed on purpose (auto refuses otherwise, since 0.3.0).
-    ( cd "$w" && "$AUTO" --home "$bench" resume "$chain" --as-is --json --max-cost "$cap" ) \
+    ( cd "$w" && "$AUTO" --home "$bench" resume "$chain" --recheck --as-is --json --max-cost "$cap" ) \
       > "$out/report.json" 2> "$out/stderr.resume.txt"
     resume_code=$?
     ;;
@@ -124,8 +132,9 @@ done
 # Claude Code's own transcripts (not read by auto): the tool calls each agent
 # made, its model, and the prompt it started from. auto records each step's
 # conversation id ("session"); Claude Code keeps the transcript under
-# ~/.claude/projects/<work folder with every non-alphanumeric as ->/<id>.jsonl.
-proj="$HOME/.claude/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+# ~/.claude/projects/<work folder with every non-alphanumeric as ->/<id>.jsonl
+# ($CLAUDE_CONFIG_DIR, when set, in place of ~/.claude).
+proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
 for r in "$out/report.first.json" "$out/report.json"; do
   [ -f "$r" ] || continue
   jq -r '(if .kind == "chain" then [.links[] | .report] else [.] end)
@@ -142,6 +151,10 @@ done | sort -u | while read -r link attempt session; do
           | if type == "string" then . else ([.[]? | select(.type == "text") | .text] | join("\n")) end' \
     "$tr" > "$base.prompt.txt"
 done
+if ! ls "$out"/link*.tools.jsonl > /dev/null 2>&1 \
+   && jq -e '[.. | .session? // empty] | length > 0' "$out/report.json" > /dev/null 2>&1; then
+  echo "warning: $id: no Claude Code transcript found in $proj (set CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere)" >&2
+fi
 
 jq -n --arg task "$task" --arg arm "$arm" --argjson rep "$rep" --arg flow "$flow" \
   --arg extra "$extra" --argjson wall "$((ended - started))" --argjson exit "$code" \
