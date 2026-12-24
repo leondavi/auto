@@ -853,3 +853,29 @@ fn a_stopped_run_is_not_read_again_on_every_refresh() {
     assert_eq!(index.refresh(&home)[0].record.flow, "aaa");
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn two_writers_changing_one_record_both_keep_their_change() {
+    // `auto resume` marking a run resumed while another process keeps its
+    // notes in the record: neither change may be lost.
+    let dir = temp_home("edit-lock");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("r.json");
+    write_atomic(&path, &RunRecord::default());
+    std::thread::scope(|s| {
+        for who in ["a", "b"] {
+            let path = &path;
+            s.spawn(move || {
+                for i in 0..25 {
+                    assert!(edit_record(path, |r| {
+                        r.tags.push(format!("{who}{i}"));
+                        true
+                    }));
+                }
+            });
+        }
+    });
+    let r: RunRecord = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(r.tags.len(), 50, "{:?}", r.tags);
+    assert!(!dir.join("r.json.edit.tmp").exists(), "the lock is gone");
+}

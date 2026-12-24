@@ -659,14 +659,10 @@ pub fn annotate(home: &Path, id: &str, f: impl FnOnce(&mut RunRecord)) -> bool {
     let Some(path) = record_path(home, id) else {
         return false;
     };
-    let Some(mut record) = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<RunRecord>(&t).ok())
-    else {
-        return false;
-    };
-    f(&mut record);
-    write_atomic(&path, &record)
+    edit_record(&path, |record| {
+        f(record);
+        true
+    })
 }
 
 pub mod handover;
