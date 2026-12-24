@@ -218,8 +218,13 @@ impl Drop for LargeFilesOnce {
     }
 }
 
-/// [`large_files`], found once per run while one is going.
+/// [`large_files`], found once per run while one is going. When the
+/// targets are files, only those of them that are large: the rest of the
+/// folder isn't what the agent works on.
 pub(super) fn large_files_once(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
+    if !targets.is_empty() && targets.iter().all(|t| !t.is_dir()) {
+        return large_targets(workdir, targets);
+    }
     let roots = large_roots(workdir, targets);
     {
         let seen = LARGE_SEEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -254,12 +259,99 @@ pub(super) fn large_roots(workdir: &Path, targets: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
+/// The target files that are large (and not binary), as [`large_files`]
+/// lists them.
+pub(super) fn large_targets(workdir: &Path, targets: &[PathBuf]) -> Vec<(String, u64)> {
+    let mut found: Vec<(String, u64)> = targets
+        .iter()
+        .filter(|t| !binary(t))
+        .filter_map(|t| {
+            let meta = std::fs::metadata(t).ok()?;
+            (meta.is_file() && meta.len() >= LARGE_FILE).then(|| (shown(workdir, t), meta.len()))
+        })
+        .collect();
+    largest(&mut found);
+    found
+}
+
+/// Files an agent doesn't read as text (images, archives, compiled
+/// code, media, fonts, databases): never listed as large.
+fn binary(path: &Path) -> bool {
+    const BINARY: [&str; 44] = [
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "icns", "tif", "tiff", "psd", "pdf",
+        "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "jar", "class", "so", "dylib",
+        "dll", "exe", "bin", "o", "a", "lib", "wasm", "pyc", "mp3", "mp4", "mov", "wav", "ogg",
+        "ttf", "otf", "woff", "woff2", "sqlite", "db",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| BINARY.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// A path as the list shows it: relative to the work folder when inside.
+fn shown(workdir: &Path, path: &Path) -> String {
+    path.strip_prefix(workdir)
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.display().to_string())
+}
+
+/// Largest first (then by name, so the prompt stays the same), at most
+/// [`LARGE_SHOWN`].
+fn largest(found: &mut Vec<(String, u64)>) {
+    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    found.dedup_by(|a, b| a.0 == b.0);
+    found.truncate(LARGE_SHOWN);
+}
+
+/// The files of `paths` (inside `dir`) git ignores (none outside a work
+/// tree, or without git): `git check-ignore`, run once for all of them,
+/// on paths relative to `dir` (an absolute one through a symlink, such as
+/// macOS's `/tmp`, would be "outside the repository").
+fn git_ignored(dir: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        for p in paths {
+            let rel = p.strip_prefix(dir).unwrap_or(p);
+            let _ = stdin.write_all(rel.to_string_lossy().as_bytes());
+            let _ = stdin.write_all(b"\0");
+        }
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return Vec::new();
+    };
+    // 0: some are ignored; 1: none; anything else: not a work tree.
+    if out.status.code() != Some(0) {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| dir.join(p))
+        .collect()
+}
+
 /// The largest files (at least [`LARGE_FILE`]) under `roots` (the work
 /// folder first), largest first: paths relative to the work folder where
-/// they are inside it. Hidden folders and build or dependency folders are
-/// skipped, and the scan is bounded. Folders are read in name order, so a
-/// folder too big to scan whole gives the same answer every time (the
-/// prompt, and with it the agent's prompt cache, stays the same).
+/// they are inside it. Hidden folders, build or dependency folders, binary
+/// files and files git ignores are skipped, and the scan is bounded.
+/// Folders are read in name order, so a folder too big to scan whole gives
+/// the same answer every time (the prompt, and with it the agent's prompt
+/// cache, stays the same).
 pub(super) fn large_files(workdir: &Path, roots: &[PathBuf]) -> Vec<(String, u64)> {
     const SKIP: [&str; 8] = [
         "node_modules",
@@ -271,7 +363,7 @@ pub(super) fn large_files(workdir: &Path, roots: &[PathBuf]) -> Vec<(String, u64
         ".venv",
         "venv",
     ];
-    let mut found: Vec<(String, u64)> = Vec::new();
+    let mut found: Vec<(PathBuf, u64)> = Vec::new();
     let mut seen = 0usize;
     'roots: for root in roots {
         let mut stack = vec![root.clone()];
@@ -294,22 +386,35 @@ pub(super) fn large_files(workdir: &Path, roots: &[PathBuf]) -> Vec<(String, u64
                     if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
                         subdirs.push(e.path());
                     }
-                } else if meta.is_file() && meta.len() >= LARGE_FILE && !name.starts_with('.') {
-                    let path = e.path();
-                    let shown = path
-                        .strip_prefix(workdir)
-                        .map(|r| r.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| path.display().to_string());
-                    found.push((shown, meta.len()));
+                } else if meta.is_file()
+                    && meta.len() >= LARGE_FILE
+                    && !name.starts_with('.')
+                    && !binary(Path::new(name.as_ref()))
+                {
+                    found.push((e.path(), meta.len()));
                 }
             }
             // Popped in name order.
             stack.extend(subdirs.into_iter().rev());
         }
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    found.dedup_by(|a, b| a.0 == b.0);
-    found.truncate(LARGE_SHOWN);
+    // Build output, caches and other generated files the project ignores.
+    let mut by_root: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let inside: Vec<PathBuf> = found
+            .iter()
+            .filter(|(p, _)| p.starts_with(root) && !by_root.iter().any(|r| p.starts_with(r)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        let ignored = git_ignored(root, &inside);
+        found.retain(|(p, _)| !ignored.contains(p));
+        by_root.push(root.clone());
+    }
+    let mut found: Vec<(String, u64)> = found
+        .into_iter()
+        .map(|(p, n)| (shown(workdir, &p), n))
+        .collect();
+    largest(&mut found);
     found
 }
 
