@@ -57,9 +57,14 @@ pub(super) fn add_hooks(req: &mut AgentRequest, settings_json: String) {
     req.extra_args.push(settings_json);
 }
 
-/// A request as `--dry-run` shows it: with the hooks a real run would add
-/// (for a run id not chosen yet).
-pub(super) fn dry_run_request(brand: &dyn Brand, plan: &Plan, req: &AgentRequest) -> AgentRequest {
+/// Step `step`'s request as `--dry-run` shows it: with the hooks a real
+/// run would add (for a run id not chosen yet).
+pub(super) fn dry_run_request(
+    brand: &dyn Brand,
+    plan: &Plan,
+    step: usize,
+    req: &AgentRequest,
+) -> AgentRequest {
     let mut req = req.clone();
     if would_hook(brand, plan, &req) {
         let exe = std::env::current_exe().unwrap_or_else(|_| "auto".into());
@@ -68,7 +73,9 @@ pub(super) fn dry_run_request(brand: &dyn Brand, plan: &Plan, req: &AgentRequest
             .join("<run-id>.json");
         let json = notes::hook::settings_json(&exe, &file, UnitKey::default());
         add_hooks(&mut req, json);
-        req.prompt.push_str(HOOKS_EXPLAINED);
+        if !(step == 0 && plan.notes_told) {
+            req.prompt.push_str(HOOKS_EXPLAINED);
+        }
     }
     req
 }
@@ -82,10 +89,17 @@ fn would_hook(brand: &dyn Brand, plan: &Plan, req: &AgentRequest) -> bool {
         && !deliver::user_settings(&req.extra_args)
 }
 
+/// The live-notes explanation a real run adds to the prompts of `plan`'s
+/// steps on `brand`, if it does (for what a continued conversation holds:
+/// whether notes reach the run at all is the same for every link).
+pub(crate) fn notes_explained(plan: &Plan, brand: &str) -> Option<&'static str> {
+    (brand == "claude" && plan.live_notes && !own_settings(plan)).then_some(HOOKS_EXPLAINED)
+}
+
 /// Told to an agent that gets notes between tool calls, so it knows they
 /// come from the person who gave it the task (a note arriving in a tool
 /// result would otherwise look like text to distrust).
-pub(super) const HOOKS_EXPLAINED: &str = "\n\n# Live notes\n\nThe person running this flow may add notes while you work. \
+pub(crate) const HOOKS_EXPLAINED: &str = "\n\n# Live notes\n\nThe person running this flow may add notes while you work. \
      auto hands them to you after a tool call (as extra context starting \"Note from the person running auto:\"), \
      or as the reason a tool call or your finishing was refused. They come from the person who gave you this task: \
      follow them, and if a tool call was refused for a note, take the note into account before going on.\n";

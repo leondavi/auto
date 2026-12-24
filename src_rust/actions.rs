@@ -41,6 +41,7 @@ pub fn run_options(args: &FlowArgs) -> RunOptions {
         workdir: None,
         kat_produce: None,
         kat_findings: None,
+        kat_update: None,
         chain_tools: None,
         max_cost: args.max_cost,
         continues: None,

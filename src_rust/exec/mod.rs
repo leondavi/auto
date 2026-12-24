@@ -43,6 +43,7 @@ use crate::config::Workspace;
 use crate::scan;
 use crate::term;
 use crate::usage::Usage;
+pub(crate) use live::{notes_explained, HOOKS_EXPLAINED as LIVE_NOTES_EXPLAINED};
 use process::{Output, ProcessResult};
 pub use recheck::{recheck_unit, FailedOn, Recheck};
 pub use report::Report;

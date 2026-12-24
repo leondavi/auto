@@ -76,6 +76,9 @@ pub fn plan_ahead(
         .map(Flow::key_warnings)
         .unwrap_or_default();
     let mut continues = vec![false; flows.len()];
+    // What each link's conversation holds of auto's prompts, for the link
+    // that continues it.
+    let mut said: Vec<Option<String>> = vec![None; flows.len()];
     let mut paths = input.to_vec();
     let mut outputs_seen: Vec<(PathBuf, usize)> = Vec::new();
     for i in from..flows.len() {
@@ -96,9 +99,11 @@ pub fn plan_ahead(
         let mut plan = can_start(&base)?;
         if chain.links[i].session == Some(crate::catalog::flow::LinkSession::Continue) {
             let prev = i.checked_sub(1).and_then(|p| plans[p].as_ref());
-            match super::thread::planned(ws, prev, &plan) {
-                Ok(system) => {
-                    base.continues = Some(system);
+            let earlier = i.checked_sub(1).and_then(|p| said[p].clone());
+            match super::thread::planned(ws, prev, earlier.as_deref(), &plan) {
+                Ok(c) => {
+                    said[i] = Some(c.said.clone());
+                    base.continues = Some(c);
                     plan = can_start(&base)?;
                     continues[i] = true;
                 }

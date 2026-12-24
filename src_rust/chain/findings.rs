@@ -52,6 +52,11 @@ pub fn predict(base: &mut RunOptions, chain: &Chain, flows: &[&Flow], i: usize) 
         .map(|j| render::placeholder_through(j + 1, &flows[j].name))
         .collect();
     if i > 0 && budget(chain, flows, i - 1).is_some() {
+        if continues(chain, i) {
+            let mut update = parts.clone();
+            update.push(render::placeholder_update(i, &flows[i - 1].name));
+            base.kat_update = Some(update.join("\n"));
+        }
         parts.push(render::placeholder(i, &flows[i - 1].name));
     }
     if !parts.is_empty() {
@@ -73,15 +78,21 @@ pub fn prepare(
         base.kat_produce = Some(render::producer(max_bytes));
     }
     let packets = held.for_link(i);
+    let continues = continues(chain, i);
     let mut texts = Vec::new();
+    // For a link whose agent continues the producer's conversation: that
+    // packet as only what auto's check changed (the conversation ends
+    // with the producer's own block).
+    let mut updates = Vec::new();
     let mut problems = Vec::new();
     for packet in &packets {
         // Only the packet from the link right before is "the previous step";
         // earlier ones passed through links that changed nothing.
         let from = (kat::deliver_to(packet.link) != i)
             .then(|| (packet.link + 1, flows[packet.link].name.as_str()));
-        match delivered(&packet.file, from) {
-            Ok((text, whole)) => {
+        match delivered(&packet.file, from, continues && from.is_none()) {
+            Ok((text, whole, update)) => {
+                updates.push(update.unwrap_or_else(|| text.clone()));
                 texts.push(text);
                 // The prompt points at the whole packet: its folder (this
                 // handover's own, nothing else) must be readable by the agent.
@@ -98,25 +109,38 @@ pub fn prepare(
             )),
         }
     }
+    if updates != texts {
+        base.kat_update = Some(updates.join("\n"));
+    }
     if !texts.is_empty() {
         base.kat_findings = Some(texts.join("\n"));
     }
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
+/// Link `i` asks to continue the previous link's conversation (whether it
+/// can is settled when it runs: if not, it gets the whole packet).
+fn continues(chain: &Chain, i: usize) -> bool {
+    chain.links[i].session == Some(crate::catalog::flow::LinkSession::Continue)
+}
+
 /// A saved packet, looked at again and rendered for the next prompt.
 #[cfg(all(test, unix))]
 pub fn deliver(file: &Path) -> Result<String, String> {
-    delivered(file, None).map(|(text, _)| text)
+    delivered(file, None, false).map(|(text, _, _)| text)
 }
 
 /// [`deliver`], plus the whole packet's file when the packet was trimmed;
 /// `from` titles a packet that passed through links that changed nothing.
-/// Never over the packet's budget.
+/// Never over the packet's budget. With `update`, also the packet as only
+/// what auto's check changed in it, for a link that continues the
+/// producer's conversation (see [`render::update`]).
+#[allow(clippy::type_complexity)]
 fn delivered(
     file: &Path,
     from: Option<(usize, &str)>,
-) -> Result<(String, Option<std::path::PathBuf>), String> {
+    update: bool,
+) -> Result<(String, Option<std::path::PathBuf>, Option<String>), String> {
     let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let admitted: gate::Admitted =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -126,7 +150,8 @@ fn delivered(
     let whole = (admitted.verdict == "trimmed" && whole.is_file()).then_some(whole);
     let shown = whole.as_ref().map(|w| w.display().to_string());
     let text = render::delivered_within(&admitted, &verdicts, Some(moved), shown.as_deref(), from);
-    Ok((text, whole))
+    let update = update.then(|| render::update(&admitted, &verdicts, Some(moved)));
+    Ok((text, whole, update))
 }
 
 /// What a producing link needs for its packet to be gated.

@@ -223,7 +223,12 @@ fn an_agent_without_a_shell_gets_no_shell_rules() {
     assert!(!prompt_for("claude", r#"["read","edit"]"#).contains("# Shell commands"));
     let with_shell = prompt_for("claude", r#"["read","edit","shell"]"#);
     assert!(with_shell.contains("# Shell commands"));
-    assert!(with_shell.contains("don't read a large file"));
+    // How to read a large file: in the shell rules, or (said once) in the
+    // large-files list when there is one.
+    assert!(
+        with_shell.contains("don't read a large file") ^ with_shell.contains("# Large files"),
+        "{with_shell}"
+    );
     // Gemini CLI loads its whole tool set whatever "tools" says: it keeps them.
     assert!(prompt_for("gemini", r#"["read","edit"]"#).contains("# Shell commands"));
 }

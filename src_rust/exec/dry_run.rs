@@ -46,7 +46,7 @@ pub fn dry_run(ws: &Workspace, plan: &Plan) -> Result<()> {
         if let Some(system) = &step.request.system {
             term::section("system / skills", system);
         }
-        let req = live::dry_run_request(brand.as_ref(), plan, &step.request);
+        let req = live::dry_run_request(brand.as_ref(), plan, i, &step.request);
         term::section("prompt", &req.prompt);
     }
     Ok(())
@@ -65,8 +65,9 @@ pub fn dry_run_json(ws: &Workspace, plan: &Plan, checks: &[String]) -> Result<se
     let steps: Vec<serde_json::Value> = plan
         .steps
         .iter()
-        .map(|s| {
-            let req = live::dry_run_request(brand.as_ref(), plan, &s.request);
+        .enumerate()
+        .map(|(i, s)| {
+            let req = live::dry_run_request(brand.as_ref(), plan, i, &s.request);
             let inv = brand.invocation(&req, &settings);
             serde_json::json!({
                 "label": s.label,
@@ -104,8 +105,9 @@ pub fn command_lines(ws: &Workspace, plan: &Plan) -> Result<Vec<String>> {
     Ok(plan
         .steps
         .iter()
-        .map(|s| {
-            let req = live::dry_run_request(brand.as_ref(), plan, &s.request);
+        .enumerate()
+        .map(|(i, s)| {
+            let req = live::dry_run_request(brand.as_ref(), plan, i, &s.request);
             brand.invocation(&req, &settings).display(48)
         })
         .collect())

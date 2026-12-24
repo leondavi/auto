@@ -168,6 +168,25 @@ impl Channel {
     /// before (a new conversation knows none of them); without, only those
     /// it hasn't had yet.
     pub fn at_pause(&self, unit: usize, how: &str, all: bool) -> Vec<String> {
+        self.pause(unit, how, all, None)
+    }
+
+    /// [`Channel::at_pause`] for a chain link whose agent continues the
+    /// previous link's conversation: the notes that conversation already
+    /// had (delivered to the previous link) aren't sent again, only marked.
+    pub fn at_pause_continuing(&self, unit: usize, how: &str) -> Vec<String> {
+        let earlier = self
+            .link
+            .and_then(|l| l.checked_sub(1))
+            // The conversation a link leaves is its one unit's.
+            .map(|l| UnitKey {
+                link: Some(l),
+                unit: 0,
+            });
+        self.pause(unit, how, false, earlier)
+    }
+
+    fn pause(&self, unit: usize, how: &str, all: bool, earlier: Option<UnitKey>) -> Vec<String> {
         if !self.allowed() {
             return Vec::new();
         }
@@ -178,6 +197,10 @@ impl Channel {
             let mut texts = Vec::new();
             for n in f.notes.iter_mut() {
                 if n.applies_to(&state) && (all || !n.delivered_to(key)) {
+                    if earlier.is_some_and(|e| n.delivered_to(e)) {
+                        n.mark(key, "already in the conversation it continues", now);
+                        continue;
+                    }
                     n.mark(key, how, now);
                     texts.push(n.text.clone());
                 }

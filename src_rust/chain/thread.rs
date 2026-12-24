@@ -7,7 +7,7 @@
 
 use crate::brands::{self, session};
 use crate::catalog::Tool;
-use crate::compose::Plan;
+use crate::compose::{Continued, Plan};
 use crate::config::Workspace;
 use crate::exec::report::Report;
 
@@ -21,6 +21,8 @@ pub(crate) struct Thread {
     /// (the next link is charged only for what it adds).
     pub cost: Option<f64>,
     pub shape: Shape,
+    /// What auto told the agent in it (see [`said_in`]).
+    pub said: String,
 }
 
 /// What must match for a conversation to be continued usefully: the agent,
@@ -59,10 +61,30 @@ impl Shape {
     }
 }
 
+/// What auto told the agent in the conversation a link planned as `plan`
+/// leaves: its last step's prompt (and the live-notes explanation a real
+/// run adds to it), after `earlier` when the link itself continued the
+/// conversation before it (with one step: with several, the last runs in
+/// a conversation of its own).
+pub(crate) fn said_in(plan: &Plan, brand: &str, earlier: Option<&str>) -> String {
+    let mut said = match earlier {
+        Some(text) if plan.steps.len() == 1 => format!("{text}\n\n"),
+        _ => String::new(),
+    };
+    if let Some(step) = plan.steps.last() {
+        said.push_str(&step.request.prompt);
+    }
+    if let Some(text) = crate::exec::notes_explained(plan, brand) {
+        said.push_str(text);
+    }
+    said
+}
+
 /// The conversation a link that finished well leaves for the next link:
 /// its one unit's successful attempt, whose last step finished its turn
 /// (a CLI that crashed or timed out may have saved nothing to continue).
-pub(crate) fn of(plan: &Plan, report: &Report) -> Option<Thread> {
+/// `earlier`: what the conversation held before, when the link continued it.
+pub(crate) fn of(plan: &Plan, report: &Report, earlier: Option<&str>) -> Option<Thread> {
     let [unit] = report.units.as_slice() else {
         return None;
     };
@@ -78,25 +100,31 @@ pub(crate) fn of(plan: &Plan, report: &Report) -> Option<Thread> {
         brand: attempt.brand.clone(),
         id: step.session.clone()?,
         cost: step.session_cost_usd.or(step.usage.cost_usd),
+        said: said_in(plan, &attempt.brand, earlier),
         shape,
     })
 }
 
 /// Planning ahead (a dry run, the checks before a chain starts): whether a
 /// link would continue the previous link's conversation, planned as
-/// `prev`. `Ok`: the system text it would keep; `Err`: why it can't.
+/// `prev` (`earlier`: what that conversation held before, when `prev`
+/// continued one). `Ok`: what it would continue; `Err`: why it can't.
 pub(crate) fn planned(
     ws: &Workspace,
     prev: Option<&Plan>,
+    earlier: Option<&str>,
     next: &Plan,
-) -> Result<Option<String>, String> {
-    let prev = prev
-        .and_then(Shape::last)
+) -> Result<Continued, String> {
+    let (prev_plan, prev) = prev
+        .and_then(|p| Some((p, Shape::last(p)?)))
         .ok_or_else(|| "there is no earlier link in this run".to_string())?;
     let next = Shape::first(next).ok_or_else(|| "it has no step".to_string())?;
     match gap(ws, &prev, &next) {
         Some(why) => Err(why),
-        None => Ok(prev.system),
+        None => Ok(Continued {
+            said: said_in(prev_plan, &prev.brand, earlier),
+            system: prev.system,
+        }),
     }
 }
 

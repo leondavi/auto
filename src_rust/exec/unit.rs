@@ -422,21 +422,36 @@ pub(super) fn run_attempt(
                 ..failed_attempt(brand.id(), attempt, why)
             };
         }
-        // A natural pause: notes added so far go with the prompt.
-        let mut prompt = base_prompt.clone();
-        if let Some(n) = &ctx.notes {
-            let how = live::pause_how(t.label, plan, i, &step.label, attempt);
-            let texts = n.at_pause(t.unit, &how, true);
-            if !texts.is_empty() {
-                prompt.push_str(&crate::notes::prompt_block(&texts));
-            }
-        }
         // auto chooses the conversation's id where the CLI lets it (a new
         // one, or a fork's copy), so the run can always print how to get back in.
         let wanted = match (&t.conversation, i) {
             (Some(c), 0) => c.clone(),
             _ => step.request.session.clone(),
         };
+        // Into the previous chain link's conversation (not a retry into
+        // this unit's own): it already holds what auto told that link.
+        let continues_link = i == 0
+            && t.conversation.is_some()
+            && !t.retry_in_conversation
+            && ctx.base.continues.is_some();
+        // A natural pause: notes added so far go with the prompt; all of
+        // them into a new conversation, else only those it hasn't had.
+        let mut prompt = base_prompt.clone();
+        if let Some(n) = &ctx.notes {
+            let how = live::pause_how(t.label, plan, i, &step.label, attempt);
+            let texts = if continues_link {
+                n.at_pause_continuing(t.unit, &how)
+            } else {
+                let new = matches!(
+                    wanted,
+                    brands::session::Session::New | brands::session::Session::Assign(_)
+                );
+                n.at_pause(t.unit, &how, new)
+            };
+            if !texts.is_empty() {
+                prompt.push_str(&crate::notes::prompt_block(&texts));
+            }
+        }
         let mut req = AgentRequest {
             system_file,
             structured,
@@ -447,8 +462,11 @@ pub(super) fn run_attempt(
         if let Some(json) = ctx.notes.as_ref().filter(|_| t.hooks) {
             if let Some(json) = json.hook_settings(t.unit) {
                 live::add_hooks(&mut req, json);
-                // A retry in the same conversation was told this already.
-                if !(t.retry_in_conversation && i == 0) {
+                // A retry in the same conversation was told this already,
+                // and so was a conversation an earlier link's hooks reached.
+                let told =
+                    (t.retry_in_conversation && i == 0) || (continues_link && plan.notes_told);
+                if !told {
                     req.prompt.push_str(live::HOOKS_EXPLAINED);
                 }
             }

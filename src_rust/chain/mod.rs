@@ -392,7 +392,10 @@ impl LinkRun<'_> {
         let base = match self.continue_into(&plan) {
             Ok(Some(t)) => {
                 continuing = RunOptions {
-                    continues: Some(t.shape.system.clone()),
+                    continues: Some(compose::Continued {
+                        system: t.shape.system.clone(),
+                        said: t.said.clone(),
+                    }),
                     ..base.clone()
                 };
                 plan = match self.compose(flow, &continuing) {

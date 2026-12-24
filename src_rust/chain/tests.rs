@@ -553,7 +553,8 @@ echo "${{CLAUDE_CODE_PROMPT_CACHE_TTL:-unset}}" > "{r}/ttl-$n"
 [ "$n" = 2 ] && [ -f "{r}/fail2" ] && exit 1
 id=""; prev=""
 for a in "$@"; do [ "$prev" = "--session-id" ] && id="$a"; prev="$a"; done
-printf '{{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s","total_cost_usd":0.01}}\n' "$id"
+res='"done"'; [ -f "{r}/result-$n" ] && res=$(cat "{r}/result-$n")
+printf '{{"type":"result","subtype":"success","is_error":false,"result":%s,"session_id":"%s","total_cost_usd":0.01}}\n' "$res" "$id"
 "#,
             r = root.display()
         ),
@@ -636,6 +637,84 @@ fn a_continue_link_goes_on_in_the_previous_link_s_conversation() {
     // The chain's record says so.
     let record = history::get(&ws.home, out.id.as_deref().unwrap()).unwrap();
     assert!(!record.chain[0].continued && record.chain[1].continued);
+    // What the conversation already holds isn't sent again: the failure
+    // line shrinks to a reminder, and so do the sections link 1 had.
+    let first = fs::read_to_string(root.join("prompt-1")).unwrap();
+    assert!(first.contains("don't add that line"), "{first}");
+    assert!(!prompt.contains("don't add that line"), "{prompt}");
+    assert!(
+        prompt.contains("As before: if you could not complete this task, end your reply with a final line `AUTO_FAILED: <short reason>`."),
+        "{prompt}"
+    );
+    for section in ["# Large files", "# Shell commands", "# Live notes"] {
+        if first.contains(section) {
+            assert!(!prompt.contains(section), "{section} again: {prompt}");
+        }
+    }
+    if first.contains("# Large files") {
+        assert!(
+            prompt.contains("large-file list from your previous task"),
+            "{prompt}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_continue_link_gets_only_what_the_check_changed_in_its_findings() {
+    let (ws, root) = claude_fixture(
+        "continue-kat",
+        r#"{"chain":["look_kat",{"flow":"fix_kat","session":"continue"}]}"#,
+    );
+    fs::write(
+        root.join("flows/look_kat.json"),
+        r#"{"prompts":["p"],"tools":["read"],"workdir":"work","kat":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flows/fix_kat.json"),
+        r#"{"prompts":["p"],"tools":["read","edit"],"workdir":"work","retries":1}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("work/app.log"),
+        "boot ok\nalign_offset=37px after reinit\n",
+    )
+    .unwrap();
+    let reply = "Looked.\n\n```kat\n{\"summary\": \"Misaligned.\", \"claims\": [\
+        {\"claim\": \"The offset is wrong\", \"evidence\": [{\"path\": \"app.log\", \"exact\": \"align_offset=37px\"}]},\
+        {\"claim\": \"An invented claim\", \"evidence\": [{\"path\": \"app.log\", \"exact\": \"align_offset=99px\"}]}]}\n```\n";
+    fs::write(root.join("result-1"), serde_json::to_string(reply).unwrap()).unwrap();
+    // Link 2's continued attempt crashes, so its retry starts over.
+    fs::write(root.join("fail2"), "").unwrap();
+    let out = run_pair(&ws, &root);
+    assert!(out.ok, "{:?}", out.error);
+    let continued = fs::read_to_string(root.join("prompt-2")).unwrap();
+    assert!(
+        continued.starts_with(crate::compose::CONTINUED),
+        "{continued}"
+    );
+    // Into the conversation that ends with the block: only the change.
+    assert!(
+        continued.contains("# Your findings, checked (KAT)"),
+        "{continued}"
+    );
+    assert!(
+        continued.contains("demoted to a hypothesis: \"An invented claim\""),
+        "{continued}"
+    );
+    assert!(
+        !continued.contains("# Findings from the previous step (KAT)"),
+        "{continued}"
+    );
+    // A new conversation (the retry) gets the whole packet.
+    let fresh = fs::read_to_string(root.join("prompt-3")).unwrap();
+    assert!(
+        fresh.contains("# Findings from the previous step (KAT)"),
+        "{fresh}"
+    );
+    assert!(fresh.contains("The offset is wrong"), "{fresh}");
+    assert!(!fresh.contains("# Your findings, checked (KAT)"), "{fresh}");
 }
 
 #[cfg(unix)]
