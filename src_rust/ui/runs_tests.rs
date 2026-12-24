@@ -123,6 +123,7 @@ fn a_run_says_what_it_did_and_cost() {
             lines: 2100,
         }),
         first_failure: Some("line 12: FAIL expected 3".into()),
+        failure_context: None,
         log: Some(log.display().to_string()),
         full: None,
     });

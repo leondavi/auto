@@ -219,6 +219,11 @@ pub fn attempt_feedback(a: &super::report::Attempt) -> String {
                     text.push_str(&format!(
                         " The first line that reports a failure is {first}"
                     ));
+                    if let Some(context) = &c.failure_context {
+                        text.push_str(&format!(
+                            "\n\nThe lines after it:\n\n```\n{context}\n```"
+                        ));
+                    }
                 }
                 text.push_str(&format!(
                     "\n\nThe end of its output:\n\n```\n{}\n```",
@@ -477,19 +482,20 @@ pub(super) fn run_check(
             // less. Longer output is kept whole, to save for the retry.
             let all = format!("{}{}", r.stdout, r.stderr);
             let mut output = process::tail(&all, SHOWN);
-            let (size, first_failure, full) = if all.trim().chars().count() > SHOWN {
+            let (size, first, full) = if all.trim().chars().count() > SHOWN {
                 let trimmed = all.trim();
                 (
                     Some(OutputSize {
                         bytes: trimmed.len() as u64,
                         lines: trimmed.lines().count(),
                     }),
-                    first_failure(trimmed, SHOWN),
+                    failure::first_failure(trimmed, SHOWN),
                     Some(all),
                 )
             } else {
                 (None, None, None)
             };
+            let (first_failure, failure_context) = first.unzip();
             // A killed check's output just stops: its last line must say why.
             if r.timed_out {
                 let limit = timeout.map_or(String::new(), |t| format!(" after {}s", t.as_secs()));
@@ -504,6 +510,7 @@ pub(super) fn run_check(
                 output,
                 size,
                 first_failure,
+                failure_context: failure_context.flatten(),
                 log: None,
                 full,
             }
@@ -526,53 +533,6 @@ const SHOWN: usize = 2000;
 /// a `.gitignore` of `*`, so git (and with it `must_edit`, a chain's
 /// handover and KAT) never counts it as the agent's work.
 pub const LOG_DIR: &str = ".auto-logs";
-
-/// Words that mark a line reporting a failure, in most test runners,
-/// compilers and linters (lower case).
-const FAILURE_WORDS: [&str; 7] = [
-    "error",
-    "fail",
-    "panicked",
-    "assert",
-    "exception",
-    "traceback",
-    "fatal",
-];
-
-/// The first line reporting a failure before the last `shown` characters
-/// (which the retry sees anyway): `line N: …`. A summary saying nothing
-/// failed ("0 failed", "no errors") doesn't count.
-fn first_failure(text: &str, shown: usize) -> Option<String> {
-    let cut = text.len().saturating_sub(
-        text.char_indices()
-            .rev()
-            .nth(shown.saturating_sub(1))
-            .map_or(0, |(i, _)| text.len() - i),
-    );
-    let mut at = 0;
-    for (n, line) in text.lines().enumerate() {
-        if at >= cut {
-            return None;
-        }
-        at += line.len() + 1;
-        let low = line.to_lowercase();
-        let quiet = [
-            "0 failed",
-            "0 errors",
-            "failed: 0",
-            "errors: 0",
-            "no errors",
-            "0 error",
-        ]
-        .iter()
-        .any(|w| low.contains(w));
-        if !quiet && FAILURE_WORDS.iter().any(|w| low.contains(w)) {
-            let line: String = line.trim().chars().take(300).collect();
-            return Some(format!("line {}: {line}", n + 1));
-        }
-    }
-    None
-}
 
 /// Save a failed check's whole output for the retry: `.auto-logs/<flow>-<unit>.log`
 /// in the work folder. Returns the path, or `None` when it can't be saved.
@@ -706,6 +666,8 @@ mod usage_limit_scope_tests {
         assert!(usage_limit(stdout, "", Some("tests failed")).is_none());
     }
 }
+
+mod failure;
 
 #[cfg(all(test, windows))]
 mod windows_tests;

@@ -74,6 +74,10 @@ pub struct CheckReport {
     /// (`line N: …`), when the output is longer than that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_failure: Option<String>,
+    /// The lines after `first_failure` (at most 10, 800 characters): the
+    /// compiler error's location, the failed test's assertion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_context: Option<String>,
     /// A failed check's whole output, saved in the work folder for the
     /// retry (and the person) to search, when `output` is only its end.
     #[serde(skip_serializing_if = "Option::is_none")]

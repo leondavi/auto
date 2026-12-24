@@ -143,6 +143,11 @@ fn a_long_failing_check_is_saved_whole_for_the_retry() {
         first.first_failure.as_deref(),
         Some("line 1: error: the first problem")
     );
+    // The lines after it go with it (at most ten).
+    assert_eq!(
+        first.failure_context.as_deref(),
+        Some("1\n2\n3\n4\n5\n6\n7\n8\n9\n10")
+    );
     let log = first.log.unwrap();
     assert!(log.contains(LOG_DIR), "{log}");
     // The retry was told the size, where the whole output is, and the
@@ -154,6 +159,7 @@ fn a_long_failing_check_is_saved_whole_for_the_retry() {
         "{retry}"
     );
     assert!(retry.contains("error: the first problem"));
+    assert!(retry.contains("The lines after it:\n\n```\n1\n2\n"), "{retry}");
     // The unit passed: its saved output is gone, and the folder with it.
     assert!(!work.join(LOG_DIR).exists());
 }
