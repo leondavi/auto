@@ -562,6 +562,13 @@ fn what_the_budget_cut_stays_readable_by_the_next_link() {
         .nth(1)
         .unwrap();
     assert!(block.len() <= budget + 400, "{} > {budget}", block.len());
+    // `auto kat show` prints exactly that section.
+    let file = Path::new(rec.file.as_ref().unwrap());
+    let saved: crate::kat::gate::Admitted =
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let verdicts = crate::kat::fresh::look_all(&saved);
+    let shown = crate::kat::command::next_link_text(file, &saved, &verdicts);
+    assert!(prompt.contains(&shown), "{shown}\n---\n{prompt}");
 }
 
 #[test]

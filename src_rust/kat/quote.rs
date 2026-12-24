@@ -91,53 +91,116 @@ pub struct Found {
 /// a large log once instead of once per quote.
 pub struct Text {
     pub norm: String,
+    plain: Flat,
+    /// The same text with comment markers taken off the start of each line,
+    /// built on the first quote that misses `plain`.
+    uncommented: std::cell::OnceCell<Flat>,
+}
+
+/// A text as one line, with where each of its bytes is in the normalised
+/// text: 4 bytes each, not 8, since a text is at most [`MAX_READ`] (a large
+/// log costs half the memory).
+struct Flat {
     flat: String,
-    /// Where each byte of `flat` is in `norm`: 4 bytes each, not 8, since a
-    /// text is at most [`MAX_READ`] (a large log costs half the memory).
     at: Vec<u32>,
 }
 
 impl Text {
     pub fn new(norm: String) -> Text {
         let (flat, at) = flatten(&norm);
-        Text { norm, flat, at }
+        Text {
+            norm,
+            plain: Flat { flat, at },
+            uncommented: std::cell::OnceCell::new(),
+        }
     }
 
     /// [`find`] in this text.
     pub fn find(&self, exact: &str, prefix: Option<&str>, suffix: Option<&str>) -> Option<Found> {
-        find_flat(&self.norm, &self.flat, &self.at, exact, prefix, suffix)
+        let pre = prefix.map(normalise_quote).filter(|p| !p.is_empty());
+        let suf = suffix.map(normalise_quote).filter(|s| !s.is_empty());
+        let (pre, suf) = (pre.as_deref(), suf.as_deref());
+        let needle = normalise_quote(exact);
+        if needle.is_empty() {
+            return None;
+        }
+        // JSON turned the `\t` an agent typed into a tab; the code has the
+        // two characters.
+        let escaped = (exact.contains(['\t', '\n', '\r'])).then(|| {
+            normalise_quote(
+                &exact
+                    .replace('\t', "\\t")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r"),
+            )
+        });
+        let tries = std::iter::once(&needle).chain(escaped.as_ref());
+        if let Some(f) = tries
+            .clone()
+            .find_map(|n| find_flat(&self.norm, &self.plain, n, pre, suf))
+        {
+            return Some(f);
+        }
+        // A comment wrapped over lines, quoted without the `#` or `//` that
+        // starts each of its lines.
+        let uncommented = self.uncommented.get_or_init(|| uncomment(&self.norm));
+        let bare = normalise_quote(
+            &exact
+                .split('\n')
+                .map(|l| strip_marker(l.trim()))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        std::iter::once(&bare)
+            .chain(tries)
+            .find_map(|n| find_flat(&self.norm, uncommented, n, pre, suf))
     }
 }
 
-/// Find `exact` in a normalised text. `None`: not there.
+/// Find `exact` in a normalised text. `None`: not there. A quote that
+/// starts or ends with a letter or digit must start or end a word in the
+/// text (`WINDOW=6` is not in `WINDOW=60`). When it misses, auto tries
+/// again with tabs and line breaks written back as `\t`/`\n` (JSON decoded
+/// them) and with comment markers (`#`, `//`, `*`, `--`, `;`) taken off the
+/// start of each line (a wrapped comment quoted without them).
 pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>) -> Option<Found> {
-    let (flat, at_norm) = flatten(norm);
-    find_flat(norm, &flat, &at_norm, exact, prefix, suffix)
+    Text::new(norm.to_string()).find(exact, prefix, suffix)
+}
+
+/// Part of a word: a quote that ends on one must not stop inside a word.
+fn wordy(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 fn find_flat(
     norm: &str,
-    flat: &str,
-    at_norm: &[u32],
-    exact: &str,
-    prefix: Option<&str>,
-    suffix: Option<&str>,
+    text: &Flat,
+    needle: &str,
+    pre: Option<&str>,
+    suf: Option<&str>,
 ) -> Option<Found> {
-    let needle = normalise_quote(exact);
+    let (flat, at_norm) = (&text.flat, &text.at);
     if needle.is_empty() {
         return None;
     }
-    let starts: Vec<usize> = flat.match_indices(&needle).map(|(i, _)| i).collect();
+    let first_wordy = needle.chars().next().is_some_and(wordy);
+    let last_wordy = needle.chars().next_back().is_some_and(wordy);
+    let whole = |&i: &usize| {
+        (!first_wordy || !flat[..i].chars().next_back().is_some_and(wordy))
+            && (!last_wordy || !flat[i + needle.len()..].chars().next().is_some_and(wordy))
+    };
+    let starts: Vec<usize> = flat
+        .match_indices(needle)
+        .map(|(i, _)| i)
+        .filter(whole)
+        .collect();
     if starts.is_empty() {
         return None;
     }
-    let pre = prefix.map(normalise_quote).filter(|p| !p.is_empty());
-    let suf = suffix.map(normalise_quote).filter(|s| !s.is_empty());
     let fits = |&i: &usize| {
         let before = flat[..i].trim_end();
         let after = flat[i + needle.len()..].trim_start();
-        pre.as_deref().is_none_or(|p| before.ends_with(p))
-            && suf.as_deref().is_none_or(|s| after.starts_with(s))
+        pre.is_none_or(|p| before.ends_with(p)) && suf.is_none_or(|s| after.starts_with(s))
     };
     let narrowed: Vec<usize> = starts.iter().copied().filter(fits).collect();
     let wanted_context = pre.is_some() || suf.is_some();
@@ -154,6 +217,51 @@ fn find_flat(
         context_ignored,
         span: (at, end),
     })
+}
+
+/// A line without the comment marker that starts it (`#`, `##`, `//`,
+/// `///`, `//!`, `*`, `--`, `;`), when a space or the line's end follows.
+fn strip_marker(line: &str) -> &str {
+    let rest = if let Some(r) = line.strip_prefix("//") {
+        r.strip_prefix(['/', '!']).unwrap_or(r)
+    } else if let Some(r) = line.strip_prefix("--") {
+        r
+    } else if line.starts_with(['#', ';']) {
+        line.trim_start_matches(['#', ';'])
+    } else if let Some(r) = line.strip_prefix('*') {
+        r
+    } else {
+        return line;
+    };
+    if rest.is_empty() {
+        rest
+    } else {
+        rest.strip_prefix(' ').unwrap_or(line)
+    }
+}
+
+/// A normalised text with each line's comment marker taken off, flattened,
+/// with where each byte is in the original normalised text.
+fn uncomment(norm: &str) -> Flat {
+    let off = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
+    let mut bare = String::with_capacity(norm.len());
+    let mut map: Vec<u32> = Vec::with_capacity(norm.len());
+    let mut start = 0;
+    for line in norm.split('\n') {
+        let kept = strip_marker(line);
+        let skip = line.len() - kept.len();
+        bare.push_str(kept);
+        map.extend((start + skip..start + line.len()).map(off));
+        // The line break (none after the last line: it maps past the end).
+        bare.push('\n');
+        map.push(off(start + line.len()));
+        start += line.len() + 1;
+    }
+    bare.pop();
+    map.pop();
+    let (flat, at) = flatten(&bare);
+    let at = at.into_iter().map(|i| map[i as usize]).collect();
+    Flat { flat, at }
 }
 
 /// `norm` as one line: each run of line breaks becomes one space (lines are
@@ -361,6 +469,99 @@ mod tests {
         )
         .unwrap();
         assert_eq!((f.lines, f.context_ignored), ((5, 6), false));
+    }
+
+    #[test]
+    fn a_quote_must_not_stop_inside_a_word() {
+        let norm = normalise("WINDOW=60\nlimit=100 per client\ntimeout 300");
+        assert!(find(&norm, "WINDOW=6", None, None).is_none());
+        assert!(find(&norm, "limit=10", None, None).is_none());
+        assert!(find(&norm, "imit=100 per", None, None).is_none());
+        assert!(find(&norm, "timeout 30", None, None).is_none());
+        assert_eq!(find(&norm, "WINDOW=60", None, None).unwrap().lines, (1, 1));
+        assert_eq!(
+            find(&norm, "timeout 300", None, None).unwrap().lines,
+            (3, 3)
+        );
+        // Punctuation at either end needs no word boundary.
+        assert!(find(&norm, "=100 per", None, None).is_some());
+        // A later whole-word match still counts.
+        let norm = normalise("MAX_RETRY_COUNT=1\nMAX_RETRY=3");
+        let f = find(&norm, "MAX_RETRY", None, None).unwrap();
+        assert_eq!((f.lines, f.count), ((2, 2), 1));
+    }
+
+    #[test]
+    fn a_wrapped_comment_quoted_without_its_markers_is_found() {
+        // docs/benchmarks/kat/tasks/t5_throttle/repo/lib/clientid.sh
+        let text = "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n\
+# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which\n\
+# must not count as a separate client.\n\
+bucket_of() {\n";
+        let norm = normalise(text);
+        let f = find(
+            &norm,
+            "some SDKs append a release suffix after a dash",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!((f.lines, f.count), ((1, 2), 1));
+        assert_eq!(
+            &norm[f.span.0..f.span.1],
+            "some\n# SDKs append a release suffix after a dash"
+        );
+        let f = find(
+            &norm,
+            "which must not count as a separate client.",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(f.lines, (2, 3));
+        // Quoted with the line break and markers, or starting at a marker.
+        let f = find(&norm, "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which\n# must not", None, None).unwrap();
+        assert_eq!(f.lines, (2, 3));
+        // Other markers, and a blank comment line in between.
+        let norm = normalise("x = 1 // the cache is\n// rebuilt on every\n//\n// start\n");
+        assert_eq!(
+            find(&norm, "the cache is rebuilt on every start", None, None)
+                .unwrap()
+                .lines,
+            (1, 4)
+        );
+        let norm =
+            normalise("/* first part\n * second part\n */\n-- sql says\n-- more\n; ini\n; too");
+        assert_eq!(
+            find(&norm, "first part second part", None, None)
+                .unwrap()
+                .lines,
+            (1, 2)
+        );
+        assert_eq!(
+            find(&norm, "sql says more", None, None).unwrap().lines,
+            (4, 5)
+        );
+        assert_eq!(find(&norm, "ini too", None, None).unwrap().lines, (6, 7));
+        // Code that only looks like a marker is not stripped.
+        let norm = normalise("value = 3\n*ptr = 4\n#include <x>");
+        assert!(find(&norm, "value = 3 ptr = 4", None, None).is_none());
+        assert!(find(&norm, "ptr = 4 include", None, None).is_none());
+    }
+
+    #[test]
+    fn json_decoded_escapes_match_the_backslashes_in_code() {
+        let norm = normalise(
+            "BEGIN { x = 1 }\n{ gsub(/^[ \\t]+|[ \\t]+$/, \"\", $2); print \"a\\nb\" }\n",
+        );
+        // The agent typed `\t` and `\n` inside JSON: they arrive as a tab and a line break.
+        let f = find(&norm, "gsub(/^[ \t]+|[ \t]+$/, \"\", $2)", None, None).unwrap();
+        assert_eq!(f.lines, (2, 2));
+        let f = find(&norm, "print \"a\nb\" }", None, None).unwrap();
+        assert_eq!(f.lines, (2, 2));
+        // A real line break between lines still matches as before.
+        let f = find(&norm, "x = 1 }\n{ gsub", None, None).unwrap();
+        assert_eq!(f.lines, (1, 2));
     }
 
     #[test]

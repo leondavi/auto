@@ -26,6 +26,7 @@ mod check;
 pub use check::snapshot_dir;
 mod cost;
 mod findings;
+pub(crate) use findings::WHOLE_FILE as WHOLE_KAT_FILE;
 #[cfg(all(test, unix))]
 mod kat_tests;
 mod output;

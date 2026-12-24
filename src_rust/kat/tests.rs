@@ -49,6 +49,24 @@ fn the_gate_finds_quotes_and_fills_in_lines() {
 }
 
 #[test]
+fn a_long_quote_cut_to_the_cap_still_checks_out() {
+    // Over 600 characters: auto cuts it, at a space, so it still ends a word.
+    let line = (0..100)
+        .map(|i| format!("word{i:04}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (_dir, ctx) = folder("longquote", &format!("start\n{line}\nend\n"));
+    let claims = format!(
+        r#"[{{"claim": "the long line", "evidence": [{{"path": "log.txt", "exact": "{line}"}}]}}]"#
+    );
+    let a = admit(&packet(&claims), &ctx).unwrap();
+    assert_eq!(a.claims.len(), 1, "{:?}", a.notes);
+    let quoted = a.claims[0].evidence[0].exact.as_deref().unwrap();
+    assert!(quoted.chars().count() <= 600 && line.starts_with(quoted));
+    assert_eq!(a.claims[0].evidence[0].lines, Some((2, 2)));
+}
+
+#[test]
 fn not_a_packet_is_refused_with_the_reason() {
     let (_dir, ctx) = folder("refuse", LOG);
     let r = admit("{\"summary\": \"s\", \"facts\": []}", &ctx).unwrap_err();
@@ -88,6 +106,30 @@ fn claims_without_real_evidence_are_demoted_not_dropped() {
     }
     let _ = fs::remove_file(outside);
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn demoted_claims_come_before_the_producers_own_guesses() {
+    let (_dir, ctx) = folder("demote-order", LOG);
+    let raw = r#"{"summary": "s",
+        "claims": [
+            {"claim": "first claim", "evidence": [{"path": "log.txt", "exact": "step=40 loss=0.1"}]},
+            {"claim": "real", "evidence": [{"path": "log.txt", "exact": "step=30 loss=nan"}]},
+            {"claim": "second claim"}
+        ],
+        "hypotheses": ["guess a", "guess b", "guess c"]}"#;
+    let a = admit(raw, &ctx).unwrap();
+    let order: Vec<&str> = a.hypotheses.iter().map(|h| h.claim()).collect();
+    assert_eq!(
+        order,
+        [
+            "first claim",
+            "second claim",
+            "guess a",
+            "guess b",
+            "guess c"
+        ]
+    );
 }
 
 #[test]
