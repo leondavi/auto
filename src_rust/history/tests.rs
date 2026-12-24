@@ -252,6 +252,28 @@ fn a_failed_run_records_why_it_failed() {
 }
 
 #[test]
+fn a_finished_unit_is_on_disk_at_once() {
+    // A Ctrl+C right after a unit passed must not lose it (and make the
+    // resume pay for it again): it is written when it finishes.
+    let home = temp_home("unit-at-once");
+    let rec = Recorder::start(
+        &home,
+        RunRecord {
+            flow: "f".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    rec.unit_started(0, "a.md");
+    rec.unit_finished(0, "a.md", &unit(true, "claude", &[("claude", 1)]));
+    let on_disk = get(&home, &rec.id()).unwrap();
+    assert_eq!(on_disk.units.len(), 1);
+    assert_eq!(on_disk.units_ok, 1);
+    assert!(on_disk.current.is_empty());
+    drop(rec);
+}
+
+#[test]
 fn lifecycle_index_and_summary() {
     let home = temp_home("life");
     let rec = Recorder::start(
@@ -831,4 +853,30 @@ fn a_stopped_run_is_not_read_again_on_every_refresh() {
         .unwrap();
     assert_eq!(index.refresh(&home)[0].record.flow, "aaa");
     let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn two_writers_changing_one_record_both_keep_their_change() {
+    // `auto resume` marking a run resumed while another process keeps its
+    // notes in the record: neither change may be lost.
+    let dir = temp_home("edit-lock");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("r.json");
+    write_atomic(&path, &RunRecord::default());
+    std::thread::scope(|s| {
+        for who in ["a", "b"] {
+            let path = &path;
+            s.spawn(move || {
+                for i in 0..25 {
+                    assert!(edit_record(path, |r| {
+                        r.tags.push(format!("{who}{i}"));
+                        true
+                    }));
+                }
+            });
+        }
+    });
+    let r: RunRecord = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(r.tags.len(), 50, "{:?}", r.tags);
+    assert!(!dir.join("r.json.edit.tmp").exists(), "the lock is gone");
 }

@@ -76,7 +76,8 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         );
     }
     for r in &mut work.redo {
-        r.spec.previous = units::context(&id, &r.before);
+        let notes = units::old_notes(&ws.home, record, r.spec.index, &r.spec.paths);
+        r.spec.previous = units::with_notes(&id, units::context(&id, &r.before), &notes);
     }
     // The agent the resume starts with, by its canonical id (`--brand
     // Claude` is `claude`), to match the agents recorded on the units.
@@ -86,10 +87,26 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
         .or_else(|| flow.brand.clone())
         .unwrap_or_else(|| ws.config.default_brand.clone());
     let first = crate::brands::find(&ws.config, &first).map_or(first, |b| b.id().to_string());
+    // Why units start fresh after all (`--continue`): on the terminal, or
+    // in the JSON (`warnings`).
+    let mut warnings = Vec::new();
     if o.continue_conversation {
-        for w in units::conversations(&ws, &cat, flow, &base, &first, &mut work.redo) {
-            if !args.json {
-                term::warn(&w);
+        warnings = units::conversations(&ws, &cat, flow, &base, &first, &mut work.redo);
+        if !args.json {
+            for w in &warnings {
+                term::warn(w);
+            }
+        }
+        // A reopened conversation is sent only what went wrong (it has the
+        // task and the run's note already): a note added now goes with it.
+        if let Some(note) = &correction {
+            for r in work
+                .redo
+                .iter_mut()
+                .filter(|r| r.spec.conversation.is_some())
+            {
+                let text = r.spec.previous.get_or_insert_with(String::new);
+                text.push_str(&format!("\n\nWhen resuming: {}", note.trim()));
             }
         }
     }
@@ -106,7 +123,9 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     if args.dry_run {
         if args.json {
             let checks = exec::checks_of(flow.check.as_deref(), args.check.as_deref());
-            return dry_run_json(&ws, &cat, flow, &base, &work, &meta, record, &checks);
+            return dry_run_json(
+                &ws, &cat, flow, &base, &work, &meta, record, &checks, &warnings,
+            );
         }
         return dry_run(&ws, &cat, flow, &base, &work, o.recheck);
     }
@@ -147,6 +166,7 @@ pub(super) fn resume(ws: &Workspace, record: &RunRecord, o: ResumeOptions) -> Re
     let mut report = merge(flow, &work, fresh, started);
     report.tags = tags;
     report.resumed_from = Some(id);
+    report.warnings = warnings;
     if let Some(rec) = &recorder {
         rec.finish(&report);
     }
@@ -249,6 +269,10 @@ fn recheck(
                 brand: recorded
                     .and_then(|u| u.report.brand.clone())
                     .unwrap_or_else(|| first.to_string()),
+                never_worked: match &r.before {
+                    Before::Failed(u) => exec::never_worked(&u.report),
+                    before => Some(before.why()),
+                },
             };
             let unit = exec::recheck_unit(
                 ws,
@@ -359,12 +383,21 @@ fn new_record(
 
 /// "◆ resuming …": what is kept and what runs again, and why.
 fn intro(record: &RunRecord, work: &Work, meta: &ResumeMeta) {
+    // Only the units that really go back into a conversation are counted
+    // as continuing (the others start fresh: see the warnings).
+    let continuing = work
+        .redo
+        .iter()
+        .filter(|r| r.spec.conversation.is_some())
+        .count();
     let how = if meta.recheck {
-        "to recheck (no agent)"
+        "to recheck (no agent)".to_string()
+    } else if meta.continue_conversation && continuing == work.redo.len() {
+        "to continue in their conversations".to_string()
     } else if meta.continue_conversation {
-        "to continue in their conversations"
+        format!("to run again ({continuing} in their own conversations)")
     } else {
-        "to run again"
+        "to run again".to_string()
     };
     eprintln!(
         "{} resuming {} ({}): {} kept, {} {how}",
@@ -415,6 +448,7 @@ fn dry_run_json(
     meta: &ResumeMeta,
     record: &RunRecord,
     checks: &[String],
+    warnings: &[String],
 ) -> Result<()> {
     let kept: Vec<serde_json::Value> = work
         .kept
@@ -459,6 +493,7 @@ fn dry_run_json(
         "note": meta.note,
         "kept": kept,
         "redo": redo,
+        "warnings": warnings,
         "plan": plan,
     }))
 }
@@ -483,7 +518,9 @@ fn dry_run(
         term::section("added to the prompt (first attempt)", text);
     }
     if let Some((brand, id)) = &first.spec.conversation {
-        term::dim(&format!("continues {brand} conversation {id}"));
+        term::dim(&format!(
+            "continues {brand} conversation {id}: only the text above is sent (the conversation already holds the task)"
+        ));
     }
     if matches!(first.before, Before::NotStarted) && work.redo.len() == 1 {
         term::dim("this unit never started, so it runs as it would have");

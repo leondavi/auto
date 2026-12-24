@@ -271,11 +271,12 @@ fn live_units_mark_what_was_running() {
 
 #[test]
 fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
-    // a.md's agent finished its turn (exit 0); b.md's timed out.
+    // a.md's agent finished its turn (exit 0); b.md's timed out; the
+    // cost cap stopped c.md's (its CLI exits 1 then, the conversation saved).
     let record: RunRecord = serde_json::from_value(json!({
         "id": "r", "kind": "flow", "status": "error",
         "meta": { "each": true },
-        "planned": [["/w/a.md"], ["/w/b.md"]],
+        "planned": [["/w/a.md"], ["/w/b.md"], ["/w/c.md"]],
         "units": [
             { "index": 0, "targets": ["/w/a.md"], "ok": false,
               "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
@@ -283,7 +284,12 @@ fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
             { "index": 1, "targets": ["/w/b.md"], "ok": false,
               "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
                   "steps": [{ "label": "p", "ok": false, "session": "s-b", "exit_code": 1,
-                              "timed_out": true }] }] }
+                              "timed_out": true }] }] },
+            { "index": 2, "targets": ["/w/c.md"], "ok": false,
+              "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
+                  "error": "cost limit reached",
+                  "steps": [{ "label": "p", "ok": false, "session": "s-c", "exit_code": 1,
+                              "stopped_for_cost": true, "usage": { "cost_usd": 0.5 } }] }] }
         ]
     }))
     .unwrap();
@@ -307,10 +313,79 @@ fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
         Some(("claude".to_string(), "s-a".to_string()))
     );
     assert_eq!(work.redo[1].spec.conversation, None);
+    assert_eq!(
+        work.redo[2].spec.conversation,
+        Some(("claude".to_string(), "s-c".to_string()))
+    );
+    assert_eq!(work.redo[2].spec.conversation_cost, Some(0.5));
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains("b.md") && warnings[0].contains("may not have been saved"),
         "{warnings:?}"
     );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn notes_from_the_earlier_run_go_to_the_units_they_were_for() {
+    let mut record = interrupted_run();
+    record.live_notes = serde_json::from_value(json!([
+        { "id": 1, "level": "soft", "text": "use tabs", "added_at": 1,
+          "deliveries": [], "status": "delivered" },
+        { "id": 2, "level": "soft", "text": "b needs a title", "file": "/w/b.md",
+          "added_at": 2, "deliveries": [], "status": "not delivered" },
+        { "id": 3, "level": "hard", "text": "stop renaming", "units": [{ "unit": 2 }],
+          "added_at": 3, "deliveries": [], "status": "delivered" }
+    ]))
+    .unwrap();
+    let home = std::env::temp_dir().join(format!("auto-resume-notes-{}", std::process::id()));
+    let notes = |i: usize, path: &str| units::old_notes(&home, &record, i, &[path.to_string()]);
+    assert_eq!(notes(1, "/w/b.md"), ["use tabs", "b needs a title"]);
+    assert_eq!(notes(2, "/w/c.md"), ["use tabs", "stop renaming"]);
+    assert_eq!(notes(3, "/w/d.md"), ["use tabs"]);
+    // Under the notes heading, after what went wrong; a unit the run never
+    // got to is told so.
+    let failed = units::with_notes(
+        "r1",
+        Some("This continues auto run r1.".into()),
+        &notes(1, "/w/b.md"),
+    );
+    let failed = failed.unwrap();
+    assert!(
+        failed.starts_with("This continues auto run r1."),
+        "{failed}"
+    );
+    assert!(failed.contains(crate::notes::HEADING) && failed.contains("- b needs a title"));
+    let unstarted = units::with_notes("r1", None, &notes(3, "/w/d.md")).unwrap();
+    assert!(
+        unstarted.contains("stopped before it got to this work"),
+        "{unstarted}"
+    );
+    assert_eq!(units::with_notes("r1", None, &[]), None);
+}
+
+#[test]
+fn auto_runs_offers_resume_as_auto_resume_takes_it() {
+    let head = |status: Status, tags: &[&str]| RunHead {
+        id: "r".into(),
+        kind: "flow".into(),
+        status: Some(status),
+        pid: Some(u32::MAX - 1),
+        worked: true,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..RunHead::default()
+    };
+    // Still "running" on disk, its process gone: interrupted, resumable.
+    let gone = head(Status::Running, &[]);
+    assert_eq!(status_now(&gone), Some(Status::Interrupted));
+    assert!(resumable(&gone) && !suspended(&gone));
+    // Part of an agent handover: `auto resume` refuses it.
+    assert!(!resumable(&head(Status::Error, &["handover:h1"])));
+    // Done, or resumed already: nothing to resume.
+    assert!(!resumable(&head(Status::Done, &[])));
+    let resumed = RunHead {
+        resumed_by: Some("r2".into()),
+        ..head(Status::Error, &[])
+    };
+    assert!(!resumable(&resumed));
 }

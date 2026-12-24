@@ -44,7 +44,7 @@ use crate::scan;
 use crate::term;
 use crate::usage::Usage;
 use process::{Output, ProcessResult};
-pub use recheck::{recheck_unit, FailedOn, Recheck};
+pub use recheck::{never_worked, recheck_unit, FailedOn, Recheck};
 pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
@@ -254,6 +254,8 @@ struct Ctx<'a> {
     /// Live notes (`auto note`) for this run, when it takes them.
     notes: Option<crate::notes::deliver::Channel>,
     reply_gate: Option<ReplyGate>,
+    /// Units run side by side (`--jobs`).
+    parallel: bool,
 }
 
 /// One attempt of one unit: what [`run_attempt`] needs besides the plan.
@@ -262,12 +264,16 @@ struct Try<'a> {
     unit: usize,
     label: &'a str,
     attempt: u32,
-    /// What went wrong before (a retry, or a resumed unit's last run).
+    /// The plan step to start at (a retry of a multi-step flow starts at
+    /// the step that failed; the steps before it are done).
+    from: usize,
+    /// What went wrong before (a retry, or a resumed unit's last run),
+    /// for the step the attempt starts at.
     previous: Option<&'a str>,
-    /// Continue this conversation on the first step.
+    /// Continue this conversation on the step the attempt starts at.
     conversation: Option<brands::session::Session>,
-    /// `conversation` is the failed attempt's own (a retry): the first step
-    /// is sent only what went wrong, not the whole prompt again.
+    /// `conversation` is the failed attempt's own (a retry): the step it
+    /// starts at is sent only what went wrong, not the whole prompt again.
     retry_in_conversation: bool,
     /// What each conversation the unit ran in has cost in all, as reported:
     /// a step that continues one is charged only for what it added.
@@ -339,7 +345,14 @@ pub fn run_observed(
         .and_then(|ids| crate::notes::deliver::Channel::open(&ids, flow));
     // A cost cap needs each step's cost, which agents report only in their
     // JSON output: capture it (output is shown when each step finishes).
-    let stream = !x.capture && x.budget.is_none() && jobs == 1 && units.len() == 1;
+    // Streaming is for a person watching: with stdout not a terminal (a
+    // script, a pipe, an agent calling auto), the agent's structured output
+    // is captured, so its cost, refused tools and errors are read.
+    let stream = !x.capture
+        && x.budget.is_none()
+        && jobs == 1
+        && units.len() == 1
+        && std::io::IsTerminal::is_terminal(&std::io::stdout());
     let ctx = Ctx {
         ws,
         cat,
@@ -370,6 +383,7 @@ pub fn run_observed(
         warned: Mutex::new(Vec::new()),
         notes,
         reply_gate: x.reply_gate.clone(),
+        parallel: jobs > 1,
     };
 
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();

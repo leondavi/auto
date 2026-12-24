@@ -15,9 +15,9 @@ use crate::brands::Invocation;
 /// How the child's stdout/stderr are handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
-    /// Shown live *and* recorded: stdout is copied to the terminal as it
-    /// arrives (stderr stays attached), so a single run still streams while
-    /// auto can read the agent's final message.
+    /// Shown live *and* recorded: stdout and stderr are copied to the
+    /// terminal as they arrive, so a single run still streams while auto
+    /// can read the agent's final message and its errors.
     Tee,
     /// Collected for parsing and reports.
     Capture,
@@ -178,7 +178,7 @@ fn spawn_and_wait(
     let mut merged = None;
     match output {
         Output::Tee => {
-            cmd.stdout(Stdio::piped());
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
         Output::Capture => {
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -225,9 +225,12 @@ fn spawn_and_wait(
     let out_reader = child
         .stdout
         .take()
-        .map(|p| Reader::start(p, tee))
-        .or_else(|| merged.map(|p| Reader::start(p, false)));
-    let err_reader = child.stderr.take().map(|p| Reader::start(p, false));
+        .map(|p| Reader::start(p, tee.then_some(Forward::Stdout)))
+        .or_else(|| merged.map(|p| Reader::start(p, None)));
+    let err_reader = child
+        .stderr
+        .take()
+        .map(|p| Reader::start(p, tee.then_some(Forward::Stderr)));
 
     let Waited {
         status,
@@ -291,6 +294,13 @@ pub fn signal_reason(signal: Option<i32>) -> String {
     }
 }
 
+/// Where a streamed pipe is copied to as it is read.
+#[derive(Clone, Copy)]
+enum Forward {
+    Stdout,
+    Stderr,
+}
+
 /// Reads a pipe on a thread into a shared buffer, so the output collected
 /// so far can be taken even if the pipe never closes.
 struct Reader {
@@ -299,8 +309,9 @@ struct Reader {
 }
 
 impl Reader {
-    /// With `forward`, every chunk is also written to our stdout right away.
-    fn start<R: Read + Send + 'static>(mut pipe: R, forward: bool) -> Reader {
+    /// With `forward`, every chunk is also written to our stdout (or
+    /// stderr) right away.
+    fn start<R: Read + Send + 'static>(mut pipe: R, forward: Option<Forward>) -> Reader {
         let buf = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&buf);
         let handle = thread::spawn(move || {
@@ -309,10 +320,18 @@ impl Reader {
                 if n == 0 {
                     break;
                 }
-                if forward {
-                    let mut out = std::io::stdout().lock();
-                    let _ = out.write_all(&chunk[..n]);
-                    let _ = out.flush();
+                match forward {
+                    Some(Forward::Stdout) => {
+                        let mut out = std::io::stdout().lock();
+                        let _ = out.write_all(&chunk[..n]);
+                        let _ = out.flush();
+                    }
+                    Some(Forward::Stderr) => {
+                        let mut err = std::io::stderr().lock();
+                        let _ = err.write_all(&chunk[..n]);
+                        let _ = err.flush();
+                    }
+                    None => {}
                 }
                 sink.lock()
                     .unwrap_or_else(|e| e.into_inner())

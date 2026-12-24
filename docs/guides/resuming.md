@@ -38,7 +38,7 @@ In `auto ui`, the **Runs** tab lists every run with why it failed (a failed chec
 | `auto resume [ID]` | Runs the failed units again, each told why it failed (the same feedback a retry gets: the check's output, the missing output, the agent's own reason). Units that succeeded are kept. Without an id: the newest unfinished run started in this folder (or a folder inside it); a run from another folder is resumed only by its id. |
 | `auto resume ID --note "…"` | The same, plus your correction: *"the fixture lives in tests/data"*, *"don't touch the public API"*. It's added to the run's own note, and every attempt sees it, retries included. |
 | `auto resume ID --recheck` | You fixed the files yourself. auto checks them again (the flow's `check`, its `outputs`, `must_edit`) without running an agent, and marks the units that pass as done. |
-| `auto resume ID --continue` | Each failed unit goes back into its own agent conversation, so the agent keeps everything it already read. Claude Code continues in a copy of the conversation (the original stays as it was); Gemini, Copilot and Codex continue the conversation itself. A unit with no recorded conversation, one that last ran with another agent, or one whose agent timed out or exited with an error (its conversation may not have been saved), starts fresh, with the failure as context. |
+| `auto resume ID --continue` | Each failed unit goes back into its own agent conversation, so the agent keeps everything it already read. The conversation already holds the task, so it is sent only what went wrong (and your note), not the whole prompt again. Claude Code continues in a copy of the conversation (the original stays as it was); Gemini, Copilot and Codex continue the conversation itself. A unit with no recorded conversation, one that last ran with another agent, or one whose agent timed out or exited with an error (its conversation may not have been saved), starts fresh, with the failure as context. A conversation the cost cap (`--max-cost`) or a note stopped was saved, so it is reopened. |
 | `auto resume ID --dry-run` | Shows what is kept, what runs again and why, the text the first unit would be given, and its agent command. Nothing runs. |
 
 Options such as `--brand`, `--model`, `--var`, `--retries`, `--fallback`, `--jobs` or `--max-cost` override the original run's; everything else is as it was: the same folder, auto home, targets, folders (read-only ones stay read-only) and tags. The flow is used as it is *now*, so a prompt you fixed after the failure is the one that runs. `--max-cost` covers what the resume spends.
@@ -53,6 +53,8 @@ Options such as `--brand`, `--model`, `--var`, `--retries`, `--fallback`, `--job
 | Was stopped by the cost cap | Runs again, told it was stopped partway (not that it "failed"). |
 | Never started | Runs as it would have. |
 
+Notes added to the earlier run with `auto note` (and to the runs it resumed) still apply to the work: each unit that runs again gets the ones meant for it (all units, its file, or that unit) under *"Notes from the person running auto"*, whether or not they reached an agent before.
+
 Files are **not** restored: the agent continues from what the failed attempt left, which is usually what you want for a small fix. (A chain is different: it restores what the broken link received; see [Chains](chains.md#resuming-a-broken-chain).)
 
 ## `--recheck`: judged honestly
@@ -62,7 +64,8 @@ A recheck runs no agent, so it judges only what it can:
 - the flow's `check` (or `--check`) always runs;
 - declared `outputs` must exist, and if a missing output was the failure, must have been written since;
 - `must_edit` is judged only if an unchanged target was the failure: a target must have changed since the failed attempt started;
-- a unit the agent itself failed (a timeout, an exit code, `AUTO_FAILED`) has nothing to recheck unless the flow has a check, and says so rather than passing.
+- a unit the agent itself failed (a timeout, an exit code, `AUTO_FAILED`) has nothing to recheck unless the flow has a check, and says so rather than passing;
+- a unit no agent ever worked on (the run never got to it, it was interrupted while it ran, or every attempt failed before its first step, such as an agent that isn't installed) never passes a recheck: its files are as they were, so it fails with "nothing to recheck" and runs on a resume without `--recheck`.
 
 Changes are judged by file modification times, so a `git checkout` or `touch` counts as a change. Rechecked units show as *rechecked* in reports and on the dashboard, and don't count as an agent's work.
 

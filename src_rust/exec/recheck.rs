@@ -6,7 +6,9 @@
 //! the failure, must have been written since; `must_edit` is judged only if
 //! an unchanged target was the failure. A unit the agent itself failed
 //! (timeout, exit code, `AUTO_FAILED`) has nothing to recheck without a
-//! check, and says so instead of passing.
+//! check, and says so instead of passing. A unit no agent ever worked on
+//! (never started, interrupted, or failed before its first step) is never
+//! passed by a recheck: its files are as they were.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -48,6 +50,25 @@ impl FailedOn {
     }
 }
 
+/// How a recheck's failure starts when no agent ever worked on the unit.
+const NEVER_WORKED: &str = "nothing to recheck: no agent finished a step of this work";
+
+/// Why no agent has worked on a recorded unit yet, if none has: every
+/// attempt failed before its first step (a recheck of it counts only if
+/// it judged the files: a unit an earlier recheck refused for this reason
+/// still has no agent's work).
+pub fn never_worked(unit: &UnitReport) -> Option<String> {
+    let worked = unit.attempts.iter().any(|a| {
+        !a.steps.is_empty()
+            || (a.rechecked
+                && !a
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(NEVER_WORKED)))
+    });
+    (!worked).then(|| "every attempt failed before its first step".to_string())
+}
+
 /// One unit to recheck.
 pub struct Recheck<'a> {
     pub spec: &'a UnitSpec,
@@ -57,6 +78,10 @@ pub struct Recheck<'a> {
     pub finished: SystemTime,
     /// The agent credited with the unit (the one that last worked on it).
     pub brand: String,
+    /// Why no agent ever worked on the unit, when none did (it never
+    /// started, was interrupted, or every attempt failed before its first
+    /// step): such a unit doesn't pass on a recheck alone.
+    pub never_worked: Option<String>,
 }
 
 /// Judge one unit's files as they are now. The report's single attempt is
@@ -103,6 +128,13 @@ pub fn recheck_unit(
         .iter()
         .map(|t| t.display().to_string())
         .collect();
+    if let Some(how) = &r.never_worked {
+        let why = format!(
+            "{NEVER_WORKED} ({how}), so a check passing on the files as they were says nothing about it \
+             — resume without --recheck to run the agent"
+        );
+        return report(targets, failed_attempt(&r.brand, 1, why));
+    }
     if r.failed_on == FailedOn::Agent && checks.is_empty() {
         let why = "nothing to recheck: the agent itself didn't finish this work and the flow has no check \
                    — resume without --recheck to run the agent again";

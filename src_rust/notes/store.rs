@@ -209,14 +209,13 @@ fn still_running(runs_dir: &Path, id: &str) -> bool {
 
 /// Put `notes` into a finished record that has none.
 fn keep_in_record(record: &Path, notes: Vec<Note>) {
-    let Some(mut r) = fs::read_to_string(record)
-        .ok()
-        .and_then(|t| serde_json::from_str::<history::RunRecord>(&t).ok())
-    else {
-        return;
-    };
-    if r.live_notes.is_empty() {
-        r.live_notes = notes;
-        history::write_atomic(record, &r);
-    }
+    // Read and written under the record's lock: a resume marking the run
+    // resumed at the same time must not lose its change (or ours).
+    history::edit_record(record, |r| {
+        let empty = r.live_notes.is_empty();
+        if empty {
+            r.live_notes = notes;
+        }
+        empty
+    });
 }

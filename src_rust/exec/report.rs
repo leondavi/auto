@@ -81,6 +81,10 @@ pub struct CheckReport {
     /// (`line N: …`), when the output is longer than that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_failure: Option<String>,
+    /// The lines after `first_failure` (at most 10, 800 characters): the
+    /// compiler error's location, the failed test's assertion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_context: Option<String>,
     /// A failed check's whole output, saved in the work folder for the
     /// retry (and the person) to search, when `output` is only its end.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -392,6 +396,10 @@ pub struct Report {
     /// Notes added while it ran (`auto note`), with where they went.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub live_notes: Vec<crate::notes::Note>,
+    /// What didn't go as asked but didn't stop the run (`auto resume
+    /// --continue`: units that started fresh instead, and why).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl Report {
@@ -431,6 +439,7 @@ impl Report {
             resume: None,
             resumed_from: None,
             live_notes: Vec::new(),
+            warnings: Vec::new(),
         };
         report.reason = report.failure_summary();
         report

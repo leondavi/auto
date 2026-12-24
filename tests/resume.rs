@@ -421,3 +421,130 @@ fn a_run_where_no_agent_started_is_not_offered_a_resume() {
         "nothing ran, so nothing is recorded"
     );
 }
+
+/// Make the stand-in Claude Code (a session id in a JSON result) and the
+/// flow its: `--continue` reopens only the conversations of agents that can.
+fn as_claude(f: &Fixture) {
+    let agent = f.root.join("agent.sh");
+    let script = AGENT.replace(
+        "echo \"edited $target\"",
+        r#"printf '{"type":"result","is_error":false,"result":"edited","session_id":"sess-%s"}\n' "$(basename "$target")""#,
+    );
+    fs::write(&agent, script).unwrap();
+    fs::write(
+        f.root.join("home/auto.config.json"),
+        format!(
+            r#"{{"default_brand":"claude","brands":{{"claude":{{"binary":"{}"}}}}}}"#,
+            agent.display()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_continued_unit_is_sent_only_what_went_wrong_and_the_note() {
+    let f = Fixture::new("continue");
+    as_claude(&f);
+    let id = failed_run(&f);
+    let out = f.auto(&[
+        "resume",
+        &id,
+        "--continue",
+        "--note",
+        "use the fixture",
+        "--json",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(json(&out)["totals"]["ok"], 3);
+    let prompts = f.prompts();
+    assert_eq!(prompts.len(), 4, "one more agent run");
+    let again = &prompts[3];
+    // Back in its own conversation: the failure and the note, not the task.
+    assert!(
+        again.starts_with("# The previous attempt failed"),
+        "{again}"
+    );
+    assert!(again.contains("grep -q ok"), "the failed check: {again}");
+    assert!(again.contains("When resuming: use the fixture"), "{again}");
+    assert!(
+        !again.contains("Fix /"),
+        "no second copy of the task: {again}"
+    );
+}
+
+#[test]
+fn a_recheck_never_passes_a_unit_no_agent_worked_on() {
+    let f = Fixture::new("recheck-unstarted");
+    // A check that passes on the files as they are: only an agent's work
+    // can make the units done.
+    fs::write(
+        f.root.join("home/flows/touch.json"),
+        r#"{"prompts":["fix"],"check":"test -f {{path}}"}"#,
+    )
+    .unwrap();
+    let work = f.root.join("work");
+    let path = |n: &str| work.join(n).display().to_string();
+    let id = "20261224-120000-0000001-abcd";
+    let record = serde_json::json!({
+        "id": id, "kind": "flow", "flow": "touch", "status": "interrupted",
+        "cwd": work.display().to_string(),
+        "home": f.root.join("home").display().to_string(),
+        "meta": { "each": true },
+        "planned": [[path("a.md")], [path("bad.md")], [path("c.md")]],
+        "units_total": 3,
+        "units": [
+            { "index": 0, "targets": [path("a.md")], "ok": true, "brand": "fake",
+              "attempts": [{ "brand": "fake", "attempt": 1, "ok": true,
+                             "steps": [{ "label": "fix", "ok": true }] }] },
+            { "index": 1, "targets": [path("bad.md")], "ok": false, "brand": "fake",
+              "attempts": [{ "brand": "fake", "attempt": 1, "ok": false,
+                             "error": "'fake' is not installed", "steps": [] }] }
+        ],
+        "current": [{ "index": 2, "label": "c.md", "started_at": 5, "attempt": 1 }]
+    });
+    fs::write(
+        f.root.join("history").join(format!("{id}.json")),
+        record.to_string(),
+    )
+    .unwrap();
+    let out = f.auto(&["resume", id, "--recheck", "--json"]);
+    assert!(!out.status.success(), "{}", stderr(&out));
+    let report = json(&out);
+    assert_eq!(report["totals"]["ok"], 1, "{report}");
+    for i in [1, 2] {
+        let reason = report["units"][i]["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("nothing to recheck"), "{report}");
+    }
+    assert!(f.prompts().is_empty(), "no agent ran");
+}
+
+#[test]
+fn json_says_why_continue_starts_fresh() {
+    // A custom agent can't reopen a conversation: every unit starts fresh,
+    // and the JSON says so (the terminal's warnings are not shown there).
+    let f = Fixture::new("continue-json");
+    let id = failed_run(&f);
+    let dry = f.auto(&["resume", &id, "--continue", "--dry-run", "--json"]);
+    assert!(dry.status.success(), "{}", stderr(&dry));
+    let plan = json(&dry);
+    assert_eq!(plan["redo"][0]["conversation"], serde_json::Value::Null);
+    let warning = plan["warnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("can't reopen a conversation"), "{plan}");
+    let out = f.auto(&["resume", &id, "--continue", "--json"]);
+    let report = json(&out);
+    assert!(
+        report["warnings"][0]
+            .as_str()
+            .is_some_and(|w| w.contains("can't reopen")),
+        "{report}"
+    );
+    // The terminal says how many really continue.
+    let f = Fixture::new("continue-intro");
+    let id = failed_run(&f);
+    let dry = f.auto(&["resume", &id, "--continue", "--dry-run"]);
+    let err = stderr(&dry);
+    assert!(
+        err.contains("1 to run again (0 in their own conversations)"),
+        "{err}"
+    );
+}

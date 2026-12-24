@@ -58,6 +58,57 @@ pub(super) fn write_atomic_with<T: Serialize>(path: &Path, value: &T, sync: bool
     false
 }
 
+/// Change a record on disk with no other process changing it in between
+/// (marking a run resumed while another process keeps its notes in it
+/// must not lose either change). `f` says whether to write. The lock is
+/// `<id>.json.edit.tmp`, created only if it doesn't exist; one older than
+/// a few seconds belongs to a writer that died and is taken over (and a
+/// left-over one is pruned with other temp files). Without the lock after
+/// a short wait, the change is made anyway, as before there was one.
+pub(crate) fn edit_record(path: &Path, f: impl FnOnce(&mut RunRecord) -> bool) -> bool {
+    let lock = path.with_extension("json.edit.tmp");
+    let started = std::time::Instant::now();
+    let held = loop {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&lock) {
+            Ok(_) => break true,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                let stale = fs::metadata(&lock)
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| {
+                        SystemTime::now().duration_since(t).unwrap_or_default()
+                            > Duration::from_secs(10)
+                    });
+                if stale {
+                    let _ = fs::remove_file(&lock);
+                    continue;
+                }
+                if started.elapsed() > Duration::from_secs(3) {
+                    break false;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => break false,
+        }
+    };
+    let done = fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<RunRecord>(&t).ok())
+        .is_some_and(|mut record| f(&mut record) && write_atomic(path, &record));
+    if held {
+        let _ = fs::remove_file(&lock);
+    }
+    done
+}
+
 /// Keep about the newest `KEEP` records (ids sort by time), and clear temp
 /// files left behind by crashed writers and locks left by dead resumes.
 pub(super) fn prune(dir: &Path) {
