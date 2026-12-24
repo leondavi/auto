@@ -622,8 +622,15 @@ pub(super) fn run_attempt(
     let own = [runs.as_path(), scratch.0.as_path()];
     let (read_only_error, read_only_changed) =
         read_only_changed(t.seals, plan, brand.display_name(), &own).unzip();
-    if read_only_error.is_some() {
-        error = read_only_error;
+    if let Some(why) = read_only_error {
+        // Each unit's folders are compared with how they were when it
+        // started: with units running side by side, the change may be
+        // another unit's.
+        error = Some(if ctx.parallel {
+            format!("{why} (with --jobs, another unit running at the same time may have made it)")
+        } else {
+            why
+        });
     }
     // The final reply must pass its gate (a KAT packet, say), like an output.
     if let (true, None, Some(gate)) = (steps_ok, &error, &ctx.reply_gate) {

@@ -331,3 +331,33 @@ fn read_only_dirs_that_contradict_the_flow_stop_the_run() {
     };
     assert!(err("m", around).contains("contains the work folder"));
 }
+
+#[test]
+fn with_jobs_a_changed_read_only_folder_may_be_another_units_doing() {
+    let (ws, root) = fixture(
+        "ro-jobs",
+        "cat > /dev/null; echo more >> ../ref/data.md; echo done",
+    );
+    fs::create_dir_all(root.join("ref")).unwrap();
+    fs::write(root.join("ref/data.md"), "facts\n").unwrap();
+    fs::write(
+        root.join("flows/r.json"),
+        r#"{"prompts":["p"],"workdir":"work","dirs":[{"path":"../ref","read_only":true}]}"#,
+    )
+    .unwrap();
+    let cat = Catalog::load(&ws);
+    let base = RunOptions {
+        paths: vec![root.join("work/*.md").display().to_string()],
+        ..Default::default()
+    };
+    let x = ExecOptions {
+        each: true,
+        jobs: 2,
+        ..retrying()
+    };
+    let r = run(&ws, &cat, cat.flow("r").unwrap(), &base, &x).unwrap();
+    assert!(!r.ok);
+    let error = r.units[0].attempts[0].error.as_deref().unwrap();
+    assert!(error.starts_with("read-only folder changed:"), "{error}");
+    assert!(error.contains("another unit running at the same time"), "{error}");
+}

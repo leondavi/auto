@@ -250,6 +250,8 @@ struct Ctx<'a> {
     /// Live notes (`auto note`) for this run, when it takes them.
     notes: Option<crate::notes::deliver::Channel>,
     reply_gate: Option<ReplyGate>,
+    /// Units run side by side (`--jobs`).
+    parallel: bool,
 }
 
 /// One attempt of one unit: what [`run_attempt`] needs besides the plan.
@@ -377,6 +379,7 @@ pub fn run_observed(
         warned: Mutex::new(Vec::new()),
         notes,
         reply_gate: x.reply_gate.clone(),
+        parallel: jobs > 1,
     };
 
     let results: Vec<Mutex<Option<UnitReport>>> = units.iter().map(|_| Mutex::new(None)).collect();
