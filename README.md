@@ -238,10 +238,10 @@ Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
 A review release: every confirmed finding from seven reviews of auto is fixed, with tests.
 
-- **[A friendlier `auto ui`](CHANGELOG.md#052-2026-12-23):** a welcome with one key for each next step, a key bar that shows only what works now, each flow's last result, and layouts from narrow terminals to wide.
-- **[Agents are guided better](CHANGELOG.md#052-2026-12-23):** a "pick the part" table and the mistakes agents actually made, in `auto guide` and `auto teach`; `auto runs` lists run ids; every `--json` error is one JSON object.
-- **[Cost caps hold](CHANGELOG.md#052-2026-12-23):** a timed-out Claude step counts against `--max-cost`, and each chain link keeps its own cap.
-- **[Fixes](CHANGELOG.md#052-2026-12-23):** fallback agents no longer get the main agent's model, agents stop when the terminal closes, a chain's `--check` judges what the last link produced, and installers verify checksums.
+- **[A friendlier `auto ui`](CHANGELOG.md#052-2026-12-24):** a welcome with one key for each next step, a key bar that shows only what works now, each flow's last result, and layouts from narrow terminals to wide.
+- **[Agents are guided better](CHANGELOG.md#052-2026-12-24):** a "pick the part" table and the mistakes agents actually made, in `auto guide` and `auto teach`; `auto runs` lists run ids; every `--json` error is one JSON object.
+- **[Cost caps hold](CHANGELOG.md#052-2026-12-24):** a timed-out Claude step counts against `--max-cost`, and each chain link keeps its own cap.
+- **[Fixes](CHANGELOG.md#052-2026-12-24):** fallback agents no longer get the main agent's model, agents stop when the terminal closes, a chain's `--check` judges what the last link produced, and installers verify checksums.
 
 Timers arrived in [0.5.0](CHANGELOG.md#050-2026-12-22): `auto <flow> --every 15m --times 8 --max-cost 2` runs a flow again and again, within a count, a lifetime and one cost cap, approved once.
 

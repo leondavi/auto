@@ -2,7 +2,7 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## 0.5.2 (2026-12-23)
+## 0.5.2 (2026-12-24)
 
 A review release. Seven reviews went through auto (the run engine, chains and KAT, run history, the agent CLIs, the dashboard and timers, the command line, and portability), and every confirmed finding is fixed here, with a test. Also: a friendlier `auto ui`, and clearer guidance for agents, tested on a fresh agent using auto.
 
