@@ -465,3 +465,49 @@ fn a_continued_unit_is_sent_only_what_went_wrong_and_the_note() {
     assert!(again.contains("When resuming: use the fixture"), "{again}");
     assert!(!again.contains("Fix /"), "no second copy of the task: {again}");
 }
+
+#[test]
+fn a_recheck_never_passes_a_unit_no_agent_worked_on() {
+    let f = Fixture::new("recheck-unstarted");
+    // A check that passes on the files as they are: only an agent's work
+    // can make the units done.
+    fs::write(
+        f.root.join("home/flows/touch.json"),
+        r#"{"prompts":["fix"],"check":"test -f {{path}}"}"#,
+    )
+    .unwrap();
+    let work = f.root.join("work");
+    let path = |n: &str| work.join(n).display().to_string();
+    let id = "20261224-120000-0000001-abcd";
+    let record = serde_json::json!({
+        "id": id, "kind": "flow", "flow": "touch", "status": "interrupted",
+        "cwd": work.display().to_string(),
+        "home": f.root.join("home").display().to_string(),
+        "meta": { "each": true },
+        "planned": [[path("a.md")], [path("bad.md")], [path("c.md")]],
+        "units_total": 3,
+        "units": [
+            { "index": 0, "targets": [path("a.md")], "ok": true, "brand": "fake",
+              "attempts": [{ "brand": "fake", "attempt": 1, "ok": true,
+                             "steps": [{ "label": "fix", "ok": true }] }] },
+            { "index": 1, "targets": [path("bad.md")], "ok": false, "brand": "fake",
+              "attempts": [{ "brand": "fake", "attempt": 1, "ok": false,
+                             "error": "'fake' is not installed", "steps": [] }] }
+        ],
+        "current": [{ "index": 2, "label": "c.md", "started_at": 5, "attempt": 1 }]
+    });
+    fs::write(
+        f.root.join("history").join(format!("{id}.json")),
+        record.to_string(),
+    )
+    .unwrap();
+    let out = f.auto(&["resume", id, "--recheck", "--json"]);
+    assert!(!out.status.success(), "{}", stderr(&out));
+    let report = json(&out);
+    assert_eq!(report["totals"]["ok"], 1, "{report}");
+    for i in [1, 2] {
+        let reason = report["units"][i]["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("nothing to recheck"), "{report}");
+    }
+    assert!(f.prompts().is_empty(), "no agent ran");
+}

@@ -62,7 +62,8 @@ A recheck runs no agent, so it judges only what it can:
 - the flow's `check` (or `--check`) always runs;
 - declared `outputs` must exist, and if a missing output was the failure, must have been written since;
 - `must_edit` is judged only if an unchanged target was the failure: a target must have changed since the failed attempt started;
-- a unit the agent itself failed (a timeout, an exit code, `AUTO_FAILED`) has nothing to recheck unless the flow has a check, and says so rather than passing.
+- a unit the agent itself failed (a timeout, an exit code, `AUTO_FAILED`) has nothing to recheck unless the flow has a check, and says so rather than passing;
+- a unit no agent ever worked on (the run never got to it, it was interrupted while it ran, or every attempt failed before its first step, such as an agent that isn't installed) never passes a recheck: its files are as they were, so it fails with "nothing to recheck" and runs on a resume without `--recheck`.
 
 Changes are judged by file modification times, so a `git checkout` or `touch` counts as a change. Rechecked units show as *rechecked* in reports and on the dashboard, and don't count as an agent's work.
 

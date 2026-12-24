@@ -257,6 +257,10 @@ fn recheck(
                 brand: recorded
                     .and_then(|u| u.report.brand.clone())
                     .unwrap_or_else(|| first.to_string()),
+                never_worked: match &r.before {
+                    Before::Failed(u) => exec::never_worked(&u.report),
+                    before => Some(before.why()),
+                },
             };
             let unit = exec::recheck_unit(
                 ws,

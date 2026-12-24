@@ -44,7 +44,7 @@ use crate::scan;
 use crate::term;
 use crate::usage::Usage;
 use process::{Output, ProcessResult};
-pub use recheck::{recheck_unit, FailedOn, Recheck};
+pub use recheck::{never_worked, recheck_unit, FailedOn, Recheck};
 pub use report::Report;
 use report::{ms, Attempt, StepReport, UnitReport};
 pub use verify::attempt_feedback;
