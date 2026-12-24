@@ -271,11 +271,12 @@ fn live_units_mark_what_was_running() {
 
 #[test]
 fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
-    // a.md's agent finished its turn (exit 0); b.md's timed out.
+    // a.md's agent finished its turn (exit 0); b.md's timed out; the
+    // cost cap stopped c.md's (its CLI exits 1 then, the conversation saved).
     let record: RunRecord = serde_json::from_value(json!({
         "id": "r", "kind": "flow", "status": "error",
         "meta": { "each": true },
-        "planned": [["/w/a.md"], ["/w/b.md"]],
+        "planned": [["/w/a.md"], ["/w/b.md"], ["/w/c.md"]],
         "units": [
             { "index": 0, "targets": ["/w/a.md"], "ok": false,
               "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
@@ -283,7 +284,12 @@ fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
             { "index": 1, "targets": ["/w/b.md"], "ok": false,
               "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
                   "steps": [{ "label": "p", "ok": false, "session": "s-b", "exit_code": 1,
-                              "timed_out": true }] }] }
+                              "timed_out": true }] }] },
+            { "index": 2, "targets": ["/w/c.md"], "ok": false,
+              "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
+                  "error": "cost limit reached",
+                  "steps": [{ "label": "p", "ok": false, "session": "s-c", "exit_code": 1,
+                              "stopped_for_cost": true, "usage": { "cost_usd": 0.5 } }] }] }
         ]
     }))
     .unwrap();
@@ -307,6 +313,11 @@ fn continue_skips_a_conversation_the_cli_may_not_have_saved() {
         Some(("claude".to_string(), "s-a".to_string()))
     );
     assert_eq!(work.redo[1].spec.conversation, None);
+    assert_eq!(
+        work.redo[2].spec.conversation,
+        Some(("claude".to_string(), "s-c".to_string()))
+    );
+    assert_eq!(work.redo[2].spec.conversation_cost, Some(0.5));
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains("b.md") && warnings[0].contains("may not have been saved"),
