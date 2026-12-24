@@ -110,7 +110,7 @@ Install the slash commands once: `auto export handover takeover --to claude` (an
 auto handover --source claude:f7b53d33-e5b4-49ed-8621-d4e349c909bb --since a1b2c3d --to codex
 ```
 
-auto resumes that Claude conversation **as a fork** (`claude --resume <id> --fork-session`) — the original is never touched — and the fork writes the brief, covering the work since `a1b2c3d`. Then Codex takes over.
+auto resumes that Claude conversation **as a fork** (`claude --resume <id> --fork-session`) — the original is never touched — and the fork writes the brief, covering the work since `a1b2c3d`. Then Codex takes over. The handover skill reaches the fork with its task, at the top of the prompt: a resumed Claude conversation keeps the system prompt it started with, so a skill added there would not arrive.
 
 Lost the id? `--source claude:last` forks the most recent Claude conversation in this folder. If Claude can't be resumed (out of usage, or the conversation expired), the target writes the brief from the repository instead and marks what it can't know.
 

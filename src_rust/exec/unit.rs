@@ -18,11 +18,17 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
     // were when the unit started (taken once, when an agent first needs it).
     let mut sealed: Vec<crate::tree::Seal> = Vec::new();
     // A conversation an earlier run recorded: what it had cost then.
-    let mut counted: Vec<(String, f64)> = spec
+    let mut counted: Vec<(String, Usage)> = spec
         .conversation
         .as_ref()
         .zip(spec.conversation_cost)
-        .map(|((_, id), cost)| (id.clone(), cost))
+        .map(|((_, id), cost)| {
+            let spent = Usage {
+                cost_usd: Some(cost),
+                ..Usage::default()
+            };
+            (id.clone(), spent)
+        })
         .into_iter()
         .collect();
 
@@ -46,6 +52,13 @@ pub(super) fn run_unit(ctx: &Ctx, spec: &UnitSpec, total: usize) -> UnitReport {
             // `--model` names the main agent's model: a fallback agent uses
             // its own (`compose::plan` does the same for the flow's model).
             model: ctx.base.model.clone().filter(|_| brand_id == &ctx.chain[0]),
+            // So are the arguments after `--`: another agent's CLI would
+            // reject them.
+            passthrough: if brand_id == &ctx.chain[0] {
+                ctx.base.passthrough.clone()
+            } else {
+                Vec::new()
+            },
             ..ctx.base.clone()
         };
         let plan = match compose::plan(ctx.ws, ctx.cat, ctx.flow, &opts) {
@@ -294,21 +307,24 @@ pub(super) fn retry_session(
 }
 
 /// A step that continued a conversation is charged only for what it added:
-/// Claude Code reports a resumed conversation's cost including the one it
-/// continued, which auto already counted. (Its token counts are the step's
-/// own.) Remembers the conversation's new total for the steps after it.
+/// Claude Code reports a resumed conversation's cost, and every agent's
+/// tokens (`modelUsage`), including the conversation it continued, which
+/// auto already counted. Remembers the conversation's new totals for the
+/// steps after it. Its main agent's own tokens (`usage`) are the step's
+/// alone: they stand in when what was counted before isn't known.
 pub(super) fn charge_own_share(
     report: &mut StepReport,
     session: &brands::session::Session,
-    counted: &mut Vec<(String, f64)>,
+    counted: &mut Vec<(String, Usage)>,
 ) {
+    use brands::session::Session;
     let continued = match session {
-        brands::session::Session::Resume { id, .. } => Some(id.as_str()),
+        Session::Resume { id, .. } => Some(id.as_str()),
         _ => None,
     };
     let before =
         continued.and_then(|id| counted.iter().rev().find(|(s, _)| s == id).map(|(_, c)| *c));
-    if let (Some(total), Some(before)) = (report.usage.cost_usd, before) {
+    if let (Some(total), Some(before)) = (report.usage.cost_usd, before.and_then(|b| b.cost_usd)) {
         report.session_cost_usd = Some(total);
         // A total below what was counted can't include it: then it is the
         // step's own (never charge a step nothing because of it).
@@ -321,18 +337,40 @@ pub(super) fn charge_own_share(
         // A step that printed no cost (stopped by a hard note, timed out)
         // still carries its conversation's counted total forward, so the
         // fork after it isn't charged the whole conversation again.
-        report.session_cost_usd = before;
+        report.session_cost_usd = before.and_then(|b| b.cost_usd);
+    }
+    let resumed = matches!(session, Session::Resume { .. } | Session::Last { .. });
+    match report.session_tokens.take() {
+        // A new conversation: every agent's tokens are the step's own.
+        Some(all) if !resumed => report.usage = report.usage.with_tokens(all),
+        Some(all) => {
+            let before = before.map(Usage::tokens).filter(|b| !b.is_empty());
+            if let Some(own) = before.and_then(|b| all.tokens_since(b)) {
+                report.usage = report.usage.with_tokens(own);
+            }
+            report.session_tokens = Some(all);
+        }
+        None if report.usage.tokens().is_empty() && report.session.is_some() => {
+            report.session_tokens = before.map(Usage::tokens).filter(|b| !b.is_empty());
+        }
+        None => {}
     }
     counted.extend(conversation_costs(std::slice::from_ref(report)));
 }
 
-/// Each step's conversation and what it had cost in all, as reported.
-pub(super) fn conversation_costs(steps: &[StepReport]) -> Vec<(String, f64)> {
+/// Each step's conversation and what it had used in all, as reported: its
+/// cost, and its tokens where they are known to be the conversation's.
+pub(super) fn conversation_costs(steps: &[StepReport]) -> Vec<(String, Usage)> {
     steps
         .iter()
         .filter_map(|s| {
-            let total = s.session_cost_usd.or(s.usage.cost_usd)?;
-            Some((s.session.clone()?, total))
+            let cost = s.session_cost_usd.or(s.usage.cost_usd);
+            let tokens = s.session_tokens.unwrap_or_else(|| s.usage.tokens());
+            let spent = Usage {
+                cost_usd: cost,
+                ..tokens
+            };
+            Some((s.session.clone()?, spent)).filter(|_| !spent.is_empty())
         })
         .collect()
 }

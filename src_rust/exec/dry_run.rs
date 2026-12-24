@@ -18,8 +18,11 @@ pub fn fallback_gaps(
     };
     let mut out = Vec::new();
     for id in chain.iter().skip(1) {
+        // As a real run plans a fallback agent: without the arguments
+        // after `--`, which are the main agent's.
         let opts = RunOptions {
             brand: Some(id.clone()),
+            passthrough: Vec::new(),
             ..base.clone()
         };
         if let Ok(plan) = compose::plan(ws, cat, flow, &opts) {

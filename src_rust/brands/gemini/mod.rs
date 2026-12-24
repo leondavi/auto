@@ -140,7 +140,10 @@ impl Brand for Gemini {
                 .collect();
             args.push(format!("--include-directories={}", dirs.join(",")));
         }
-        // Gemini allows shell commands by how they start.
+        // Gemini allows shell commands by how they start. Gemini CLI 0.44.1
+        // marks `--allowed-tools` deprecated in favour of its policy engine
+        // (`--policy <file>`); it still works, so auto keeps it until the
+        // flag is removed (then: write a policy file per run instead).
         for prefix in req.allow_commands.iter().filter_map(|p| shell_prefix(p).0) {
             args.push(format!("--allowed-tools=run_shell_command({prefix})"));
         }

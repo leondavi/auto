@@ -55,7 +55,7 @@ Every arm is started by auto (`--json`), so all share the same prompt, permissio
 
 How each investigator ends: the prose investigator writes `findings.md`, then replies in one line ([prompts/write_findings.md](prompts/write_findings.md)); the KAT investigator's reply is its findings block, which auto checks and hands over. Neither writes a summary nobody reads. The prompt's one-line instruction was added after the published results: before it, a prose investigator often wrote a few hundred tokens of summary after the file (443 output tokens in `t7_invoice.auto.1`), so those results charge the prose arms slightly more (about $0.006–0.009 a run).
 
-One cost difference is built in: every `claude -p` session writes its prompt cache for an hour, Claude Code's subagents for 5 minutes, and an hour's cache write costs more. auto leaves that to the flow (`"extra_args": ["--settings", "{\"promptCacheTtl\":\"5m\"}"]` or `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`). It isn't changed here, so every arm runs with its default.
+Every arm writes its prompt cache for the same time: since 0.4.0 auto starts Claude Code with `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` (unless a lifetime was chosen already), so every `claude -p` session caches for 5 minutes, as Claude Code's subagents do. Earlier runs (results-038, results-039, on auto 0.3.8 and 0.3.9) had one cost difference built in: there every `claude -p` session wrote its cache for an hour, and an hour's cache write costs more.
 
 ### Tasks
 

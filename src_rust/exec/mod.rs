@@ -175,7 +175,11 @@ pub fn ask(
         bail!("{} failed: {why}", brand.display_name());
     }
     let parsed = brand.parse_output(&r.stdout);
-    Ok((parsed.text, parsed.usage))
+    // A new conversation: every agent's tokens (Claude's subagents too).
+    let usage = parsed
+        .all_agents
+        .map_or(parsed.usage, |all| parsed.usage.with_tokens(all));
+    Ok((parsed.text, usage))
 }
 
 /// Progress events while a flow runs (used to record run history). Every
@@ -267,7 +271,7 @@ struct Try<'a> {
     retry_in_conversation: bool,
     /// What each conversation the unit ran in has cost in all, as reported:
     /// a step that continues one is charged only for what it added.
-    counted: &'a [(String, f64)],
+    counted: &'a [(String, Usage)],
     /// The agent gets notes between tool calls (Claude Code's hooks).
     hooks: bool,
     /// When the unit's first attempt started, and (for `must_edit`) its

@@ -128,7 +128,8 @@ pub struct FlowArgs {
     #[arg(long = "read-dir", value_name = "DIR", value_delimiter = ',')]
     pub read_dirs: Vec<String>,
 
-    /// Arguments after `--` are passed straight to the agent CLI.
+    /// Arguments after `--` are passed straight to the agent CLI (the
+    /// main agent's: a fallback agent doesn't get them).
     #[arg(last = true)]
     pub passthrough: Vec<String>,
 }

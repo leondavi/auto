@@ -32,7 +32,7 @@ Every field is optional; missing fields use the defaults below. Edit it in the U
   "autonomy": "edits",
   "mouse": true,
   "brands": {
-    "claude": { "model": "opus", "extra_args": ["--verbose"] },
+    "claude": { "model": "opus", "extra_args": ["--effort", "high"] },
     "codex": { "binary": "/opt/codex/bin/codex" }
   },
   "custom_brands": [
