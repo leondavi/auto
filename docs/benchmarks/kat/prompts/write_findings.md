@@ -16,3 +16,6 @@ you may create), in this shape:
 - **Not examined:** what you did not look at closely, and why.
 
 Keep it under about 12 KB.
+
+After writing findings.md, reply in one line: the next agent reads the file,
+not your reply.
