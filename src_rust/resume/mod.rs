@@ -153,24 +153,41 @@ fn explain_missing(ws: &Workspace, query: Option<&str>) -> Option<anyhow::Error>
     })
 }
 
-/// A run that `auto resume` with no id may pick: failed or interrupted
-/// (or still marked running by a process that is gone), with work done
-/// (a run that failed before any agent started is run again instead), not
-/// resumed yet, and not part of an agent handover (`auto handover`/
-/// `takeover` continue those).
-fn unfinished(r: &&RunHead) -> bool {
-    let stopped = match r.status {
-        Some(Status::Error | Status::Interrupted) => true,
-        Some(Status::Running) => r.pid.is_some() && !still_running(r.pid, r.started_at),
-        _ => false,
-    };
-    // Timer runs are left out of a bare `auto resume` too: the timer
-    // decides what runs next (resume one by its id).
-    stopped
+/// A run's status as `auto resume` sees it: one still marked running whose
+/// process is gone was interrupted (its heartbeat goes stale only later).
+pub(crate) fn status_now(r: &RunHead) -> Option<Status> {
+    match r.status {
+        Some(Status::Running) if r.pid.is_some() && !still_running(r.pid, r.started_at) => {
+            Some(Status::Interrupted)
+        }
+        s => s,
+    }
+}
+
+/// A run that `auto resume <id>` takes: failed or interrupted (or still
+/// marked running by a process that is gone), with work done (a run that
+/// failed before any agent started is run again instead), not resumed
+/// yet, and not part of an agent handover (`auto handover`/`takeover`
+/// continue those). (One whose process is still alive under it is
+/// refused when resumed: see [`suspended`].)
+pub(crate) fn resumable(r: &RunHead) -> bool {
+    r.resumable_kind()
         && r.worked
         && r.resumed_by.is_none()
         && !r.tags.iter().any(|t| t.starts_with("handover:"))
-        && !crate::timer::is_timer_run(&r.tags)
+        && matches!(status_now(r), Some(Status::Error | Status::Interrupted))
+}
+
+/// An interrupted-looking run whose process is still alive (suspended
+/// with Ctrl+Z): `auto resume` refuses it until it is stopped.
+pub(crate) fn suspended(r: &RunHead) -> bool {
+    r.status == Some(Status::Interrupted) && still_running(r.pid, r.started_at)
+}
+
+/// A run that `auto resume` with no id may pick: [`resumable`], and not a
+/// timer's run (the timer decides what runs next: resume one by its id).
+fn unfinished(r: &&RunHead) -> bool {
+    resumable(r) && !crate::timer::is_timer_run(&r.tags)
 }
 
 /// The run `query` names, or the newest unfinished one started in this

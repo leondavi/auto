@@ -353,3 +353,29 @@ fn notes_from_the_earlier_run_go_to_the_units_they_were_for() {
     assert!(unstarted.contains("stopped before it got to this work"), "{unstarted}");
     assert_eq!(units::with_notes("r1", None, &[]), None);
 }
+
+#[test]
+fn auto_runs_offers_resume_as_auto_resume_takes_it() {
+    let head = |status: Status, tags: &[&str]| RunHead {
+        id: "r".into(),
+        kind: "flow".into(),
+        status: Some(status),
+        pid: Some(u32::MAX - 1),
+        worked: true,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..RunHead::default()
+    };
+    // Still "running" on disk, its process gone: interrupted, resumable.
+    let gone = head(Status::Running, &[]);
+    assert_eq!(status_now(&gone), Some(Status::Interrupted));
+    assert!(resumable(&gone) && !suspended(&gone));
+    // Part of an agent handover: `auto resume` refuses it.
+    assert!(!resumable(&head(Status::Error, &["handover:h1"])));
+    // Done, or resumed already: nothing to resume.
+    assert!(!resumable(&head(Status::Done, &[])));
+    let resumed = RunHead {
+        resumed_by: Some("r2".into()),
+        ..head(Status::Error, &[])
+    };
+    assert!(!resumable(&resumed));
+}

@@ -61,6 +61,12 @@ pub fn list(
         .into_iter()
         // A chain's links are listed under their chain.
         .filter(|r| r.parent.is_none())
+        // As `auto resume` sees it: a run whose process is gone isn't
+        // running, whatever its last heartbeat said.
+        .map(|mut r| {
+            r.status = crate::resume::status_now(&r);
+            r
+        })
         .filter(|r| !here_only || here.holds(&r.cwd))
         .filter(|r| wanted.is_none() || r.status == wanted)
         .take(if limit == 0 { usize::MAX } else { limit })
@@ -128,7 +134,6 @@ pub fn list(
 /// One run, as `auto runs --json` lists it.
 fn entry(line: &Line) -> serde_json::Value {
     let (r, t) = (&line.head, &line.tail);
-    let failed = matches!(r.status, Some(Status::Error | Status::Interrupted));
     json!({
         "id": r.id,
         "kind": r.kind,
@@ -143,8 +148,9 @@ fn entry(line: &Line) -> serde_json::Value {
         "tags": r.tags,
         "error": t.error,
         "resumed_by": r.resumed_by,
-        // As `auto resume` decides: only a run that did work worth keeping.
-        "resume": (failed && r.worked && r.resumed_by.is_none() && r.resumable_kind())
+        // As `auto resume` decides: only a run that did work worth keeping,
+        // and not one an agent handover continues.
+        "resume": (crate::resume::resumable(r) && !crate::resume::suspended(r))
             .then(|| format!("auto resume {}", r.id)),
     })
 }
