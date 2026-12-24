@@ -198,8 +198,12 @@ pub fn execute(
         links[i].changed = outcome.changed;
         links[i].continued = outcome.continued;
         // The conversation the next link may continue.
+        let earlier = thread
+            .as_ref()
+            .filter(|_| outcome.continued)
+            .map(|t| t.said.clone());
         thread = match (&outcome.plan, &outcome.report) {
-            (Some(plan), Some(report)) => thread::of(plan, report),
+            (Some(plan), Some(report)) => thread::of(plan, report, earlier.as_deref()),
             _ => None,
         };
         links[i].untouched = outcome.touched == Some(false);
@@ -476,6 +480,7 @@ pub(super) fn link_options(
         // instructions to make one).
         kat_produce: None,
         kat_findings: None,
+        kat_update: None,
         chain_tools: None,
         max_cost: args.max_cost,
         continues: None,

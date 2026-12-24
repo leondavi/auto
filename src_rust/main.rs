@@ -455,7 +455,7 @@ fn dispatch(mut cli: Cli) -> Result<()> {
         ),
         Some(Command::New { name, to }) => actions::new_flow(&ws, &name, to.as_deref()),
         Some(Command::Guide) => {
-            print!("{}", include_str!("../agent_start_here.md"));
+            print!("{}", commands::guide_text());
             Ok(())
         }
         Some(Command::Export {

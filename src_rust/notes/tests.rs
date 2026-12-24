@@ -346,6 +346,46 @@ fn pauses_hand_out_notes_and_mark_them() {
 }
 
 #[test]
+fn a_link_continuing_a_conversation_is_not_sent_its_notes_again() {
+    let dir = runs_dir("continue");
+    assert!(deliver::open_run(&dir, "c1", None));
+    let link = |i: usize| RunIds {
+        parent: Some("c1".into()),
+        link: Some(i),
+        ..ids(&dir, &format!("l{i}"))
+    };
+    let store = Store::new(&dir, "c1").unwrap();
+    let first = Channel::open(&link(0), &flow()).unwrap();
+    first.unit_started(0, "a.md", &[]);
+    add(&store, soft("keep it short"));
+    assert_eq!(
+        first.at_pause(0, "at the start of a.md", true),
+        ["keep it short"]
+    );
+    add(&store, soft("use tabs"));
+    // Link 2 goes on in link 1's conversation: only the note it hasn't had.
+    let second = Channel::open(&link(1), &flow()).unwrap();
+    second.unit_started(0, "a.md", &[]);
+    assert_eq!(
+        second.at_pause_continuing(0, "at the start of a.md"),
+        ["use tabs"]
+    );
+    // Marked for link 2 too, so its hooks don't hand it over again...
+    let notes = store.read().unwrap().notes;
+    assert!(notes[0].delivered_to(UnitKey {
+        link: Some(1),
+        unit: 0
+    }));
+    // ...while a new conversation (a fresh retry) gets every note.
+    assert_eq!(
+        second
+            .at_pause(0, "at the start of retry 1 of a.md", true)
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn a_hard_note_asks_to_stop_its_unit_until_delivered() {
     let dir = runs_dir("hard");
     let ch = Channel::open(&ids(&dir, "r1"), &flow()).unwrap();

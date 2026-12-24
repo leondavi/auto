@@ -62,6 +62,11 @@ pub struct RunOptions {
     /// KAT: the findings delivered from the previous link, rendered for
     /// this prompt (see `kat::render::delivered`).
     pub kat_findings: Option<String>,
+    /// KAT: what a link that continues the producer's conversation gets
+    /// instead of `kat_findings`: the conversation already ends with the
+    /// producer's own block, so only what auto's check changed in it (see
+    /// `kat::render::update`). `None`: `kat_findings` either way.
+    pub kat_update: Option<String>,
     /// In a chain: every tool any link's flow loads (`None` when a link
     /// loads its agent's whole set). See [`AgentRequest::shared_tools`].
     pub chain_tools: Option<Vec<crate::catalog::Tool>>,
@@ -69,11 +74,22 @@ pub struct RunOptions {
     /// own `max_cost` counts too). Only for warnings: an agent that reports
     /// no cost can't be counted. The cap itself is `ExecOptions::budget`.
     pub max_cost: Option<f64>,
-    /// A chain link that continues the previous link's conversation: its
-    /// first step keeps that conversation's system text (`Some(None)`:
-    /// it had none), so the agent's prompt cache still matches, and gets
-    /// this flow's own skills in its prompt instead.
-    pub continues: Option<Option<String>>,
+    /// A chain link that continues the previous link's conversation (see
+    /// [`Continued`]).
+    pub continues: Option<Continued>,
+}
+
+/// The conversation a chain link continues.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Continued {
+    /// Its system text (`None`: it had none): the link's first step keeps
+    /// it, so the agent's prompt cache still matches, and gets this flow's
+    /// own skills in its prompt instead.
+    pub system: Option<String>,
+    /// What auto already told the agent in it (the earlier links' prompts):
+    /// a section of the first step's prompt found here word for word (the
+    /// large files, the shell rules, the failure line) is not sent again.
+    pub said: String,
 }
 
 /// A variable value given from outside a flow that is filled in like the
@@ -178,6 +194,9 @@ pub struct Plan {
     /// The flow takes live notes (`auto note`); `false` when it sets
     /// `"live_notes": false`.
     pub live_notes: bool,
+    /// The first step continues a conversation already told how live notes
+    /// arrive (an earlier link's prompt carried it): not told again.
+    pub notes_told: bool,
 }
 
 /// Compose a [`Plan`] for `flow`.
@@ -610,20 +629,31 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         findings: opts.kat_findings.as_deref(),
         produce: opts.kat_produce.as_deref(),
         large: &large,
+        said: None,
     };
     // In a sequential flow only the last step hands findings on.
     let earlier = Extras {
         produce: None,
         ..extras.clone()
     };
-    let render_one = |body: &str, last: bool| {
-        let extras = if last { &extras } else { &earlier };
+    // A link that continues a conversation: its first step isn't told again
+    // what the conversation already holds, and gets only what auto's check
+    // changed in findings the conversation ends with.
+    let (first, first_earlier) = (continued(&extras, opts), continued(&earlier, opts));
+    let render_one = |body: &str, i: usize| {
+        let last = i + 1 == prompts.len();
+        let extras = match (i == 0, last) {
+            (true, true) => &first,
+            (true, false) => &first_earlier,
+            (false, true) => &extras,
+            (false, false) => &earlier,
+        };
         finish_prompt(&render(body, &vars), &targets, extras)
     };
     let mut steps = match flow.mode {
         Mode::Combined => {
             let text = if prompts.len() == 1 {
-                render_one(&prompts[0].1, true)
+                render_one(&prompts[0].1, 0)
             } else {
                 let parts: Vec<String> = prompts
                     .iter()
@@ -637,7 +667,7 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
                         )
                     })
                     .collect();
-                finish_prompt(&parts.join("\n\n"), &targets, &extras)
+                finish_prompt(&parts.join("\n\n"), &targets, &first)
             };
             let label = prompts
                 .iter()
@@ -658,15 +688,15 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
             .map(|(i, (name, body))| Step {
                 label: name.clone(),
                 request: AgentRequest {
-                    prompt: render_one(body, i + 1 == prompts.len()),
+                    prompt: render_one(body, i),
                     ..base.clone()
                 },
             })
             .collect(),
     };
 
-    if let (Some(inherited), Some(first)) = (&opts.continues, steps.first_mut()) {
-        continue_in(&mut first.request, inherited.clone());
+    if let (Some(c), Some(first)) = (&opts.continues, steps.first_mut()) {
+        continue_in(&mut first.request, c.system.clone());
     }
     // A conversation the caller picked (a person's own, in `auto handover
     // --source`), whose system text auto can't know: Claude Code keeps the
@@ -715,6 +745,10 @@ pub fn plan(ws: &Workspace, cat: &Catalog, flow: &Flow, opts: &RunOptions) -> Re
         commands_unchecked,
         skill_dirs,
         live_notes: flow.live_notes != Some(false),
+        notes_told: opts
+            .continues
+            .as_ref()
+            .is_some_and(|c| c.said.contains(crate::exec::LIVE_NOTES_EXPLAINED.trim())),
     })
 }
 
@@ -825,6 +859,19 @@ fn own_model(brand: &str, configured: Option<&str>) -> String {
     match configured {
         Some(m) => format!("\"{m}\" from brands.{brand}.model"),
         None => "its default model".into(),
+    }
+}
+
+/// What the first step of a link that continues a conversation is told
+/// besides its task (`extras` for any other step).
+fn continued<'a>(extras: &Extras<'a>, opts: &'a RunOptions) -> Extras<'a> {
+    match &opts.continues {
+        Some(c) => Extras {
+            said: Some(c.said.as_str()),
+            findings: opts.kat_update.as_deref().or(extras.findings),
+            ..extras.clone()
+        },
+        None => extras.clone(),
     }
 }
 

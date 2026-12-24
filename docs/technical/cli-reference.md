@@ -9,7 +9,7 @@ Run `auto --help` or `auto <command> --help` for the same information in your te
 | `auto ui` | The interactive UI (also `auto --ui`). |
 | `auto <flow> [options]` | Run a flow. `auto run <flow>` does the same when a flow name clashes with a command. |
 | `auto list [flows\|prompts\|skills] [--json]` | List what you have (also `auto --list`); `--json` for agents and scripts. |
-| `auto guide` | Print the guide for AI agents ([agent_start_here.md](../../agent_start_here.md)). |
+| `auto guide` | Print the guide for AI agents ([agent_start_here.md](../../agent_start_here.md)), with its links to the docs pointing at this version's files on GitHub. |
 | `auto show <flow> [--json]` | A flow's prompts, skills, targets and agent — with ✓/✗ for missing pieces; `--json` includes the prompt and skill texts. |
 | `auto create "<description>"` | Your agent drafts a flow; you approve it. `--name`, `--brand`, `--yes`, `--to DIR` (save into `DIR/flows`, `DIR/prompts`, `DIR/skills` instead of the auto home). Without a terminal it needs `--yes`, and refuses before the agent drafts anything (so nothing is paid). |
 | `auto new <name> [--to DIR]` | Blank flow + prompt to fill in by hand, in the auto home or in `DIR`. |

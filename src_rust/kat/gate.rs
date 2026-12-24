@@ -177,7 +177,9 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
     let mut notes = packet.cap();
 
     let mut claims = Vec::new();
-    let mut hypotheses = packet.hypotheses.clone();
+    // Demoted claims go first, in their order: they were the producer's
+    // claims, so they outlast its own guesses when the packet is trimmed.
+    let mut demoted = Vec::new();
     for c in &packet.claims {
         let mut kept = Vec::new();
         let mut why_not = Vec::new();
@@ -197,7 +199,7 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
                 "demoted to a hypothesis: \"{}\" ({why})",
                 cut(&c.claim, 80)
             ));
-            hypotheses.push(Hypothesis::new(&c.claim, None));
+            demoted.push(Hypothesis::new(&c.claim, None));
         } else {
             for w in why_not {
                 notes.push(format!(
@@ -211,6 +213,10 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
             });
         }
     }
+    let hypotheses: Vec<Hypothesis> = demoted
+        .into_iter()
+        .chain(packet.hypotheses.iter().cloned())
+        .collect();
     // Places to look that aren't in the allowed folders become questions
     // (never a reason to refuse the packet).
     let mut open_questions = packet.open_questions.clone();

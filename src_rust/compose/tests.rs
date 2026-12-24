@@ -66,6 +66,99 @@ fn large_files_are_named_with_their_size() {
 }
 
 #[test]
+fn large_files_leave_out_binaries_ignored_files_and_non_targets() {
+    let dir = std::env::temp_dir().join(format!("auto-large-skip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["assets", "logs", "out", "src"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let big = vec![b'x'; 40 * 1024];
+    for f in [
+        "assets/demo.gif",
+        "assets/App.ICNS",
+        "logs/run.log",
+        "out/trace.jsonl",
+        "src/big.rs",
+    ] {
+        std::fs::write(dir.join(f), &big).unwrap();
+    }
+    std::fs::write(dir.join("src/small.rs"), "fn main() {}").unwrap();
+    std::fs::write(dir.join(".gitignore"), "out/\n").unwrap();
+    let git = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["init", "-q"])
+        .status();
+    let names = |found: Vec<(String, u64)>| found.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    let all = names(large_files(&dir, std::slice::from_ref(&dir)));
+    if git.is_ok_and(|s| s.success()) {
+        assert_eq!(all, ["logs/run.log", "src/big.rs"]);
+    } else {
+        assert_eq!(all, ["logs/run.log", "out/trace.jsonl", "src/big.rs"]);
+    }
+    // Files as targets: only those of them that are large.
+    let targets = [
+        dir.join("src/big.rs"),
+        dir.join("src/small.rs"),
+        dir.join("assets/demo.gif"),
+    ];
+    assert_eq!(names(large_files_once(&dir, &targets)), ["src/big.rs"]);
+    // A folder target: the folder is scanned as before.
+    assert_eq!(
+        names(large_files_once(&dir, &[dir.join("src")])).len(),
+        all.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_continuing_step_is_not_told_twice_what_the_conversation_holds() {
+    let large = vec![("logs/run.log".to_string(), 40 * 1024)];
+    let extras = Extras {
+        large: &large,
+        commands: Some(vec!["cargo test*".into()]),
+        ..Extras::default()
+    };
+    let first = finish_prompt("Look", &[], &extras);
+    assert!(first.contains("# Large files") && first.contains("# Shell commands"));
+    assert!(first.contains("don't add that line"));
+    let next = Extras {
+        said: Some(&first),
+        ..extras.clone()
+    };
+    let text = finish_prompt("Fix", &[], &next);
+    assert!(
+        !text.contains("# Large files") && !text.contains("# Shell commands"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The large-file list and the shell-command rules from your previous task in this conversation still apply."),
+        "{text}"
+    );
+    assert!(!text.contains("don't add that line"), "{text}");
+    assert!(
+        text.contains("As before: if you could not complete this task"),
+        "{text}"
+    );
+    // Anything that differs (other allowed commands) is sent in full.
+    let other = Extras {
+        commands: Some(vec!["npm test".into()]),
+        ..next.clone()
+    };
+    let text = finish_prompt("Fix", &[], &other);
+    assert!(
+        text.contains("# Shell commands") && text.contains("- `npm test`"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "The large-file list from your previous task in this conversation still applies."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn large_files_are_looked_for_once_per_run() {
     let dir = std::env::temp_dir().join(format!("auto-large-once-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

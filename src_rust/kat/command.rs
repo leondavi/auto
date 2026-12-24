@@ -84,10 +84,30 @@ pub fn show(file: &Path, json: bool) -> Result<()> {
         return Ok(());
     }
     print_admitted(&admitted, &verdicts);
-    let moved = fresh::code_moved(&admitted);
     println!("\n{}", term::muted("What the next link receives:"));
-    println!("{}", render::delivered(&admitted, &verdicts, Some(moved)));
+    println!("{}", next_link_text(file, &admitted, &verdicts));
     Ok(())
+}
+
+/// Exactly what the next link gets from a saved packet: within the budget,
+/// and pointing at the whole packet when this one was trimmed.
+pub(crate) fn next_link_text(
+    file: &Path,
+    admitted: &Admitted,
+    verdicts: &[Vec<Verdict>],
+) -> String {
+    let moved = fresh::code_moved(admitted);
+    let whole = file.with_file_name(crate::chain::WHOLE_KAT_FILE);
+    let whole = (admitted.verdict == "trimmed" && whole.is_file()).then(|| fs_display(&whole));
+    render::delivered_within(admitted, verdicts, Some(moved), whole.as_deref(), None)
+}
+
+/// A path as the delivered section names it: absolute, as in a run.
+fn fs_display(p: &Path) -> String {
+    std::path::absolute(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .display()
+        .to_string()
 }
 
 /// The gate's verdict, one line per piece of evidence.

@@ -47,6 +47,10 @@ pub(super) struct Extras<'a> {
     /// doesn't know a file is large reads it whole (a 140 KB log fills its
     /// context and the prompt cache).
     pub(super) large: &'a [(String, u64)],
+    /// The first step of a link that continues a conversation: what auto
+    /// already told the agent there. A section found in it word for word
+    /// is replaced by one line saying it still applies.
+    pub(super) said: Option<&'a str>,
 }
 
 /// The shell commands to list in the prompt: under `edits`, a CLI that
@@ -78,7 +82,11 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         findings,
         produce,
         large,
+        said,
     } = extras;
+    // Already in the conversation, word for word: not sent again.
+    let told = |block: &str| said.is_some_and(|s| s.contains(block.trim()));
+    let mut still_apply: Vec<&str> = Vec::new();
     let mut text = rendered.trim_end().to_string();
     let mentions_all = targets
         .iter()
@@ -96,12 +104,17 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         }
     }
     if !large.is_empty() {
-        text.push_str(
+        let mut block = String::from(
             "\n\n# Large files\n\nThese files are large: search them, or read only the lines you need, \
              rather than reading them whole.\n",
         );
         for (path, bytes) in large.iter() {
-            text.push_str(&format!("- {path} ({})\n", human_size(*bytes)));
+            block.push_str(&format!("- {path} ({})\n", human_size(*bytes)));
+        }
+        if told(&block) {
+            still_apply.push("large-file list");
+        } else {
+            text.push_str(&block);
         }
     }
     if !read_only.is_empty() {
@@ -114,26 +127,12 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         }
     }
     if let Some(allowed) = commands {
-        text.push_str(
-            "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
-             isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
-             tools, not `cat`, `grep` or `find`, and don't read a large file (a log, a data file) whole: search \
-             it, or read only the lines you need. Run one plain command per call: a command with `|`, `;`, \
-             `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
-             to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
-             commands such as `ls` or `wc` usually work.",
-        );
-        if allowed.is_empty() {
-            text.push_str(" No other commands are allowed.\n");
+        let block = shell_block(allowed, large.is_empty());
+        if told(&block) {
+            still_apply.push("shell-command rules");
         } else {
-            text.push_str(" Besides those, you may run commands matching (`*` = anything):\n");
-            for a in allowed {
-                text.push_str(&format!("- `{a}`\n"));
-            }
+            text.push_str(&block);
         }
-        text.push_str(
-            "If the task needs another command, don't work around the refusal: say which command, and why, in your reply.\n",
-        );
     }
     // KAT: what the previous chain link found (data, already fenced).
     if let Some(found) = findings.filter(|f| !f.trim().is_empty()) {
@@ -151,17 +150,68 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         text.push_str(&format!("\n\n{}", how.trim_end()));
         text.push('\n');
     }
+    if !still_apply.is_empty() {
+        let (what, verb) = match still_apply.as_slice() {
+            [one] => (one.to_string(), "applies"),
+            many => (many.join(" and the "), "apply"),
+        };
+        text.push_str(&format!(
+            "\n\nThe {what} from your previous task in this conversation still {verb}.\n"
+        ));
+    }
     // Give the agent a way to fail the step honestly instead of reporting
     // success with nothing done.
     // Work that is done but couldn't be tested by the agent is not a
     // failure: checking the result is the flow's `check`, and a headless
     // run often refuses the agent's own test command.
-    text.push_str(&format!(
+    let failed = format!(
         "\n\nIf you could not complete the task (missing input, impossible request, a required step failed), \
          end your reply with a final line `{} <short reason>` so the run is reported as failed. \
          If you did the work but could not test it yourself (for example, a command was refused), \
          don't add that line: say in your reply what you could not test.\n",
         crate::exec::FAILED_MARKER
-    ));
+    );
+    if told(&failed) {
+        text.push_str(&format!(
+            "\n\nAs before: if you could not complete this task, end your reply with a final line `{} <short reason>`.\n",
+            crate::exec::FAILED_MARKER
+        ));
+    } else {
+        text.push_str(&failed);
+    }
+    text
+}
+
+/// The shell-command rules (`no_large_list`: no large-files section says
+/// how to read a large file).
+fn shell_block(allowed: &[String], no_large_list: bool) -> String {
+    let mut text = String::from(
+        "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
+         isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
+         tools, not `cat`, `grep` or `find`",
+    );
+    // A large-files section already says how to read those.
+    if no_large_list {
+        text.push_str(
+            ", and don't read a large file (a log, a data file) whole: search it, or read only the lines you need",
+        );
+    }
+    text.push_str(
+        ". Run one plain command per call: a command with `|`, `;`, \
+         `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
+         to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
+         commands such as `ls` or `wc` usually work.",
+    );
+    if allowed.is_empty() {
+        text.push_str(" No other commands are allowed.\n");
+    } else {
+        text.push_str(" Besides those, you may run commands matching (`*` = anything):\n");
+        for a in allowed {
+            text.push_str(&format!("- `{a}`\n"));
+        }
+    }
+    text.push_str(
+        "If the task needs another command, don't work around the refusal: say which command, and why, in your reply.\n",
+    );
     text
 }

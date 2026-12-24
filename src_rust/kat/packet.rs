@@ -270,8 +270,8 @@ impl Packet {
             }
             for e in &mut c.evidence {
                 e.path = cut(&e.path, PATH);
-                e.exact = e.exact.as_deref().map(|q| cut_plain(q, QUOTE));
-                e.absent = e.absent.as_deref().map(|q| cut_plain(q, QUOTE));
+                e.exact = e.exact.as_deref().map(|q| cut_quote(q, QUOTE));
+                e.absent = e.absent.as_deref().map(|q| cut_quote(q, QUOTE));
                 e.prefix = e.prefix.as_deref().map(|q| cut_start(q, CONTEXT));
                 e.suffix = e.suffix.as_deref().map(|q| cut_plain(q, CONTEXT));
                 e.shows = e.shows.as_deref().map(|s| cut(s, TEXT));
@@ -299,4 +299,17 @@ impl Packet {
 /// Shorten without an ellipsis (a quote must stay verbatim).
 fn cut_plain(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// A quote shortened to `n` characters at a space when it has one: a quote
+/// ending inside a word doesn't match (the check wants whole words).
+fn cut_quote(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let cut = cut_plain(s, n + 1);
+    match cut.rfind(char::is_whitespace) {
+        Some(i) if i > 0 => cut[..i].trim_end().to_string(),
+        _ => cut_plain(s, n),
+    }
 }
