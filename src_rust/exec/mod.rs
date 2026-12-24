@@ -421,8 +421,25 @@ fn units(
     batch: usize,
     check: Option<&str>,
 ) -> Result<Vec<Vec<String>>> {
+    let (list, warnings) = split_units(cat, flow, base, each, batch, check)?;
+    for w in &warnings {
+        term::warn(w);
+    }
+    Ok(list)
+}
+
+/// [`units`] without printing: the units (never empty) and the warnings
+/// resolving the targets gave (`--dry-run` shows the first unit's plan).
+pub fn split_units(
+    cat: &Catalog,
+    flow: &Flow,
+    base: &RunOptions,
+    each: bool,
+    batch: usize,
+    check: Option<&str>,
+) -> Result<(Vec<Vec<String>>, Vec<String>)> {
     if !each {
-        return Ok(vec![base.paths.clone()]);
+        return Ok((vec![base.paths.clone()], Vec::new()));
     }
     if batch > 1 {
         if let Some(why) = batch_refusal(cat, flow)? {
@@ -443,14 +460,12 @@ fn units(
     };
     let mut warnings = Vec::new();
     let targets = compose::resolve_targets(&cwd, patterns, &mut warnings)?;
-    for w in &warnings {
-        term::warn(w);
-    }
     if targets.is_empty() {
         bail!("--each needs targets: pass --path (globs work) or give the flow default files");
     }
     let names: Vec<String> = targets.iter().map(|t| t.display().to_string()).collect();
-    Ok(names.chunks(batch.max(1)).map(<[String]>::to_vec).collect())
+    let list = names.chunks(batch.max(1)).map(<[String]>::to_vec).collect();
+    Ok((list, warnings))
 }
 
 /// Why `flow` can't give each agent several files (`--batch`), if it

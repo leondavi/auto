@@ -469,7 +469,7 @@ fn report_added(added: &Added, json_out: bool) -> Result<()> {
     let (r, note, how) = (&added.run, &added.note, &added.delivery);
     if json_out {
         let v = json!({ "kind": "note", "run": r.id, "note": note, "delivery": how });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
         return Ok(());
     }
     term::success(&format!(
@@ -544,10 +544,7 @@ fn list(r: &RunRecord, store: &Store, json_out: bool) -> Result<()> {
         None => (r.live_notes.clone(), Vec::new()),
     };
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({ "kind": "notes", "run": r.id, "notes": notes }))?
-        );
+        crate::term::json(&json!({ "kind": "notes", "run": r.id, "notes": notes }))?;
         return Ok(());
     }
     if notes.is_empty() {

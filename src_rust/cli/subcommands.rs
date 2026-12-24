@@ -221,12 +221,14 @@ pub enum HandoverCmd {
     /// Start a long job detached from your session, so it survives the
     /// handover. Prints the block for the brief.
     Detach {
+        /// A short name for the job (the brief and its log file use it).
         #[arg(long)]
         name: String,
         /// Log file (default .auto/logs/NAME.log).
         #[arg(long)]
         log: Option<String>,
-        #[arg(last = true, required = true)]
+        /// The command to start, after `--` (e.g. `-- python train.py`).
+        #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<String>,
     },
 }

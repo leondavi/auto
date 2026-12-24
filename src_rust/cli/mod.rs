@@ -88,6 +88,9 @@ pub enum Command {
         /// Save discovered binary paths and pick an installed default brand if needed.
         #[arg(long)]
         apply: bool,
+        /// Print what was found as JSON (`kind: "scan"`).
+        #[arg(long)]
+        json: bool,
     },
     /// Open the interactive UI to browse flows and edit settings.
     Ui,
@@ -256,6 +259,12 @@ pub enum Command {
         /// Only runs with this status.
         #[arg(long, value_enum, value_name = "STATUS")]
         status: Option<RunStatus>,
+        /// Only runs labelled with this tag (`--tag` when they ran).
+        #[arg(long, value_name = "NAME")]
+        tag: Option<String>,
+        /// Only runs of this flow (or chain).
+        #[arg(long, value_name = "NAME")]
+        flow: Option<String>,
         /// At most this many runs (default 20; 0 = all).
         #[arg(long, value_name = "N", default_value_t = 20)]
         limit: usize,
@@ -349,6 +358,14 @@ pub enum Command {
         /// Keep the per-agent results here (default: ./auto-compare/<flow>-<time>).
         #[arg(long, value_name = "DIR")]
         keep: Option<PathBuf>,
+        /// Stop starting agent steps once the comparison (every agent and
+        /// the judge) has spent this many US dollars; default: the flow's
+        /// `max_cost`. Without a terminal the run stops at the cap.
+        #[arg(long, value_name = "USD", value_parser = parse_usd)]
+        max_cost: Option<f64>,
+        /// Print each agent's plan (prompt and command) and run nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// Label this run (repeatable, or comma-separated).
         #[arg(long = "tag", value_name = "NAME", value_delimiter = ',', value_parser = parse_tag)]
         tags: Vec<String>,
@@ -501,6 +518,7 @@ impl Cli {
             | Command::Takeover { json, .. }
             | Command::Note { json, .. }
             | Command::Compare { json, .. }
+            | Command::Scan { json, .. }
             | Command::Runs { json, .. } => *json,
             Command::Run { args, .. } => args.json,
             Command::Resume { overrides, .. } => overrides.json,

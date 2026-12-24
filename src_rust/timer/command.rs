@@ -62,7 +62,7 @@ pub fn list(ws: &Workspace, o: ListOpts) -> Result<()> {
             "timers": timers,
             "flushes": flushes,
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
         return Ok(());
     }
     if timers.is_empty() {
@@ -156,7 +156,7 @@ pub fn status(
             "slots": super::slots(&ws.home),
             "timers": summaries,
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
         return Ok(());
     }
     if summaries.is_empty() {
@@ -232,7 +232,7 @@ fn status_line(s: &super::Summary) -> String {
 pub fn show(ws: &Workspace, id: &str, json_out: bool) -> Result<()> {
     let t = super::find(&ws.home, id)?;
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&t)?);
+        term::json(&t)?;
         return Ok(());
     }
     print_timer(&t);
@@ -363,7 +363,7 @@ pub fn wait(
             "new_runs": new_runs,
             "seen": t.runs.len(),
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
     } else {
         term::kv("timer", &t.id);
         term::kv("state", &t.state_line());
@@ -467,10 +467,7 @@ pub fn stop(ws: &Workspace, id: &str, now: bool, json_out: bool) -> Result<()> {
     if !t.active() {
         let e = t.end.as_ref().map(|e| e.reason.label()).unwrap_or("ended");
         if json_out {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&t.summary(history::now_ms()))?
-            );
+            crate::term::json(&t.summary(history::now_ms()))?;
         } else {
             term::dim(&format!("timer {} already ended ({e})", t.id));
         }
@@ -484,10 +481,7 @@ pub fn stop(ws: &Workspace, id: &str, now: bool, json_out: bool) -> Result<()> {
     })?;
     let after = stop_with(&ws.home, &t, now, by, EndReason::Stopped, None, true)?;
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&after.summary(history::now_ms()))?
-        );
+        crate::term::json(&after.summary(history::now_ms()))?;
     } else if after.active() {
         term::success(&format!(
             "timer {} stops after its current run{}",
@@ -612,10 +606,7 @@ pub fn hold(ws: &Workspace, id: &str, hold: Hold, json_out: bool) -> Result<()> 
     };
     let after = hold_with(&ws.home, &t, hold, by, true)?;
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&after.summary(history::now_ms()))?
-        );
+        crate::term::json(&after.summary(history::now_ms()))?;
         return Ok(());
     }
     match (hold, after.status) {
@@ -725,10 +716,7 @@ pub fn flush(ws: &Workspace, all: bool, now: bool, json_out: bool) -> Result<()>
     let ids: Vec<String> = active.iter().map(|t| t.id.clone()).collect();
     let (f, after) = flush_with(&ws.home, &ids, scope, now, By::Terminal, true)?;
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({ "kind": "flush", "flush": f, "timers": after }))?
-        );
+        crate::term::json(&json!({ "kind": "flush", "flush": f, "timers": after }))?;
     } else {
         let still = after.iter().filter(|t| t.active()).count();
         term::success(&format!(

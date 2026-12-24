@@ -280,7 +280,7 @@ fn create_without_a_terminal_refuses_before_the_agent_drafts() {
 #[test]
 fn runs_lists_the_history() {
     let f = Fixture::new("runs");
-    let out = f.auto(&["fix", "-p", "a.md", "--json"]);
+    let out = f.auto(&["fix", "-p", "a.md", "--json", "--tag", "nightly"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let ok_id = json(&out)["id"].as_str().unwrap().to_string();
     let out = f.auto(&["picky", "-p", "b.md", "--json"]);
@@ -305,6 +305,16 @@ fn runs_lists_the_history() {
     assert_eq!(v["runs"][0]["id"], ok_id.as_str());
     let out = f.auto(&["runs", "--json", "--limit", "1"]);
     assert_eq!(json(&out)["runs"].as_array().unwrap().len(), 1);
+    // By tag, by flow.
+    let only = |args: &[&str]| -> Vec<String> {
+        let v = json(&f.auto(&[&["runs", "--json"], args].concat()));
+        let runs = v["runs"].as_array().unwrap().iter();
+        runs.map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(only(&["--tag", "nightly"]), [ok_id.as_str()]);
+    assert_eq!(only(&["--flow", "picky"]), [bad_id.as_str()]);
+    assert!(only(&["--flow", "picky", "--tag", "nightly"]).is_empty());
     // The resume hint points at it.
     let out = f.auto(&["resume", "zzz"]);
     assert!(stderr(&out).contains("auto runs"), "{}", stderr(&out));
@@ -393,6 +403,18 @@ fn json_kinds_and_parseable_outputs() {
     assert_eq!(v["verdict"], "refused");
     let out = f.auto(&["show", "fix", "--json"]);
     assert_eq!(json(&out)["command"], "auto fix --path <file>");
+    let out = f.auto(&["scan", "--json"]);
+    let v = json(&out);
+    assert_eq!(v["kind"], "scan");
+    let fake = v["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "fake");
+    assert_eq!(
+        fake.map(|a| (a["found"].clone(), a["default"].clone())),
+        Some((true.into(), true.into()))
+    );
 }
 
 #[test]
@@ -422,4 +444,98 @@ fn a_home_that_does_not_exist_is_warned_about() {
     assert!(out.status.success());
     assert!(stderr(&out).contains("does not exist"), "{}", stderr(&out));
     assert!(!Path::new(&missing).exists());
+}
+
+#[test]
+fn a_dry_run_splits_and_refuses_like_the_run() {
+    let f = Fixture::new("dry-units");
+    // --each: as many runs as files, the first one's own prompt and check.
+    let out = f.auto(&["fix", "-p", "*.md", "--each", "--dry-run", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // Compact for a program reading a pipe.
+    assert_eq!(stdout(&out).trim_end().lines().count(), 1);
+    let v = json(&out);
+    assert_eq!(v["units"], 3);
+    assert_eq!(v["targets"].as_array().unwrap().len(), 1);
+    assert!(v["checks"][0].as_str().unwrap().ends_with("a.md'"), "{v}");
+    let prompt = v["steps"][0]["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("a.md") && !prompt.contains("b.md"),
+        "{prompt}"
+    );
+    let out = f.auto(&["fix", "-p", "*.md", "--each", "--dry-run"]);
+    assert!(
+        stdout(&out).contains("3 runs one per file (--each)"),
+        "{}",
+        stdout(&out)
+    );
+    // --batch on a flow whose prompt names one file: refused, as the run is.
+    let out = f.auto(&["fix", "-p", "*.md", "--batch", "2", "--dry-run"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--batch gives each agent several files"),
+        "{}",
+        stderr(&out)
+    );
+    // Several files for a prompt that names one, without --each: warned.
+    let out = f.auto(&["fix", "-p", "*.md", "--dry-run", "--json"]);
+    let v = json(&out);
+    assert_eq!(v["units"], 1);
+    assert!(v["batch"].is_null());
+    let warned = |w: &serde_json::Value| w.as_str().unwrap().contains("add --each");
+    assert!(v["warnings"].as_array().unwrap().iter().any(warned), "{v}");
+    assert_eq!((f.prompts(), f.records()), (0, 0));
+    // The real run warns too.
+    let out = f.auto(&["fix", "-p", "*.md"]);
+    assert!(stderr(&out).contains("add --each"), "{}", stderr(&out));
+}
+
+#[test]
+fn compare_has_a_dry_run_and_a_cost_cap() {
+    let f = Fixture::new("compare-cap");
+    let agent = f.root.join("agent.sh");
+    fs::write(
+        f.root.join("home/auto.config.json"),
+        format!(
+            r#"{{"default_brand":"fake","include_user_home":false,"custom_brands":[{{"id":"fake","binary":"{0}","args":[]}},{{"id":"fake2","binary":"{0}","args":[]}}]}}"#,
+            agent.display()
+        ),
+    )
+    .unwrap();
+    let out = f.auto(&[
+        "compare",
+        "fix",
+        "-b",
+        "fake,fake2",
+        "-p",
+        "a.md",
+        "--dry-run",
+        "--json",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v = json(&out);
+    assert_eq!(v["kind"], "compare_dry_run");
+    assert_eq!(v["plans"].as_array().unwrap().len(), 2);
+    assert_eq!(v["plans"][1]["brand"], "fake2");
+    assert_eq!((f.prompts(), f.records()), (0, 0));
+    assert!(!f.root.join("work/auto-compare").exists());
+    // A real comparison counts its cost against the cap (these agents
+    // report none, which auto says rather than pretend).
+    let out = f.auto(&[
+        "compare",
+        "fix",
+        "-b",
+        "fake,fake2",
+        "-p",
+        "a.md",
+        "--max-cost",
+        "1",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("--max-cost can't count"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(f.prompts(), 2);
 }

@@ -77,10 +77,7 @@ pub fn show(file: &Path, json: bool) -> Result<()> {
             .iter()
             .map(|v| v.iter().map(Verdict::label).collect())
             .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({"packet": admitted, "freshness": fresh}))?
-        );
+        crate::term::json(&json!({"packet": admitted, "freshness": fresh}))?;
         return Ok(());
     }
     print_admitted(&admitted, &verdicts);

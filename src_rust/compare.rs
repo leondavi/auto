@@ -39,6 +39,13 @@ pub struct CompareOptions {
     pub judge: Option<String>,
     pub timeout: Option<Duration>,
     pub keep: Option<PathBuf>,
+    /// `--max-cost` (else the flow's `max_cost`): the cap of the whole
+    /// comparison, every agent and the judge.
+    pub max_cost: Option<f64>,
+    /// `--dry-run`: each agent's plan, nothing run.
+    pub dry_run: bool,
+    /// The cap's budget, shared by every agent (set by the handler).
+    pub budget: Option<std::sync::Arc<exec::budget::Budget>>,
 }
 
 /// One agent's result.
@@ -184,12 +191,84 @@ pub fn compare(
         judge_usage: Usage::default(),
     };
     if let Some(judge) = &opts.judge {
-        if let Err(e) = judge_results(ws, cat, flow, judge, &mut cmp, opts.timeout) {
-            term::warn(&format!("judging failed: {e:#}"));
+        let budget = opts.budget.as_ref();
+        if budget.is_some_and(|b| b.stopped() || b.remaining() <= 0.0) {
+            term::warn("the cost cap is reached: the results are not judged");
+        } else {
+            if let Err(e) = judge_results(ws, cat, flow, judge, &mut cmp, opts.timeout) {
+                term::warn(&format!("judging failed: {e:#}"));
+            }
+            if let Some(b) = budget.filter(|_| !cmp.judge_usage.is_empty()) {
+                b.add(&cmp.judge_usage, judge);
+            }
         }
     }
     cmp.best = best(&cmp.entries);
     Ok(cmp)
+}
+
+/// `auto compare --dry-run`: each agent's plan (its prompt and command)
+/// for the flow's targets, nothing run or copied. A real comparison gives
+/// each agent its own copy of the targets.
+pub fn dry_run(
+    ws: &Workspace,
+    cat: &Catalog,
+    flow: &Flow,
+    opts: &CompareOptions,
+    json: bool,
+) -> Result<()> {
+    if flow.is_chain() {
+        bail!("compare runs one flow on several agents; {} is a chain — compare its flows one at a time", flow.name);
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for b in &opts.brands {
+        let brand = brands::find(&ws.config, b).with_context(|| format!("unknown brand '{b}'"))?;
+        if !ids.iter().any(|i| i == brand.id()) {
+            ids.push(brand.id().to_string());
+        }
+    }
+    let checks = exec::checks_of(flow.check.as_deref(), opts.check.as_deref());
+    let mut plans = Vec::new();
+    for id in &ids {
+        let base = RunOptions {
+            paths: opts.paths.clone(),
+            vars: opts.vars.clone(),
+            brand: Some(id.clone()),
+            ..RunOptions::default()
+        };
+        let plan = compose::plan(ws, cat, flow, &base)
+            .map_err(|e| crate::actions::explain_missing(e, &opts.paths))?;
+        plans.push(plan);
+    }
+    let cap = opts.max_cost.or(flow.max_cost);
+    if json {
+        let plans = plans
+            .iter()
+            .map(|p| exec::dry_run_json(ws, p, &checks))
+            .collect::<Result<Vec<_>>>()?;
+        return term::json(&serde_json::json!({
+            "kind": "compare_dry_run",
+            "flow": flow.name,
+            "brands": ids,
+            "judge": opts.judge,
+            "max_cost": cap,
+            "plans": plans,
+        }));
+    }
+    term::dim(&format!(
+        "dry run: each agent would work on its own copy of the targets (under ./{OUTPUT_DIR}/){}{}",
+        opts.judge
+            .as_ref()
+            .map(|j| format!(", then {j} judges the results"))
+            .unwrap_or_default(),
+        cap.map(|c| format!(", all within ${c:.2}"))
+            .unwrap_or_default(),
+    ));
+    for plan in &plans {
+        println!();
+        exec::dry_run(ws, plan)?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -219,6 +298,7 @@ fn run_one(
         no_fallback: true,
         timeout: opts.timeout,
         check: opts.check.clone(),
+        budget: opts.budget.clone(),
         ..ExecOptions::default()
     };
     let (ok, duration_ms, usage, output, error, check_ok) =

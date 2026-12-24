@@ -298,10 +298,7 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
     if a.json {
         // Its summary (the shape `status` and `wait` print), not the whole
         // record: an agent re-reads this on every later turn.
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&started.summary(history::now_ms()))?
-        );
+        term::json(&started.summary(history::now_ms()))?;
     } else {
         term::success(&format!(
             "timer {} started: {}",
@@ -334,7 +331,7 @@ fn print_dry_run(
             "needs_person": p.needs_person,
             "preview": p.lines, "warnings": p.warnings,
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        term::json(&v)?;
     } else {
         preview::print(p);
         term::dim("dry run: no timer was started");

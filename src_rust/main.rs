@@ -222,6 +222,10 @@ fn dispatch(mut cli: Cli) -> Result<()> {
         term::warn(&format!(
             "{err:#} — using defaults until it is fixed or reset"
         ));
+    } else if let Ok(text) = std::fs::read_to_string(ws.config_path()) {
+        for w in config::key_warnings(&text) {
+            term::warn(&w);
+        }
     }
     // The personal home (~/.auto, with starter flows) is created only by
     // commands a person uses to get going; read-only and agent-facing
@@ -243,7 +247,7 @@ fn dispatch(mut cli: Cli) -> Result<()> {
     }
 
     if cli.scan {
-        return commands::scan(&mut ws, false);
+        return commands::scan(&mut ws, false, false);
     }
     if cli.list {
         commands::list(&ws, ListWhat::All);
@@ -432,10 +436,19 @@ fn dispatch(mut cli: Cli) -> Result<()> {
         Some(Command::Runs {
             here,
             status,
+            tag,
+            flow,
             limit,
             json,
-        }) => runs::list(&ws, here, status, limit, json),
-        Some(Command::Scan { apply }) => commands::scan(&mut ws, apply),
+        }) => runs::list(
+            &ws,
+            here,
+            status,
+            (tag.as_deref(), flow.as_deref()),
+            limit,
+            json,
+        ),
+        Some(Command::Scan { apply, json }) => commands::scan(&mut ws, apply, json),
         Some(Command::Ui) => open_ui(ws),
         Some(Command::Config { action }) => commands::config(&mut ws, action),
         Some(Command::Init) => commands::init(&ws),
@@ -506,6 +519,8 @@ fn dispatch(mut cli: Cli) -> Result<()> {
             judge,
             timeout,
             keep,
+            max_cost,
+            dry_run,
             tags,
             json,
             report,
@@ -519,6 +534,9 @@ fn dispatch(mut cli: Cli) -> Result<()> {
                 judge,
                 timeout: timeout.map(std::time::Duration::from_secs),
                 keep,
+                max_cost,
+                dry_run,
+                budget: None,
             };
             actions::compare(
                 &ws,

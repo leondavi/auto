@@ -150,11 +150,22 @@ pub fn confirm(question: &str, flag: &str) -> anyhow::Result<bool> {
 /// JSON document.
 static JSON_PRINTED: AtomicBool = AtomicBool::new(false);
 
-/// Print a command's JSON result on stdout (pretty, one document).
+/// Print a command's JSON result on stdout, one document: indented for a
+/// person at a terminal, compact for a program or an agent reading a pipe
+/// (the same keys either way, at about three quarters of the size).
 pub fn json(value: &impl serde::Serialize) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    println!("{}", json_text(value, std::io::stdout().is_terminal())?);
     JSON_PRINTED.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// `value` as JSON: indented when `pretty`, else on one line.
+pub fn json_text(value: &impl serde::Serialize, pretty: bool) -> serde_json::Result<String> {
+    if pretty {
+        serde_json::to_string_pretty(value)
+    } else {
+        serde_json::to_string(value)
+    }
 }
 
 /// Has this command already printed its JSON result?

@@ -31,7 +31,7 @@ Run these first. None of them starts an agent or costs money.
 auto --version                 # is auto installed? (else: see "Install" below)
 auto list --json               # flows, prompts, skills + the auto home and default agent
 auto show <flow> --json        # one flow in full: vars, files, prompt and skill texts, command, warnings
-auto --scan                    # which agent CLIs are installed
+auto scan --json               # which agent CLIs are installed (`agents[]`: `id`, `found`, `version`, `default`)
 ```
 
 `auto list --json` gives, per flow, its `name`, `description`, `command`, `vars` (`required`, `default`), default `files`, `prompts`, `skills`, `autonomy`, `tools` (`null`: every tool), `check` and `source` file. A chain (`"kind": "chain"`) also has `links`, and `requires_vars`: the variables its links need (its own `vars` is empty). Pick the flow whose `description` matches the request. If none does, compose one (sections 3 and 5).
@@ -58,10 +58,10 @@ auto <flow> --path notes.md --report out.json # report in a file (human output s
 | a hard time limit per agent step (seconds) | `--timeout 600` |
 | a spending cap | `--max-cost 2` (without a terminal, the run stops at the cap) |
 | a folder outside the work folder (logs, data) | `--dir ../logs`, or `--read-dir ../data` to forbid changes |
-| a label to find the run later | `--tag <name>` (the dashboard filters by it) |
+| a label to find the run later | `--tag <name>` (the dashboard filters by it; so does `auto runs --tag <name> --json`) |
 | a pass/fail condition afterwards | `--check "npm test"` (runs after the flow's own `check`: how a project adds its tests to a shared flow) |
 | read-only behaviour | `--autonomy plan` |
-| the exact prompts, as data | `--dry-run --json` (every step's whole `prompt`, `system` text, command and `checks`; for a chain, every link's) |
+| the exact prompts, as data | `--dry-run --json` (every step's whole `prompt`, `system` text, command and `checks`; for a chain, every link's; with `--each`/`--batch`, the first unit's, and `units` says how many runs there will be) |
 
 **Run steps with auto, even from inside an agent:** auto applies the flow's checks, retries and KAT, and records the run with its cost. Don't copy prompts out of `--dry-run` into your own subagents; if a step really must run there, take its prompt from `--dry-run --json` (`steps[].prompt`, plus `system`) and run its `checks` yourself.
 
@@ -140,7 +140,7 @@ Before you script around auto or ask for a new feature, map the need onto these 
 | **`auto resume <id> --recheck`** | Re-runs a broken link's checks without paying for its agent again, then continues. This is how a chain waits for a person. |
 | **a skill folder** | A home for shared helper scripts, reachable as `{{skill_dir:<skill>}}` in prompts and checks. |
 | **a timer** | The same flow again later or every N minutes, bounded and approved once, with no agent waiting in between. |
-| **run history** (`--tag`, the `<id>.json` files) | A record of every run, e.g. to count results per tag. |
+| **run history** (`--tag`, `auto runs --tag T --json`, the `<id>.json` files) | A record of every run, e.g. to count results per tag. |
 
 **Split only when it pays.** In auto's [benchmarks](docs/benchmarks/README.md), one agent alone was the cheapest way to do a job one agent can do: every split adds turns and cost. Split when the steps need different models, tools or permissions, when a person approves between them, when the evidence is expensive to find (KAT findings cut what the next agent read by about a third), or when the work crosses sessions, agents or hours. For a short follow-up link (investigate then fix), `"session": "continue"` continues the previous link's conversation instead of paying for a new agent.
 
@@ -185,7 +185,7 @@ If something you need is on that list or has no recipe, tell the user. Don't bui
 **Mistakes agents make** (don't):
 
 - Re-running a failed flow from scratch, or with another `--brand`/`--model` the user didn't choose, instead of `auto resume <id>` (add `--note` with what to do differently).
-- Writing a flow that changes files but has no `must_edit`, `outputs` or `check`, so a run that did nothing passes.
+- Writing a flow that changes files but has no `must_edit`, `outputs` or `check`, so a run that did nothing passes (`auto show` and `--dry-run` warn about it).
 - Inventing values: `{{basename}}`, `{{date}}`, `"autonomy": "read-only"`, a tool called `write`. A flow file that doesn't parse is skipped: `auto show <flow>` says why it can't be loaded, and `auto list --json` names each such file and why in `issues`. `--dry-run` warns about placeholders nothing fills. Run `auto list`, `auto show` and `--dry-run` before you call a flow ready.
 - Starting a timer without checking `slots` or showing the user the preview first.
 - Running `auto handover --to <brand>` before you wrote the brief: another agent then writes it from the repository, without your context. Write it yourself first (section 6).

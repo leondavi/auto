@@ -70,7 +70,12 @@ pub(super) fn shell_rules(
     (refuses && autonomy == Autonomy::Edits && !no_shell).then(|| allowed.to_vec())
 }
 
-/// Append the target list (unless the template already placed it), the
+/// The most targets a prompt lists by name; past that, the rest are in
+/// the file `AUTO_TARGETS_FILE` names (see `exec::env_for`).
+pub const PROMPT_TARGETS_MAX: usize = 50;
+
+/// Append the target list (unless the template already placed it, and at
+/// most [`PROMPT_TARGETS_MAX`] of it), the
 /// expected outputs, read-only folders, allowed commands and the optional
 /// user note.
 pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras) -> String {
@@ -93,8 +98,15 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         .all(|t| text.contains(&t.display().to_string()));
     if !targets.is_empty() && !mentions_all {
         text.push_str("\n\n# Target files\n\nApply this to:\n");
-        for t in targets {
+        for t in targets.iter().take(PROMPT_TARGETS_MAX) {
             text.push_str(&format!("- {}\n", t.display()));
+        }
+        if targets.len() > PROMPT_TARGETS_MAX {
+            text.push_str(&format!(
+                "- … and {} more: the whole list, one file per line, is in the file named by the \
+                 AUTO_TARGETS_FILE environment variable\n",
+                targets.len() - PROMPT_TARGETS_MAX
+            ));
         }
     }
     if !outputs.is_empty() {

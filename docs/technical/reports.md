@@ -1,6 +1,6 @@
 # Reports
 
-`--json`, `--report FILE` and the GitHub Action produce the same JSON:
+`--json`, `--report FILE` and the GitHub Action produce the same JSON (`--json` prints it indented at a terminal and on one line when its output goes to a pipe or a file, so an agent or a script reads less; the keys are the same):
 
 ```json
 {

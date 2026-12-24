@@ -143,9 +143,16 @@ fn drafting_prompt(
     name: Option<&str>,
     previous: Option<(&Proposal, &str)>,
 ) -> String {
+    // A proposal is one flow with its own prompts: the format's `chain`
+    // (combining saved flows) is for people and agents writing files.
+    let format: String = FORMAT
+        .lines()
+        .filter(|l| !l.starts_with("- `chain`"))
+        .map(|l| format!("{l}\n"))
+        .collect();
     let mut p = format!(
         "You are helping a user build an automation for the `auto` CLI, which runs saved agent \
-         flows with one short command.\n\n{FORMAT}\n\n## What exists already\n"
+         flows with one short command.\n\n{format}\n## What exists already\n"
     );
     let list = |items: Vec<(&str, &str)>| -> String {
         if items.is_empty() {
@@ -461,7 +468,7 @@ pub fn new_template_to(ws: &Workspace, name: &str, place: &Place) -> Result<Vec<
         bail!("a flow named '{name}' already exists");
     }
     let flow = format!(
-        "{{\n  \"auto\": \"flow/1\",\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": [],\n  \"tools\": [\"read\", \"edit\"]\n}}\n"
+        "{{\n  \"auto\": \"flow/1\",\n  \"description\": \"What {name} does, in one line\",\n  \"prompts\": [\"{name}\"],\n  \"skills\": [],\n  \"files\": [],\n  \"tools\": [\"read\", \"edit\"],\n  \"must_edit\": true\n}}\n"
     );
     let prompt = "---\ndescription: What this prompt asks for\n---\nDescribe the task for {{path}} here: what to change, what to keep,\nand how to report back.\n".to_string();
     let mut files = vec![
@@ -702,5 +709,15 @@ mod tests {
     #[test]
     fn rejects_replies_without_json() {
         assert!(parse_proposal("I could not do that.").is_err());
+    }
+
+    #[test]
+    fn the_drafting_agent_is_not_offered_a_chain_it_could_not_return() {
+        let (ws, _) = ws("nochain");
+        let prompt = drafting_prompt(&Catalog::load(&ws), "x", None, None);
+        assert!(!prompt.contains("`chain`"), "{prompt}");
+        assert!(prompt.contains("`must_edit`") && prompt.contains("## What exists already"));
+        // The taught skill keeps it: an agent writing files can make one.
+        assert!(FORMAT.contains("- `chain`"));
     }
 }

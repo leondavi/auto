@@ -20,6 +20,8 @@ auto compare polish_docs --brands claude,codex,gemini --path docs/guide.md --jud
 - **Each agent uses its own model.** The flow's `model` goes only to the flow's own agent; the others use their `brands.<id>.model`, or their default.
 - **`--check "npm test"`** runs the command in each copy — pass/fail per agent.
 - **`--judge <agent>`** asks an agent to score every result 1–10. Results are shown to the judge as anonymous "Candidate A, B, C" so it can't favour itself.
+- **`--max-cost 2`** caps the whole comparison, every agent and the judge together (default: the flow's `max_cost`). It counts what the agents report, so it can only count agents that report their cost (Claude Code); auto says which ones don't. If the cap is reached before judging, the results are not judged.
+- **`--dry-run`** prints each agent's prompt and command and runs nothing (`--json`: `kind: "compare_dry_run"` with one `plans[]` entry per agent, each like a flow's `--dry-run --json`).
 - **★** marks the best result: succeeded, passed its check, highest score, then cheapest, then fastest.
 
 Add `--json`, `--report file.json` or `--markdown summary.md` for machine-readable output, exactly like flow runs.

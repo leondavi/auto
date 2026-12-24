@@ -33,7 +33,7 @@ pub fn execute(
     if args.dry_run {
         if args.json {
             let value = output::dry_run_json(ws, chain, &flows, &ahead, args)?;
-            println!("{}", serde_json::to_string_pretty(&value)?);
+            crate::term::json(&value)?;
         } else {
             output::dry_run(ws, chain, &ahead, start.index)?;
         }

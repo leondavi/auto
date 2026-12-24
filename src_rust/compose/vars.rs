@@ -416,3 +416,87 @@ pub fn parse_var(raw: &str) -> Result<(String, String), String> {
         .filter(|(k, _)| !k.is_empty())
         .ok_or_else(|| format!("expected key=value, got '{raw}'"))
 }
+
+/// Warnings for `--var` keys that none of `flows` declares or uses (as
+/// `{{key}}` or `$AUTO_VAR_KEY` in a prompt, skill, check, output, folder,
+/// variable default or chain link, or in `extra`, such as `--check`): a
+/// misspelt key (`theem`) would otherwise be ignored without a word.
+pub fn unused_vars(
+    cat: &Catalog,
+    flows: &[&Flow],
+    given: &[(String, String)],
+    extra: &[&str],
+) -> Vec<String> {
+    let mut texts: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+    let mut declared: Vec<String> = Vec::new();
+    for f in flows {
+        declared.extend(f.vars.iter().map(|v| v.name.clone()));
+        let prompts = catalog::resolve_prompts(cat, f).unwrap_or_default();
+        texts.extend(prompts.into_iter().map(|(_, body)| body));
+        let skills = catalog::resolve_skills(cat, f).unwrap_or_default();
+        texts.extend(skills.iter().map(|s| s.body.clone()));
+        texts.extend(f.check.iter().chain(&f.workdir).cloned());
+        texts.extend(
+            f.outputs
+                .iter()
+                .chain(&f.extra_args)
+                .chain(&f.allow_commands)
+                .cloned(),
+        );
+        texts.extend(f.dirs.iter().map(|d| d.path.clone()));
+        texts.extend(f.vars.iter().filter_map(|v| v.default.clone()));
+        for link in &f.chain {
+            let spec = link.spec();
+            texts.extend(spec.check);
+            texts.extend(spec.vars.into_values());
+        }
+    }
+    let compact: Vec<String> = texts
+        .iter()
+        .map(|t| t.chars().filter(|c| !c.is_whitespace()).collect())
+        .collect();
+    let env_name = |k: &str| -> String {
+        k.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    let used = |k: &str| {
+        let placeholder = format!("{{{{{k}}}}}");
+        let env = format!("AUTO_VAR_{}", env_name(k));
+        compact.iter().any(|t| t.contains(&placeholder)) || texts.iter().any(|t| t.contains(&env))
+    };
+    // What the key was probably meant to be: a declared variable or a
+    // placeholder the texts use.
+    let mut known = declared.clone();
+    for t in &texts {
+        known.extend(leftovers(t).into_iter().filter(|k| !k.contains(':')));
+    }
+    let known: Vec<&str> = known.iter().map(String::as_str).collect();
+    let names: Vec<&str> = flows.iter().map(|f| f.name.as_str()).collect();
+    let mut out = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for (key, _) in given {
+        if seen.contains(&key.as_str()) || declared.contains(key) || used(key) {
+            continue;
+        }
+        seen.push(key);
+        let hint = catalog::closest(key, &known)
+            .filter(|near| near != key)
+            .map(|near| format!(" (did you mean {near}?)"))
+            .unwrap_or_default();
+        let who = match names.as_slice() {
+            [one] => format!("{one} doesn't declare it or use"),
+            many => format!("none of {} declares it or uses", many.join(", ")),
+        };
+        out.push(format!(
+            "--var {key} is not used: {who} {{{{{key}}}}}{hint}, so its value is ignored"
+        ));
+    }
+    out
+}

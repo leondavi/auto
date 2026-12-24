@@ -228,6 +228,22 @@ fn target_section_only_when_not_mentioned() {
 }
 
 #[test]
+fn a_long_target_list_names_fifty_and_points_at_the_file() {
+    let t: Vec<PathBuf> = (0..60)
+        .map(|i| PathBuf::from(format!("/x/{i}.md")))
+        .collect();
+    let text = finish_prompt("Fix them", &t, &Extras::default());
+    assert!(text.contains("- /x/49.md\n"), "{text}");
+    assert!(!text.contains("/x/50.md"), "{text}");
+    assert!(
+        text.contains("and 10 more") && text.contains("AUTO_TARGETS_FILE"),
+        "{text}"
+    );
+    let short = finish_prompt("Fix them", &t[..PROMPT_TARGETS_MAX], &Extras::default());
+    assert!(!short.contains("more:"), "{short}");
+}
+
+#[test]
 fn the_agent_is_told_which_commands_it_may_run() {
     let allowed = vec!["git -C * log *".to_string()];
     use crate::brands::Brand;
@@ -524,4 +540,85 @@ fn parse_var_requires_key() {
     assert_eq!(parse_var("a=b=c").unwrap(), ("a".into(), "b=c".into()));
     assert!(parse_var("=x").is_err());
     assert!(parse_var("nokey").is_err());
+}
+
+#[test]
+fn a_flow_that_can_edit_unjudged_is_warned_about() {
+    use crate::catalog::Tool;
+    let flow = |tools: Option<Vec<Tool>>| Flow {
+        name: "f".into(),
+        tools,
+        ..Flow::default()
+    };
+    let edits = Autonomy::Edits;
+    let warned =
+        |f: &Flow, a: Autonomy, check: Option<&str>| unchecked_edits(f, a, check).is_some();
+    assert!(warned(&flow(None), edits, None));
+    assert!(warned(
+        &flow(Some(vec![Tool::Read, Tool::Edit])),
+        edits,
+        None
+    ));
+    // Read-only by its tools or its autonomy: nothing to judge.
+    assert!(!warned(&flow(Some(vec![Tool::Read])), edits, None));
+    assert!(!warned(&flow(None), Autonomy::Plan, None));
+    // Any one way of judging the work is enough, `--check` included.
+    assert!(!warned(&flow(None), edits, Some("npm test")));
+    for judged in [
+        Flow {
+            must_edit: true,
+            ..flow(None)
+        },
+        Flow {
+            outputs: vec!["out.md".into()],
+            ..flow(None)
+        },
+        Flow {
+            check: Some("true".into()),
+            ..flow(None)
+        },
+        Flow {
+            source: "builtin:handover".into(),
+            ..flow(None)
+        },
+    ] {
+        assert!(!warned(&judged, edits, None), "{judged:?}");
+    }
+}
+
+#[test]
+fn a_var_no_flow_uses_is_warned_about_with_the_nearest_name() {
+    let dir = std::env::temp_dir().join(format!("auto-unusedvars-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("prompts")).unwrap();
+    std::fs::write(dir.join("prompts/p.md"), "Use {{theme}} on {{path}}").unwrap();
+    let ws = Workspace {
+        home: dir.clone(),
+        config: crate::config::Config::default(),
+    };
+    let cat = Catalog::load(&ws);
+    let flow = Flow {
+        name: "f".into(),
+        prompts: vec![catalog::PromptRef::Named("p".into())],
+        check: Some("test -n \"$AUTO_VAR_LEVEL\"".into()),
+        vars: vec![catalog::flow::VarDecl {
+            name: "declared".into(),
+            ..Default::default()
+        }],
+        ..Flow::default()
+    };
+    let given = |k: &str| vec![(k.to_string(), "x".to_string())];
+    let warned = |k: &str, extra: &[&str]| unused_vars(&cat, &[&flow], &given(k), extra);
+    let w = warned("theem", &[]);
+    assert_eq!(w.len(), 1);
+    assert!(
+        w[0].contains("--var theem is not used") && w[0].contains("did you mean theme?"),
+        "{w:?}"
+    );
+    // Used in a prompt, by the check's environment, declared, or by --check.
+    for used in ["theme", "level", "declared"] {
+        assert!(warned(used, &[]).is_empty(), "{used}");
+    }
+    assert!(warned("extra", &["grep {{extra}} out.md"]).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

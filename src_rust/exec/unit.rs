@@ -538,8 +538,8 @@ pub(super) fn run_attempt(
                 live::add_hooks(&mut req, json);
                 // A retry in the same conversation was told this already,
                 // and so was a conversation an earlier link's hooks reached.
-                let told = (t.retry_in_conversation && i == t.from)
-                    || (continues_link && plan.notes_told);
+                let told =
+                    (t.retry_in_conversation && i == t.from) || (continues_link && plan.notes_told);
                 if !told {
                     req.prompt.push_str(live::HOOKS_EXPLAINED);
                 }
