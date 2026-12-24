@@ -53,7 +53,7 @@ Every agent is `claude-opus-5-5` at `--effort low`, with Claude Code's auto-comp
 
 Every arm is started by auto (`--json`), so all share the same prompt, permissions, allowed commands (`sh bin/*`, `sh lib/*`, `awk *`) and timeout. `single` and `subagent` are one-step flows: auto just runs `claude -p` once. Each flow sets [`tools`](../../technical/flow-format.md) to the least its agent needs: a fixer `["read", "edit", "shell"]`, an investigator `["read", "shell"]`, the subagent arm adds `"agents"`. Every flow that fixes sets `"must_edit": true`, so a fixer that changes nothing fails and is retried once with the reason.
 
-One cost difference is built in: every `claude -p` session writes its prompt cache for an hour, Claude Code's subagents for 5 minutes, and an hour's cache write costs more. auto leaves that to the flow (`"extra_args": ["--settings", "{\"promptCacheTtl\":\"5m\"}"]` or `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`). It isn't changed here, so every arm runs with its default.
+Every arm writes its prompt cache for the same time: since 0.4.0 auto starts Claude Code with `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` (unless a lifetime was chosen already), so every `claude -p` session caches for 5 minutes, as Claude Code's subagents do. Earlier runs (results-038, results-039, on auto 0.3.8 and 0.3.9) had one cost difference built in: there every `claude -p` session wrote its cache for an hour, and an hour's cache write costs more.
 
 ### Tasks
 

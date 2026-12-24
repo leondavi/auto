@@ -6,9 +6,12 @@
 //! path and URL. `-s` (`--silent`) makes it print only the agent's reply,
 //! without its usage stats, so that is what auto reads as the final message.
 //!
-//! It reports no cost. `copilot --usage-output-file` (1.0.120) writes a
-//! usage file, a possible follow-up for `--max-cost`, but its layout
-//! couldn't be checked here.
+//! It reports no cost. Copilot CLI 1.0.115 already has
+//! `--usage-output-file <file>` ("final usage statistics as JSON": AI
+//! credits, premium requests, and tokens per model and per agent) and
+//! `--output-format json` (JSON lines), a possible follow-up for tokens and
+//! `--max-cost`. Neither layout is documented, and reading one needs a
+//! signed-in run, so auto doesn't use them yet.
 
 mod export;
 
