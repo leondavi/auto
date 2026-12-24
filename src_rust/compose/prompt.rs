@@ -117,8 +117,16 @@ pub(super) fn finish_prompt(rendered: &str, targets: &[PathBuf], extras: &Extras
         text.push_str(
             "\n\n# Shell commands\n\nThis run is headless: nobody can approve a command, so one that \
              isn't allowed is refused, and each refusal wastes a turn. Read and search files with your file \
-             tools, not `cat`, `grep` or `find`, and don't read a large file (a log, a data file) whole: search \
-             it, or read only the lines you need. Run one plain command per call: a command with `|`, `;`, \
+             tools, not `cat`, `grep` or `find`",
+        );
+        // The large-files section above already says how to read those.
+        if large.is_empty() {
+            text.push_str(
+                ", and don't read a large file (a log, a data file) whole: search it, or read only the lines you need",
+            );
+        }
+        text.push_str(
+            ". Run one plain command per call: a command with `|`, `;`, \
              `&&`, `$(…)`, a variable or a loop needs every part allowed, and output redirected (`>`, `2>`) \
              to a file outside the folders you were given, `/tmp` included, is refused. Simple read-only \
              commands such as `ls` or `wc` usually work.",
