@@ -174,18 +174,13 @@ pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, 
         .max(text.y);
     // One blank row between the question and the buttons.
     let question_end = buttons_top.saturating_sub(1);
-    let mut y = text.y + pad as u16;
-    for line in &lines {
-        if y >= question_end {
-            break;
-        }
+    for (y, line) in (text.y + pad as u16..question_end).zip(&lines) {
         frame.render_widget(
             Paragraph::new(line.as_str())
                 .style(theme::accent_light())
                 .alignment(Alignment::Center),
             Rect::new(text.x, y, text.width, 1),
         );
-        y += 1;
     }
     for (i, row) in rows.iter().enumerate() {
         let y = buttons_top + i as u16;
