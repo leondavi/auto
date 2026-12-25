@@ -303,8 +303,7 @@ fn parse(raw: &str) -> Result<(Packet, Vec<&'static str>), serde_json::Error> {
         Ok(p) => return Ok((p, vec![])),
         Err(e) => e,
     };
-    let (text, mut what) =
-        super::packet::repair(raw).map_or_else(|| (raw.to_string(), vec![]), |(t, w)| (t, w));
+    let (text, mut what) = super::packet::repair(raw).unwrap_or_else(|| (raw.to_string(), vec![]));
     if let Ok(p) = serde_json::from_str::<Packet>(&text) {
         return Ok((p, what));
     }
