@@ -154,20 +154,9 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         reason,
         notes: vec![],
     };
-    // Strict JSON first; else the same block with the slips agents make by
-    // hand repaired (said in the notes), so a regex's `\d` doesn't cost a
-    // whole retry. What can't be repaired is refused with the first error.
-    let strict = serde_json::from_str::<Packet>(raw.trim());
-    let repaired = strict
-        .is_err()
-        .then(|| super::packet::repair(raw.trim()))
-        .flatten();
-    let (parsed, repairs) = match (strict, repaired) {
-        (Err(e), Some((text, what))) => match serde_json::from_str::<Packet>(&text) {
-            Ok(p) => (Ok(p), what),
-            Err(_) => (Err(e), vec![]),
-        },
-        (r, _) => (r, vec![]),
+    let (parsed, repairs) = match parse(raw.trim()) {
+        Ok((p, what)) => (Ok(p), what),
+        Err(e) => (Err(e), vec![]),
     };
     let mut packet: Packet = parsed.map_err(|e| {
         // serde can't name the field for a list item of the wrong shape.
@@ -301,6 +290,32 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         packet: admitted,
         whole,
     })
+}
+
+/// The packet in a findings block: strict JSON first; else the same block
+/// with the slips agents make by hand repaired ([`super::packet::repair`]),
+/// and text after the packet's closing `}` left out (prose written inside
+/// the fence). Each is said in the notes, so a regex's `\d` doesn't cost a
+/// whole retry. What can't be read either way is refused with the strict
+/// parser's error.
+fn parse(raw: &str) -> Result<(Packet, Vec<&'static str>), serde_json::Error> {
+    let strict = match serde_json::from_str::<Packet>(raw) {
+        Ok(p) => return Ok((p, vec![])),
+        Err(e) => e,
+    };
+    let (text, mut what) =
+        super::packet::repair(raw).map_or_else(|| (raw.to_string(), vec![]), |(t, w)| (t, w));
+    if let Ok(p) = serde_json::from_str::<Packet>(&text) {
+        return Ok((p, what));
+    }
+    let mut values = serde_json::Deserializer::from_str(&text).into_iter::<Packet>();
+    match values.next() {
+        Some(Ok(p)) if !text[values.byte_offset()..].trim().is_empty() => {
+            what.push("text after the packet's closing brace (left out)");
+            Ok((p, what))
+        }
+        _ => Err(strict),
+    }
 }
 
 /// One piece of evidence: is it what it says?

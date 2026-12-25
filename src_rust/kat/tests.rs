@@ -657,6 +657,18 @@ fn a_block_that_is_almost_json_is_read_not_refused() {
         "{:?}",
         a.notes
     );
+    // Prose written inside the fence after the packet is left out.
+    let a = admit(
+        "{\"summary\": \"s\", \"open_questions\": [\"why?\"]}\n\nThat is all I found.",
+        &ctx,
+    )
+    .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+    assert_eq!(a.open_questions, vec!["why?".to_string()]);
+    assert!(
+        a.notes.iter().any(|n| n.contains("left out")),
+        "{:?}",
+        a.notes
+    );
     // What can't be repaired is still refused, with the parser's reason.
     let r = admit("{\"summary\": \"say \"hi\" now\"}", &ctx).unwrap_err();
     assert!(r.reason.starts_with("not a kat/1 packet"), "{}", r.reason);
