@@ -2,6 +2,17 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+- **KAT findings.**
+  - A findings block that is almost JSON is read instead of refused: a backslash JSON can't escape (`\d` in a regex, `C:\Users`), a line break typed inside a quote, or a comma before a closing bracket. Before, each of these failed the link's attempt and paid for a retry. The notes say what auto repaired. The producing agent is also told how to write a `"` inside a quote.
+  - The quote check finds an escaped string in code (`echo "{\"ok\": 1}"`) quoted with plain quotes, a `\b` that JSON turned into a backspace, and a whole-word match that overlaps a partial one (`0 0 0` in `10 0 0 0`).
+  - A quote whose `prefix` didn't stand right before it is no longer reported as "changed: was X, now Y" with an unrelated line when it disappears. It reads "stale, re-verify".
+- **Timers.**
+  - The preview warns when the lifetime is too short for all the runs at that interval (`--every 1h --times 30` fits 24 runs in the 24-hour maximum). `--dry-run --json` has `slots`.
+  - The agent guide checks free slots with `auto timer status --json`, not `auto timer list --json`, which prints every timer's whole record (about 30 times longer with a few ended timers).
+  - When the limit is reached, or a stop needs approval, the message no longer suggests that an agent go to another project's folder to stop that project's timer.
+
 ## 0.5.3 (2026-12-24)
 
 Another review release. Eight reviewers went through auto (the run engine, chains and KAT, resume and run history, the agent CLIs, timers and notes, the command line, prompt overhead, and safety with the benchmark harnesses). About sixty findings came out of it. Each one was reproduced before it was fixed, every fix has a test, and the benchmarks were run again on this version.

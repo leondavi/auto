@@ -85,7 +85,7 @@ When auto won't find the new flow from the current home, it says how it will:
 
 ### Timer options
 
-Given `--every` or `--delay`, the run starts a [timer](../guides/timers.md) instead of running once. At most 5 timers are active at once per run-history folder, which all of a user's projects share; `auto timer list --json` shows `slots` (`active`, `max_active`, `history_dir`).
+Given `--every` or `--delay`, the run starts a [timer](../guides/timers.md) instead of running once. At most 5 timers are active at once per run-history folder, which all of a user's projects share; `auto timer status --json` and the `--dry-run --json` preview show `slots` (`active`, `max_active`, `history_dir`).
 
 | Option | Meaning |
 |---|---|

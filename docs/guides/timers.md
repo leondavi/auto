@@ -34,7 +34,7 @@ Before anything runs, auto shows what will happen unattended:
 - how many runs, how often, for how long, and the worst-case cost;
 - each agent's autonomy and tools;
 - what each run gets: its targets, variables, model, extra check, note, and any arguments for the agent CLI (after `--`);
-- warnings, for example that the agent doesn't report costs, or that the runs may edit files in the folder you are working in.
+- warnings, for example that the agent doesn't report costs, that the runs may edit files in the folder you are working in, or that its lifetime (`--for`, at most 24h) is too short for all its runs at that interval.
 
 `--dry-run` prints this preview and starts nothing. A person approves it in a terminal, or passes `--yes` after agreeing to it. Two kinds of timer always need a person at a terminal: a flow with `full` autonomy, and one given arguments for the agent CLI. Those arguments can widen what the agent may do in ways the flow doesn't show.
 
@@ -135,14 +135,14 @@ A terminal is how auto asks for a person. It can't prove one answered: a program
 A timer replaces a loop you would otherwise keep yourself, polling or re-running a flow:
 
 1. Write or pick the flow. Give it narrow `tools`, a `check`, and an `--until` or `--if` condition when there is one.
-2. Check that a slot is free (`slots` in `auto timer list --json`: 5 for all the user's projects, see below). Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
+2. Check that a slot is free (`slots` in `auto timer status --json` or in the `--dry-run --json` preview: 5 for all the user's projects, see below). Show the user `auto <flow> --every … --times … --max-cost … --dry-run` and get their go-ahead.
 3. Start it with `--yes --json` and keep the `id`. It prints the timer's summary, the shape `status` gives.
 4. While it works, `auto timer status <flow> --json` says how far it got: runs done, failed, timed out and left, time and money left, and whether it was paused, stopped or flushed. Run `auto timer wait <id>` (in Claude Code, as a background command), or `auto timer wait <id> --next` to react after each run. A tick that `--if` skips doesn't wake `--next`. Don't poll `auto timer show` in a loop: that is the cost the timer saves.
 5. When you are done early, run `auto timer stop <id>` from the folder you started it in.
 
 Nested timers are refused: an agent started by auto (`AUTO_DEPTH > 0`) or by a timer can't start one.
 
-**At most 5 timers are active at once, counting every project, not just yours.** They are counted in the run-history folder, and all of a user's projects share it (it moves only with `AUTO_HISTORY_DIR`). So other projects' timers can use up the slots. Before starting one, check `slots` in `auto timer list --json` or `auto timer status --json` (`active`, `max_active`, `history_dir`); the preview shows it too. When all 5 are taken, the refusal lists each active timer with its folder. Free a slot by stopping one of your own (from its folder), or ask the user about the others; don't stop another project's timer to make room.
+**At most 5 timers are active at once, counting every project, not just yours.** They are counted in the run-history folder, and all of a user's projects share it (it moves only with `AUTO_HISTORY_DIR`). So other projects' timers can use up the slots. Before starting one, check `slots` in `auto timer status --json` (`active`, `max_active`, `history_dir`); the preview shows it too, and `--dry-run --json` has it as `slots`. `auto timer list --json` has it as well, but it prints every timer's whole record (every run, the flow lock), which is many times longer. When all 5 are taken, the refusal lists each active timer with its folder. Free a slot by stopping one of your own (from its folder), or ask the user about the others; don't stop another project's timer to make room.
 
 ## When a timer pays
 

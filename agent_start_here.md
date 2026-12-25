@@ -95,7 +95,7 @@ Use a soft note by default, `--now` when the agent is about to do the wrong thin
 **Repeat a flow on a timer; don't loop or poll yourself.** When work repeats (check the inbox every 15 minutes, re-run until CI is green, one run in half an hour), start a timer instead of waiting and re-running in your own conversation, which re-reads your whole context on every check:
 
 ```bash
-auto timer list --json          # first: "slots" {active, max_active}
+auto timer status --json        # first: "slots" {active, max_active} (not `timer list --json`: it prints every whole record)
 auto triage --every 15m --times 8 --max-cost 2 --until 'test -f DONE' --dry-run   # show the user this preview
 auto triage --every 15m --times 8 --max-cost 2 --until 'test -f DONE' --yes --json # after their go-ahead; keep "id"
 auto timer status triage --json # runs {done, ok, failed, left}, time {left_s, next_in_s}, cost {spent, left}, status, end, last_run
@@ -252,7 +252,7 @@ Then give the user the one command that runs it: `auto <name> --path <file>`.
 Running low on context or usage, or the user wants another agent to continue? You hold the context, so you write the brief; auto checks it against the repository:
 
 1. `auto handover new --to <brand>` (or follow `auto handover next` if one is open).
-2. Fill **every** section of the brief it names (`.auto/handovers/<id>/brief.md`): goal, current state, decisions and dead ends, changed files, open tasks `T1…`, how to verify (with the results you got), running processes, gotchas. Name any active timer you started (`auto timer list --json`), with its id and how to stop it: it keeps running after your session.
+2. Fill **every** section of the brief it names (`.auto/handovers/<id>/brief.md`): goal, current state, decisions and dead ends, changed files, open tasks `T1…`, how to verify (with the results you got), running processes, gotchas. Name any active timer you started (`auto timer status --json`), with its id and how to stop it: it keeps running after your session.
 3. Start long jobs with `auto handover detach --name N --log F -- <cmd>` so they survive your session.
 4. Run `auto handover check` until it passes (released). Then tell the user the handover's short name and what to say: *"Handover amber-otter is released. In the other agent, say: take over amber-otter with auto."* Or start the target yourself, headless: `auto handover --to <brand> --task "<next step>"`, then `auto handover status --json`.
 

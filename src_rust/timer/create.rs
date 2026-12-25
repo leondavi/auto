@@ -219,7 +219,7 @@ fn check_room(ws: &Workspace) -> Result<()> {
             .map(|t| format!("{} ({} in {})", t.id, t.flow, t.cwd))
             .collect();
         bail!(
-            "{} timers are active already, the most at once. The limit counts every timer in this run-history folder ({}), which all your projects share unless AUTO_HISTORY_DIR points elsewhere; not only this project's. Active now: {}. Free a slot by stopping one from its own folder (`auto timer stop <id>`), or wait for one to end (`auto timer list --all --active` shows them)",
+            "{} timers are active already, the most at once. The limit counts every timer in this run-history folder ({}), which all your projects share unless AUTO_HISTORY_DIR points elsewhere; not only this project's. Active now: {}. Free a slot by stopping a timer you started (`auto timer stop <id>`, from the folder it runs in), or wait for one to end (`auto timer list --all --active` shows them); don't stop another project's timer to make room: ask the user",
             active.len(),
             super::history_dir(&ws.home),
             which.join("; ")
@@ -258,6 +258,7 @@ pub fn start(ws: &Workspace, name: &str, a: FlowArgs, t: TimerArgs) -> Result<()
     let fingerprint = lock::locked(ws, &cat, &used);
     let mut p = preview::preview(ws, flow, &used, &a, &s);
     let slots = super::slots(&ws.home);
+    p.slots = Some(slots.clone());
     p.lines.push(format!(
         "timers:     {} of {} active in this run-history folder (all your projects share it)",
         slots.active, slots.max_active
@@ -329,6 +330,7 @@ fn print_dry_run(
             "max_failures": s.max_failures, "max_cost": s.max_cost,
             "args": child_args(a),
             "needs_person": p.needs_person,
+            "slots": p.slots,
             "preview": p.lines, "warnings": p.warnings,
         });
         term::json(&v)?;
