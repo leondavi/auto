@@ -1,4 +1,4 @@
-//! Confirm dialogs (quit, reset, export, dashboard, first launch, continue
+//! Confirm dialogs (quit, reset, discard a draft, export, dashboard, first launch, continue
 //! a run, stop or flush timers): what
 //! they ask and which buttons they offer, defined once for drawing *and*
 //! for the keyboard.
@@ -32,6 +32,12 @@ impl App {
                 title: "Reset to defaults",
                 question: "Restore every setting to its default value and save?".into(),
                 buttons: vec![("Reset  y", k('y')), ("Cancel  esc", esc)],
+                default: 1,
+            },
+            Mode::ConfirmDiscardDraft => Confirm {
+                title: "Discard the draft",
+                question: "Throw away the flow your agent drafted? Your description stays; drafting it again runs the agent again.".into(),
+                buttons: vec![("Discard  y", k('y')), ("Keep it  esc", esc)],
                 default: 1,
             },
             Mode::ConfirmQuit if self.dirty() => Confirm {

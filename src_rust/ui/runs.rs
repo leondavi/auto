@@ -87,7 +87,8 @@ fn run_item(r: &RunSummary, now: u64, width: u16) -> ListItem<'static> {
         .cost
         .map(|c| {
             let star = if r.facts.uncosted.is_empty() { "" } else { "+" };
-            format!("${c:.2}{star}")
+            // Under 10 cents in four places: a cheap run isn't "$0.00".
+            format!("${}{star}", crate::timer::spent_usd(c))
         })
         .unwrap_or_default();
     let name_room = room.saturating_sub(width_of(&cost) + 3);

@@ -113,6 +113,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         Mode::LiveNote(live) => runs::live_note(frame, &mut app.hits, live),
         Mode::ConfirmReset
+        | Mode::ConfirmDiscardDraft
         | Mode::ConfirmQuit
         | Mode::DashboardStart
         | Mode::DashboardRunning(_)

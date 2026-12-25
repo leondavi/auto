@@ -516,7 +516,10 @@ impl App {
     pub(super) fn on_resume_key(&mut self, offer: Box<ResumeOffer>, k: KeyEvent) -> Mode {
         match k.code {
             KeyCode::Char('r') => self.launch_resume(&offer, How::Resume, None),
-            KeyCode::Char('n') => return Mode::ResumeNote(offer, NoteEditor::default()),
+            KeyCode::Char('n') => {
+                let note = self.take_note_draft(&offer.run.id);
+                return Mode::ResumeNote(offer, note);
+            }
             KeyCode::Char('k') if offer.can_recheck => {
                 self.launch_resume(&offer, How::Recheck, None)
             }
@@ -538,7 +541,10 @@ impl App {
     ) -> Mode {
         match note.on_key(k) {
             NoteOutcome::Stay => Mode::ResumeNote(offer, note),
-            NoteOutcome::Back => Mode::ResumeRun(offer),
+            NoteOutcome::Back => {
+                self.keep_note_draft(&offer.run.id, &note);
+                Mode::ResumeRun(offer)
+            }
             NoteOutcome::Confirm if note.text().trim().is_empty() => {
                 self.toast(
                     "type an instruction for the agent, or esc to go back",

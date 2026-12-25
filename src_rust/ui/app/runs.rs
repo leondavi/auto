@@ -346,10 +346,11 @@ impl App {
             );
             return;
         }
+        let editor = self.take_note_draft(&run.id);
         self.mode = Mode::LiveNote(Box::new(LiveNote {
             run,
             level: Level::Soft,
-            editor: NoteEditor::default(),
+            editor,
         }));
     }
 
@@ -377,7 +378,10 @@ impl App {
         }
         match note.editor.on_key(key) {
             NoteOutcome::Stay => Mode::LiveNote(note),
-            NoteOutcome::Back => Mode::Normal,
+            NoteOutcome::Back => {
+                self.keep_note_draft(&note.run.id, &note.editor);
+                Mode::Normal
+            }
             NoteOutcome::Confirm if note.editor.text().trim().is_empty() => {
                 self.toast("write the note first, or esc to go back", ToastKind::Error);
                 Mode::LiveNote(note)
@@ -433,6 +437,24 @@ impl App {
                 Mode::LiveNote(note)
             }
         }
+    }
+
+    /// The note box's text for `run`: what was written there before and
+    /// backed out of, else empty.
+    pub(super) fn take_note_draft(&mut self, run: &str) -> NoteEditor {
+        match self.note_draft.take() {
+            Some((id, text)) if id == run => NoteEditor::new(&text),
+            other => {
+                self.note_draft = other;
+                NoteEditor::default()
+            }
+        }
+    }
+
+    /// Keep what was written in a note box that was backed out of.
+    pub(super) fn keep_note_draft(&mut self, run: &str, editor: &NoteEditor) {
+        let text = editor.text();
+        self.note_draft = (!text.trim().is_empty()).then(|| (run.to_string(), text));
     }
 
     /// Keep the same run selected on the Runs tab after history is read

@@ -84,9 +84,20 @@ pub enum Outcome {
     OpenFlow(String),
     /// Open the folder picker to choose where to save.
     Browse,
+    /// `n` on a draft: ask before throwing it away.
+    ConfirmDiscard,
 }
 
 impl CreateState {
+    /// Throw the draft away (after the person said yes); the description
+    /// stays, to edit and draft again.
+    pub fn discard(&mut self) {
+        if matches!(self.phase, Phase::Review { .. } | Phase::Revise { .. }) {
+            self.phase = Phase::Describe;
+            self.editing = false;
+        }
+    }
+
     /// `cwd`: the folder the UI started in (offered as "this project").
     pub fn new(brand: String, cwd: PathBuf) -> CreateState {
         CreateState {
@@ -341,9 +352,13 @@ impl CreateState {
                         Outcome::Handled,
                     )
                 }
-                // Only `n` discards: esc must never throw away a draft the
-                // agent spent minutes on (it falls through to "quit?").
-                KeyCode::Char('n') => (Phase::Describe, Outcome::Handled),
+                // Only `n` discards, and only after a yes: esc must never
+                // throw away a draft the agent spent minutes on (it falls
+                // through to "quit?").
+                KeyCode::Char('n') => (
+                    Phase::Review { proposal, problems },
+                    Outcome::ConfirmDiscard,
+                ),
                 _ => (Phase::Review { proposal, problems }, Outcome::Ignored),
             },
             // Revise box without focus (e.g. after tab away and back): enter

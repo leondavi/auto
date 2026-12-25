@@ -175,3 +175,36 @@ fn files_per_agent_only_where_the_flow_takes_them() {
     press(&mut app, KeyCode::Enter);
     assert!(!app.run_choices.each && app.run_choices.batch.is_none());
 }
+
+/// `e` on Settings opens auto.config.json in an editor; coming back
+/// re-reads it. Settings changed in the UI and not saved yet are kept
+/// (still unsaved), along with what was changed in the file; where both
+/// changed the same setting, the file wins.
+#[test]
+fn editing_the_config_file_keeps_unsaved_settings() {
+    let (_root, ws) = super::flow_tests::fixture("options-reload");
+    let mut app = App::new(ws);
+    // Unsaved here: another default agent, and the mouse off.
+    app.ws.config.default_brand = "codex".into();
+    app.ws.config.mouse = false;
+    assert!(app.dirty());
+    // Meanwhile, in the editor: full autonomy, and another default agent.
+    std::fs::write(
+        app.ws.config_path(),
+        r#"{"include_user_home": false, "autonomy": "full", "default_brand": "gemini"}"#,
+    )
+    .unwrap();
+    app.reload_config();
+    assert!(!app.ws.config.mouse, "kept from the UI");
+    assert_eq!(
+        app.ws.config.autonomy,
+        crate::config::Autonomy::Full,
+        "the file's change"
+    );
+    assert_eq!(
+        app.ws.config.default_brand, "gemini",
+        "the file wins where both changed"
+    );
+    assert!(app.dirty(), "the UI's change is still unsaved");
+    assert_eq!(app.saved.autonomy, crate::config::Autonomy::Full);
+}

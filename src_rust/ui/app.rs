@@ -108,6 +108,10 @@ pub struct App {
     pub history: RunHistory,
     /// The Runs tab's timers list (`t`).
     pub timers: timers::TimerPane,
+    /// A note written for a run and backed out of (esc, a click outside
+    /// the box): (run id, text), offered again when a note box opens for
+    /// that run, so a stray key doesn't lose it.
+    pub(super) note_draft: Option<(String, String)>,
     /// The run just launched (carried across it)…
     launched: Option<resume::Launched>,
     /// …and, back in the UI, the one to look for once history is read.
@@ -150,6 +154,7 @@ impl App {
             focus: (None, 0),
             history: RunHistory::default(),
             timers: timers::TimerPane::default(),
+            note_draft: None,
             launched: None,
             after_run: None,
         };
@@ -276,15 +281,30 @@ impl App {
         self.toast = Some((msg.into(), kind, Instant::now()));
     }
 
-    /// Re-read `auto.config.json` after it was edited by hand. Unsaved UI
-    /// changes are dropped in favour of the file, which the user just saved.
+    /// Re-read `auto.config.json` after it was edited by hand. Settings
+    /// changed here and not saved yet are kept on top of the file (they
+    /// stay unsaved); where the file changed the same setting, the file
+    /// wins, since it was edited last.
     pub fn reload_config(&mut self) {
         match Workspace::load(Some(&self.ws.home)) {
-            Ok(ws) => {
+            Ok(mut ws) => {
+                let unsaved = self.dirty();
+                let disk = ws.config.clone();
+                if unsaved {
+                    // What the file changed, over what was changed here.
+                    let mine = crate::config::merge_changes(&self.ws.config, &self.saved, &disk);
+                    ws.config = mine;
+                }
                 self.ws = ws;
-                self.saved = self.ws.config.clone();
+                self.saved = disk;
                 self.reload();
                 self.start_scan();
+                if self.dirty() {
+                    self.toast(
+                        "config reloaded · your unsaved changes here are kept: press s to save them",
+                        ToastKind::Info,
+                    );
+                }
             }
             Err(e) => self.toast(format!("config not reloaded: {e:#}"), ToastKind::Error),
         }
@@ -442,6 +462,16 @@ impl App {
             Mode::ConfirmReset => {
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
                     self.reset_defaults();
+                }
+                Mode::Normal
+            }
+            Mode::ConfirmDiscardDraft => {
+                if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
+                    self.create.discard();
+                    self.toast(
+                        "draft discarded · your description is kept: d drafts it again",
+                        ToastKind::Info,
+                    );
                 }
                 Mode::Normal
             }
@@ -621,6 +651,10 @@ impl App {
             }
             create::Outcome::Browse => {
                 self.open_save_folder();
+                true
+            }
+            create::Outcome::ConfirmDiscard => {
+                self.mode = Mode::ConfirmDiscardDraft;
                 true
             }
             create::Outcome::OpenFlow(name) => {

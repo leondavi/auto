@@ -248,6 +248,13 @@ fn a_live_note_goes_to_a_run_in_progress() {
     assert!(matches!(app.mode, Mode::LiveNote(_)));
     press(&mut app, KeyCode::Esc);
     assert_eq!(store.read().unwrap().notes.len(), 1, "nothing more added");
+
+    // Backing out keeps what was written: the box opens with it again.
+    press(&mut app, KeyCode::Char('n'));
+    let Mode::LiveNote(note) = &app.mode else {
+        panic!("the note box")
+    };
+    assert_eq!(note.editor.text(), "stop the full test run");
 }
 
 /// The tab at any size, with nothing recorded and with runs.
@@ -278,4 +285,24 @@ fn runs_tab_renders_at_any_size() {
             assert!(text.contains("c_edit"), "{text}");
         }
     }
+}
+
+/// A cheap run shows what it cost in the list ("$0.0046"), not "$0.00".
+#[test]
+fn a_cheap_run_is_not_listed_as_free() {
+    let (root, ws) = fixture("runs-cheap");
+    write(
+        &root,
+        &run(
+            "20261213-090000-0000001-aa05",
+            "c_edit",
+            Status::Done,
+            &[unit("c.md", true, "claude", Some(0.0046))],
+        ),
+    );
+    let mut app = runs_tab(ws);
+    let text = screen(&mut app, 100, 30);
+    dump(&text);
+    assert!(text.contains("$0.0046"), "{text}");
+    assert!(!text.contains("$0.00 "), "{text}");
 }
