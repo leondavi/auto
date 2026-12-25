@@ -161,7 +161,7 @@ fn a_run_says_what_it_did_and_cost() {
         "first failure  line 12: FAIL expected 3",
         "a_draft-2.log",
         "84 KB in 2,100",
-        "e opens it",
+        "e\u{a0}opens\u{a0}it",
         "weekly",
         "from auto ui",
         " enter  continue",
@@ -173,6 +173,15 @@ fn a_run_says_what_it_did_and_cost() {
         text.contains("$0.42+"),
         "the list marks a partial cost: {text}"
     );
+    // A long log path (a Windows temp folder, a narrow screen) wraps, but
+    // the hint after it stays whole on one row, at every width.
+    for width in 70..=140 {
+        let text = screen(&mut app, width, 90);
+        assert!(
+            text.lines().any(|row| row.contains("e\u{a0}opens\u{a0}it")),
+            "the hint is split across rows at {width} columns:\n{text}"
+        );
+    }
 
     press(&mut app, KeyCode::Char('e'));
     assert_eq!(app.pending_edit.as_deref(), Some(log.as_path()));

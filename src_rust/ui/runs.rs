@@ -333,7 +333,12 @@ fn units_section(lines: &mut Vec<Line<'static>>, r: &RunSummary) {
                     .clone()
                     .map(|s| format!(" · {s}"))
                     .unwrap_or_default();
-                let tail = if gone { " (gone)" } else { "  e opens it" };
+                // No-break spaces: when a long path wraps, the hint stays whole.
+                let tail = if gone {
+                    " (gone)"
+                } else {
+                    "  e\u{a0}opens\u{a0}it"
+                };
                 lines.push(Line::from(vec![
                     Span::styled("     full output    ", theme::muted()),
                     Span::styled(pretty_path(std::path::Path::new(log)), theme::info()),
