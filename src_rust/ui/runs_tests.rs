@@ -160,7 +160,7 @@ fn a_run_says_what_it_did_and_cost() {
         "2 tool calls (in 1 of 2 files)",
         "first failure  line 12: FAIL expected 3",
         "a_draft-2.log",
-        "84 KB in 2,100 lines",
+        "84 KB in 2,100",
         "e opens it",
         "weekly",
         "from auto ui",

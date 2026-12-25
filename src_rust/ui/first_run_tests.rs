@@ -212,3 +212,25 @@ fn a_click_clears_a_toast() {
     );
     assert!(app.toast.is_none());
 }
+
+/// `R` continues a flow's last run on the Flows and Runs tabs; elsewhere
+/// it must not open "reset every setting" by surprise. It does that only
+/// on the Settings tab, where the bar offers it.
+#[test]
+fn reset_all_is_only_on_the_settings_tab() {
+    let mut app = empty_home("first-reset");
+    for tab in [Tab::Create, Tab::Prompts, Tab::Skills, Tab::Brands] {
+        app.set_tab(tab);
+        press(&mut app, KeyCode::Char('R'));
+        assert!(
+            matches!(app.mode, Mode::Normal),
+            "R on {} opened {:?}",
+            tab.title(),
+            app.mode
+        );
+    }
+    app.set_tab(Tab::Settings);
+    press(&mut app, KeyCode::Char('R'));
+    assert!(matches!(app.mode, Mode::ConfirmReset));
+    press(&mut app, KeyCode::Esc);
+}

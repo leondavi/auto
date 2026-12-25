@@ -239,6 +239,7 @@ const FLOWS: Group = (
         ("R", "continue its last run"),
         ("c", "start a chain with it, or edit a chain"),
         ("p · x", "the exact prompt · export to your agents"),
+        ("e", "edit it, or fix a flow file listed in red"),
         ("n", "describe a new flow (on the Create tab)"),
         ("i", "add three starter flows (when there are none)"),
     ],
@@ -270,8 +271,11 @@ const CREATE: Group = (
     "Create",
     &[
         ("enter", "start describing; enter again drafts it"),
+        ("esc · d", "stop typing · draft what you wrote"),
         ("a · ctrl+b", "the agent that drafts"),
         ("a · r · n", "approve · revise · discard the draft"),
+        ("← → · b", "where to save it · browse for a folder"),
+        ("o", "open the saved flow on the Flows tab"),
     ],
 );
 
@@ -319,6 +323,14 @@ const DIALOGS: &[Group] = &[
         &[("r n k c", "resume · with a note · recheck · conversations")],
     ),
     (
+        "Folders (Settings, Directories)",
+        &[
+            ("a · d", "add a folder · remove the selected one"),
+            ("K J · shift+↑↓", "move it up or down (the first wins)"),
+            ("enter · esc", "save the list · cancel"),
+        ],
+    ),
+    (
         "Note box",
         &[
             ("enter · esc", "done · back"),
@@ -356,6 +368,18 @@ fn help_groups(tab: Tab, timers: bool) -> Vec<Group> {
 pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16, tab: Tab, timers: bool) {
     let key_w = 20;
     let groups = help_groups(tab, timers);
+    let widest = groups
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .map(|(_, v)| super::wrap::width(v))
+        .max()
+        .unwrap_or(0);
+    let screen = frame.area();
+    let width = ((widest + key_w + 7) as u16).min(screen.width.saturating_sub(2));
+    let text_w = width.saturating_sub(2);
+    // Keys in a column beside what they do, where that leaves room for
+    // the text; on a narrow screen each key above what it does.
+    let stacked = usize::from(text_w) < key_w + 3 + 30;
     let mut lines: Vec<Line> = Vec::new();
     for (i, (heading, rows)) in groups.iter().enumerate() {
         if i > 0 {
@@ -371,20 +395,25 @@ pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16, tab: Tab, time
         };
         lines.push(heading);
         for (k, v) in *rows {
-            lines.push(Line::from(vec![
-                Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
-                Span::styled(*v, theme::text()),
-            ]));
+            if stacked {
+                lines.push(Line::styled(format!("   {k}"), theme::accent_light()));
+                lines.push(Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(*v, theme::text()),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
+                    Span::styled(*v, theme::text()),
+                ]));
+            }
         }
     }
-    let widest = groups
+    // What a key does wraps under its own text, never cut.
+    let lines: Vec<Line> = lines
         .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .map(|(_, v)| v.chars().count())
-        .max()
-        .unwrap_or(0);
-    let screen = frame.area();
-    let width = ((widest + key_w + 7) as u16).min(screen.width.saturating_sub(2));
+        .flat_map(|l| super::wrap::hanging(l, text_w))
+        .collect();
     let height = (lines.len() as u16 + 4).min(screen.height.saturating_sub(2));
     let inner = frame_dialog(frame, hits, "Keys", width, height);
     let [body, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);

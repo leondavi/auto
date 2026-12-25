@@ -331,3 +331,33 @@ fn text_boxes_fit_wide_characters() {
         }
     }
 }
+
+/// On a narrow screen the key reference wraps what each key does under
+/// its text instead of cutting it off.
+#[test]
+fn the_key_reference_wraps_on_a_narrow_screen() {
+    let (_root, ws) = fixture("layout-help-narrow");
+    let mut app = App::new(ws);
+    press(&mut app, KeyCode::Char('?'));
+    let text = screen(&mut app, 50, 40);
+    dump(&text);
+    for want in ["review", "agents", "last run"] {
+        assert!(text.contains(want), "{want:?}:\n{text}");
+    }
+}
+
+/// The details show a flow file's whole path, wrapped: its start says
+/// where it is, which a cut at a fixed width took away.
+#[test]
+fn details_show_whole_paths() {
+    let (root, ws) = fixture("layout-paths");
+    let mut app = App::new(ws);
+    super::flow_tests::select(&mut app, "c_edit");
+    let text = screen(&mut app, 100, 40);
+    dump(&text);
+    let start: String = super::browser::pretty_path(&root)
+        .chars()
+        .take(14)
+        .collect();
+    assert!(text.contains(&start), "{start:?}:\n{text}");
+}

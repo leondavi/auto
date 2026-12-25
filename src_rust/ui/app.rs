@@ -543,7 +543,8 @@ impl App {
             KeyCode::Char('s') => self.save(),
             // On the Flows tab, R continues the selected flow's last run.
             KeyCode::Char('R') if self.tab == Tab::Flows => self.offer_selected_run(),
-            KeyCode::Char('R') => self.mode = Mode::ConfirmReset,
+            // Resetting every setting is offered only where they are.
+            KeyCode::Char('R') if self.tab == Tab::Settings => self.mode = Mode::ConfirmReset,
             KeyCode::Char('e') => self.edit_selected_file(),
             _ => self.on_tab_key(key),
         }

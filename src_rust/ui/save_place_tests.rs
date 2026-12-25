@@ -180,6 +180,7 @@ fn browse_picks_any_folder_and_is_remembered() {
 
     // The choice outlives the draft: the next proposal starts there.
     press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('y'));
     let proposal = authoring::parse_proposal(PROPOSAL).unwrap();
     app.create.phase = Phase::Review {
         problems: Vec::new(),

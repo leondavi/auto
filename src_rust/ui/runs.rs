@@ -15,7 +15,7 @@ use super::browser::pretty_path;
 use super::panes::{key_line, kv, render_detail, render_list, section, split};
 use super::theme;
 use super::wizard::duration;
-use super::wrap::{fit_head, fit_tail, width as width_of};
+use super::wrap::{fit_head, width as width_of};
 use crate::history::{now_ms, Status};
 use crate::notes::Level;
 
@@ -34,6 +34,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let title = match (app.history.loading(), app.history.runs.len()) {
         (true, 0) => "Runs · reading…".to_string(),
         (_, 0) => "Runs".to_string(),
+        (_, n) if n > MAX_RUNS => format!("Runs · newest {MAX_RUNS} of {n}"),
         (_, n) => format!("Runs · {n}"),
     };
     let empty = if app.history.loading() || app.history_age().is_none() {
@@ -162,7 +163,8 @@ fn details(r: &RunSummary, now: u64) -> Vec<Line<'static>> {
     kv(&mut lines, "run", &r.id);
     if !r.cwd.is_empty() {
         let folder = pretty_path(std::path::Path::new(&r.cwd));
-        kv(&mut lines, "folder", &fit_tail(&folder, 60));
+        // Whole (it wraps): the start of a path says where it is.
+        kv(&mut lines, "folder", &folder);
     }
     let agent = r
         .brand
@@ -320,7 +322,7 @@ fn units_section(lines: &mut Vec<Line<'static>>, r: &RunSummary) {
                 let tail = if gone { " (gone)" } else { "  e opens it" };
                 lines.push(Line::from(vec![
                     Span::styled("     full output    ", theme::muted()),
-                    Span::styled(fit_tail(log, 60), theme::info()),
+                    Span::styled(pretty_path(std::path::Path::new(log)), theme::info()),
                     Span::styled(format!("{size}{tail}"), theme::faint()),
                 ]));
             }
@@ -575,7 +577,7 @@ fn timer_details(t: &crate::timer::Timer, now: u64) -> Vec<Line<'static>> {
             };
             let cost = r
                 .cost_usd
-                .map(|c| format!(" · ${c:.3}"))
+                .map(|c| format!(" · ${}", crate::timer::spent_usd(c)))
                 .unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled(format!("  {mark} "), style),
@@ -583,7 +585,8 @@ fn timer_details(t: &crate::timer::Timer, now: u64) -> Vec<Line<'static>> {
             ]));
             if let Some(why) = &r.reason {
                 lines.push(Line::styled(
-                    format!("      {}", fit_tail(why, 70)),
+                    // Whole (it wraps): a reason starts with what failed.
+                    format!("      {why}"),
                     theme::muted(),
                 ));
             }

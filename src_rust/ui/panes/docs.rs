@@ -9,7 +9,6 @@ use super::{empty_state, item, key_line, render_detail, render_list, section, sp
 use crate::catalog::{Flow, PromptRef};
 use crate::ui::app::App;
 use crate::ui::theme;
-use crate::ui::wrap::fit_tail;
 
 pub fn prompts(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 36);
@@ -108,7 +107,10 @@ fn document_lines(path: &str, used_by: &[String], body: &str) -> Vec<Line<'stati
         Line::from(""),
         Line::from(vec![
             Span::styled(" file     ", theme::muted()),
-            Span::styled(fit_tail(path, 60), theme::text()),
+            Span::styled(
+                crate::ui::browser::pretty_path(std::path::Path::new(path)),
+                theme::text(),
+            ),
         ]),
         Line::from(vec![
             Span::styled(" used by  ", theme::muted()),

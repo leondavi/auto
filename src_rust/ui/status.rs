@@ -94,7 +94,7 @@ fn hints(app: &App, can: Can) -> Vec<Hint> {
                 out.push(("p", "pause", k('p')));
                 out.push(("x", "stop", k('x')));
             }
-            if can.item {
+            if app.timers.list.iter().any(crate::timer::Timer::active) {
                 out.push(("F", "flush", k('F')));
             }
             out.push(("t", "runs", k('t')));

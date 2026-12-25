@@ -18,7 +18,7 @@ use crate::compose::{self, RunOptions};
 use crate::dirspec::DirSpec;
 use crate::ui::app::{ago, run_vars, App};
 use crate::ui::theme;
-use crate::ui::wrap::{fit_head, fit_tail};
+use crate::ui::wrap::fit_head;
 
 pub fn flows(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 36);
@@ -156,7 +156,7 @@ fn broken_lines(issue: &LoadIssue) -> Vec<Line<'static>> {
     kv(
         &mut lines,
         "file",
-        &fit_tail(&issue.path.display().to_string(), 60),
+        &crate::ui::browser::pretty_path(&issue.path),
     );
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -245,7 +245,7 @@ fn flow_lines(app: &App, flow: &Flow) -> Vec<Line<'static>> {
     kv(
         &mut lines,
         "source",
-        &fit_tail(&flow.source.display().to_string(), 48),
+        &crate::ui::browser::pretty_path(&flow.source),
     );
 
     vars_section(&mut lines, &run_vars(cat, flow));
@@ -426,7 +426,7 @@ fn chain_lines(app: &App, flow: &Flow, lines: &mut Vec<Line<'static>>) {
     kv(
         lines,
         "source",
-        &fit_tail(&flow.source.display().to_string(), 48),
+        &crate::ui::browser::pretty_path(&flow.source),
     );
     access_section(lines, &flow.dirs, &flow.allow_commands);
 

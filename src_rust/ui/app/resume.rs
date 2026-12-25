@@ -388,7 +388,7 @@ impl ResumeOffer {
                 None => "Run it again; the agent is told why it stopped.".into(),
             },
             (KeyCode::Char('n'), _) => {
-                "Type an instruction first; it is added to the agent's prompt.".into()
+                "Write a note for the agent first; it is added to its prompt.".into()
             }
             (KeyCode::Char('k'), true) => {
                 "You fixed the handover by hand: check it again without an agent, then go on."
@@ -546,10 +546,7 @@ impl App {
                 Mode::ResumeRun(offer)
             }
             NoteOutcome::Confirm if note.text().trim().is_empty() => {
-                self.toast(
-                    "type an instruction for the agent, or esc to go back",
-                    ToastKind::Error,
-                );
+                self.toast("write the note first, or esc to go back", ToastKind::Error);
                 Mode::ResumeNote(offer, note)
             }
             NoteOutcome::Confirm => {
