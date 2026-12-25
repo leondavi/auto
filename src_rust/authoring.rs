@@ -532,7 +532,7 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          user the preview (`auto <flow> --every 15m --times 8 --max-cost 2 --dry-run`), start it with `--yes` \
          only after they agree, and follow it with `auto timer status <flow> --json` or `auto timer wait <id>`. \
          At most 5 timers run at once across all the user's projects (they share one run-history folder): \
-         check `slots` in `auto timer list --json` first. Stop your own with `auto timer stop <id>`; never \
+         check `slots` in `auto timer status --json` first. Stop your own with `auto timer stop <id>`; never \
          flush timers: that is the user's, at their own terminal.\n",
         dirs(DirKind::Flows),
         dirs(DirKind::Prompts),

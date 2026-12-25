@@ -8,7 +8,7 @@
 //! | is byte-for-byte the same                     | fresh   |
 //! | only grew (the old bytes are an exact prefix) | grew: holds as of then; N newer lines |
 //! | changed, the quote is still there             | holds (same lines) or moved (other lines) |
-//! | changed, the quote is gone, its prefix isn't  | changed: was X, now Y |
+//! | changed, the quote is gone, its prefix (which stood before it) isn't | changed: was X, now Y |
 //! | changed, the quote and its context are gone   | stale   |
 //!
 //! `absent` evidence is fresh while the text is still absent, stale once
@@ -117,7 +117,15 @@ pub fn look(e: &Checked, roots: &Roots) -> Verdict {
             },
             _ => Verdict::Holds,
         },
-        None => match e.prefix.as_deref().and_then(|p| line_after(&norm, p)) {
+        // Its prefix tells where the quote was only if it stood right
+        // before it when checked (else it was ignored then, and the line
+        // after it was never the quote's).
+        None => match e
+            .prefix
+            .as_deref()
+            .filter(|_| e.context_held)
+            .and_then(|p| line_after(&norm, p))
+        {
             Some(now) => Verdict::Changed { now },
             None => stale("the quoted text is no longer in the file"),
         },

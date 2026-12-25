@@ -204,6 +204,9 @@ fn stopping_a_timer_from_its_folder_needs_no_approval() {
         e.contains("auto timer stop") && e.contains("terminal"),
         "{e}"
     );
+    // Going to its folder is only for a timer the caller started itself:
+    // never a way around the user for someone else's.
+    assert!(e.contains("only if you started it"), "{e}");
     assert_eq!(
         stop_permission(&t, Path::new("/elsewhere"), true, || true).unwrap(),
         By::Terminal

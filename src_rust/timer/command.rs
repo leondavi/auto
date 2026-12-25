@@ -405,7 +405,7 @@ pub fn stop_permission(
     }
     if !interactive {
         bail!(
-            "timer {} was started in {}, not in this folder: stopping it from here needs the user's approval. Ask them to run `auto timer stop {}` in a terminal of their own (or to stop it in auto ui: Runs tab, t, then x), or run it from {}",
+            "timer {} was started in {}, not in this folder: stopping it from here needs the user's approval. Ask them to run `auto timer stop {}` in a terminal of their own (or to stop it in auto ui: Runs tab, t, then x). Run it from {} yourself only if you started it: another project's timer is the user's to stop",
             t.id,
             t.cwd,
             t.id,

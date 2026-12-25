@@ -154,7 +154,11 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         reason,
         notes: vec![],
     };
-    let mut packet: Packet = serde_json::from_str(raw.trim()).map_err(|e| {
+    let (parsed, repairs) = match parse(raw.trim()) {
+        Ok((p, what)) => (Ok(p), what),
+        Err(e) => (Err(e), vec![]),
+    };
+    let mut packet: Packet = parsed.map_err(|e| {
         // serde can't name the field for a list item of the wrong shape.
         let hint = if e.to_string().contains("untagged enum") {
             " (hypotheses are \"text\" or {\"claim\", \"test\"}; next_focus items are \"path\" or \
@@ -175,6 +179,15 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         return Err(refuse("the packet has no summary".into()));
     }
     let mut notes = packet.cap();
+    if !repairs.is_empty() {
+        notes.insert(
+            0,
+            format!(
+                "the block was not strict JSON; auto read it anyway ({})",
+                repairs.join("; ")
+            ),
+        );
+    }
 
     let mut claims = Vec::new();
     // Demoted claims go first, in their order: they were the producer's
@@ -267,7 +280,8 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
     let whole = (admitted.verdict == "trimmed").then(|| {
         whole.bytes = rendered_bytes(&whole);
         whole.notes.push(format!(
-            "the whole packet, before it was cut to the {} budget: every quote checked the same way",
+            "{} to the {} budget: every quote checked the same way",
+            super::render::WHOLE_NOTE_START,
             size(whole.max_bytes)
         ));
         whole
@@ -276,6 +290,31 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         packet: admitted,
         whole,
     })
+}
+
+/// The packet in a findings block: strict JSON first; else the same block
+/// with the slips agents make by hand repaired ([`super::packet::repair`]),
+/// and text after the packet's closing `}` left out (prose written inside
+/// the fence). Each is said in the notes, so a regex's `\d` doesn't cost a
+/// whole retry. What can't be read either way is refused with the strict
+/// parser's error.
+fn parse(raw: &str) -> Result<(Packet, Vec<&'static str>), serde_json::Error> {
+    let strict = match serde_json::from_str::<Packet>(raw) {
+        Ok(p) => return Ok((p, vec![])),
+        Err(e) => e,
+    };
+    let (text, mut what) = super::packet::repair(raw).unwrap_or_else(|| (raw.to_string(), vec![]));
+    if let Ok(p) = serde_json::from_str::<Packet>(&text) {
+        return Ok((p, what));
+    }
+    let mut values = serde_json::Deserializer::from_str(&text).into_iter::<Packet>();
+    match values.next() {
+        Some(Ok(p)) if !text[values.byte_offset()..].trim().is_empty() => {
+            what.push("text after the packet's closing brace (left out)");
+            Ok((p, what))
+        }
+        _ => Err(strict),
+    }
 }
 
 /// One piece of evidence: is it what it says?

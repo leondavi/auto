@@ -13,6 +13,16 @@ What changed in each release of auto. Downloads for every version are on the [re
   - A unit the cost cap stopped before its agent started is resumed as new work, not told "the files may contain its partial changes".
   - The `auto-flows` skill (`auto teach`) points at the report's `id`, the canonical key, not the older `run_id`.
   - `auto resume --recheck` treats a long check output as a run does: the earlier attempt's saved output is removed before the check runs, and a failing recheck's whole output is saved and named under `log`. A passing recheck left the old `.auto-logs` file behind.
+- **KAT findings:**
+  - A findings block that is almost JSON is read instead of refused: a backslash JSON can't escape (`\d` in a regex, `C:\Users`), a line break typed inside a quote, a comma before a closing bracket, or prose written inside the fence after the JSON. Before, each of these failed the link's attempt and paid for a retry. The notes say what auto repaired. The producing agent is also told how to write a `"` inside a quote.
+  - The quote check finds an escaped string in code (`echo "{\"ok\": 1}"`) quoted with plain quotes, a `\b` that JSON turned into a backspace, and a whole-word match that overlaps a partial one (`0 0 0` in `10 0 0 0`).
+  - A link with `"session": "continue"` is told every claim the gate demoted, even when the packet was over its budget. Before, the demotions were folded into one line ("7 notes from the gate are not shown here"), and claims the budget cut weren't looked at again.
+  - The smallest findings budget is 3 KB. At the 1 KB allowed before, auto's own framing left no room, so every packet was refused and every attempt of the link failed.
+  - A quote whose `prefix` didn't stand right before it is no longer reported as "changed: was X, now Y" with an unrelated line when it disappears. It reads "stale, re-verify".
+- **Timers:**
+  - The preview warns when the lifetime is too short for all the runs at that interval (`--every 1h --times 30` fits 24 runs in the 24-hour maximum). `--dry-run --json` has `slots`.
+  - The agent guide checks free slots with `auto timer status --json`, not `auto timer list --json`, which prints every timer's whole record (about 30 times longer with a few ended timers).
+  - When the limit is reached, or a stop needs approval, the message no longer suggests that an agent go to another project's folder to stop that project's timer.
 
 ## 0.5.3 (2026-12-24)
 
@@ -49,7 +59,7 @@ Another review release. Eight reviewers went through auto (the run engine, chain
   - `auto compare` respects `--max-cost` and the flow's `max_cost`, and has `--dry-run`. New: `auto scan --json`, and `auto runs --tag/--flow`.
   - `--json` output is compact when a program reads it and indented in a terminal. The keys are unchanged, so agents spend fewer tokens on the same data.
   - `auto guide` links point at this version's docs on GitHub, so they work from an installed binary.
-- **Timers.**
+- **Timers:**
   - Small spends read "$0.0046 of $2", not "$0.00 of $2", in the terminal and the dashboard. A spend is marked "(partial)" only when an agent ran without reporting its cost.
   - A timer whose last run fails at its cost cap says it ended on the cap. Pausing during an `--if` check no longer counts the tick twice. Upgrading auto on Linux while a timer runs no longer breaks it.
   - A timer with `--if` whose runs end up far apart uses the hour-long prompt cache.

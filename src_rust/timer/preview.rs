@@ -20,6 +20,8 @@ pub struct Preview {
     /// `full` autonomy, or gets arguments for its CLI (`-- …`), which can
     /// widen what it may do in ways the flow doesn't show.
     pub needs_person: bool,
+    /// How full the timer slots are (filled in by the caller).
+    pub slots: Option<super::Slots>,
 }
 
 /// What the preview says about one flow's agent.
@@ -105,6 +107,15 @@ pub fn preview(ws: &Workspace, flow: &Flow, used: &[Used], a: &FlowArgs, s: &Sch
     ));
     let agents = agent_lines(ws, used, a);
     let mut warnings = Vec::new();
+    if let Some(fit) = runs_that_fit(s).filter(|n| *n < s.times) {
+        warnings.push(format!(
+            "at most {fit} of its {} runs fit in its lifetime of {} ({} apart, each counted from the end of the last run): raise --for (at most {}) or lower --times",
+            s.times,
+            show(s.lifetime_s),
+            show(s.every_s),
+            show(super::MAX_LIFETIME)
+        ));
+    }
     for l in &agents {
         lines.push(format!(
             "agent:      {} → {} · autonomy {} · tools: {}",
@@ -163,7 +174,18 @@ pub fn preview(ws: &Workspace, flow: &Flow, used: &[Used], a: &FlowArgs, s: &Sch
         warnings,
         needs_person: !a.passthrough.is_empty()
             || agents.iter().any(|l| l.autonomy == Autonomy::Full),
+        slots: None,
     }
+}
+
+/// How many runs can start within the lifetime at most (runs that took no
+/// time at all), when they are spaced out (`--every`).
+pub fn runs_that_fit(s: &Schedule) -> Option<u32> {
+    if s.every_s == 0 {
+        return None;
+    }
+    let room = s.lifetime_s.saturating_sub(s.delay_s);
+    Some(u32::try_from(room.div_ceil(s.every_s)).unwrap_or(u32::MAX))
 }
 
 pub fn print(p: &Preview) {

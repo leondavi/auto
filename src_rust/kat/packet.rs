@@ -313,3 +313,62 @@ fn cut_quote(s: &str, n: usize) -> String {
         _ => cut_plain(s, n),
     }
 }
+
+/// A findings block that is almost JSON, made strict: the slips agents
+/// make writing JSON by hand that have only one reading. Inside strings, a
+/// backslash before a character JSON can't escape (`\d` in a regex, `\U` in
+/// a Windows path) stands for itself, and a real line break or tab is
+/// written as `\n` or `\t`; a comma before a closing `}` or `]` is left
+/// out. `None` when nothing needed repairing; otherwise the text and what
+/// was repaired, in words.
+pub fn repair(raw: &str) -> Option<(String, Vec<&'static str>)> {
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut fixed: Vec<&'static str> = Vec::new();
+    let mut note = |what: &'static str| {
+        if !fixed.contains(&what) {
+            fixed.push(what);
+        }
+    };
+    let mut in_string = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_string {
+            match c {
+                '"' => in_string = false,
+                '\\' => match chars.peek() {
+                    Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u') => {
+                        out.push(c);
+                        out.extend(chars.next());
+                        continue;
+                    }
+                    _ => {
+                        note("a backslash JSON can't escape (kept as a backslash)");
+                        out.push_str("\\\\");
+                        continue;
+                    }
+                },
+                '\n' | '\r' | '\t' => {
+                    note("a line break or tab typed inside a string");
+                    out.push_str(match c {
+                        '\n' => "\\n",
+                        '\r' => "\\r",
+                        _ => "\\t",
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' {
+            let mut ahead = chars.clone();
+            while ahead.next_if(|n| n.is_whitespace()).is_some() {}
+            if matches!(ahead.peek(), Some('}' | ']')) {
+                note("a comma before a closing bracket");
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    (!fixed.is_empty()).then_some((out, fixed))
+}

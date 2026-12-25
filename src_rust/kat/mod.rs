@@ -43,6 +43,12 @@ use serde::{Deserialize, Serialize};
 
 /// The default packet budget (rendered size), in bytes.
 pub const DEFAULT_MAX_BYTES: usize = 12 * 1024;
+/// The smallest budget a flow may set: auto's own framing takes about a
+/// kilobyte, and a packet with one claim must still fit (a budget below it
+/// refused every packet, failing every attempt of the link).
+pub const MIN_MAX_BYTES: usize = 3 * 1024;
+/// The largest budget a flow may set.
+pub const MAX_MAX_BYTES: usize = 256 * 1024;
 
 /// `"kat"` on a flow or a chain link: `true`, `false` or
 /// `{"max_bytes": N}`. Off unless set (autoinhibition).
@@ -63,7 +69,7 @@ impl KatSpec {
 
     pub fn max_bytes(&self) -> usize {
         match self {
-            KatSpec::Options { max_bytes: Some(n) } => (*n).clamp(1024, 256 * 1024),
+            KatSpec::Options { max_bytes: Some(n) } => (*n).clamp(MIN_MAX_BYTES, MAX_MAX_BYTES),
             _ => DEFAULT_MAX_BYTES,
         }
     }

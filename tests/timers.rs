@@ -885,6 +885,9 @@ fn the_limit_counts_every_projects_timers_and_says_so() {
     assert!(e.contains("all your projects share"), "{e}");
     assert!(e.contains("/other"), "names the other project's timer: {e}");
     assert!(e.contains("auto timer list --all --active"), "{e}");
+    // It points an agent at its own timers, never at another project's.
+    assert!(e.contains("a timer you started"), "{e}");
+    assert!(e.contains("don't stop another project's"), "{e}");
     // Stop them all (from their own folders).
     let all: Value =
         serde_json::from_slice(&f.auto(&["timer", "list", "--all", "--json"]).stdout).unwrap();
@@ -963,4 +966,48 @@ fn a_timer_ends_when_its_cap_is_spent() {
     assert!(t["spent"].as_f64().unwrap() >= 1.0, "{t:#}");
     // Every run reported its cost: the spend leaves nothing out.
     assert_ne!(t["cost_partial"], true, "{t:#}");
+}
+
+#[test]
+fn the_dry_run_says_when_the_count_cannot_fit_and_how_full_the_slots_are() {
+    let f = Fixture::new("fit");
+    // 6 runs 1s apart need 5s at least; a lifetime of 3s holds 3 of them.
+    let out = f.auto(&[
+        "triage",
+        "--every",
+        "1s",
+        "--times",
+        "6",
+        "--for",
+        "3s",
+        "--max-cost",
+        "1",
+        "--dry-run",
+        "--json",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["kind"], "timer_preview");
+    let warnings = v["warnings"].to_string();
+    assert!(
+        warnings.contains("at most 3 of its 6 runs fit"),
+        "{warnings}"
+    );
+    // The slots, as data: an agent needs no second call to see them.
+    assert_eq!(v["slots"]["active"], 0, "{v:#}");
+    assert_eq!(v["slots"]["max_active"], 5, "{v:#}");
+    // A count that fits says nothing.
+    let out = f.auto(&[
+        "triage",
+        "--every",
+        "1s",
+        "--times",
+        "3",
+        "--max-cost",
+        "1",
+        "--dry-run",
+        "--json",
+    ]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(!v["warnings"].to_string().contains("runs fit"), "{v:#}");
 }
