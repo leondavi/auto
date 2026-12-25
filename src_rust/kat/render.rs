@@ -84,6 +84,10 @@ what auto's check changed in it will be placed here when the chain runs.)\n"
     )
 }
 
+/// How the note a trimmed packet's whole version carries starts (see
+/// `gate::admit_whole`): about the budget, not news to its author.
+pub const WHOLE_NOTE_START: &str = "the whole packet, before it was cut";
+
 /// The title of what a link that continues the producer's conversation
 /// receives.
 const UPDATE_TITLE: &str = "# Your findings, checked (KAT)";
@@ -103,7 +107,7 @@ pub fn update(a: &Admitted, verdicts: &[Vec<Verdict>], code_moved: Option<bool>)
     for n in a
         .notes
         .iter()
-        .filter(|n| !n.starts_with("not included (over the"))
+        .filter(|n| !n.starts_with("not included (over the") && !n.starts_with(WHOLE_NOTE_START))
     {
         body.push_str(&format!("- {}\n", clean(n)));
     }

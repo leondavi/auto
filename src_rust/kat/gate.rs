@@ -291,7 +291,8 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
     let whole = (admitted.verdict == "trimmed").then(|| {
         whole.bytes = rendered_bytes(&whole);
         whole.notes.push(format!(
-            "the whole packet, before it was cut to the {} budget: every quote checked the same way",
+            "{} to the {} budget: every quote checked the same way",
+            super::render::WHOLE_NOTE_START,
             size(whole.max_bytes)
         ));
         whole

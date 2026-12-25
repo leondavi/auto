@@ -162,7 +162,7 @@ auto also records the git commit (and the work folder) the packet was made in. I
 
 Right above the claims, the block says: before you act on one, open its quoted line and check that it supports the claim (`shows` is the previous agent's reading, not checked).
 
-A link with `"session": "continue"` goes on in the producer's conversation, which already ends with the producer's own `kat` block. It gets a short "Your findings, checked (KAT)" section instead: only what the gate and the freshness check changed (demotions, evidence left out, quotes that changed or went stale, new commits), or one line saying everything held. An attempt of that link that starts a new conversation (a fallback agent, a fresh retry) gets the whole packet.
+A link with `"session": "continue"` goes on in the producer's conversation, which already ends with the producer's own `kat` block. It gets a short "Your findings, checked (KAT)" section instead: only what the gate and the freshness check changed (demotions, evidence left out, quotes that changed or went stale, new commits), or one line saying everything held. It is taken from the whole packet when the budget cut the delivered one, so every demotion is listed, and claims that were cut are looked at again too. An attempt of that link that starts a new conversation (a fallback agent, a fresh retry) gets the whole packet.
 
 `--dry-run` shows a placeholder where the packet will go.
 

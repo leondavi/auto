@@ -130,6 +130,12 @@ pub fn deliver(file: &Path) -> Result<String, String> {
     delivered(file, None, false).map(|(text, _, _)| text)
 }
 
+/// What a link that continues the producer's conversation receives.
+#[cfg(all(test, unix))]
+pub fn deliver_update(file: &Path) -> Result<String, String> {
+    delivered(file, None, true).map(|(_, _, update)| update.unwrap_or_default())
+}
+
 /// [`deliver`], plus the whole packet's file when the packet was trimmed;
 /// `from` titles a packet that passed through links that changed nothing.
 /// Never over the packet's budget. With `update`, also the packet as only
@@ -150,7 +156,20 @@ fn delivered(
     let whole = (admitted.verdict == "trimmed" && whole.is_file()).then_some(whole);
     let shown = whole.as_ref().map(|w| w.display().to_string());
     let text = render::delivered_within(&admitted, &verdicts, Some(moved), shown.as_deref(), from);
-    let update = update.then(|| render::update(&admitted, &verdicts, Some(moved)));
+    // The continuing agent wrote the whole block: what the check changed in
+    // all of it, from the whole packet when the budget cut this one (whose
+    // gate notes may be folded into one line, and whose cut claims weren't
+    // looked at again).
+    let update = update.then(|| {
+        let whole_packet = whole
+            .as_ref()
+            .and_then(|w| fs::read_to_string(w).ok())
+            .and_then(|t| serde_json::from_str::<gate::Admitted>(&t).ok());
+        match whole_packet {
+            Some(w) => render::update(&w, &fresh::look_all(&w), Some(moved)),
+            None => render::update(&admitted, &verdicts, Some(moved)),
+        }
+    });
     Ok((text, whole, update))
 }
 

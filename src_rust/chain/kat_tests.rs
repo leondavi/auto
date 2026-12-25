@@ -754,3 +754,54 @@ fn auto_leaves_out_only_paths_strictly_inside_the_repository() {
     assert_eq!(inside(&repo, &root), None);
     assert_eq!(inside(&repo, &root.join("elsewhere.md")), None);
 }
+
+#[test]
+fn a_continuing_link_learns_every_demotion_even_from_a_trimmed_packet() {
+    // Six claims whose quotes aren't in the log, and long open questions:
+    // over the budget, so the gate folds its notes into one line in the
+    // packet. The agent that goes on in the producer's conversation must
+    // still learn which of its claims were demoted.
+    let dir = std::env::temp_dir().join(format!("auto-kat-update-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("app.log"), LOG).unwrap();
+    let mut claims = vec![serde_json::json!({"claim": "offset after reinit",
+        "evidence": [{"path": "app.log", "exact": "align_offset=37px after reinit"}]})];
+    for i in 1..=6 {
+        claims.push(serde_json::json!({"claim": format!("invented claim {i}"),
+            "evidence": [{"path": "app.log", "exact": format!("no such line number {i}")}]}));
+    }
+    let questions: Vec<String> = (1..=20)
+        .map(|i| format!("question {i}: {}", "x".repeat(380)))
+        .collect();
+    let raw = serde_json::json!({"summary": "s", "claims": claims, "open_questions": questions})
+        .to_string();
+    let ctx = crate::kat::gate::GateCtx {
+        roots: crate::kat::quote::Roots::new(&dir, &[]),
+        max_bytes: 8000,
+        ..Default::default()
+    };
+    let gated = crate::kat::gate::admit_whole(&raw, &ctx).unwrap();
+    assert_eq!(gated.packet.verdict, "trimmed");
+    assert!(
+        gated
+            .packet
+            .notes
+            .iter()
+            .any(|n| n.contains("notes from the gate")),
+        "{:?}",
+        gated.packet.notes
+    );
+    let save = |name: &str, a: &crate::kat::gate::Admitted| {
+        fs::write(dir.join(name), serde_json::to_string(a).unwrap()).unwrap();
+    };
+    save("kat.json", &gated.packet);
+    save("kat.whole.json", gated.whole.as_ref().unwrap());
+    let update = findings::deliver_update(&dir.join("kat.json")).unwrap();
+    for i in 1..=6 {
+        assert!(update.contains(&format!("invented claim {i}")), "{update}");
+    }
+    assert!(!update.contains("notes from the gate"), "{update}");
+    assert!(!update.contains("before it was cut"), "{update}");
+    let _ = fs::remove_dir_all(&dir);
+}

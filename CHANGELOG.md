@@ -7,6 +7,7 @@ What changed in each release of auto. Downloads for every version are on the [re
 - **KAT findings.**
   - A findings block that is almost JSON is read instead of refused: a backslash JSON can't escape (`\d` in a regex, `C:\Users`), a line break typed inside a quote, or a comma before a closing bracket. Before, each of these failed the link's attempt and paid for a retry. The notes say what auto repaired. The producing agent is also told how to write a `"` inside a quote.
   - The quote check finds an escaped string in code (`echo "{\"ok\": 1}"`) quoted with plain quotes, a `\b` that JSON turned into a backspace, and a whole-word match that overlaps a partial one (`0 0 0` in `10 0 0 0`).
+  - A link with `"session": "continue"` is told every claim the gate demoted, even when the packet was over its budget. Before, the demotions were folded into one line ("7 notes from the gate are not shown here"), and claims the budget cut weren't looked at again.
   - A quote whose `prefix` didn't stand right before it is no longer reported as "changed: was X, now Y" with an unrelated line when it disappears. It reads "stale, re-verify".
 - **Timers.**
   - The preview warns when the lifetime is too short for all the runs at that interval (`--every 1h --times 30` fits 24 runs in the 24-hour maximum). `--dry-run --json` has `slots`.
