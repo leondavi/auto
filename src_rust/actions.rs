@@ -152,6 +152,27 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         units: Some(exec::Planned::of(units.clone())),
         ..ExecOptions::default()
     };
+    // A streamed run shows its plan's warnings in its header. Any other
+    // (captured for a report, several units, a pipe or an agent reading
+    // stdout) says them here, once for the whole run, and its report
+    // carries them: an unfilled placeholder or a folder not shared must
+    // not go unsaid because nobody watches a terminal.
+    let warnings: Vec<String> = if exec::streams(&x, units.len()) {
+        Vec::new()
+    } else {
+        let mut all = unit_warnings.clone();
+        for w in &whole.warnings {
+            if !all.contains(w) {
+                term::warn(w);
+                all.push(w.clone());
+            }
+        }
+        all
+    };
+    let x = ExecOptions {
+        warned: warnings.clone(),
+        ..x
+    };
     let tags = history::run_tags(&args.tags);
     // Record the run for the dashboard (never fails the run itself).
     let recorder = Recorder::start(
@@ -184,6 +205,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     let report = match exec::run_observed(ws, &cat, flow, &base, &x, observer) {
         Ok(mut report) => {
             report.tags = tags.clone();
+            report.warnings = warnings;
             if let Some(rec) = &recorder {
                 rec.finish(&report);
             }

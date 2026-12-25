@@ -90,6 +90,9 @@ pub struct ExecOptions {
     /// failure is retried, with the reason, like a failing `check`). A
     /// chain link that hands on KAT findings uses it for its packet.
     pub reply_gate: Option<ReplyGate>,
+    /// Warnings the caller has already shown: not said again (each
+    /// warning is said once per run).
+    pub warned: Vec<String>,
     /// Start a one-unit run's first attempt in this conversation (agent
     /// id, conversation id) and what it had cost so far: a chain link that
     /// continues the previous link's conversation.
@@ -358,16 +361,7 @@ pub fn run_observed(
     let notes = observer
         .run_ids()
         .and_then(|ids| crate::notes::deliver::Channel::open(&ids, flow));
-    // A cost cap needs each step's cost, which agents report only in their
-    // JSON output: capture it (output is shown when each step finishes).
-    // Streaming is for a person watching: with stdout not a terminal (a
-    // script, a pipe, an agent calling auto), the agent's structured output
-    // is captured, so its cost, refused tools and errors are read.
-    let stream = !x.capture
-        && x.budget.is_none()
-        && jobs == 1
-        && units.len() == 1
-        && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let stream = streams(x, units.len());
     let ctx = Ctx {
         ws,
         cat,
@@ -395,7 +389,7 @@ pub fn run_observed(
         print_lock: Mutex::new(()),
         observer,
         budget: x.budget.clone(),
-        warned: Mutex::new(Vec::new()),
+        warned: Mutex::new(x.warned.clone()),
         notes,
         reply_gate: x.reply_gate.clone(),
         parallel: jobs > 1,
@@ -424,6 +418,20 @@ pub fn run_observed(
         .filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
         .collect();
     Ok(Report::new(&flow.name, reports, started.elapsed()))
+}
+
+/// Whether a run of `units` units streams the agent's output to the
+/// terminal (and shows its plan, warnings included, in a header) rather
+/// than capturing it. A cost cap needs each step's cost, which agents
+/// report only in their JSON output, so it is captured; so is output for a
+/// report, several units, or a stdout that isn't a terminal (a script, a
+/// pipe, an agent calling auto), whose cost, refused tools and errors are
+/// read from the agent's structured output.
+pub fn streams(x: &ExecOptions, units: usize) -> bool {
+    !x.capture
+        && x.budget.is_none()
+        && units == 1
+        && std::io::IsTerminal::is_terminal(&std::io::stdout())
 }
 
 /// Split the work: one unit with the given paths, or one per target.

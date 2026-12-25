@@ -396,6 +396,51 @@ fn mistakes_on_the_command_line_get_a_hint_and_record_no_run() {
 }
 
 #[test]
+fn a_captured_run_says_its_plan_s_warnings_once_and_reports_them() {
+    let f = Fixture::new("plan-warnings");
+    fs::write(
+        f.root.join("home/prompts/typo.md"),
+        "Fix {{path}} in {{styel}}",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("home/flows/typo.json"),
+        r#"{"prompts":["typo"],"check":"true"}"#,
+    )
+    .unwrap();
+    let unfilled = "prompt 'typo' uses {{styel}} but no value was given";
+    // An agent reading stdout: the run is captured, not streamed.
+    let out = f.auto(&["typo", "-p", "a.md", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = json(&out);
+    let warnings = report["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains(unfilled)),
+        "{report}"
+    );
+    assert_eq!(
+        stderr(&out).matches(unfilled).count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+    // Several units: still said once for the run, as is a cost-cap gap.
+    let out = f.auto(&["typo", "-p", "*.md", "--each", "--max-cost", "1"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert_eq!(err.matches(unfilled).count(), 1, "{err}");
+    assert_eq!(
+        err.matches("--max-cost can't count fake's steps").count(),
+        1,
+        "{err}"
+    );
+}
+
+#[test]
 fn commands_that_would_wait_for_a_person_refuse_without_a_terminal() {
     let f = Fixture::new("no-terminal");
     let out = f.auto(&["dashboard", "--no-open"]);
