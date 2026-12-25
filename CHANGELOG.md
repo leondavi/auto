@@ -9,6 +9,8 @@ What changed in each release of auto. Downloads for every version are on the [re
   - A `--var` given twice keeps its last value whether or not the flow declares it. An undeclared one kept its first value, with a wrong "taken as a path" warning.
   - A time limit of 0 is refused: `--timeout 0` on the command line, and a flow with `"timeout": 0`, which doesn't load. Before, every agent step and check was stopped at once, retries included.
   - Cost-cap messages show small amounts with their cents: "$0.0058 spent of the $0.005 cap", not "$0.01 spent of the $0.01 cap".
+  - A unit the cost cap stopped before its agent started is resumed as new work, not told "the files may contain its partial changes".
+  - The `auto-flows` skill (`auto teach`) points at the report's `id`, the canonical key, not the older `run_id`.
   - `auto resume --recheck` treats a long check output as a run does: the earlier attempt's saved output is removed before the check runs, and a failing recheck's whole output is saved and named under `log`. A passing recheck left the old `.auto-logs` file behind.
 
 ## 0.5.3 (2026-12-24)

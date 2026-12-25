@@ -523,7 +523,7 @@ pub fn teach_skill(ws: &Workspace) -> (String, String) {
          user's go-ahead before big `--each` runs or `full` autonomy. Cap chains and big runs with `--max-cost`.\n\
          - `--json` prints the report: `ok`, `units[].reason` for each failed unit, and \
          `units[].attempts[-1].steps[-1].output` (what the agent said). Exit status 0 means every unit passed.\n\
-         - A failed run: continue it, don't start over. `auto resume <id>` (the report's `run_id`) runs only \
+         - A failed run: continue it, don't start over. `auto resume <id>` (the report's `id`) runs only \
          the failed units again, told why; add `--note \"…\"` to correct them, or `--recheck` after you fixed \
          the files yourself. Don't switch `--brand` or `--model` to a costlier agent without asking.\n\
          - Never run `auto ui`, a plain `auto dashboard`, or `auto timer wait <id>` in the foreground: they wait \

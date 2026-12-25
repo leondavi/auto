@@ -50,7 +50,7 @@ Options such as `--brand`, `--model`, `--var`, `--retries`, `--fallback`, `--job
 | Succeeded | Kept as it was: not run, not paid for again, shown as *kept*. |
 | Failed | Runs again. Its first attempt is told: *"This continues auto run …, where this work failed"*, and why. |
 | Was running when the run was interrupted (Ctrl+C, a closed terminal, a crash) | Runs again, told the files may contain partial changes from the interrupted attempt. |
-| Was stopped by the cost cap | Runs again, told it was stopped partway (not that it "failed"). |
+| Was stopped by the cost cap | Runs again, told it was stopped partway (not that it "failed"). A unit the cap stopped before its agent started runs as it would have. |
 | Never started | Runs as it would have. |
 
 Notes added to the earlier run with `auto note` (and to the runs it resumed) still apply to the work: each unit that runs again gets the ones meant for it (all units, its file, or that unit) under *"Notes from the person running auto"*, whether or not they reached an agent before.

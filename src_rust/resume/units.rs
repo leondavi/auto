@@ -170,6 +170,12 @@ pub(super) fn context(from: &str, before: &Before) -> Option<String> {
         Before::Failed(u) => {
             let why = u.report.failure();
             if why.contains("cost limit reached") {
+                // The cap was reached before this unit's agent started
+                // (`--jobs`, or a unit later in the run): nothing of it was
+                // done, so it runs as it would have.
+                if u.report.attempts.iter().all(|a| a.steps.is_empty()) {
+                    return None;
+                }
                 return Some(format!(
                     "auto run {from} stopped this work when its cost limit was reached, before it finished. \
                      The files may contain its partial changes."
