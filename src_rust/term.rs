@@ -1,8 +1,10 @@
 //! Styled terminal output for the plain (non-UI) commands.
 //!
 //! A small palette matching the logo (blue and violet on midnight) rendered
-//! with 24-bit ANSI colours. Colour is disabled automatically when stdout is
-//! not a terminal or `NO_COLOR` is set.
+//! with 24-bit ANSI colours. Colour is disabled automatically when stdout
+//! or stderr is not a terminal (auto paints text for both, so a redirected
+//! stream never gets escape codes), or `NO_COLOR` is set to anything but
+//! an empty string (<https://no-color.org>).
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +27,26 @@ pub mod palette {
 fn color_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal() && ansi_ok()
+        wants_color(
+            std::env::var_os("NO_COLOR").as_deref(),
+            std::io::stdout().is_terminal(),
+            std::io::stderr().is_terminal(),
+        ) && ansi_ok()
     })
+}
+
+/// Colour, given `NO_COLOR` and which streams are terminals. Colour
+/// helpers return strings that end up on either stream (`eprintln!` of a
+/// painted word is common), so both must be terminals: `auto … 2> log`
+/// must not fill the log with escape codes. An empty `NO_COLOR` counts as
+/// unset, as the convention says (the UI reads it the same way).
+fn wants_color(no_color: Option<&std::ffi::OsStr>, stdout_tty: bool, stderr_tty: bool) -> bool {
+    no_color.is_none_or(|v| v.is_empty()) && stdout_tty && stderr_tty
+}
+
+/// Columns `s` takes in a terminal (a CJK character or an emoji takes two).
+fn columns(s: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(s)
 }
 
 /// Windows consoles need virtual-terminal processing switched on before
@@ -111,7 +131,7 @@ pub fn heading(title: &str, count: usize) {
 
 /// A two-column row: highlighted name padded to `width`, then a description.
 pub fn row(name: &str, width: usize, desc: &str) {
-    let pad = width.saturating_sub(name.chars().count());
+    let pad = width.saturating_sub(columns(name));
     println!("  {}{}  {}", silver(name), " ".repeat(pad), muted(desc));
 }
 
@@ -212,7 +232,14 @@ pub fn hint(text: &str) {
 
 /// A `key  value` detail line.
 pub fn kv(key: &str, value: &str) {
-    println!("  {:<12} {}", muted(key), value);
+    println!("{}", kv_line(key, value, muted));
+}
+
+/// `  key          value`: the key padded by the columns it shows, not
+/// by its length with colour codes (which left no padding at all).
+fn kv_line(key: &str, value: &str, paint: impl Fn(&str) -> String) -> String {
+    let pad = 12usize.saturating_sub(columns(key));
+    format!("  {}{} {}", paint(key), " ".repeat(pad), value)
 }
 
 pub fn dim(text: &str) {
@@ -295,6 +322,35 @@ pub fn ago(then_ms: u64, now_ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
+    #[test]
+    fn colour_needs_both_terminals_and_no_no_color() {
+        assert!(super::wants_color(None, true, true));
+        assert!(
+            super::wants_color(Some(OsStr::new("")), true, true),
+            "an empty NO_COLOR counts as unset"
+        );
+        assert!(!super::wants_color(Some(OsStr::new("1")), true, true));
+        assert!(!super::wants_color(None, false, true), "stdout redirected");
+        assert!(!super::wants_color(None, true, false), "stderr redirected");
+    }
+
+    /// Detail lines line up whether or not their key is painted.
+    #[test]
+    fn kv_lines_line_up_with_colour() {
+        let paint = |t: &str| format!("\x1b[38;2;1;2;3m{t}\x1b[0m");
+        let strip = |s: String| s.replace("\x1b[38;2;1;2;3m", "").replace("\x1b[0m", "");
+        let plain = super::kv_line("model", "opus", |t: &str| t.to_string());
+        assert_eq!(plain, "  model        opus");
+        assert_eq!(strip(super::kv_line("model", "opus", paint)), plain);
+        // Wide characters take two columns.
+        assert_eq!(
+            super::kv_line("翻訳", "x", |t: &str| t.to_string()),
+            "  翻訳         x"
+        );
+    }
+
     #[test]
     fn ago_reads_like_a_person_would_say_it() {
         let min = 60_000;
