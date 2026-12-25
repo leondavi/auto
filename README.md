@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.3"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.4"><img alt="Download" src="https://img.shields.io/github/v/release/leondavi/auto?color=60a5fa&label=download"></a>
   <a href="https://github.com/leondavi/auto/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/leondavi/auto/ci.yml?branch=main&label=tests&color=8b5cf6"></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-supported-1f2540">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1f2540">
 </p>
 
 <p align="center">
-  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.3"><b>Download v0.5.3</b></a> ·
+  <a href="https://github.com/leondavi/auto/releases/tag/v0.5.4"><b>Download v0.5.4</b></a> ·
   <a href="docs/guides/getting-started.md">Get started</a> ·
   <a href="docs/guides/examples.md">Examples</a> ·
   <a href="docs/benchmarks/README.md">Benchmarks</a> ·
@@ -141,7 +141,7 @@ A timer always has a count, a lifetime (at most 24 hours), one cost cap for all 
 A flow isn't locked into auto. `auto export --to claude` turns your flows into Claude Code slash commands (Copilot, Gemini and Codex too), and one step runs a flow in GitHub Actions:
 
 ```yaml
-- uses: leondavi/auto@v0.5.3
+- uses: leondavi/auto@v0.5.4
   with:
     flow: unittest_to_pytest
     each: true
@@ -219,7 +219,7 @@ More in [Safety and permissions](docs/guides/safety.md).
 
 ## Benchmarks
 
-We measure where auto helps and where it doesn't, on real tasks graded by a hidden check, and publish every run, good and bad. The cost, findings, retry and recovery numbers were measured again on auto 0.5.3; the long-job and batch numbers are from 0.4.0. Every way of working gets the same narrow tools.
+We measure where auto helps and where it doesn't, on real tasks graded by a hidden check, and publish every run, good and bad. The findings numbers were measured again on auto 0.5.4, the cost, retry and recovery numbers on 0.5.3; the long-job and batch numbers are from 0.4.0. Every way of working gets the same narrow tools.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-longjobs-dark.svg">
@@ -228,7 +228,7 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
-  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.079, subagent $0.186, auto chain $0.178, auto with KAT $0.164, auto continuing the conversation $0.134. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
+  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.079, subagent $0.186, auto chain $0.178, auto with KAT $0.164, auto continuing the conversation $0.134. Handing off findings: fixer alone $0.037, prose findings $0.041, subagent $0.043, KAT findings $0.033." width="820">
 </picture>
 
 | | |
@@ -237,21 +237,21 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 | **A follow-up keeps what it knows** | A fixer that continues the investigator's conversation costs $0.134 a fix, 25% less than a fresh agent and 28% less than a subagent. |
 | **Retries and resumes don't start over** | A retry in its own conversation costs 23% less than starting fresh. `auto resume` costs a tenth of rerunning a broken batch and a fifth of restarting a broken chain. |
 | **Small files go faster in groups** | `--batch 10` on 40 config files costs 57% less than one agent per file, and finishes in a third of the time. |
-| **Checked findings save the next agent work** | With KAT findings the fixer reads 34% less than working alone, and the whole hand-off is the cheapest way, $0.033 a run. |
+| **Checked findings save the next agent work** | With KAT findings the fixer reads 31% less than working alone, and the whole hand-off is the cheapest way, $0.033 a run. |
 | **A small job is still cheapest alone** | One agent fixes a small bug for $0.076. auto adds checks, not smarts, so skip it for quick one-offs. |
 
 New in 0.5.0, the [timer benchmark](docs/benchmarks/timers/README.md): handing a repeated check to a timer cut the main agent's turns from 17–31 to 6–9, and was the cheapest way mid-session. Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest.
 
 Every task, number and limit: [Benchmarks](docs/benchmarks/README.md).
 
-## What's new in 0.5.3
+## What's new in 0.5.4
 
-Eight reviews went through auto, and every finding they reproduced is fixed, with a test. The benchmarks ran again on the result.
+Four reviews went through flows, timers and KAT, the terminal UI and the dashboard. Every finding they reproduced is fixed, with a test.
 
-- **[Safer by default](CHANGELOG.md#053-2026-12-24):** the agent CLIs' own logins and settings (`~/.claude`, `~/.codex`, …) are never shared with an agent, and read-only folders hold under their real path.
-- **[Retries and resumes waste less](CHANGELOG.md#053-2026-12-24):** a retry sees the real first error and starts at the step that failed; `auto resume --continue` reopens the conversation and sends only what went wrong.
-- **[Sharper findings](CHANGELOG.md#053-2026-12-24):** KAT quotes must match whole words, and a link that continues a conversation isn't sent what it already holds.
-- **[Fewer surprises](CHANGELOG.md#053-2026-12-24):** `--dry-run` previews `--each` runs as they'll really run, typos get a "did you mean", and Claude's subagent tokens are counted.
+- **[Flows say what's wrong](CHANGELOG.md#054-2026-12-25):** runs an agent starts now print and report their plan's warnings, and mistakes such as `--each` with no targets or `--timeout 0` are refused before a run is recorded.
+- **[Findings cost fewer retries](CHANGELOG.md#054-2026-12-25):** a KAT findings block that is almost JSON is read instead of refused, and the quote check finds escaped strings in code.
+- **[Clearer timers](CHANGELOG.md#054-2026-12-25):** the preview warns when the count can't fit the lifetime, and agents check free slots with the short `auto timer status --json`.
+- **[A friendlier `auto ui` and dashboard](CHANGELOG.md#054-2026-12-25):** the UI fits narrow screens and wide characters and keeps unsaved settings and notes; the dashboard has a page per timer and says when it isn't updating.
 
 Timers arrived in [0.5.0](CHANGELOG.md#050-2026-12-22): `auto <flow> --every 15m --times 8 --max-cost 2` runs a flow again and again, within a count, a lifetime and one cost cap, approved once.
 

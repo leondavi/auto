@@ -2,9 +2,12 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
-## Unreleased
+## 0.5.4 (2026-12-25)
 
-- **Flows:**
+A review of four parts of auto: flows, timers with KAT findings, the terminal UI, and the dashboard. Each finding was reproduced before it was fixed, and every bug fix has a test. The context benchmark now has 48 runs per way, and the KAT benchmark ran again on this version.
+
+- **Benchmarks.** The [context benchmark](docs/benchmarks/context/README.md) ran repeats 4–8 on 0.5.3, so every way now has 48 runs, as on 0.4.0: a fixer that continues the investigator's conversation costs $0.134 a fix, 25% less than a fresh second agent (21% at 18 runs; 28% on 0.4.0). The [KAT benchmark](docs/benchmarks/kat/README.md) ran again on 0.5.4 (291 runs): KAT findings are still the cheapest hand-off at $0.033 a run, and no KAT investigator needed a retry (2 of 48 on 0.5.3).
+- **Flows.**
   - `--each` with no targets, and `--batch` on a flow whose prompt names one file, are refused before the run is recorded, like other mistakes on the command line. They used to leave a failed run in the history.
   - A `--var` given twice keeps its last value whether or not the flow declares it. An undeclared one kept its first value, with a wrong "taken as a path" warning.
   - A run that isn't shown live (an agent or a script reading its output, `--json`, `--each`, `--max-cost`) prints its plan's warnings once, and its report lists them under `warnings`: a placeholder nothing fills, a folder that isn't shared, a target outside the work folder. Before, only `--dry-run` and runs streamed to a terminal showed them, so agents calling auto never saw them.
@@ -13,17 +16,17 @@ What changed in each release of auto. Downloads for every version are on the [re
   - A unit the cost cap stopped before its agent started is resumed as new work, not told "the files may contain its partial changes".
   - The `auto-flows` skill (`auto teach`) points at the report's `id`, the canonical key, not the older `run_id`.
   - `auto resume --recheck` treats a long check output as a run does: the earlier attempt's saved output is removed before the check runs, and a failing recheck's whole output is saved and named under `log`. A passing recheck left the old `.auto-logs` file behind.
-- **KAT findings:**
+- **KAT findings.**
   - A findings block that is almost JSON is read instead of refused: a backslash JSON can't escape (`\d` in a regex, `C:\Users`), a line break typed inside a quote, a comma before a closing bracket, or prose written inside the fence after the JSON. Before, each of these failed the link's attempt and paid for a retry. The notes say what auto repaired. The producing agent is also told how to write a `"` inside a quote.
   - The quote check finds an escaped string in code (`echo "{\"ok\": 1}"`) quoted with plain quotes, a `\b` that JSON turned into a backspace, and a whole-word match that overlaps a partial one (`0 0 0` in `10 0 0 0`).
   - A link with `"session": "continue"` is told every claim the gate demoted, even when the packet was over its budget. Before, the demotions were folded into one line ("7 notes from the gate are not shown here"), and claims the budget cut weren't looked at again.
   - The smallest findings budget is 3 KB. At the 1 KB allowed before, auto's own framing left no room, so every packet was refused and every attempt of the link failed.
   - A quote whose `prefix` didn't stand right before it is no longer reported as "changed: was X, now Y" with an unrelated line when it disappears. It reads "stale, re-verify".
-- **Timers:**
+- **Timers.**
   - The preview warns when the lifetime is too short for all the runs at that interval (`--every 1h --times 30` fits 24 runs in the 24-hour maximum). `--dry-run --json` has `slots`.
   - The agent guide checks free slots with `auto timer status --json`, not `auto timer list --json`, which prints every timer's whole record (about 30 times longer with a few ended timers).
   - When the limit is reached, or a stop needs approval, the message no longer suggests that an agent go to another project's folder to stop that project's timer.
-- **Dashboard:**
+- **Dashboard.**
   - Each timer has its own page: what ends it (count, lifetime, cap, failed runs in a row, `--until` and `--if` with the last check and its output), each run with a link and why it failed, its pauses, and the commands that pause, resume or stop it. The list shows a stop or flush that was asked for (*Stopping after its run*) and since when a timer is paused, and says who flushed: a request from the timer's own folder, which needs no person, was called "a person at a terminal".
   - The page no longer shows old numbers as live when the server stops answering without closing the connection (it was suspended, or the computer slept): a request gives up after 15 seconds, and the header says *Not updating* after 25.
   - A background dashboard's footer says when it stops by itself, and once it has, the page says so instead of "not responding".

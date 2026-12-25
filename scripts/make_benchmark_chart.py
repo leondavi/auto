@@ -16,20 +16,20 @@ CHARTS = [
     {
         "file": "benchmark-cost",
         "title": "Cost per run",
-        "measured": "auto 0.5.3 and Claude Code 2.1.353",
+        "measured": "Claude Code 2.1.353",
         "lede": "Mean agent spend per run, every run graded by a hidden check. Lower is better.",
         "unit": "usd",
         "panels": [
             {
                 "title": "Bug fixes",
-                "sub": "Six bug fixes · Opus 5.5 at low effort · 240 runs",
+                "sub": "Six bug fixes · Opus 5.5, low effort · 240 runs on auto 0.5.3",
                 "rows": [("One agent", 0.079), ("Subagent", 0.186), ("auto chain", 0.178), ("auto + KAT", 0.164), ("auto, continued", 0.134)],
                 "auto": ["auto chain", "auto + KAT", "auto, continued"],
             },
             {
                 "title": "Handing off findings",
-                "sub": "Investigate, then fix · Haiku and Sonnet · 192 runs",
-                "rows": [("Fixer alone", 0.036), ("Prose findings", 0.040), ("Subagent", 0.042), ("KAT findings", 0.033)],
+                "sub": "Investigate, then fix · Haiku and Sonnet · 192 runs on 0.5.4",
+                "rows": [("Fixer alone", 0.037), ("Prose findings", 0.041), ("Subagent", 0.043), ("KAT findings", 0.033)],
                 "auto": ["KAT findings"],
             },
         ],
