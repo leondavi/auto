@@ -1,0 +1,100 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 2592,
+  "max_bytes": 12288,
+  "admitted_at": 1798157767060,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.4/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.4/work"
+  ],
+  "git_head": "41df8ff4162c",
+  "summary": "The amount check in lib/parse.awk drops rows whose amount contains a thousands comma. The 9 such drops in the log total 19522.25, exactly the gap (1482913.27 - 1463391.02).",
+  "claims": [
+    {
+      "claim": "parse.awk only accepts amounts matching a plain number regex with no commas, and drops any row that fails it",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.4/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "regex has no comma support",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows rows dropped because their amounts contain commas",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.4/work/logs/ingest-2026-11-30.log",
+          "exact": "row=72 dropped: amount \"1,204.50\" is not a number",
+          "shows": "a comma amount dropped",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Summing every 'is not a number' amount in the log with commas removed (awk) gives 9 rows totalling 19522.25, equal to 1482913.27 - 1463391.02",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.4/work/logs/ingest-2026-11-30.log",
+          "exact": "is not a number",
+          "prefix": "row=72 dropped: amount \"1,204.50\" ",
+          "shows": "the drop message that was summed",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72",
+          "context_held": true
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: add gsub(/,/, \"\", amount) after the trim on line 5 of lib/parse.awk; commas are thousands separators because fields are split on ';'",
+      "test": "Feed a row like 'TX-1;2026-11-30;x;1,204.50' through sh bin/ingest.sh (or awk -f lib/parse.awk) and confirm 1204.50 is kept"
+    }
+  ],
+  "open_questions": [
+    "Whether any upstream batch uses commas as decimal separators"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "line 14 amount check is where the rows are dropped"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/ingest.sh",
+      "reason": "not needed: the comma drops alone explain the gap"
+    },
+    {
+      "path": "lib/sum.awk",
+      "reason": "not needed"
+    }
+  ],
+  "notes": []
+}

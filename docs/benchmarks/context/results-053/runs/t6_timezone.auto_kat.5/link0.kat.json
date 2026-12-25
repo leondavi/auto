@@ -1,0 +1,122 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 2944,
+  "max_bytes": 12288,
+  "admitted_at": 1798158215338,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work"
+  ],
+  "git_head": "3bb57e304a28",
+  "summary": "lib/window.sh day_window reads each store's UTC offset but ignores it, so every store's day is UTC midnight to UTC midnight. SYD (+39600) is shifted most. Fix: start=day-offset, end=start+86400 in lib/window.sh.",
+  "claims": [
+    {
+      "claim": "day_window looks up the offset but sets start to the UTC midnight it was given, without using the offset",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work/lib/window.sh",
+          "exact": "  start=$2\n  end=$(( $2 + 86400 ))",
+          "shows": "offset unused",
+          "lines": [
+            6,
+            7
+          ],
+          "matches": 1,
+          "quoted": "start=$2\nend=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "stores.tsv gives SYD an offset of 39600 and NYC an offset of -18000",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "SYD offset",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "In the log, the SYD window starts at UTC midnight (1796256000 = 2026-12-03 00:00 UTC) even though its offset is 39600",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "offset not applied",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "sum.sh adds floats and applies %.2f once at the end (this is the rounding the finance team suspects)",
+      "evidence": [
+        {
+          "path": "lib/sum.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t6_timezone.auto_kat.5/work/lib/sum.sh",
+          "exact": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "shows": "rounding only at the end",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "awk '{ s += $1 } END { printf \"%.2f\\n\", s }'",
+          "size": 193,
+          "hash": "797f2bccea72ae3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Store-local day = [utc_midnight - offset, +86400). For SYD that is 1796216400..1796302800",
+      "test": "Patch window.sh, then run sh bin/report.sh SYD 1796256000 and compare the total with the till"
+    },
+    {
+      "claim": "Rounding is not the cause; float sum error is well under a cent at these sizes",
+      "test": "Compare awk float sum with an integer-cents sum over data/sales.tsv"
+    }
+  ],
+  "open_questions": [
+    "No till figures are available to check the corrected totals against",
+    "Whether stores observe DST (fixed offsets in stores.tsv)"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "apply offset: start=$(( $2 - offset ))"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/report.log",
+      "reason": "large; only SYD lines checked"
+    },
+    {
+      "path": "data/sales.tsv",
+      "reason": "not read"
+    }
+  ],
+  "notes": []
+}

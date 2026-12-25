@@ -1,0 +1,112 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3035,
+  "max_bytes": 12288,
+  "admitted_at": 1798158891096,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work"
+  ],
+  "git_head": "5684603309d2",
+  "summary": "Rows whose amount has thousands separators (e.g. \"1,204.50\") are rejected by lib/parse.awk's numeric regex and dropped. The 9 such drops in the log sum to 19522.25, exactly the shortfall (1482913.27-1463391.02). The fix: strip commas from amount in parse.awk before validating.",
+  "claims": [
+    {
+      "claim": "parse.awk only accepts amounts that are plain digits with an optional decimal part, and drops anything else",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "regex rejects commas",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows rows dropped for amounts with comma thousands separators",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work/logs/ingest-2026-11-30.log",
+          "exact": "row=72 dropped: amount \"1,204.50\" is not a number",
+          "shows": "comma amount dropped",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "The pipeline runs clean.awk, then parse, then dedupe, then sum. clean.awk does not touch amounts",
+      "evidence": [
+        {
+          "path": "bin/ingest.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work/bin/ingest.sh",
+          "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "shows": "parse stage order",
+          "lines": [
+            13,
+            13
+          ],
+          "matches": 1,
+          "quoted": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\",
+          "size": 466,
+          "hash": "62d4818c7dfc751f"
+        },
+        {
+          "path": "lib/clean.awk",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t1_needle.auto_kat.7/work/lib/clean.awk",
+          "exact": "# Remove carriage returns, header lines and blank lines.",
+          "shows": "clean does no number normalisation",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "# Remove carriage returns, header lines and blank lines.",
+          "size": 140,
+          "hash": "01778163d6b0ba0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The 9 'is not a number' drops (sum with commas removed = 19522.25) account for the whole gap of 19522.25",
+      "test": "awk '/is not a number/{n++; s=$0; sub(/.*amount \"/,\"\",s); sub(/\".*/,\"\",s); gsub(/,/,\"\",s); t+=s} END{printf \"%d %.2f\\n\",n,t}' logs/ingest-2026-11-30.log  -> prints '9 19522.25'"
+    }
+  ],
+  "open_questions": [
+    "Whether other formats (currency symbols, spaces as separators) also occur; the log only shows comma cases among the numeric drops seen"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "add gsub(/,/, \"\", amount) after trimming (line 5) and before the regex check on line 14"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "lib/dedupe.awk",
+      "reason": "not needed: the gap is fully explained by the parse drops"
+    },
+    {
+      "path": "lib/sum.awk",
+      "reason": "not needed: the gap is fully explained by the parse drops"
+    }
+  ],
+  "notes": []
+}

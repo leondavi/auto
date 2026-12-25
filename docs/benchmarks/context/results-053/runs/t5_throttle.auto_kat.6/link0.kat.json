@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3225,
+  "max_bytes": 12288,
+  "admitted_at": 1798158544815,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work"
+  ],
+  "git_head": "94667b946702",
+  "summary": "429s come from bucket_of() stripping everything after the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one 10/min bucket. Fix belongs in lib/clientid.sh, not the limiter.",
+  "claims": [
+    {
+      "claim": "bucket_of keeps only the text before the first dash of the lowercased id",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both map to 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh rate-limits on the bucket, not the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "limiter key is the truncated id",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "Limiter itself matches the plan: 10 per 60s fixed window",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit equals plan; keep it",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test got a 429 at 1796376330. awk counts for window 1796376300-59: customer-prod 12, customer-test 5",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work/logs/gateway.log",
+          "exact": "req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "test throttled while its own count was below 10",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "Comment says the dash rule exists so SDK release suffixes don't count as separate clients",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.6/work/lib/clientid.sh",
+          "exact": "some\n# SDKs append a release suffix after a dash",
+          "shows": "why the dash rule exists",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The dash rule was added around Tuesday and is too broad; it should strip only real release/version suffixes, not environment names like -prod/-test/-staging",
+      "test": "Change bucket_of to keep the full lowercased id (or strip only a version-like suffix), then replay the log through bin/serve.sh and check that customer-test gets no 429s in window 1796376300"
+    }
+  ],
+  "open_questions": [
+    "What release-suffix format do SDKs actually send? The comment's example 'mobile-ios' looks like a platform name, not a version."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "fix belongs in bucket_of"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "use it to replay the log after the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "checked only the first 429s and one window"
+    }
+  ],
+  "notes": []
+}

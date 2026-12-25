@@ -1,0 +1,150 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3520,
+  "max_bytes": 12288,
+  "admitted_at": 1798157812840,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work"
+  ],
+  "git_head": "810b1831c579",
+  "summary": "The limit (10/60s) is correct. bucket_of in lib/clientid.sh strips everything from the first dash, so different clients like customer-prod and customer-test share one bucket and are throttled together. The fix belongs in bucket_of.",
+  "claims": [
+    {
+      "claim": "bucket_of lowercases the id, then drops everything from the first '-' onward",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "customer-prod and customer-test both become 'customer'",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the stripping is meant for SDK release suffixes, with example mobile-ios -> mobile",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/lib/clientid.sh",
+          "exact": "SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended purpose; this is too broad",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "serve.sh calls allow() with the bucket from bucket_of, not with the raw client id",
+      "evidence": [
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "limiter is keyed by the merged bucket",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter allows LIMIT=10 per 60-second window per bucket, matching the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches the plan; don't change it",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows 429s for customer-test, zeta-staging and customer-prod within seconds of each other",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/logs/gateway.log",
+          "exact": "1796376330 WARN  gateway req=001511 client=customer-test path=/v2/items status=429",
+          "shows": "customer-test throttled",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 1,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/ctx-work/t5_throttle.auto_kat.4/work/logs/gateway.log",
+          "exact": "1796376342 WARN  gateway req=001520 client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod throttled 12s later",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Each environment alone stays under 10 requests per minute; only the merged bucket goes over",
+      "test": "Use awk on logs/gateway.log to count requests per client per (ts/60) window near ts 1796376330."
+    },
+    {
+      "claim": "A change on Tuesday added the dash-stripping",
+      "test": "Check the git log; the history may be a single commit."
+    }
+  ],
+  "open_questions": [
+    "What release-suffix format real SDKs send, which decides whether to strip only version-like suffixes or nothing at all"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "Fix bucket_of: keep the whole lowercased id, or strip only a real version suffix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "large file; only checked the first 429 lines"
+    }
+  ],
+  "notes": []
+}
