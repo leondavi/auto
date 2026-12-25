@@ -444,6 +444,22 @@ fn kat_is_off_unless_turned_on() {
 }
 
 #[test]
+fn the_smallest_budget_still_holds_a_one_claim_packet() {
+    // 1 KB was allowed, but auto's own framing takes most of it: even a
+    // one-claim packet was refused, so every attempt of the link failed.
+    let spec = |s: &str| serde_json::from_str::<KatSpec>(s).unwrap();
+    let smallest = spec(r#"{"max_bytes": 1024}"#).max_bytes();
+    let (_dir, mut ctx) = folder("smallest", LOG);
+    ctx.max_bytes = smallest;
+    let a = admit(
+        &packet(r#"[{"claim": "loss went nan at step 30", "evidence": [{"path": "log.txt", "exact": "step=30 loss=nan", "shows": "the loss is nan"}]}]"#),
+        &ctx,
+    )
+    .unwrap_or_else(|r| panic!("refused at {smallest} bytes: {}", r.reason));
+    assert_eq!(a.claims.len(), 1);
+}
+
+#[test]
 fn the_check_command_uses_the_gate_on_a_saved_reply() {
     let (dir, _ctx) = folder("command", LOG);
     let reply = dir.join("reply.md");

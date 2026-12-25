@@ -114,7 +114,7 @@ Turn it on for the link that investigates:
 }
 ```
 
-`"kat": true` uses a 12 KB budget; `{"max_bytes": 8000}` sets another. The budget is the size of the findings as the next link reads them, auto's own framing included: the producing agent is told how much of it is left for its own words, and what the next link receives never goes over it (a quote whose line changed since shows what it said and says now, shortened when room runs out). Size it to the link: a review of a large change needs more room than a bug hunt (packets trimmed run after run mean the budget is too small for that link). A flow can set `"kat"` itself; a link's own setting wins. The next link needs no setting.
+`"kat": true` uses a 12 KB budget; `{"max_bytes": 8000}` sets another (3 KB to 256 KB). The budget is the size of the findings as the next link reads them, auto's own framing included: the producing agent is told how much of it is left for its own words, and what the next link receives never goes over it (a quote whose line changed since shows what it said and says now, shortened when room runs out). Size it to the link: a review of a large change needs more room than a bug hunt (packets trimmed run after run mean the budget is too small for that link). A flow can set `"kat"` itself; a link's own setting wins. The next link needs no setting.
 
 **What happens:**
 
