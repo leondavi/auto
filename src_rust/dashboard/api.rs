@@ -68,6 +68,8 @@ pub fn runs(state: &State) -> Value {
         "home": state.home.display().to_string(),
         "history": history::runs_dir(&state.home).display().to_string(),
         "version": env!("AUTO_VERSION"),
+        // When a background dashboard stops by itself (the page says so).
+        "stops_at": state.stops_at,
         "counts": counts,
         "runs": runs,
     })
@@ -802,6 +804,20 @@ mod tests {
         assert_eq!(again["links"][0]["fresh"]["claims"][0][0]["stale"], true);
         // A flow run, or an unknown id, has no findings to show.
         assert!(kat(&state, "20250101-000000-0000000-0000", false).is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The page polls only `/api/runs`: it carries when a background
+    /// dashboard stops by itself, so the footer can say so and the page
+    /// can explain why it went quiet. A foreground one never stops.
+    #[test]
+    fn runs_say_when_a_background_dashboard_stops() {
+        let home = std::env::temp_dir().join(format!("auto-stops-api-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&home);
+        let mut state = State::new(home.clone(), 7410);
+        assert!(runs(&state)["stops_at"].is_null());
+        state.stops_at = Some(1_798_000_000_000);
+        assert_eq!(runs(&state)["stops_at"], 1_798_000_000_000u64);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -19,6 +19,12 @@ function q(arg) {
   return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${String(arg).replace(/'/g, "'\\''")}'`;
 }
 
+/** Tags a person gave (`--tag`, `AUTO_TAGS`): not the ones auto adds to a
+ *  timer's or a handover's runs, which a re-run by hand isn't part of. */
+function ownTags(run) {
+  return (run.tags || []).filter((t) => typeof t === "string" && t && !/^(timer|handover):/.test(t));
+}
+
 /** Rebuild the command that started this run (template vars aren't recorded).
  *  With `{ split: true }`: [the command without --max-cost, its "-- …" tail],
  *  so a new cap can go before the arguments for the agent. */
@@ -35,6 +41,7 @@ export function rerunCommand(run, opts = {}) {
   for (const p of m.paths || []) parts.push("-p", q(p));
   for (const [k, v] of m.vars || []) parts.push("--var", q(`${k}=${v}`));
   if (oneOff) for (const t of m.then) parts.push("--then", q(t));
+  for (const t of ownTags(run)) parts.push("--tag", q(t));
   if (m.max_cost != null && !opts.split) parts.push("--max-cost", String(m.max_cost));
   if (m.brand) parts.push("--brand", m.brand);
   if (m.model) parts.push("--model", q(m.model));
@@ -89,7 +96,7 @@ function resumePanel(run) {
     : kept ? `Keeps the ${plural(kept, "unit")} that succeeded and runs ${redo === 1 ? "the other one" : `the other ${redo}`} again, each told what went wrong.`
       : `Runs ${redo === 1 ? "its unit" : `all ${redo} units`} again, each told what went wrong.`;
   const variants = [
-    ["--note \"what to do differently\"", "adds an instruction for every unit that runs again"],
+    ["--note \"what to do differently\"", "adds a note for every unit that runs again"],
     ["--recheck", "you fixed the files by hand: checks them again without running an agent"],
     canContinue(run) ? ["--continue", "reopens each failed unit's own agent conversation, so the agent keeps what it already read"] : null,
   ].filter(Boolean);
@@ -244,11 +251,18 @@ function errorAlert(run, units) {
   if (!failed.length && units.some((u) => !u.ok && capped.test(why(u)))) return null;
   return h("div", { class: "alert err", role: "alert" },
     h("div", { class: "alert-body" },
-      h("div", {}, h("strong", {}, "Error"), " ", h("span", {}, headline(run.error, failed.length))),
+      h("div", {}, h("strong", {}, "Error"), " ", h("span", {}, withCode(headline(run.error, failed.length)))),
       failed.length ? h("ul", { class: "failed-units" }, failed.slice(0, 4).map((u) => h("li", {},
         h("span", { class: "mono" }, (u.targets && u.targets.length) ? u.targets.map(basename).join(", ") : run.flow),
-        why(u) ? h("span", {}, ` — ${why(u)}`) : null)),
+        why(u) ? h("span", {}, " — ", withCode(why(u))) : null)),
       failed.length > 4 ? h("li", { class: "faint" }, `and ${failed.length - 4} more below`) : null) : null));
+}
+
+/** Text whose `backticked` parts (a check's command) are drawn as code. */
+function withCode(text) {
+  const parts = String(text || "").split("`");
+  if (parts.length % 2 === 0) return String(text || ""); // an unpaired backtick: plain text
+  return parts.map((part, i) => (i % 2 && part ? h("code", {}, part) : part));
 }
 
 /** The run's error, without the first unit's reason when the list below
@@ -503,7 +517,7 @@ function compareTable(cmp) {
     h("td", { class: "muted" }, e.reason || e.error || "")));
   return h("div", { class: "panel table-wrap section" },
     h("table", { class: "data" },
-      h("thead", {}, h("tr", {}, ["Agent", "Result", "Score", "Time", "Tokens", "Cost", "Changes", "Check", "Notes"].map((x) => h("th", { scope: "col" }, x)))),
+      h("thead", {}, h("tr", {}, ["Agent", "Result", "Score", "Time", "Tokens", "Cost", "Changes", "Check", "Why"].map((x) => h("th", { scope: "col" }, x)))),
       h("tbody", {}, rows)),
     cmp.dir ? h("p", { class: "muted table-note" }, `Results kept in ${cmp.dir}`) : null);
 }
