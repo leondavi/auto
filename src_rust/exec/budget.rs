@@ -133,7 +133,8 @@ impl Budget {
             Some(amount) => {
                 s.spent += amount;
                 term::warn(&format!(
-                    "a {brand} step {how} before it reported its cost: --max-cost counts it as the ${amount:.2} it was allowed to spend"
+                    "a {brand} step {how} before it reported its cost: --max-cost counts it as the ${} it was allowed to spend",
+                    usd(amount)
                 ));
             }
             None => term::warn(&format!(
@@ -157,8 +158,11 @@ impl Budget {
                 let s = self.lock();
                 (s.spent, s.cap, s.stopped)
             };
-            let reason =
-                format!("cost limit reached: ${spent:.2} spent of the ${cap:.2} cap (--max-cost)");
+            let reason = format!(
+                "cost limit reached: ${} spent of the ${} cap (--max-cost)",
+                usd(spent),
+                usd(cap)
+            );
             if stopped {
                 return Err(reason);
             }
@@ -185,14 +189,31 @@ impl Budget {
 /// Ask whether to raise the cap. `Some(amount)` to go on, `None` to stop.
 fn ask(spent: f64, cap: f64, step: f64) -> Option<f64> {
     eprint!(
-        "\n{} cost limit: this run has spent ${spent:.2} of its ${cap:.2} cap.\n  raise it by ${step:.2} to ${:.2}? [y = yes, an amount, or n = stop] ",
+        "\n{} cost limit: this run has spent ${} of its ${} cap.\n  raise it by ${} to ${}? [y = yes, an amount, or n = stop] ",
         term::accent("◆"),
-        cap + step
+        usd(spent),
+        usd(cap),
+        usd(step),
+        usd(cap + step)
     );
     let _ = std::io::stderr().flush();
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer).ok()?;
     parse_answer(&answer, step)
+}
+
+/// Dollars for a cost message: `1.25`, or up to four decimals under 10
+/// cents (`0.0046`, `0.005`), so a small cap doesn't read "$0.00 spent of
+/// the $0.01 cap".
+pub fn usd(v: f64) -> String {
+    if !(v > 0.0 && v < 0.1) {
+        return format!("{v:.2}");
+    }
+    let mut s = format!("{v:.4}");
+    while s.ends_with('0') && s.len() > "0.00".len() {
+        s.pop();
+    }
+    s
 }
 
 /// `y` → the default step; `2.5` or `$2.5` → that amount; anything else → stop.
@@ -245,6 +266,33 @@ mod tests {
         assert!(why.contains("$1.10 spent of the $1.00 cap"), "{why}");
         // Once stopped, stays stopped (no retries or fallback after it).
         assert!(b.admit(&lock).is_err());
+    }
+
+    #[test]
+    fn small_caps_and_spends_read_with_their_cents() {
+        let lock = Mutex::new(());
+        let b = budget(0.005);
+        b.add(
+            &Usage {
+                cost_usd: Some(0.0046),
+                ..Usage::default()
+            },
+            "claude",
+        );
+        assert!(b.admit(&lock).is_ok());
+        b.add(
+            &Usage {
+                cost_usd: Some(0.0012),
+                ..Usage::default()
+            },
+            "claude",
+        );
+        let why = b.admit(&lock).unwrap_err();
+        assert!(why.contains("$0.0058 spent of the $0.005 cap"), "{why}");
+        assert_eq!(usd(2.0), "2.00");
+        assert_eq!(usd(0.1), "0.10");
+        assert_eq!(usd(0.04), "0.04");
+        assert_eq!(usd(0.0), "0.00");
     }
 
     #[test]

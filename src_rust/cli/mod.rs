@@ -352,8 +352,8 @@ pub enum Command {
         /// Agent that scores every result 1–10 (e.g. `claude`).
         #[arg(long)]
         judge: Option<String>,
-        /// Kill an agent step after this many seconds.
-        #[arg(long, value_name = "SECS")]
+        /// Kill an agent step after this many seconds (at least 1).
+        #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
         /// Keep the per-agent results here (default: ./auto-compare/<flow>-<time>).
         #[arg(long, value_name = "DIR")]

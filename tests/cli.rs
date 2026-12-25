@@ -388,6 +388,9 @@ fn mistakes_on_the_command_line_get_a_hint_and_record_no_run() {
         stderr(&out)
     );
     assert!(stderr(&out).contains("--raise-cost does nothing"));
+    // A time limit of 0 would stop every step at once.
+    let out = f.auto(&["fix", "-p", "a.md", "--timeout", "0"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     let out = f.auto(&["fix", "-p", "a.md", "--times", "3"]);
     assert!(stderr(&out).contains("--times only works with a timer"));
 }
