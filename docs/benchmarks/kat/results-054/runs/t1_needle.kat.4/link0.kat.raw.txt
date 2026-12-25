@@ -1,0 +1,29 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25 because nine rows with comma thousands separators in the amount (e.g. \"1,204.50\") fail the numeric check in lib/parse.awk and are dropped. Stripping commas before validation should fix it; I did not run it.",
+  "claims": [
+    {"claim": "The log shows nine rows dropped because the amount contains a comma; their amounts sum to 19522.25, the exact gap to the bank total.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"1,204.50\" is not a number", "shows": "first comma-amount drop"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "amount \"3,999.99\" is not a number", "shows": "another comma-amount drop"}
+    ]},
+    {"claim": "The amount validation regex in parse.awk only accepts plain digits with an optional decimal part, so any comma fails it.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "numeric check with no comma allowance"}
+    ]},
+    {"claim": "parse.awk trims whitespace from the amount but never removes commas, so no step before the check handles thousands separators.", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is stripped from amount"}
+    ]},
+    {"claim": "The other drops in the log are bad empty dates and duplicate ids, which are separate from the amount problem.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: bad date \"\"", "shows": "empty-date drops, not amount-related"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Removing commas from amount in parse.awk (before the regex check) will make the 2026-11-30 total come out at 1482913.27.", "test": "Re-run the ingest on the nine comma rows (or a rebuilt batch set) and confirm the total is 1482913.27; check that plain amounts are unchanged."},
+    {"claim": "The empty-date rows could be genuine transactions lost to a date-format problem.", "test": "Check the source CSVs or the bank statement for those rows; the batch files are gone, so this may not be checkable."}
+  ],
+  "open_questions": ["The batch files and out/totals.txt are not in the repo, so the total could not be recomputed here.", "Whether the bank's amounts can be negative or use other separators (e.g. European decimal commas) is unknown."],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Strip commas from amount before the numeric check (line 5 area), and add a test or sample row with a comma amount."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only the warnings and the nine comma rows were searched; the full 197 KB log was not read line by line."}
+  ]
+}

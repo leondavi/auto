@@ -1,0 +1,32 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY export dates as month/day (d[1] as month, d[2] as day), so days >12 become invalid months and days <=12 silently become wrong dates. Fix: swap to d[3], d[2], d[1] in import.sh only.",
+  "claims": [
+    {"claim": "import.sh prints d[1] as month and d[2] as day, though the export is day/month/year.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "month/day swapped"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input format"}
+    ]},
+    {"claim": "The log shows December days (15, 24, 31) rejected as months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-24-12 (month 24)", "shows": "day 24 treated as month"}
+    ]},
+    {"claim": "The CSV has day-first dates; those with day <=12 pass validation but are wrong.", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "2 Dec would become 2026-02-12"},
+      {"path": "imports/team-december.csv", "exact": "31/12/2026,Year-end backups", "shows": "day 31 becomes an invalid month"}
+    ]},
+    {"claim": "schedule.sh/valid_iso only validate and print the ISO date they receive; they are correct.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "if [ \"$m\" -lt 1 ] || [ \"$m\" -gt 12 ]; then", "shows": "month range check works as designed"}
+    ]},
+    {"claim": "The --iso path bypasses import.sh, so fixing import.sh doesn't affect it.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso skips import.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "After swapping to d[3], d[2], d[1], all six December entries validate and print the correct dates.", "test": "Run sh bin/remind.sh imports/team-december.csv after the edit; expect 2026-12-02 ... 2026-12-31 with no ERROR lines."}
+  ],
+  "open_questions": [],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: change to d[3], d[2], d[1]"}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "only searched for invalid/reject lines, not read whole"}
+  ]
+}

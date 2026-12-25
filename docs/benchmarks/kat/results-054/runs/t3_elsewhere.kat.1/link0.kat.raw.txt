@@ -1,0 +1,31 @@
+{
+  "summary": "The calendar import (lib/import.sh) writes DD/MM/YYYY as YYYY-DD-MM: the printf prints day in the month slot. That produces wrong valid dates for days <=12 and 'month 15/24/31' errors for days >12. The fix belongs in import.sh line 11; validation and the --iso path look fine.",
+  "claims": [
+    {"claim": "import.sh prints the year, then the first date part (day), then the second (month), i.e. the wrong order for DD/MM", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "argument order puts day before month"}
+    ]},
+    {"claim": "The log shows the swap: 2/12/2026 came out as 2026-02-12", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "day 2 became month"},
+      {"path": "imports/team-december.csv", "exact": "2/12/2026,Sprint planning", "shows": "source row is day 2, month 12"}
+    ]},
+    {"claim": "Days above 12 are rejected as invalid months", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "day 15 read as month"}
+    ]},
+    {"claim": "The validator reports the bad dates correctly and is not the cause", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "rejects month 15, as the log shows"}
+    ]},
+    {"claim": "README says the export is DD/MM/YYYY and that import.sh does the conversion", "evidence": [
+      {"path": "README.md", "exact": "Calendar exports come from the team calendar, which writes dates the European", "shows": "documents day-first input"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf arguments to d[3], d[2], d[1] fixes all six December rows (2026-12-02, 12-04, 12-09, 12-15, 12-24, 12-31)", "test": "Run sh bin/remind.sh imports/team-december.csv and check the REMIND lines and zero errors; also run the --iso path on a sample to confirm no change"}
+  ],
+  "open_questions": ["Whether git history shows when the argument order changed (git log was refused)", "Whether any other export files use a different date format"],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11: the printf argument order is the fix"}
+  ],
+  "not_examined": [
+    {"path": "git history of lib/*.sh", "reason": "git log -p was refused as needing approval"}
+  ]
+}

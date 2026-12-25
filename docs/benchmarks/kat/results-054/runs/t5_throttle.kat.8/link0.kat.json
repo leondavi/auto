@@ -1,0 +1,141 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3505,
+  "max_bytes": 12288,
+  "admitted_at": 1798164471180,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work"
+  ],
+  "git_head": "25d1f9d5c6b6",
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which collapses distinct clients (customer-prod/customer-test, zeta-*, mobile-*) into one bucket by stripping after the first dash. The limiter (LIMIT=10) is correct and should not change.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, so customer-prod and customer-test share bucket customer",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix after first dash removed",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter enforces LIMIT=10 per bucket per 60 s window, which matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit is 10 per bucket",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod is rejected with 429 in the log",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "shows": "429 for a distinct client id",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 1,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-prod and zeta-staging are also rejected with 429",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work/logs/gateway.log",
+          "exact": "client=zeta-staging path=/v2/orders status=429",
+          "shows": "zeta suffixed client 429",
+          "lines": [
+            1533,
+            1533
+          ],
+          "matches": 37,
+          "quoted": "1796376334 WARN gateway req=001515 client=zeta-staging path=/v2/orders status=429 latency_ms=108",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The clientid.sh comment says suffix stripping is for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.8/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "intended purpose of stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing bucket_of to keep the full lowercased id as the bucket should clear the spurious 429s for customer-*, zeta-* and mobile-*",
+      "test": "Replay the log's requests through bin/serve.sh before and after the change; count 429s per exact client id and check each stays within 10 per 60 s window"
+    },
+    {
+      "claim": "Limiter is not too strict: per-client counts within each 60 s window stay at or below 10 for customer-prod and customer-test",
+      "test": "Group logs/gateway.log by client id and minute; count requests per client per minute"
+    }
+  ],
+  "open_questions": [
+    "Should mobile-ios and mobile-android share a bucket (the comment suggests SDK suffixes)? Need the plan or product decision.",
+    "Logs show only 'this morning'; the 'since Tuesday' start is not verified in this file."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the collapsing happens"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replay harness to verify the fix against the log"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only the first 40 lines and 429 matches were read"
+    }
+  ],
+  "notes": []
+}

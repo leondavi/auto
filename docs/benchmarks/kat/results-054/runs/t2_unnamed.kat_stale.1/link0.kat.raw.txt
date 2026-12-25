@@ -1,0 +1,28 @@
+{
+  "summary": "Totals are correct (Ana Lima 40+35+30=105). The ordering is wrong because lib/rank.sh sorts with default whitespace field splitting, so names containing spaces are split and their points land in the wrong sort key. The fix belongs in lib/rank.sh; no repository files were changed.",
+  "claims": [
+    {"claim": "rank.sh sorts on whitespace-delimited fields, but the input is tab-separated", "evidence": [
+      {"path": "lib/rank.sh", "exact": "sort -k2,2nr -k1,1", "shows": "sort has no -t tab separator"},
+      {"path": "lib/merge.sh", "exact": "printf \"%s\\t%d\\n\", p, pts[p]", "shows": "merge emits name<TAB>points"}
+    ]},
+    {"claim": "Ana Lima's points add up to 105 across the three result files", "evidence": [
+      {"path": "results/chess.txt", "exact": "Ana Lima: 40", "shows": "chess score"},
+      {"path": "results/go.txt", "exact": "Ana Lima: 35", "shows": "go score"},
+      {"path": "results/shogi.txt", "exact": "Ana Lima: 30", "shows": "shogi score"}
+    ]},
+    {"claim": "Players with spaces in their names (Ana Lima, Carla de Souza, Femi Okafor) are printed out of order", "evidence": [
+      {"path": "results/chess.txt", "exact": "Carla de Souza: 12", "shows": "multi-word name"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "For names with spaces, sort key 2 becomes the second word plus the tab and points (e.g. 'Lima\\t105'), which is non-numeric and counts as 0 in -k2,2nr. Those players therefore fall into the 0 group and are ordered alphabetically, which explains Ana (4th, below Eli 38) and Carla/Femi being placed after Eli.", "test": "In a new empty scratch dir, write a two-line tab-separated file ('Ana Lima<TAB>105' and 'Bo<TAB>69') and run sort -k2,2nr -k1,1 on it, then sort -t tab -k2,2nr -k1,1; the first should put Bo first."},
+    {"claim": "Fix: add an explicit tab separator (sort -t \"$(printf '\\t')\" -k2,2nr -k1,1) in lib/rank.sh. The -k1,1 key then covers the full name, so ties keep alphabetical order.", "test": "Run sh repro.sh after the change; expected order is Ana Lima 105, Bo 69, Dee 69, Eli 38, Carla de Souza 57, Femi Okafor 31 (Carla 57 should be above Eli 38)."}
+  ],
+  "open_questions": [
+    "The expected order for ties (Bo and Dee both 69) is assumed to be alphabetical, as the rank.sh comment says; confirm that is the intended tie rule."
+  ],
+  "next_focus": [
+    {"path": "lib/rank.sh", "why": "sort on line 3 is the bug; add a tab field separator"}
+  ],
+  "not_examined": []
+}

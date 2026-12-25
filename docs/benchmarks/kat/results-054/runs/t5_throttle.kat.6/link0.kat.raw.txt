@@ -1,0 +1,39 @@
+{
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which strips everything after the first dash. customer-prod and customer-test (and zeta-prod/zeta-staging) therefore share one bucket and one limit of 10/min. The limiter logic itself is not the cause.",
+  "claims": [
+    {"claim": "bucket_of truncates the id at the first dash, so environment-suffixed ids collapse into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after first dash"}
+    ]},
+    {"claim": "The comment says the suffix stripped is a release suffix, not an environment", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended scope of stripping"}
+    ]},
+    {"claim": "customer-test requests are throttled with 429 in the log", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test 429"}
+    ]},
+    {"claim": "customer-prod requests are also throttled with 429", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod 429"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging, which share the same truncation, are also throttled", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-prod path=/v2/items status=429", "shows": "zeta-prod 429"}
+    ]},
+    {"claim": "The limiter is a fixed 60 s window with LIMIT=10 per bucket and is keyed only by the bucket name", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "per-bucket limit"},
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "limiter is called with the truncated bucket"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of so only a release/version suffix is stripped (or none at all) will stop customer-prod and customer-test from sharing a bucket", "test": "Replay a requests file with interleaved customer-prod/customer-test lines through sh bin/serve.sh; each should get 10 200s per minute independently"},
+    {"claim": "mobile-ios and mobile-android may be meant to share a bucket under the release-suffix rule, but that intent is unverified", "test": "Check the client registry or docs for whether mobile-* are one client"}
+  ],
+  "open_questions": [
+    "Which suffixes are release suffixes and which are environments? The fix must distinguish them.",
+    "Is the 'since Tuesday' start date consistent with a recent change to clientid.sh? Git history shows only one commit, so this could not be checked."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; the fix belongs here"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only searched for customer/zeta/429 lines, not read in full"}
+  ]
+}

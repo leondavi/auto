@@ -1,0 +1,33 @@
+{
+  "summary": "Report uses the UTC day for every store; day_window computes the store's tz offset but never applies it, so non-UTC stores (SYD +11h, NYC -5h) get the wrong window. Rounding is not the cause.",
+  "claims": [
+    {"claim": "day_window looks up the store offset but start/end ignore it (UTC midnight to +86400).", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2", "shows": "start is the UTC midnight, offset unused"},
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "shows": "end ignores offset too"}
+    ]},
+    {"claim": "SYD has offset +39600 (11h) in stores.tsv.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset"}
+    ]},
+    {"claim": "Last night's SYD run used the plain UTC window (start equals the UTC midnight, 24h wide) despite tz_offset=39600.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "window not shifted by offset"}
+    ]},
+    {"claim": "README defines a store's day as local midnight to local midnight.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "sum.sh rounds once at the end; the TODO about rounding is not the cause.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "printf \"%.2f\\n\", s", "shows": "single final rounding"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct window is start=$2-offset, end=start+86400 (local midnight in UTC epoch).", "test": "sh bin/report.sh SYD 1796256000 should log start=1796216400; compare the total with the till figure"},
+    {"claim": "NYC is also wrong (shifted the other way).", "test": "run NYC for a day before and after the fix and compare window and total"}
+  ],
+  "open_questions": ["The till total for SYD 2026-12-03 was not available to compare against.", "Whether the log's tz_offset field comes from a different code version than bin/report.sh, which doesn't log it."],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "apply offset in day_window"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "not needed to locate the cause"},
+    {"path": "logs/report.log", "reason": "only the SYD lines were read, not the whole 139 KB log"}
+  ]
+}

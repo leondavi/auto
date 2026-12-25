@@ -1,0 +1,31 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY to ISO with day and month swapped (d[1] as month, d[2] as day). This causes the invalid-date rejections and silently wrong dates for days 12 or below. Fix is a one-line index swap in import.sh.",
+  "claims": [
+    {"claim": "import.sh prints d[1] as the month and d[2] as the day, even though its own header says the export is DD/MM/YYYY.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "month=first field, day=second field (swapped)"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "documented input order is day first"}
+    ]},
+    {"claim": "The log shows the swapped-date rejections for December entries (month 15, 24, 31).", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-24-12 (month 24)", "shows": "24/12 became month 24"}
+    ]},
+    {"claim": "The export contains day-first dates, both ambiguous (2/12) and unambiguous (15/12, 24/12, 31/12).", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "24/12/2026,Send gifts", "shows": "day 24 in the first field"}
+    ]},
+    {"claim": "valid_iso rejects months outside 1-12, so it is working as designed and is not the cause.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "month-range check that emits the logged errors"}
+    ]},
+    {"claim": "README says the team calendar writes day/month/year.", "evidence": [
+      {"path": "README.md", "exact": "way (day/month/year)", "shows": "documented export format"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Entries like 2/12, 4/12 and 9/12 currently output as Feb, Apr and Sep 12 reminders (wrong but valid).", "test": "Run sh bin/remind.sh imports/team-december.csv before the fix and inspect the REMIND lines."}
+  ],
+  "open_questions": ["Do any other exports use month/day order? Only imports/team-december.csv exists in the repo."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11: change the printf args to d[3], d[2], d[1]."}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "Only searched for 'invalid'. Earlier lines such as the 2026-11-31 error were not read."}
+  ]
+}

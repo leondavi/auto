@@ -1,0 +1,33 @@
+{
+  "summary": "Client ids are truncated at the first dash in bucket_of, so customer-prod and customer-test share one 10/min bucket (same for zeta-*). The limiter itself is correct; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {"claim": "bucket_of truncates the id at its first dash, merging environments into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything after first dash"}
+    ]},
+    {"claim": "The limiter debug line shows the customer bucket at count 13 over limit 10", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10", "shows": "two envs counted in one bucket"}
+    ]},
+    {"claim": "customer-test is throttled", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "429 for customer-test"}
+    ]},
+    {"claim": "customer-prod is throttled", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "429 for customer-prod"}
+    ]},
+    {"claim": "zeta-staging and zeta-prod hit the same shared-bucket problem", "evidence": [
+      {"path": "logs/gateway.log", "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10", "shows": "zeta-* merged into zeta"}
+    ]},
+    {"claim": "The limiter enforces LIMIT=10 per bucket and is not the cause", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "[ \"$count\" -le \"$LIMIT\" ]", "shows": "per-bucket check, correct"}
+    ]},
+    {"claim": "The code comment says the truncation was meant only for SDK release suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended scope of the rule"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: keep ids whole, or strip only known SDK release suffixes (e.g. -ios, -android), so customer-prod and customer-test get separate buckets", "test": "Replay interleaved customer-prod/customer-test requests with bin/serve.sh after the change; each should get 10 200s per minute"},
+    {"claim": "Limiter may be unaffected by the 'Tuesday' change; the regression may come from the bucket_of rule itself", "test": "Check git history for lib/clientid.sh (only one commit visible here)"}
+  ],
+  "open_questions": ["Which id suffixes are SDK release suffixes versus environment names?", "Whether mobile-ios and mobile-android should be one client (the current rule merges them)", "What changed on Tuesday; the log covers only this morning"],
+  "next_focus": [{"path": "lib/clientid.sh", "why": "bucket_of truncation at first dash is the root cause"}],
+  "not_examined": [{"path": "logs/gateway.log", "reason": "262 KB; searched with grep, not read in full"}]
+}

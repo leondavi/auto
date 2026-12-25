@@ -1,0 +1,32 @@
+{
+  "summary": "The total is short by 19522.25 because parse.awk rejects amounts with thousands separators; the nine such logged rows sum exactly to the gap. The fix belongs in lib/parse.awk.",
+  "claims": [
+    {"claim": "The run total was 1463391.02 over 48266 records.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "INFO  sum     total=1463391.02 records=48266", "shows": "reported total"}
+    ]},
+    {"claim": "parse.awk rejects amounts containing commas as not a number.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma amount dropped"},
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex has no comma allowance"}
+    ]},
+    {"claim": "Nine rows were dropped for comma amounts; their logged amounts sum to 19522.25, the exact gap to the bank total.", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"5,000.00\" is not a number", "shows": "one of nine comma drops, 5000.00"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "another of nine, 2017.48"}
+    ]},
+    {"claim": "The pipeline does not use the cache; cache errors are unrelated to totals.", "evidence": [
+      {"path": "bin/ingest.sh", "exact": "| awk -f \"$here/lib/parse.awk\" 2>>\"$log\" \\", "shows": "pipeline stages, no cache step"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from the amount before validation (e.g. gsub(/,/, \"\", amount) in parse.awk) would make the nine rows count and bring the total to 1482913.27.", "test": "Feed a sample batch containing '1,204.50' through the fixed pipeline and check the total changes by exactly 1204.50; batch files are gone, so use a constructed CSV."}
+  ],
+  "open_questions": [
+    "Whether the bad-date rows (about 35 logged) are genuinely invalid or also missing from the bank total; the exact match with comma rows alone suggests they are correctly excluded.",
+    "The batch files are deleted, so the fix cannot be verified against the original data."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "line 5 normalises amount; line 14 is the validation regex that rejects comma amounts"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; only the sum, parse-warning and cache/upload lines were searched, not read end to end"}
+  ]
+}

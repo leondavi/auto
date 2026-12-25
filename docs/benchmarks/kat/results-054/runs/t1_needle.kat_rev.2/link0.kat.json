@@ -1,0 +1,127 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3400,
+  "max_bytes": 12288,
+  "admitted_at": 1798162736440,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work"
+  ],
+  "git_head": "e915257996f8",
+  "summary": "Rows with thousands-separator amounts (e.g. \"1,204.50\") are dropped by the amount regex in lib/parse.awk; the nine dropped amounts sum to 19522.25, exactly the gap between the bank total and out/totals.txt. Fix belongs in lib/parse.awk (normalize amount before validation).",
+  "claims": [
+    {
+      "claim": "parse.awk only accepts plain numeric amounts (no thousands commas) and drops the row otherwise",
+      "evidence": [
+        {
+          "path": "lib/parse.awk",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work/lib/parse.awk",
+          "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "shows": "strict amount regex, no comma handling",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 1,
+          "quoted": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {",
+          "size": 606,
+          "hash": "3d8cdd922ac31d0f"
+        }
+      ]
+    },
+    {
+      "claim": "The log records rows dropped for comma-formatted amounts (nine in total, e.g. 1,204.50 and 5,000.00)",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"1,204.50\" is not a number",
+          "shows": "comma amount dropped",
+          "lines": [
+            166,
+            166
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:04:40Z WARN parse row=72 dropped: amount \"1,204.50\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        },
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"5,000.00\" is not a number",
+          "shows": "another comma amount dropped",
+          "lines": [
+            1463,
+            1463
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:37:45Z WARN parse row=104 dropped: amount \"5,000.00\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "The other seven dropped comma amounts are 2,310.00; 1,050.75; 3,999.99; 1,120.00; 1,486.20; 1,333.33; 2,017.48. All nine sum to 19522.25, equal to 1482913.27-1463391.02.",
+      "evidence": [
+        {
+          "path": "logs/ingest-2026-11-30.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work/logs/ingest-2026-11-30.log",
+          "exact": "dropped: amount \"2,017.48\" is not a number",
+          "shows": "last of the nine comma-amount drops",
+          "lines": [
+            1786,
+            1786
+          ],
+          "matches": 1,
+          "quoted": "2026-11-30T02:46:45Z WARN parse row=78 dropped: amount \"2,017.48\" is not a number",
+          "size": 201502,
+          "hash": "4d4a15b20f11cf72"
+        }
+      ]
+    },
+    {
+      "claim": "Dropped parse rows are not counted anywhere downstream; sum.awk just totals what survives",
+      "evidence": [
+        {
+          "path": "lib/sum.awk",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t1_needle.kat_rev.2/work/lib/sum.awk",
+          "exact": "total += $3",
+          "shows": "sums only surviving rows",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "total += $3",
+          "size": 150,
+          "hash": "b5db20b092793c3a"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The many 'bad date \"\"' and 'empty id' drops may also lose legitimate rows (e.g. field shift from quoted payees containing ';'), but they are not needed to explain the gap",
+      "test": "Inspect sample data if available; check whether payee fields can contain ';' or quotes"
+    }
+  ],
+  "open_questions": [
+    "Could negative or other formats (e.g. spaces, currency symbols) also appear? Batch files are gone, so this can't be checked."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/parse.awk",
+      "why": "strip thousands commas from amount (after the trim on line 5) before the numeric validation on line 14; keep rejecting truly non-numeric values"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/ingest-2026-11-30.log",
+      "reason": "only the WARN parse lines were read; the 400+ dedupe warnings and DEBUG/INFO lines were not reviewed"
+    }
+  ],
+  "notes": []
+}

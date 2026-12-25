@@ -1,0 +1,141 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3348,
+  "max_bytes": 12288,
+  "admitted_at": 1798163226909,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work"
+  ],
+  "git_head": "b2f31edc5e45",
+  "summary": "429s come from bucket_of in lib/clientid.sh collapsing customer-prod and customer-test (and zeta-staging) into one bucket, not from the limiter's LIMIT=10. The fix belongs in bucket_of.",
+  "claims": [
+    {
+      "claim": "bucket_of strips everything after the first dash, so customer-prod and customer-test share a bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "dash-suffix stripping applied to all ids",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter's own limit matches the plan",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "10 per bucket per 60s, as planned",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "Requests for both customer environments are counted in one bucket=customer",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "bucket=customer window=29939605 count=13 limit=10",
+          "shows": "combined count over limit",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test gets 429 while the shared bucket is over limit",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "429 for a client within its own budget",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-staging is also collapsed into bucket zeta and throttled",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.2/work/logs/gateway.log",
+          "exact": "bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "same collapse for another client",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: strip only known SDK suffixes (e.g. -ios, -android) in bucket_of, or use the full lowercased id as the bucket; leave limiter.sh alone",
+      "test": "After the change, replay logs-derived requests through sh bin/serve.sh and confirm customer-prod and customer-test each get 200 up to 10/min independently"
+    },
+    {
+      "claim": "Other ids with dashes in the wider traffic may also be collapsed",
+      "test": "List distinct client ids in logs/gateway.log containing '-' and check which ones share a bucket"
+    }
+  ],
+  "open_questions": [
+    "Whether the 'since Tuesday' start matches a commit; the log only covers this morning and git history has one commit",
+    "Which suffixes the SDKs actually send, to decide the strip list"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the root cause"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replay harness to verify the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "only sampled with targeted greps; not read in full"
+    }
+  ],
+  "notes": []
+}

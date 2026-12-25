@@ -1,0 +1,39 @@
+{
+  "summary": "Sydney's (and NYC's) day window ignores the store's UTC offset: day_window in lib/window.sh computes offset but uses the raw UTC midnight as start, so the window is shifted by the offset. The fix belongs in lib/window.sh. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window reads the offset but never applies it to start/end", "evidence": [
+      {"path": "lib/window.sh", "exact": "start=$2\n  end=$(( $2 + 86400 ))", "shows": "window = UTC midnight to +24h, offset unused"}
+    ]},
+    {"claim": "SYD has a +11h offset in stores.tsv", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset 39600 s"}
+    ]},
+    {"claim": "The run logs the SYD window starting at the UTC midnight, with the offset printed but not applied", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "start equals UTC midnight; offset ignored"}
+    ]},
+    {"claim": "NYC's window is also the raw UTC midnight despite offset -18000", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=NYC start=1796256000 end=1796342400 tz_offset=-18000", "shows": "same start for a -5h store"}
+    ]},
+    {"claim": "The README defines a store's day as local midnight to the next, which the code does not implement", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended semantics"}
+    ]},
+    {"claim": "Sum rounding is not the cause: logged float drift is sub-cent", "evidence": [
+      {"path": "logs/report.log", "exact": "float drift 0.000477 in partial (rounded at end)", "shows": "drift far below one cent"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Correct fix: start = day - offset, end = start + 86400, in day_window (lib/window.sh)", "test": "Run sh bin/report.sh SYD <utc-midnight> before and after; the SYD total should rise to include local 00:00-11:00 sales and drop the next day's 00:00-11:00 sales. Compare against the till figure."},
+    {"claim": "The reported day may not be the epoch 1796256000 in the log; the log run may be for 2026-12-04 UTC", "test": "Run date -u -r 1796256000 and compare with the reported 2026-12-03; re-run with the right epoch."}
+  ],
+  "open_questions": [
+    "Whether the till figure for Sydney 2026-12-03 matches local-midnight windowing (not verified; no till data in repo)",
+    "Whether sum.sh's float summation causes any cent-level error that finance should also fix"
+  ],
+  "next_focus": [
+    {"path": "lib/window.sh", "why": "offset is read but unused; apply it to start/end"},
+    {"path": "bin/report.sh", "why": "caller passes the UTC-midnight epoch; confirm no other adjustment is needed"}
+  ],
+  "not_examined": [
+    {"path": "data/sales.tsv", "reason": "large; only sampled SYD rows"},
+    {"path": "logs/report.log", "reason": "139 KB; only the window lines and first 60 lines were read"}
+  ]
+}

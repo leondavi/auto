@@ -1,0 +1,176 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3838,
+  "max_bytes": 12288,
+  "admitted_at": 1798163758291,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work"
+  ],
+  "git_head": "aa82e83f819e",
+  "summary": "Client ids are truncated at the first dash in bucket_of, so customer-prod and customer-test share one 10/min bucket (same for zeta-*). The limiter itself is correct; the fix belongs in lib/clientid.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the id at its first dash, merging environments into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "strips everything after first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter debug line shows the customer bucket at count 13 over limit 10",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "shows": "two envs counted in one bucket",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test is throttled",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "429 for customer-test",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod is throttled",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "429 for customer-prod",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-staging and zeta-prod hit the same shared-bucket problem",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/logs/gateway.log",
+          "exact": "DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "shows": "zeta-* merged into zeta",
+          "lines": [
+            1534,
+            1534
+          ],
+          "matches": 1,
+          "quoted": "1796376334 DEBUG limiter bucket=zeta window=29939605 count=19 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter enforces LIMIT=10 per bucket and is not the cause",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/lib/limiter.sh",
+          "exact": "[ \"$count\" -le \"$LIMIT\" ]",
+          "shows": "per-bucket check, correct",
+          "lines": [
+            17,
+            17
+          ],
+          "matches": 1,
+          "quoted": "[ \"$count\" -le \"$LIMIT\" ]",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says the truncation was meant only for SDK release suffixes",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.4/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "intended scope of the rule",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: keep ids whole, or strip only known SDK release suffixes (e.g. -ios, -android), so customer-prod and customer-test get separate buckets",
+      "test": "Replay interleaved customer-prod/customer-test requests with bin/serve.sh after the change; each should get 10 200s per minute"
+    },
+    {
+      "claim": "Limiter may be unaffected by the 'Tuesday' change; the regression may come from the bucket_of rule itself",
+      "test": "Check git history for lib/clientid.sh (only one commit visible here)"
+    }
+  ],
+  "open_questions": [
+    "Which id suffixes are SDK release suffixes versus environment names?",
+    "Whether mobile-ios and mobile-android should be one client (the current rule merges them)",
+    "What changed on Tuesday; the log covers only this morning"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of truncation at first dash is the root cause"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; searched with grep, not read in full"
+    }
+  ],
+  "notes": []
+}

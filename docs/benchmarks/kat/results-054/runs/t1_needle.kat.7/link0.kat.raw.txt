@@ -1,0 +1,35 @@
+{
+  "summary": "The 2026-11-30 total is short by exactly 19522.25 because nine rows with comma-formatted amounts (e.g. 1,204.50) are dropped by the numeric check in lib/parse.awk. Fix belongs in parse.awk (strip commas before validation).",
+  "claims": [
+    {"claim": "Log shows the run's total and record count", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "our reported total"}
+    ]},
+    {"claim": "Rows with thousands-separator amounts are dropped as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "comma amount rejected"}
+    ]},
+    {"claim": "Parse validation rejects any amount containing a comma", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex has no comma allowance"}
+    ]},
+    {"claim": "Amount is only trimmed of whitespace, not commas, before validation", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "no comma removal"}
+    ]},
+    {"claim": "Run read 48685 rows and kept 48266 records; the difference equals parse and dedupe drops", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "rows_read=48685", "shows": "input row count"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Stripping commas from amount in parse.awk before the regex check would recover the 19522.25 gap", "test": "Apply the change in a scratch copy and re-run against batch files, or verify the 9 comma rows sum to 19522.25 (already matches by hand)"},
+    {"claim": "The 29 bad-date and 7 empty-id drops are genuine bad rows unrelated to the gap", "test": "Inspect those rows in the batch files if they still exist; they were deleted, so only the log can be checked"}
+  ],
+  "open_questions": [
+    "Whether dedupe's 374 drops are all true mirror re-sends (not checked; batch files are gone)",
+    "Whether any other comma-formatted amount variants (e.g. with spaces or currency symbols) exist in future batches"
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 trims whitespace only; add comma removal before the amount regex on line 14"},
+    {"path": "README.md", "why": "States rows are cleaned and validated; may need a note on accepted amount formats"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "Only grepped for WARN lines and the summary; the 374 dedupe lines were not individually checked"}
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "summary": "The calendar importer swaps day and month for DD/MM/YYYY exports (lib/import.sh line 11). This makes day 13+ entries invalid and sends day 12 or below to the wrong month. Confirmed by reading the code and running import.sh on the export.",
+  "claims": [
+    {"claim": "import.sh prints the date with month taken from the day field and day taken from the month field", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "d[1] (day) used as month, d[2] (month) used as day"}
+    ]},
+    {"claim": "The December export has day-first dates", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "day 15 in first field, month 12 second"}
+    ]},
+    {"claim": "The run log shows swapped dates and invalid-month errors after the export was enabled", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2/12/2026 became Feb 12 instead of 2026-12-02"},
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "day 15 read as month"}
+    ]},
+    {"claim": "Running import.sh on the export reproduces the swap", "evidence": [
+      {"path": "imports/team-december.csv", "exact": "24/12/2026,Send gifts", "shows": "input line; run output was 2026-24-12 Send gifts"}
+    ]},
+    {"claim": "The validator correctly rejects the swapped dates, so it is not the bug", "evidence": [
+      {"path": "lib/dates.sh", "exact": "echo \"ERROR dates: invalid date $1 (month $m)\" >&2; return 1", "shows": "month range check rejects 15, 24, 31"}
+    ]},
+    {"claim": "The README documents that exports are day/month/year, so the import is the place that should handle it", "evidence": [
+      {"path": "README.md", "exact": "Calendar exports come from the team calendar, which writes dates the European", "shows": "exports are DD/MM/YYYY by design"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf arguments to d[2], d[1] fixes all December entries without changing the --iso path", "test": "Apply the swap, run sh bin/remind.sh imports/team-december.csv, and expect 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31; then run sh bin/remind.sh --iso on a known file and compare with the old output"}
+  ],
+  "open_questions": [
+    "Whether any existing consumer already relies on the swapped output (none found in the repo)",
+    "The 2026-11-31 error in the log comes from personal.txt, an unrelated bad entry, not from this bug"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the bug"}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "only the first 60 lines were read; the file is short, so the rest is likely the same kind of run"}
+  ]
+}

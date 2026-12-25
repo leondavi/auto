@@ -1,0 +1,143 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3194,
+  "max_bytes": 12288,
+  "admitted_at": 1798163489993,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work"
+  ],
+  "git_head": "032bab650fea",
+  "summary": "Cause is in lib/window.sh: day_window reads the store's UTC offset but never applies it, so every store is summed over the UTC day. Sydney (+11h) misses its first 11 local hours. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {
+      "claim": "day_window computes the offset but start/end ignore it, using the UTC midnight directly",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work/lib/window.sh",
+          "exact": "end=$(( $2 + 86400 ))",
+          "prefix": "start=$2\n  ",
+          "shows": "window is UTC day, offset unused",
+          "lines": [
+            7,
+            7
+          ],
+          "matches": 1,
+          "quoted": "end=$(( $2 + 86400 ))",
+          "size": 270,
+          "hash": "04d53501a347b983",
+          "context_held": true
+        }
+      ]
+    },
+    {
+      "claim": "Offset is looked up from stores.tsv but only defaulted, never applied",
+      "evidence": [
+        {
+          "path": "lib/window.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work/lib/window.sh",
+          "exact": ": \"${offset:=0}\"",
+          "shows": "offset read then unused",
+          "lines": [
+            5,
+            5
+          ],
+          "matches": 1,
+          "quoted": ": \"${offset:=0}\"",
+          "size": 270,
+          "hash": "04d53501a347b983"
+        }
+      ]
+    },
+    {
+      "claim": "SYD has offset +11h in stores.tsv",
+      "evidence": [
+        {
+          "path": "data/stores.tsv",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work/data/stores.tsv",
+          "exact": "SYD\t39600",
+          "shows": "offset 39600s",
+          "lines": [
+            1,
+            1
+          ],
+          "matches": 1,
+          "quoted": "SYD 39600",
+          "size": 27,
+          "hash": "40fc6a47257bc10f"
+        }
+      ]
+    },
+    {
+      "claim": "Last night's log shows SYD window starting at UTC midnight (1796256000 = 2026-12-03 00:00Z) despite tz_offset=39600",
+      "evidence": [
+        {
+          "path": "logs/report.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work/logs/report.log",
+          "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "shows": "offset logged but not applied",
+          "lines": [
+            1212,
+            1212
+          ],
+          "matches": 1,
+          "quoted": "1796258694 INFO report window store=SYD start=1796256000 end=1796342400 tz_offset=39600",
+          "size": 142196,
+          "hash": "ff43f9b9b8f4cd9e"
+        }
+      ]
+    },
+    {
+      "claim": "README says a store's day runs from its local midnight",
+      "evidence": [
+        {
+          "path": "README.md",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t6_timezone.kat_rev.3/work/README.md",
+          "exact": "A store's day runs from its local midnight to the next one",
+          "shows": "intended behavior",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "A store's day runs from its local midnight to the next one; `data/stores.tsv` has each",
+          "size": 293,
+          "hash": "3e65b4f8979fc221"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Rounding in sum.sh is not material (single float sum, one %.2f); the shortfall is from the wrong window",
+      "test": "Run sh bin/report.sh SYD 1796256000 before and after the window fix and compare to the till total"
+    }
+  ],
+  "open_questions": [
+    "Whether fixed offsets are acceptable for dates outside daylight-saving-free periods (SYD is +11 in December, so fine here)",
+    "Which log line is the 'last night' summary for other stores; only SYD checked"
+  ],
+  "next_focus": [
+    {
+      "path": "lib/window.sh",
+      "why": "set start=$(( $2 - offset )); end=$(( start + 86400 ))"
+    },
+    {
+      "path": "bin/report.sh",
+      "why": "consumes the window; the awk filter is already [a,b) so it should need no change"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "data/sales.tsv",
+      "reason": "did not verify sales rows near window boundaries"
+    },
+    {
+      "path": "logs/report.log",
+      "reason": "139 KB; only the SYD lines were read"
+    }
+  ],
+  "notes": []
+}

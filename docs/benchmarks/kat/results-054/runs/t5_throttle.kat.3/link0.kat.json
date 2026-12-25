@@ -1,0 +1,183 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 4488,
+  "max_bytes": 12288,
+  "admitted_at": 1798163236267,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work"
+  ],
+  "git_head": "5f4bc55964f5",
+  "summary": "Both customer-prod and customer-test are counted in one shared bucket because bucket_of() in lib/clientid.sh strips everything after the first dash, so 'customer-prod' and 'customer-test' both become 'customer'. The limiter then sees one client exceeding 10/min. The fix belongs in lib/clientid.sh, not in limiter.sh.",
+  "claims": [
+    {
+      "claim": "bucket_of() truncates client ids at the first dash, so all customer-* clients share the bucket 'customer'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "suffix after first dash removed",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The log shows the 'customer' bucket counted above the limit of 10 in one window, with customer-prod and customer-test both in it.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "bucket=customer window=29939605 count=13 limit=10",
+          "shows": "shared bucket over limit",
+          "lines": [
+            1529,
+            1529
+          ],
+          "matches": 1,
+          "quoted": "1796376330 DEBUG limiter bucket=customer window=29939605 count=13 limit=10",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test rejected",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod is also rejected with 429 in the same bucket, and it sends its own requests.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod rejected",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        },
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=200",
+          "shows": "customer-prod was served earlier",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 134,
+          "quoted": "1796374802 INFO gateway req=000002 client=customer-prod path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter itself is set to LIMIT=10 per 60 s window, matching the plan, so the threshold is not the bug.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/lib/limiter.sh",
+          "exact": "WINDOW=60",
+          "shows": "60 s window",
+          "lines": [
+            4,
+            4
+          ],
+          "matches": 1,
+          "quoted": "WINDOW=60",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The comment in clientid.sh says the suffix stripping is meant for SDK release suffixes, such as 'mobile-ios' -> 'mobile'.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.3/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "intent: release suffix only",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fix: bucket on the full case-folded client id, or strip only a known SDK release suffix, so customer-prod and customer-test get separate buckets while the 10/min limit stays per client.",
+      "test": "Replay logs/gateway.log requests through bin/serve.sh after the change and check that customer-prod and customer-test no longer share a bucket."
+    },
+    {
+      "claim": "Other ids that share a prefix (zeta-prod/zeta-staging, webapp, mobile-android/mobile-ios) are merged the same way and may also be over-throttled.",
+      "test": "Grep for 'bucket=zeta' and 'bucket=mobile' in logs/gateway.log and compare with client ids."
+    }
+  ],
+  "open_questions": [
+    "Whether a release-suffix rule should still merge mobile-ios and mobile-android, or whether every hyphenated id should be its own client.",
+    "The task says 'since Tuesday', but the log covers only this morning, so the start date was not checked."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of() is the root cause: line 6 truncates ids at the first dash."
+    },
+    {
+      "path": "lib/limiter.sh",
+      "why": "Checked; LIMIT=10 and the fixed window are correct, so no change needed here."
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; I only searched it for client ids, status codes and limiter debug lines."
+    }
+  ],
+  "notes": []
+}

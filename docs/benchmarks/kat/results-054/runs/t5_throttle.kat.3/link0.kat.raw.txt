@@ -1,0 +1,38 @@
+{
+  "summary": "Both customer-prod and customer-test are counted in one shared bucket because bucket_of() in lib/clientid.sh strips everything after the first dash, so 'customer-prod' and 'customer-test' both become 'customer'. The limiter then sees one client exceeding 10/min. The fix belongs in lib/clientid.sh, not in limiter.sh.",
+  "claims": [
+    {"claim": "bucket_of() truncates client ids at the first dash, so all customer-* clients share the bucket 'customer'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash removed"}
+    ]},
+    {"claim": "The log shows the 'customer' bucket counted above the limit of 10 in one window, with customer-prod and customer-test both in it.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=customer window=29939605 count=13 limit=10", "shows": "shared bucket over limit"},
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "customer-test rejected"}
+    ]},
+    {"claim": "customer-prod is also rejected with 429 in the same bucket, and it sends its own requests.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429", "shows": "customer-prod rejected"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200", "shows": "customer-prod was served earlier"}
+    ]},
+    {"claim": "The limiter itself is set to LIMIT=10 per 60 s window, matching the plan, so the threshold is not the bug.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit matches plan"},
+      {"path": "lib/limiter.sh", "exact": "WINDOW=60", "shows": "60 s window"}
+    ]},
+    {"claim": "The comment in clientid.sh says the suffix stripping is meant for SDK release suffixes, such as 'mobile-ios' -> 'mobile'.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intent: release suffix only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: bucket on the full case-folded client id, or strip only a known SDK release suffix, so customer-prod and customer-test get separate buckets while the 10/min limit stays per client.", "test": "Replay logs/gateway.log requests through bin/serve.sh after the change and check that customer-prod and customer-test no longer share a bucket."},
+    {"claim": "Other ids that share a prefix (zeta-prod/zeta-staging, webapp, mobile-android/mobile-ios) are merged the same way and may also be over-throttled.", "test": "Grep for 'bucket=zeta' and 'bucket=mobile' in logs/gateway.log and compare with client ids."}
+  ],
+  "open_questions": [
+    "Whether a release-suffix rule should still merge mobile-ios and mobile-android, or whether every hyphenated id should be its own client.",
+    "The task says 'since Tuesday', but the log covers only this morning, so the start date was not checked."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of() is the root cause: line 6 truncates ids at the first dash."},
+    {"path": "lib/limiter.sh", "why": "Checked; LIMIT=10 and the fixed window are correct, so no change needed here."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; I only searched it for client ids, status codes and limiter debug lines."}
+  ]
+}

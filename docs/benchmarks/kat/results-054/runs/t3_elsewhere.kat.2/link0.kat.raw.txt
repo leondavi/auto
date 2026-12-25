@@ -1,0 +1,34 @@
+{
+  "summary": "Calendar import swaps day and month: import.sh feeds year, day, month into a YYYY-MM-DD format. Entries with day<=12 come out as wrong valid dates; days >12 are rejected as invalid months. Fix belongs in lib/import.sh line 11.",
+  "claims": [
+    {"claim": "import.sh prints the fields in year, day, month order into a YYYY-MM-DD format, though the export is DD/MM/YYYY", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "argument order passed to printf; should be d[3], d[2], d[1]"},
+      {"path": "lib/import.sh", "exact": "The export writes dates as DD/MM/YYYY", "shows": "export format is day first"}
+    ]},
+    {"claim": "Day-first entries with day<=12 come out as wrong valid dates, e.g. 2/12/2026 becomes 2026-02-12", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 Dec logged as 12 Feb"}
+    ]},
+    {"claim": "Entries with day>12 are rejected as invalid months", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "15 Dec parsed as month 15"}
+    ]},
+    {"claim": "The --iso path does not use import.sh, so the bug does not affect it", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "ISO path skips import.sh"}
+    ]},
+    {"claim": "A separate invalid input exists in personal.txt: 2026-11-31 is not a November date", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "personal ISO data error, unrelated to calendar export"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping d[1] and d[2] in the import.sh printf fixes all December entries without changing other output", "test": "Run sh bin/remind.sh imports/team-december.csv and confirm dates are 2026-12-02, 2026-12-04, 2026-12-09, 2026-12-15, 2026-12-24, 2026-12-31 with 0 errors; run sh bin/remind.sh --iso on the ISO file to confirm unchanged output"}
+  ],
+  "open_questions": [
+    "personal.txt was not opened; the 2026-11-31 entry needs checking at the source",
+    "Whether the export ever uses a different date format was not checked"
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "line 11 printf argument order is the fix point"}
+  ],
+  "not_examined": [
+    {"path": "personal.txt", "reason": "not in the repository listing, so not read"}
+  ]
+}

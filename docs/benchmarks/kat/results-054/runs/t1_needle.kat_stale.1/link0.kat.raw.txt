@@ -1,0 +1,42 @@
+{
+  "summary": "The 19522.25 gap is fully explained by 9 rows dropped in parse.awk because their amounts contain thousands separators (e.g. 1,204.50). The fix belongs in lib/parse.awk. Dedupe drops (374) are unverified but not needed to explain the gap.",
+  "claims": [
+    {"claim": "Parse stage rejects comma-formatted amounts, dropping them silently (exit still 0)", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"1,204.50\" is not a number", "shows": "9 comma amounts dropped in parse"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "total=1463391.02 records=48266", "shows": "our total and record count"}
+    ]},
+    {"claim": "The validation regex permits no commas, so the amount check rejects them", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "regex has no comma allowance"}
+    ]},
+    {"claim": "Amount whitespace is trimmed but commas are not removed before validation", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace stripped"}
+    ]},
+    {"claim": "The nine comma-amount drops sum to exactly the reported gap (1482913.27 - 1463391.02 = 19522.25): 1204.50+2310.00+1050.75+3999.99+1120.00+1486.20+5000.00+1333.33+2017.48 = 19522.25", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "dropped: amount \"2,017.48\" is not a number", "shows": "last of the nine amounts"}
+    ]},
+    {"claim": "Run accounting: 48685 rows read, 48266 accepted; difference 419 = 374 dedupe drops + 45 parse drops", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "exit=0 rows_read=48685", "shows": "rows read total"}
+    ]},
+    {"claim": "Dedupe drops by id alone; README says ids are unique across batches", "evidence": [
+      {"path": "README.md", "exact": "Transaction ids are unique across all batches.", "shows": "documented assumption"},
+      {"path": "lib/dedupe.awk", "exact": "if (seen[id]++) {", "shows": "drops any repeated id"}
+    ]},
+    {"claim": "Batch files are deleted after each run; the log is the only record", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run; the run log in `logs/` is kept.", "shows": "why only the log is available"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: strip commas in parse.awk (e.g. gsub(/,/, \"\", amount) before validation) so comma-formatted amounts are accepted; a fixed run should then total ~1482913.27 if the dedupe drops are correct.", "test": "Feed the nine logged amounts through the fixed regex and confirm they validate; re-run on any preserved batch copy."},
+    {"claim": "The 374 dedupe drops may include rows that are not true duplicates (same id, different amount), which would also understate the total.", "test": "Need batch files or dedupe-dropped row contents; the log only records the id."}
+  ],
+  "open_questions": [
+    "Whether the 374 dedupe-dropped rows are genuine mirror re-sends (the gap is already fully explained without them).",
+    "Whether comma-separated amounts ever use a European decimal comma; the logged cases all use comma-as-thousands with dot-decimal."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "Line 5 trims whitespace only; line 14 regex rejects commas. The fix belongs here."}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; only searched for WARN/INFO/ERROR lines. The cache/mirror noise (e.g. 'stale entry evicted', 'mirror timeout') did not appear to affect counts but was not fully reviewed."}
+  ]
+}

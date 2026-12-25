@@ -1,0 +1,174 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3995,
+  "max_bytes": 12288,
+  "admitted_at": 1798164116586,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work"
+  ],
+  "git_head": "d9b46ec03d6f",
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which strips everything after the first dash. customer-prod and customer-test (and zeta-prod/zeta-staging) therefore share one bucket and one limit of 10/min. The limiter logic itself is not the cause.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the id at the first dash, so environment-suffixed ids collapse into one bucket",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "strips everything after first dash",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The comment says the suffix stripped is a release suffix, not an environment",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/lib/clientid.sh",
+          "exact": "some SDKs append a release suffix after a dash",
+          "shows": "intended scope of stripping",
+          "lines": [
+            1,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# The limiter's bucket for a client id. Ids are case-insensitive, and some\n# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "customer-test requests are throttled with 429 in the log",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=429",
+          "shows": "customer-test 429",
+          "lines": [
+            1528,
+            1528
+          ],
+          "matches": 26,
+          "quoted": "1796376330 WARN gateway req=001511 client=customer-test path=/v2/items status=429 latency_ms=43",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "customer-prod requests are also throttled with 429",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "client=customer-prod path=/v2/items status=429",
+          "shows": "customer-prod 429",
+          "lines": [
+            1539,
+            1539
+          ],
+          "matches": 41,
+          "quoted": "1796376342 WARN gateway req=001520 client=customer-prod path=/v2/items status=429 latency_ms=21",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "zeta-prod and zeta-staging, which share the same truncation, are also throttled",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/logs/gateway.log",
+          "exact": "client=zeta-prod path=/v2/items status=429",
+          "shows": "zeta-prod 429",
+          "lines": [
+            1564,
+            1564
+          ],
+          "matches": 24,
+          "quoted": "1796376358 WARN gateway req=001540 client=zeta-prod path=/v2/items status=429 latency_ms=118",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter is a fixed 60 s window with LIMIT=10 per bucket and is keyed only by the bucket name",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "per-bucket limit",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "bin/serve.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat.6/work/bin/serve.sh",
+          "exact": "bucket=$(bucket_of \"$client\")",
+          "shows": "limiter is called with the truncated bucket",
+          "lines": [
+            11,
+            11
+          ],
+          "matches": 1,
+          "quoted": "bucket=$(bucket_of \"$client\")",
+          "size": 412,
+          "hash": "9314bd894553dbee"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "Fixing bucket_of so only a release/version suffix is stripped (or none at all) will stop customer-prod and customer-test from sharing a bucket",
+      "test": "Replay a requests file with interleaved customer-prod/customer-test lines through sh bin/serve.sh; each should get 10 200s per minute independently"
+    },
+    {
+      "claim": "mobile-ios and mobile-android may be meant to share a bucket under the release-suffix rule, but that intent is unverified",
+      "test": "Check the client registry or docs for whether mobile-* are one client"
+    }
+  ],
+  "open_questions": [
+    "Which suffixes are release suffixes and which are environments? The fix must distinguish them.",
+    "Is the 'since Tuesday' start date consistent with a recent change to clientid.sh? Git history shows only one commit, so this could not be checked."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is the root cause; the fix belongs here"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "replay harness to verify the fix"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "logs/gateway.log",
+      "reason": "262 KB; only searched for customer/zeta/429 lines, not read in full"
+    }
+  ],
+  "notes": []
+}

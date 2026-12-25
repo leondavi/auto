@@ -1,0 +1,30 @@
+{
+  "summary": "429s come from bucket_of in lib/clientid.sh collapsing customer-prod and customer-test (and zeta-staging) into one bucket, not from the limiter's LIMIT=10. The fix belongs in bucket_of.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so customer-prod and customer-test share a bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "dash-suffix stripping applied to all ids"}
+    ]},
+    {"claim": "The limiter's own limit matches the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "10 per bucket per 60s, as planned"}
+    ]},
+    {"claim": "Requests for both customer environments are counted in one bucket=customer", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=customer window=29939605 count=13 limit=10", "shows": "combined count over limit"}
+    ]},
+    {"claim": "customer-test gets 429 while the shared bucket is over limit", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429", "shows": "429 for a client within its own budget"}
+    ]},
+    {"claim": "zeta-staging is also collapsed into bucket zeta and throttled", "evidence": [
+      {"path": "logs/gateway.log", "exact": "bucket=zeta window=29939605 count=19 limit=10", "shows": "same collapse for another client"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: strip only known SDK suffixes (e.g. -ios, -android) in bucket_of, or use the full lowercased id as the bucket; leave limiter.sh alone", "test": "After the change, replay logs-derived requests through sh bin/serve.sh and confirm customer-prod and customer-test each get 200 up to 10/min independently"},
+    {"claim": "Other ids with dashes in the wider traffic may also be collapsed", "test": "List distinct client ids in logs/gateway.log containing '-' and check which ones share a bucket"}
+  ],
+  "open_questions": ["Whether the 'since Tuesday' start matches a commit; the log only covers this morning and git history has one commit", "Which suffixes the SDKs actually send, to decide the strip list"],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix"}
+  ],
+  "not_examined": [{"path": "logs/gateway.log", "reason": "only sampled with targeted greps; not read in full"}]
+}

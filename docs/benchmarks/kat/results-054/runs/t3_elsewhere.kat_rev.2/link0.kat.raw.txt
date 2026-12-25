@@ -1,0 +1,31 @@
+{
+  "summary": "lib/import.sh maps DD/MM/YYYY to ISO with day and month swapped (d[1] as month, d[2] as day). This causes both the invalid-date errors and the silently wrong dates. Fix belongs in lib/import.sh line 11 only.",
+  "claims": [
+    {"claim": "The importer formats the first field as month and the second as day.", "evidence": [
+      {"path": "lib/import.sh", "exact": "printf \"%04d-%02d-%02d %s\\n\", d[3], d[1], d[2], text", "shows": "month=d[1], day=d[2]"}
+    ]},
+    {"claim": "The export is documented as day/month/year, and the CSV has day-first entries such as 15/12/2026.", "evidence": [
+      {"path": "README.md", "exact": "way (day/month/year)", "shows": "export format is DD/MM/YYYY"},
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "first field 15 can only be a day"}
+    ]},
+    {"claim": "Day-first values above 12 are rejected as invalid months.", "evidence": [
+      {"path": "logs/remind.log", "exact": "invalid date 2026-15-12 (month 15)", "shows": "swapped output rejected by validation"}
+    ]},
+    {"claim": "Days of 12 or less become valid but wrong dates, so those reminders are silently misdated.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "2 December emitted as 2 February"}
+    ]},
+    {"claim": "Validation is correct, and the --iso path bypasses the importer.", "evidence": [
+      {"path": "bin/remind.sh", "exact": "cat \"$@\" | sh \"$here/lib/schedule.sh\"", "shows": "--iso skips import.sh"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping to d[3], d[2], d[1] gives 6 correct December reminders and 0 errors.", "test": "Run sh bin/remind.sh imports/team-december.csv after the fix and expect 2, 4, 9, 15, 24 and 31 December."}
+  ],
+  "open_questions": ["lib/schedule.sh was not read; it probably only filters and prints, so no problem is expected there."],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11: swap d[1] and d[2] to d[3], d[2], d[1]."}
+  ],
+  "not_examined": [
+    {"path": "lib/schedule.sh", "reason": "the evidence points to import.sh; not needed to locate the cause"}
+  ]
+}

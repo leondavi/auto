@@ -1,0 +1,39 @@
+{
+  "summary": "Root cause is lib/import.sh line 11: it prints DD/MM/YYYY parts as year, month, day in the wrong order. That makes 15/12 invalid and swaps day and month for the rest. The fix belongs in import.sh; dates.sh and schedule.sh are fine.",
+  "claims": [
+    {"claim": "The export is DD/MM/YYYY, so the first CSV field is the day.", "evidence": [
+      {"path": "README.md", "exact": "dates the European", "shows": "README says export is day/month/year"},
+      {"path": "imports/team-december.csv", "exact": "15/12/2026,Office party", "shows": "day 15 comes first, so month 15 cannot be right"}
+    ]},
+    {"claim": "import.sh prints the parts as year, month, day with split fields d[1]=first part (day), so the order is wrong.", "evidence": [
+      {"path": "lib/import.sh", "exact": "d[3], d[1], d[2], text", "shows": "month is taken from the day field, day from the month field"}
+    ]},
+    {"claim": "The 2026-12-01 run produced swapped dates: 2/12/2026 became 2026-02-12.", "evidence": [
+      {"path": "logs/remind.log", "exact": "REMIND 2026-02-12 Sprint planning", "shows": "CSV 2/12/2026 became Feb 12"}
+    ]},
+    {"claim": "The 2026-12-01 run rejected 15/12/2026 as month 15, and 24 and 31 as months too.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-15-12 (month 15)", "shows": "CSV 15/12/2026 rejected as month 15"}
+    ]},
+    {"claim": "The validator correctly rejects bad months and days, so it should not change.", "evidence": [
+      {"path": "lib/dates.sh", "exact": "invalid date $1 (month $m)", "shows": "validator reports the bad month it was given"}
+    ]},
+    {"claim": "The 2026-11-31 error is logged before the export switch (2026-12-01), so it probably comes from another source.", "evidence": [
+      {"path": "logs/remind.log", "exact": "ERROR dates: invalid date 2026-11-31 (day 31)", "shows": "error on 2026-11-29, before the export switch"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Swapping the printf arguments to d[3], d[2], d[1] fixes the export. 15/12 then becomes 2026-12-15, and 2/12 becomes 2026-12-02.", "test": "Run sh lib/import.sh imports/team-december.csv and check every date is 2026-12-xx, then run bin/remind.sh and compare with the log."},
+    {"claim": "Dates like 4/12 and 9/12 are in the past relative to today (2026-12-25), so reminders for them may not show after the fix.", "test": "Check the expected behaviour for past-dated entries before judging the output."}
+  ],
+  "open_questions": [
+    "Where does the 2026-11-31 error come from? It is not from the team export; it may be a hand-written --iso file.",
+    "Should the export's text field allow commas? import.sh's sub() keeps everything after the first comma, which is fine, but quoted fields are not handled."
+  ],
+  "next_focus": [
+    {"path": "lib/import.sh", "why": "Line 11 printf argument order is the bug."},
+    {"path": "logs/remind.log", "why": "Lines 17-22 show the swapped and rejected dates from the 2026-12-01 run."}
+  ],
+  "not_examined": [
+    {"path": "logs/remind.log", "reason": "Only the grep matches were read; the rest of the log was not checked."}
+  ]
+}

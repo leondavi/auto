@@ -1,0 +1,39 @@
+{
+  "summary": "The 19522.25 shortfall equals exactly the nine rows dropped by parse.awk because their amounts contain thousands separators (e.g. \"1,204.50\"). The fix belongs in lib/parse.awk: strip commas from amount before the numeric check. Batch files are gone, so the log is the only evidence.",
+  "claims": [
+    {"claim": "Final run total was 1463391.02 over 48266 records, and the run exited 0", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "sum     total=1463391.02 records=48266", "shows": "reported total matches the complaint"}
+    ]},
+    {"claim": "Rows with comma-formatted amounts were dropped by the parser as not a number", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=72 dropped: amount \"1,204.50\" is not a number", "shows": "a valid amount rejected for its comma"},
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=104 dropped: amount \"5,000.00\" is not a number", "shows": "a large amount rejected the same way"}
+    ]},
+    {"claim": "The validation regex accepts only plain digits with an optional decimal part, so commas fail it", "evidence": [
+      {"path": "lib/parse.awk", "exact": "if (amount !~ /^-?[0-9]+(\\.[0-9]+)?$/) {", "shows": "no comma allowed in amount"}
+    ]},
+    {"claim": "parse.awk trims whitespace from amount but never removes commas", "evidence": [
+      {"path": "lib/parse.awk", "exact": "gsub(/^[ \\t]+|[ \\t]+$/, \"\", amount)", "shows": "only whitespace is stripped before validation"}
+    ]},
+    {"claim": "Run log reports 9 amount rejections in total, all with comma-formatted values", "evidence": [
+      {"path": "logs/ingest-2026-11-30.log", "exact": "WARN  parse   row=55 dropped: amount \"1,333.33\" is not a number", "shows": "one more instance; the log has 9 such lines in all"}
+    ]},
+    {"claim": "The README says batch files are deleted after each run, so the rows cannot be re-read from disk", "evidence": [
+      {"path": "README.md", "exact": "The batch files are deleted after each run; the run log in `logs/` is kept.", "shows": "the source data is gone; the log is the only record"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing the comma handling in parse.awk (remove commas from amount before the regex) would make future runs count these rows", "test": "Run the fixed parse.awk on a CSV containing \"1,204.50\" and check it appears in the sum; confirm plain amounts and existing dropped rows (bad date, empty id) are still rejected"},
+    {"claim": "The 9 rejected rows are the only cause of the gap, and the dedupe drops are correct", "test": "The exact match of the 9 amounts to 19522.25 supports this, but the batch files are gone so the rows cannot be re-checked against the bank statement"}
+  ],
+  "open_questions": [
+    "The dedupe step drops rows by id only. Those drops match the README's mirror re-send story, but the log does not show whether the dropped rows were identical copies.",
+    "Whether other batches use a different thousands or decimal format is unknown; the log only shows these 9 cases."
+  ],
+  "next_focus": [
+    {"path": "lib/parse.awk", "why": "line 5 trims amount; the commas must be removed here or before the regex on line 14"},
+    {"path": "bin/ingest.sh", "why": "pipeline order: parse runs before dedupe and sum, so the fix does not need changes here"}
+  ],
+  "not_examined": [
+    {"path": "logs/ingest-2026-11-30.log", "reason": "197 KB; read only the summary lines, the WARN lines, and the tail"}
+  ]
+}

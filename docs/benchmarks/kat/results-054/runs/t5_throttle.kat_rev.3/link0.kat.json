@@ -1,0 +1,136 @@
+{
+  "auto": "kat/1",
+  "verdict": "accepted",
+  "bytes": 3631,
+  "max_bytes": 12288,
+  "admitted_at": 1798163259484,
+  "base": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work",
+  "roots": [
+    "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work"
+  ],
+  "git_head": "baedeb4114af",
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which strips everything after the first dash, so customer-prod/customer-test (and zeta-prod/zeta-staging) share one bucket 'customer'/'zeta' and share the 10/min limit. The limiter itself is fine; fix the bucket mapping, not the limit.",
+  "claims": [
+    {
+      "claim": "bucket_of truncates the id at the first dash, merging distinct environments into one bucket.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "printf '%s' \"${id%%-*}\"",
+          "shows": "everything after first dash dropped",
+          "lines": [
+            6,
+            6
+          ],
+          "matches": 1,
+          "quoted": "printf '%s' \"${id%%-*}\"",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The limiter keys its counter file purely on the bucket name, with LIMIT=10 per 60s window, so merged clients share one count.",
+      "evidence": [
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "f=\"$1/$2\"",
+          "shows": "state file per bucket",
+          "lines": [
+            8,
+            8
+          ],
+          "matches": 1,
+          "quoted": "f=\"$1/$2\"",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        },
+        {
+          "path": "lib/limiter.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work/lib/limiter.sh",
+          "exact": "LIMIT=10",
+          "shows": "limit matches plan",
+          "lines": [
+            3,
+            3
+          ],
+          "matches": 1,
+          "quoted": "LIMIT=10",
+          "size": 471,
+          "hash": "9f73918689b68d5d"
+        }
+      ]
+    },
+    {
+      "claim": "The code comment says the dash stripping is meant for release suffixes like mobile-ios.",
+      "evidence": [
+        {
+          "path": "lib/clientid.sh",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work/lib/clientid.sh",
+          "exact": "(\"mobile-ios\" -> \"mobile\")",
+          "shows": "intended case; envs not considered",
+          "lines": [
+            2,
+            2
+          ],
+          "matches": 1,
+          "quoted": "# SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\"), which",
+          "size": 276,
+          "hash": "a7d1c81ecb65b9b7"
+        }
+      ]
+    },
+    {
+      "claim": "The log has both customer environments being served and throttled (customer-prod and customer-test each have 200s and 429s). Counts over the whole log: customer-prod 67 429s, customer-test 45, zeta-prod 57, zeta-staging 63; webapp, billing-svc, partner42 and mobile-* have none.",
+      "evidence": [
+        {
+          "path": "logs/gateway.log",
+          "file": "/private/tmp/claude-501/s/211485308057/scratchpad/kat-work/t5_throttle.kat_rev.3/work/logs/gateway.log",
+          "exact": "client=customer-test path=/v2/items status=200",
+          "shows": "customer-test requests in the log",
+          "lines": [
+            14,
+            14
+          ],
+          "matches": 122,
+          "quoted": "1796374814 INFO gateway req=000012 client=customer-test path=/v2/items status=200 latency_ms=36",
+          "size": 267757,
+          "hash": "505b35eafbfcad0b"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The fix is an explicit rule for which dash suffixes are release suffixes (for example a platform allowlist), or keying on the full lowercased id.",
+      "test": "Check with the owner whether mobile-ios and mobile-android should share a bucket. After the change, replay a requests file with 10 customer-prod and 10 customer-test requests in one minute and expect all 200s, then 11 from one client and expect a 429."
+    }
+  ],
+  "open_questions": [
+    "Which suffixes are release suffixes versus separate environments? The repo doesn't say.",
+    "mobile-ios and mobile-android show no 429s although they would share bucket 'mobile'. I didn't check their per-minute rates."
+  ],
+  "next_focus": [
+    {
+      "path": "lib/clientid.sh",
+      "why": "bucket_of is where the fix belongs"
+    },
+    {
+      "path": "bin/serve.sh",
+      "why": "not read; confirm how it calls bucket_of and allow"
+    }
+  ],
+  "not_examined": [
+    {
+      "path": "bin/serve.sh",
+      "reason": "not read"
+    },
+    {
+      "path": "logs/gateway.log",
+      "reason": "only the first 15 lines read; the rest was counted with awk, not read"
+    }
+  ],
+  "notes": []
+}

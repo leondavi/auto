@@ -1,0 +1,40 @@
+{
+  "summary": "The limiter is not too strict. bucket_of in lib/clientid.sh strips everything after the first dash, so separate environments (customer-prod/customer-test, zeta-prod/zeta-staging) share one 10/min bucket. The fix belongs in bucket_of; LIMIT stays at 10.",
+  "claims": [
+    {"claim": "bucket_of truncates the client id at its first dash, merging customer-prod and customer-test into one bucket", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips everything from the first dash on"}
+    ]},
+    {"claim": "The limiter applies LIMIT=10 per bucket per 60 s window, so one shared bucket caps both environments together", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "per-bucket limit of 10"}
+    ]},
+    {"claim": "Log: customer-prod and customer-test requests interleave in the same minute, so a shared bucket fills quickly", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=200 latency_ms=36", "shows": "customer-test request"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=200 latency_ms=36", "prefix": "1796374802 INFO  gateway req=000002 ", "shows": "customer-prod request, seconds before customer-test"}
+    ]},
+    {"claim": "Customer-test and customer-prod both start receiving 429 in the log", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429 latency_ms=51", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "customer-prod throttled"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging share the zeta bucket, so the same bug also throttles the zeta environments", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging throttled"}
+    ]},
+    {"claim": "The comment in clientid.sh intends the suffix stripping for SDK release suffixes, but it applies to every dashed id", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash (\"mobile-ios\" -> \"mobile\")", "shows": "intended purpose is SDK suffixes only"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: keep the full lowercased id as the bucket, or strip only a known SDK suffix list, so customer-prod and customer-test get separate buckets while LIMIT stays 10", "test": "Write a requests file alternating customer-prod and customer-test (10 each in one minute) and run sh bin/serve.sh on it; all should be 200 after the fix, while the current code 429s the 11th-20th combined."},
+    {"claim": "Dropping the strip entirely would break the mobile-ios -> mobile grouping the comment describes, so the fix needs to decide how SDK suffixes are recognised", "test": "Check whether mobile-ios and mobile-android are meant to share one plan quota; if so, keep a suffix rule restricted to known SDK suffixes."}
+  ],
+  "open_questions": [
+    "Whether the 'Tuesday' start date matches a deploy of clientid.sh; the repo has one commit (c603c38), so git history cannot confirm when the bug arrived.",
+    "I did not count the per-minute totals for each merged bucket in the log, so the exact moment each id crossed 10 is not verified."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is the root cause; the fix goes here"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix with a test requests file"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only the first lines and matching greps were read"}
+  ]
+}

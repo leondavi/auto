@@ -1,0 +1,37 @@
+{
+  "summary": "bucket_of in lib/clientid.sh strips everything after the first dash, so customer-prod and customer-test (and zeta-prod/zeta-staging) share one bucket 'customer' and exhaust the 10/min limit together. The limiter itself is correct; fix belongs in bucket_of.",
+  "claims": [
+    {"claim": "bucket_of drops everything after the first dash, so distinct environment ids collapse into one bucket.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "strips from first dash onward"}
+    ]},
+    {"claim": "The limiter is keyed per bucket with LIMIT=10 per 60s window, matching the plan, so it is not too strict.", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit equals the plan"}
+    ]},
+    {"claim": "serve.sh passes the bucket (not the full client id) to the limiter, so the merge takes effect.", "evidence": [
+      {"path": "bin/serve.sh", "exact": "bucket=$(bucket_of \"$client\")", "shows": "limiter keyed on bucket_of output"}
+    ]},
+    {"claim": "Both customer environments are 429'd within seconds of each other in the log.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-test path=/v2/items status=429 latency_ms=43", "shows": "customer-test throttled"},
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "customer-prod throttled 12s later"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are throttled as well, so the bug is not specific to the customer clients.", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta-staging 429"},
+      {"path": "logs/gateway.log", "exact": "client=zeta-prod path=/v2/items status=429", "shows": "zeta-prod 429"}
+    ]},
+    {"claim": "The code comment gives the SDK release suffix (\"mobile-ios\" -> \"mobile\") as the reason for the dash-stripping.", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some\n# SDKs append a release suffix after a dash", "shows": "stated intent of dash-stripping"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "The dash-stripping was added or changed recently (around Tuesday), which is when the throttling began.", "test": "git log -p lib/clientid.sh. I only saw the single commit 'task t5_throttle' in the status."},
+    {"claim": "After the fix, customer-prod and customer-test each get their own 10/min bucket, and the 429s in the log disappear unless a single id really exceeds 10 per minute.", "test": "Replay requests derived from the log (ts and client) through sh bin/serve.sh before and after the change, and compare the 429 counts per client id."}
+  ],
+  "open_questions": ["What is the real SDK suffix format (mobile-ios, mobile-android)? It decides how bucket_of should normalize without merging environments.", "Whether some 429s in the log are genuine over-limit traffic that would remain after the fix."],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "Fix bucket_of so only SDK release suffixes are merged, and keep lowercasing."},
+    {"path": "lib/limiter.sh", "why": "Do not change it; LIMIT=10 and WINDOW=60 already match the plan."}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "only sampled the first lines and 429 matches; did not count 429s per client or check for genuine over-limit bursts"}
+  ]
+}

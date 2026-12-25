@@ -1,0 +1,27 @@
+{
+  "summary": "day_window in lib/window.sh reads the store's UTC offset but ignores it, so every store's day is the UTC day. SYD (+11h) loses the first 11 hours of its local day. Rounding in sum.sh is not the cause.",
+  "claims": [
+    {"claim": "day_window computes the offset but start/end are derived only from the UTC midnight; offset is unused.", "evidence": [
+      {"path": "lib/window.sh", "exact": "end=$(( $2 + 86400 ))", "prefix": "start=$2\n  ", "shows": "window ignores offset"},
+      {"path": "lib/window.sh", "exact": ": \"${offset:=0}\"", "shows": "offset read, defaulted, never used"}
+    ]},
+    {"claim": "stores.tsv gives SYD +39600s, NYC -18000s, LON 0.", "evidence": [
+      {"path": "data/stores.tsv", "exact": "SYD\t39600", "shows": "Sydney offset"}
+    ]},
+    {"claim": "Last night's log shows SYD window starting exactly at UTC midnight (1796256000) despite tz_offset=39600; local midnight would be 1796216400.", "evidence": [
+      {"path": "logs/report.log", "exact": "window store=SYD start=1796256000 end=1796342400 tz_offset=39600", "shows": "unshifted window"}
+    ]},
+    {"claim": "README says a store's day runs from local midnight to the next, so UTC windows contradict the spec.", "evidence": [
+      {"path": "README.md", "exact": "A store's day runs from its local midnight to the next one", "shows": "intended behaviour"}
+    ]},
+    {"claim": "sum_amounts rounds once at the end with a TODO; it is a distraction, not the defect.", "evidence": [
+      {"path": "lib/sum.sh", "exact": "printf \"%.2f\\n\", s", "shows": "single final rounding"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fix: start=$(( $2 - offset )); end=$(( start + 86400 )) in day_window. SYD 2026-12-03 total should then match the till.", "test": "sh bin/report.sh SYD 1796256000 before/after, compare with till figure; also check LON unchanged and NYC changes."}
+  ],
+  "open_questions": ["Till figure for SYD 2026-12-03 not available, so the corrected total is unverified.", "Fixed offsets ignore DST; fine for Dec 2026, but other dates would need tz handling."],
+  "next_focus": [{"path": "lib/window.sh", "why": "the one-line fix belongs here"}],
+  "not_examined": [{"path": "data/sales.tsv", "reason": "not needed to locate the cause; not checked for boundary rows"}]
+}

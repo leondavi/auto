@@ -1,0 +1,35 @@
+{
+  "summary": "The 429s come from bucket_of in lib/clientid.sh, which collapses distinct clients (customer-prod/customer-test, zeta-*, mobile-*) into one bucket by stripping after the first dash. The limiter (LIMIT=10) is correct and should not change.",
+  "claims": [
+    {"claim": "bucket_of strips everything after the first dash, so customer-prod and customer-test share bucket customer", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "printf '%s' \"${id%%-*}\"", "shows": "suffix after first dash removed"}
+    ]},
+    {"claim": "The limiter enforces LIMIT=10 per bucket per 60 s window, which matches the plan", "evidence": [
+      {"path": "lib/limiter.sh", "exact": "LIMIT=10", "shows": "limit is 10 per bucket"}
+    ]},
+    {"claim": "customer-prod is rejected with 429 in the log", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=customer-prod path=/v2/items status=429 latency_ms=21", "shows": "429 for a distinct client id"}
+    ]},
+    {"claim": "zeta-prod and zeta-staging are also rejected with 429", "evidence": [
+      {"path": "logs/gateway.log", "exact": "client=zeta-staging path=/v2/orders status=429", "shows": "zeta suffixed client 429"}
+    ]},
+    {"claim": "The clientid.sh comment says suffix stripping is for SDK release suffixes", "evidence": [
+      {"path": "lib/clientid.sh", "exact": "some SDKs append a release suffix after a dash", "shows": "intended purpose of stripping"}
+    ]}
+  ],
+  "hypotheses": [
+    {"claim": "Fixing bucket_of to keep the full lowercased id as the bucket should clear the spurious 429s for customer-*, zeta-* and mobile-*", "test": "Replay the log's requests through bin/serve.sh before and after the change; count 429s per exact client id and check each stays within 10 per 60 s window"},
+    {"claim": "Limiter is not too strict: per-client counts within each 60 s window stay at or below 10 for customer-prod and customer-test", "test": "Group logs/gateway.log by client id and minute; count requests per client per minute"}
+  ],
+  "open_questions": [
+    "Should mobile-ios and mobile-android share a bucket (the comment suggests SDK suffixes)? Need the plan or product decision.",
+    "Logs show only 'this morning'; the 'since Tuesday' start is not verified in this file."
+  ],
+  "next_focus": [
+    {"path": "lib/clientid.sh", "why": "bucket_of is where the collapsing happens"},
+    {"path": "bin/serve.sh", "why": "replay harness to verify the fix against the log"}
+  ],
+  "not_examined": [
+    {"path": "logs/gateway.log", "reason": "262 KB; only the first 40 lines and 429 matches were read"}
+  ]
+}
