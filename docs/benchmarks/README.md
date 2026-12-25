@@ -17,7 +17,7 @@ auto's benchmarks are real agent runs on real tasks. A hidden check, which the a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/benchmark-cost-dark.svg">
-  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.076, subagent $0.185, auto chain $0.174, auto with KAT $0.167, auto continued $0.138. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
+  <img src="../../assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.079, subagent $0.186, auto chain $0.178, auto with KAT $0.164, auto continued $0.134. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
 </picture>
 
 ## What we found
@@ -27,7 +27,7 @@ auto's benchmarks are real agent runs on real tasks. A hidden check, which the a
 - **A long job keeps the main agent focused, and the work comes out better.** On two jobs big enough to fill a context (ten bugs in ten modules, twelve contracts against a policy), an agent doing every part itself peaked at about 128k tokens and got full marks in 6 of 20 runs. Handing each part to auto kept it at 25–27k with full marks in 19 of 20, for no more than subagents and about a third of the cost of one agent.
 - **Broken work resumes instead of restarting.** When a 12-file batch stopped at its cost cap, or a three-link chain broke at its last link, `auto resume` got back for a tenth of the cost of running the batch again and a fifth of restarting the chain. 78 of 80 recoveries passed; the two misses kept two wrong files that a shape-only check had let through in the broken run.
 - **A retry continues where it left off.** With a check that failed the first attempt, retries that continued the conversation cost 23% less than retries that started over (31% on 0.4.0). Both ways passed 15 of 15.
-- **A split fix is cheapest when the fixer continues the conversation.** A chain whose fixer carries on from the investigator cost $0.138 a run: 21% less than a chain with a fresh second agent, and 25% less than a subagent.
+- **A split fix is cheapest when the fixer continues the conversation.** A chain whose fixer carries on from the investigator cost $0.134 a run: 25% less than a chain with a fresh second agent, and 28% less than a subagent.
 - **Checked findings save the next agent reading.** With KAT findings the fixer read 40k tokens, a third less than the 61k it read alone, and it was the cheapest way to hand off an investigation ($0.033 a run).
 - **Repeated work is lighter on a timer.** Watching an inbox for 12 minutes, the main agent made 6–9 turns with a timer against 17–31 keeping the loop itself, and re-read about 95k tokens against 314–372k. Mid-session (about 20k tokens of earlier context), the timers were the cheapest way per job ($0.0172 with `--if`, against $0.0183 for the agent's own loop). Over 30 and 60 minutes every agent kept checking on schedule, and with a small, fresh context its own loop stayed the cheapest ($0.006–0.008 per job against $0.010–0.012 for a timer with `--if`).
 - **Batching small files pays.** On 40 config files, `--batch 10` cost 57% less than one agent per file, took a third of the time, and got every file right in every run.

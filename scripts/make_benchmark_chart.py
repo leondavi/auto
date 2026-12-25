@@ -22,8 +22,8 @@ CHARTS = [
         "panels": [
             {
                 "title": "Bug fixes",
-                "sub": "Six bug fixes · Opus 5.5 at low effort · 90 runs",
-                "rows": [("One agent", 0.076), ("Subagent", 0.185), ("auto chain", 0.174), ("auto + KAT", 0.167), ("auto, continued", 0.138)],
+                "sub": "Six bug fixes · Opus 5.5 at low effort · 240 runs",
+                "rows": [("One agent", 0.079), ("Subagent", 0.186), ("auto chain", 0.178), ("auto + KAT", 0.164), ("auto, continued", 0.134)],
                 "auto": ["auto chain", "auto + KAT", "auto, continued"],
             },
             {

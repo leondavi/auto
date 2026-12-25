@@ -228,13 +228,13 @@ We measure where auto helps and where it doesn't, on real tasks graded by a hidd
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost-dark.svg">
-  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.076, subagent $0.185, auto chain $0.174, auto with KAT $0.167, auto continuing the conversation $0.138. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
+  <img src="assets/benchmark-cost-light.svg" alt="Cost per run. Bug fixes: one agent $0.079, subagent $0.186, auto chain $0.178, auto with KAT $0.164, auto continuing the conversation $0.134. Handing off findings: fixer alone $0.036, prose findings $0.040, subagent $0.042, KAT findings $0.033." width="820">
 </picture>
 
 | | |
 |---|---|
 | **Long jobs stay focused** | The main agent holds about 25k tokens with auto, against 128k doing every part itself. It gets full marks in 19 of 20 runs against 6 of 20, for no more than subagents cost. |
-| **A follow-up keeps what it knows** | A fixer that continues the investigator's conversation costs $0.138 a fix, 21% less than a fresh agent and 25% less than a subagent. |
+| **A follow-up keeps what it knows** | A fixer that continues the investigator's conversation costs $0.134 a fix, 25% less than a fresh agent and 28% less than a subagent. |
 | **Retries and resumes don't start over** | A retry in its own conversation costs 23% less than starting fresh. `auto resume` costs a tenth of rerunning a broken batch and a fifth of restarting a broken chain. |
 | **Small files go faster in groups** | `--batch 10` on 40 config files costs 57% less than one agent per file, and finishes in a third of the time. |
 | **Checked findings save the next agent work** | With KAT findings the fixer reads 34% less than working alone, and the whole hand-off is the cheapest way, $0.033 a run. |

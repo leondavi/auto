@@ -14,20 +14,20 @@ The five ways:
 
 ## Results
 
-90 runs on auto 0.5.3 and Claude Code 2.1.353: 6 tasks × 5 ways × 3 repeats, so **18 runs per way**. Every agent is Opus 5.5 at low effort. Every table, task and run: [results-053/summary.md](results-053/summary.md). The 0.4.0 run had 48 runs per way and is kept in [results-040](results-040/summary.md); its numbers are in the last column.
+240 runs on auto 0.5.3 and Claude Code 2.1.353: 6 tasks × 5 ways × 8 repeats, so **48 runs per way**, the same run list as 0.4.0. Every agent is Opus 5.5 at low effort. Every table, task and run: [results-053/summary.md](results-053/summary.md). The 0.4.0 run is kept in [results-040](results-040/summary.md); its numbers are in the last column.
 
 | Way | Passed | Cost per run | Turns, all agents | Fixer turns | Peak context, any agent | Cost on 0.4.0 |
 |---|---|---|---|---|---|---|
-| One agent alone | 17/18 | **$0.076** | 6.3 | 6.3 | 12.7k | $0.077 |
-| Subagent | **18/18** | $0.185 | 12.1 | 6.6 | 16.7k | $0.184 |
-| auto chain (prose findings) | **18/18** | $0.174 | 11.9 | 5.5 | 15.7k | $0.190 |
-| auto + KAT | **18/18** | $0.167 | 10.8 | 5.6 | 15.4k | $0.163 |
-| auto, fixer continues the conversation | **18/18** | $0.138 | 8.7 | **3.5** | 17.8k | $0.137 |
+| One agent alone | 47/48 | **$0.079** | 6.5 | 6.5 | 13.1k | $0.077 |
+| Subagent | 47/48 | $0.186 | 12.4 | 7 | 17k | $0.184 |
+| auto chain (prose findings) | **48/48** | $0.178 | 12.6 | 5.9 | 15.9k | $0.190 |
+| auto + KAT | **48/48** | $0.164 | 10.3 | 5.3 | 15k | $0.163 |
+| auto, fixer continues the conversation | 47/48 | $0.134 | 8.8 | **3.4** | 17.2k | $0.137 |
 
 - **For a fix this size, one agent alone is still the cheapest way.** Every split pays for a second agent's start-up, and nothing here needed splitting: no agent came close to filling its window, and not one run compacted.
-- **When you do split, letting the fixer continue the conversation is the cheapest split.** `auto_continue` cost 21% less than a chain with a fresh second agent, 25% less than a subagent and 17% less than auto + KAT. The fixer needed 3.5 turns, because it already knew what the investigation found. The price is context: it starts at 16.2k tokens (the whole investigation comes along), so its peak is the highest of the five.
-- **Every split passed all 18 runs.** The one failure was one agent alone on the three-fault task (`t8_three_faults`), missing the same fault every 0.4.0 failure missed: a refund-only day's negative invoice total printed as `-2.-50`.
-- **The prose chain got cheaper,** $0.174 against $0.187 on the same three repeats of 0.4.0. About $0.005 of that is its investigator, which now replies in one line after writing `findings.md` instead of summarising it again (see the design notes below); the rest is within the noise of 18 runs. That narrowed the gap the continuing fixer saves, from 28% to 21%. Every other way cost within half a cent of 0.4.0's first three repeats.
+- **When you do split, letting the fixer continue the conversation is the cheapest split.** `auto_continue` cost 25% less than a chain with a fresh second agent, 28% less than a subagent and 18% less than auto + KAT. The fixer needed 3.4 turns, because it already knew what the investigation found. The price is context: it starts at 15.9k tokens (the whole investigation comes along), so its peak is the highest of the five.
+- **Every way passed at least 47 of 48 runs.** All three failures (one agent alone, the subagent, and the continuing fixer, once each) were on the three-fault task (`t8_three_faults`), and all missed the same fault every 0.4.0 failure missed: a refund-only day's negative invoice total printed as `-2.-50`.
+- **The prose chain got cheaper,** $0.178 against $0.190 on 0.4.0. About $0.005 of that is its investigator, which now replies in one line after writing `findings.md` instead of summarising it again (see the design notes below). That narrowed the gap the continuing fixer saves, from 28% to 25%. Every other way cost within a quarter of a cent of 0.4.0.
 
 ### Retries that continue the conversation
 
@@ -43,7 +43,7 @@ A separate 30-run extension. Each run reports only one of t8's three complaints 
 
 ## How the runs were scheduled
 
-[plan.txt](plan.txt) (repeats 1–3 of every task for the four original ways, 72 runs) plus the same three repeats for `auto_continue` (18 runs). The 0.4.0 run went on to repeats 4–8; this one stopped at 3 to keep the cost down, so each way has 18 runs instead of 48. The retry extension ran the 30 retry lines of [plan_ext.txt](plan_ext.txt) (its review-chain lines were not run).
+[plan.txt](plan.txt) (repeats 1–3 of every task for the four original ways, 72 runs) plus the same three repeats for `auto_continue` (18 runs), then repeats 4–8 of every task for all five ways (150 runs), as on 0.4.0. That second list isn't in the repository; every run it made is in the results folder. Both lists ran on the same build of auto and the same Claude Code. The whole context run, the retry extension included, cost $41 of agent spend. The retry extension ran the 30 retry lines of [plan_ext.txt](plan_ext.txt) (its review-chain lines were not run).
 
 ## Design
 
