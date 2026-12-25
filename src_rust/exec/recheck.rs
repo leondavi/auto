@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::report::{ms, Attempt, UnitReport};
-use super::verify::{modified_since, run_check, NOT_PRODUCED, UNCHANGED};
+use super::verify::{self, modified_since, run_check, NOT_PRODUCED, UNCHANGED};
 use super::{env_for, failed_attempt, UnitSpec};
 use crate::catalog::{Catalog, Flow};
 use crate::compose::{self, RunOptions};
@@ -142,13 +142,23 @@ pub fn recheck_unit(
     }
     let error = problem(&plan.outputs, &plan.targets, plan.must_edit, r);
     let scratch = super::Scratch::new().ok();
+    // As before an agent's check: the earlier attempt's saved output goes
+    // first (a check that searches the folder must not find it), and a
+    // failing check's whole output is saved for the resume that follows.
     let check = if error.is_none() {
+        verify::forget_log(&plan, r.spec.index);
         super::run_checks(checks, |cmd| {
             run_check(cmd, &plan, &env_for(&plan, scratch.as_ref()), timeout)
         })
     } else {
         None
     };
+    let check = check.map(|mut c| {
+        if let Some(full) = c.full.take().filter(|_| !c.ok) {
+            c.log = verify::save_log(&plan, r.spec.index, &full);
+        }
+        c
+    });
     let attempt = Attempt {
         brand: r.brand.clone(),
         attempt: 1,

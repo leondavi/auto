@@ -94,6 +94,20 @@ fn a_unit_stopped_by_the_cost_cap_is_not_told_it_failed() {
 }
 
 #[test]
+fn a_unit_the_cost_cap_stopped_before_it_started_is_not_told_of_partial_changes() {
+    let record: RunRecord = serde_json::from_value(json!({
+        "id": "r", "kind": "flow", "status": "error", "meta": {},
+        "units": [{ "index": 0, "targets": ["/w/a.md"], "ok": false,
+            "attempts": [{ "brand": "claude", "attempt": 1, "ok": false,
+                "error": "cost limit reached: $1.02 spent of the $1.00 cap (--max-cost)",
+                "steps": [] }] }]
+    }))
+    .unwrap();
+    let work = units::work_out(&record, &flow()).unwrap();
+    assert_eq!(units::context("r", &work.redo[0].before), None);
+}
+
+#[test]
 fn older_runs_are_worked_out_from_their_options() {
     // Before 0.2.3 no `planned`: a run without --each is one unit.
     let record = RunRecord {

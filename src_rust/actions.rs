@@ -109,6 +109,20 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     ) {
         term::warn(&w);
     }
+    // So are `--each` and `--batch` mistakes (no targets, a prompt that
+    // names one file): the units are worked out now, and these are the
+    // ones that run.
+    let (units, unit_warnings) = exec::split_units(
+        &cat,
+        flow,
+        &base,
+        args.per_unit(),
+        args.batch.map_or(1, |n| n as usize),
+        args.check.as_deref(),
+    )?;
+    for w in &unit_warnings {
+        term::warn(w);
+    }
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     // What the end of the run needs, before `args` is taken apart.
     let ending = FlowArgs {
@@ -135,7 +149,29 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
             args.raise_cost,
             args.json,
         )?,
+        units: Some(exec::Planned::of(units.clone())),
         ..ExecOptions::default()
+    };
+    // A streamed run shows its plan's warnings in its header. Any other
+    // (captured for a report, several units, a pipe or an agent reading
+    // stdout) says them here, once for the whole run, and its report
+    // carries them: an unfilled placeholder or a folder not shared must
+    // not go unsaid because nobody watches a terminal.
+    let warnings: Vec<String> = if exec::streams(&x, units.len()) {
+        Vec::new()
+    } else {
+        let mut all = unit_warnings.clone();
+        for w in &whole.warnings {
+            if !all.contains(w) {
+                term::warn(w);
+                all.push(w.clone());
+            }
+        }
+        all
+    };
+    let x = ExecOptions {
+        warned: warnings.clone(),
+        ..x
     };
     let tags = history::run_tags(&args.tags);
     // Record the run for the dashboard (never fails the run itself).
@@ -165,9 +201,11 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         Some(r) => r,
         None => &exec::NoObserver,
     };
+    observer.planned(&units);
     let report = match exec::run_observed(ws, &cat, flow, &base, &x, observer) {
         Ok(mut report) => {
             report.tags = tags.clone();
+            report.warnings = warnings;
             if let Some(rec) = &recorder {
                 rec.finish(&report);
             }

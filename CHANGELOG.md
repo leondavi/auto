@@ -2,6 +2,18 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+- **Flows:**
+  - `--each` with no targets, and `--batch` on a flow whose prompt names one file, are refused before the run is recorded, like other mistakes on the command line. They used to leave a failed run in the history.
+  - A `--var` given twice keeps its last value whether or not the flow declares it. An undeclared one kept its first value, with a wrong "taken as a path" warning.
+  - A run that isn't shown live (an agent or a script reading its output, `--json`, `--each`, `--max-cost`) prints its plan's warnings once, and its report lists them under `warnings`: a placeholder nothing fills, a folder that isn't shared, a target outside the work folder. Before, only `--dry-run` and runs streamed to a terminal showed them, so agents calling auto never saw them.
+  - A time limit of 0 is refused: `--timeout 0` on the command line, and a flow with `"timeout": 0`, which doesn't load. Before, every agent step and check was stopped at once, retries included.
+  - Cost-cap messages show small amounts with their cents: "$0.0058 spent of the $0.005 cap", not "$0.01 spent of the $0.01 cap".
+  - A unit the cost cap stopped before its agent started is resumed as new work, not told "the files may contain its partial changes".
+  - The `auto-flows` skill (`auto teach`) points at the report's `id`, the canonical key, not the older `run_id`.
+  - `auto resume --recheck` treats a long check output as a run does: the earlier attempt's saved output is removed before the check runs, and a failing recheck's whole output is saved and named under `log`. A passing recheck left the old `.auto-logs` file behind.
+
 ## 0.5.3 (2026-12-24)
 
 Another review release. Eight reviewers went through auto (the run engine, chains and KAT, resume and run history, the agent CLIs, timers and notes, the command line, prompt overhead, and safety with the benchmark harnesses). About sixty findings came out of it. Each one was reproduced before it was fixed, every fix has a test, and the benchmarks were run again on this version.

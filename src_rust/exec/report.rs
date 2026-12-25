@@ -396,8 +396,10 @@ pub struct Report {
     /// Notes added while it ran (`auto note`), with where they went.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub live_notes: Vec<crate::notes::Note>,
-    /// What didn't go as asked but didn't stop the run (`auto resume
-    /// --continue`: units that started fresh instead, and why).
+    /// What didn't go as asked but didn't stop the run: a captured run's
+    /// plan warnings (a placeholder nothing fills, a folder not shared),
+    /// and for `auto resume --continue` the units that started fresh
+    /// instead, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

@@ -155,8 +155,13 @@ pub struct Flow {
     /// Brands to fall back to, in order, when the main one fails.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fallback: Vec<String>,
-    /// Kill an agent step after this many seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Kill an agent step after this many seconds (at least 1: a limit of
+    /// 0 would stop every step at once).
+    #[serde(
+        default,
+        deserialize_with = "positive_secs",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub timeout: Option<u64>,
     /// Shell command that must succeed after the agent ran (tests, lint…);
     /// a failing check counts as a failed run (→ retry / fallback).
@@ -476,6 +481,16 @@ pub struct VarDecl {
     pub path: Option<bool>,
 }
 
+/// A number of seconds that must be at least 1 (`timeout`).
+fn positive_secs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    match Option::<u64>::deserialize(d)? {
+        Some(0) => Err(serde::de::Error::custom(
+            "\"timeout\" is seconds per agent step and must be at least 1 (leave it out for no limit)",
+        )),
+        secs => Ok(secs),
+    }
+}
+
 /// `vars` is a JSON object (name → declaration); keep its order.
 fn vars_from_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<VarDecl>, D::Error> {
     let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
@@ -520,6 +535,18 @@ mod tests {
             }
         );
         assert_eq!(flow.mode, Mode::Sequential);
+    }
+
+    #[test]
+    fn a_timeout_of_zero_is_refused() {
+        let err = serde_json::from_str::<Flow>(r#"{"prompts":["p"],"timeout":0}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("at least 1"), "{err}");
+        let flow: Flow = serde_json::from_str(r#"{"prompts":["p"],"timeout":60}"#).unwrap();
+        assert_eq!(flow.timeout, Some(60));
+        let flow: Flow = serde_json::from_str(r#"{"prompts":["p"]}"#).unwrap();
+        assert_eq!(flow.timeout, None);
     }
 
     #[test]

@@ -131,7 +131,7 @@ pub fn needs_one_target(text: &str) -> bool {
 pub fn names_one_target(flow: &Flow, prompts: &[(String, String)]) -> Option<String> {
     let one = needs_one_target;
     if let Some((name, _)) = prompts.iter().find(|(_, body)| one(body)) {
-        return Some(format!("the prompt {name}"));
+        return Some(format!("the prompt '{name}'"));
     }
     if flow.outputs.iter().any(|o| one(o)) {
         return Some("an output".into());

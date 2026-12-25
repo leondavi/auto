@@ -118,6 +118,7 @@ units[].reason                       on a failed unit: why, in one line
 units[].attempts[]                   every try in order: brand, attempt number, ok, error
 units[].attempts[].steps[].output    the agent's final message (what it did)
 units[].attempts[].check             {command, ok, output} when a check ran
+warnings                             what auto warned about before the run (absent when none)
 ```
 
 Summarise `units[].attempts[-1].steps[-1].output` for the user, and report any unit with `ok: false` together with its `reason`.

@@ -179,6 +179,36 @@ fn a_recheck_accepts_a_fix_by_hand_without_running_the_agent() {
 }
 
 #[test]
+fn a_recheck_handles_a_long_check_output_like_a_run_does() {
+    let f = Fixture::new("recheck-log");
+    fs::write(
+        f.root.join("home/flows/long.json"),
+        r#"{"prompts":["fix"],"check":"grep -q ok {{path}} || { echo 'error: not ok'; seq 1 3000; exit 1; }"}"#,
+    )
+    .unwrap();
+    let logs = f.root.join("work/.auto-logs");
+    let out = f.auto(&["long", "-p", "bad.md", "--json"]);
+    assert!(!out.status.success());
+    let id = json(&out)["id"].as_str().unwrap().to_string();
+    assert!(logs.join("long-1.log").exists(), "the run saved its output");
+
+    // Not fixed: the recheck's own long output is saved, and named.
+    let out = f.auto(&["resume", &id, "--recheck", "--json"]);
+    assert!(!out.status.success());
+    let report = json(&out);
+    let check = &report["units"][0]["attempts"][0]["check"];
+    let log = check["log"].as_str().unwrap_or_else(|| panic!("{report}"));
+    assert!(log.ends_with("long-1.log"), "{log}");
+
+    // Fixed by hand: the recheck passes, and the old output is gone.
+    fs::write(f.root.join("work/bad.md"), "ok\n").unwrap();
+    let next = report["id"].as_str().unwrap().to_string();
+    let out = f.auto(&["resume", &next, "--recheck", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!logs.exists(), "the stale check output was left behind");
+}
+
+#[test]
 fn a_failed_run_says_how_to_continue() {
     let f = Fixture::new("hint");
     let out = f.auto(&["fix", "-p", "*.md", "--each"]);

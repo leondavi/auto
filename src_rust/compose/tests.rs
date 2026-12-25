@@ -536,6 +536,37 @@ fn defaults_use_placeholders_and_other_vars() {
 }
 
 #[test]
+fn a_var_given_twice_keeps_its_last_value_declared_or_not() {
+    let flow = Flow {
+        name: "f".into(),
+        vars: vec![VarDecl {
+            name: "theme".into(),
+            ..VarDecl::default()
+        }],
+        ..Flow::default()
+    };
+    let given: Vec<(String, String)> = [
+        ("theme", "dark"),
+        ("tone", "dry"),
+        ("theme", "light"),
+        ("tone", "warm"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let vars = flow_vars(&flow, &given).unwrap();
+    assert_eq!(
+        vars,
+        [
+            ("theme".to_string(), "light".to_string()),
+            ("tone".to_string(), "warm".to_string())
+        ]
+    );
+    // The value given first isn't taken for a path the last one became.
+    assert!(guessed_paths(&flow, &given, &vars).is_empty());
+}
+
+#[test]
 fn parse_var_requires_key() {
     assert_eq!(parse_var("a=b=c").unwrap(), ("a".into(), "b=c".into()));
     assert!(parse_var("=x").is_err());

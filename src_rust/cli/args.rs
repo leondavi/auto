@@ -66,8 +66,9 @@ pub struct FlowArgs {
     )]
     pub fallback: Vec<String>,
 
-    /// Kill an agent step after this many seconds.
-    #[arg(long, value_name = "SECS", help_heading = "Automation")]
+    /// Kill an agent step after this many seconds (at least 1; the check
+    /// gets the same limit).
+    #[arg(long, value_name = "SECS", help_heading = "Automation", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
 
     /// Shell command that must succeed afterwards (tests, lint…), in

@@ -82,12 +82,17 @@ pub struct ExecOptions {
     /// Spending cap (`--max-cost`), shared across units and chain links.
     pub budget: Option<std::sync::Arc<budget::Budget>>,
     /// Run exactly these units instead of working them out from the
-    /// targets (`auto resume`: the units an earlier run didn't finish).
+    /// targets (`auto resume`: the units an earlier run didn't finish; a
+    /// new run whose units were worked out before it was recorded, which
+    /// then tells its observer itself).
     pub units: Option<Planned>,
     /// A check of the agent's final reply, inside every attempt (so a
     /// failure is retried, with the reason, like a failing `check`). A
     /// chain link that hands on KAT findings uses it for its packet.
     pub reply_gate: Option<ReplyGate>,
+    /// Warnings the caller has already shown: not said again (each
+    /// warning is said once per run).
+    pub warned: Vec<String>,
     /// Start a one-unit run's first attempt in this conversation (agent
     /// id, conversation id) and what it had cost so far: a chain link that
     /// continues the previous link's conversation.
@@ -112,6 +117,24 @@ impl std::fmt::Debug for ReplyGate {
 pub struct Planned {
     pub units: Vec<UnitSpec>,
     pub total: usize,
+}
+
+impl Planned {
+    /// A new run's units, from [`split_units`]: each one's targets, in order.
+    pub fn of(list: Vec<Vec<String>>) -> Planned {
+        Planned {
+            total: list.len(),
+            units: list
+                .into_iter()
+                .enumerate()
+                .map(|(index, paths)| UnitSpec {
+                    index,
+                    paths,
+                    ..UnitSpec::default()
+                })
+                .collect(),
+        }
+    }
 }
 
 /// One unit of work and what an earlier run learned about it.
@@ -324,36 +347,21 @@ pub fn run_observed(
             let list = units(cat, flow, base, x.each, x.batch, x.check.as_deref())?;
             observer.planned(&list);
             let conversation = x.conversation.clone().filter(|_| list.len() == 1);
-            Planned {
-                total: list.len(),
-                units: list
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, paths)| UnitSpec {
-                        index,
-                        paths,
-                        conversation: conversation.as_ref().map(|(c, _)| c.clone()),
-                        conversation_cost: conversation.as_ref().and_then(|(_, cost)| *cost),
-                        ..UnitSpec::default()
-                    })
-                    .collect(),
+            let mut planned = Planned::of(list);
+            if let Some((c, cost)) = conversation {
+                for u in &mut planned.units {
+                    u.conversation = Some(c.clone());
+                    u.conversation_cost = cost;
+                }
             }
+            planned
         }
     };
     let jobs = x.jobs.max(1).min(units.len().max(1));
     let notes = observer
         .run_ids()
         .and_then(|ids| crate::notes::deliver::Channel::open(&ids, flow));
-    // A cost cap needs each step's cost, which agents report only in their
-    // JSON output: capture it (output is shown when each step finishes).
-    // Streaming is for a person watching: with stdout not a terminal (a
-    // script, a pipe, an agent calling auto), the agent's structured output
-    // is captured, so its cost, refused tools and errors are read.
-    let stream = !x.capture
-        && x.budget.is_none()
-        && jobs == 1
-        && units.len() == 1
-        && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let stream = streams(x, units.len());
     let ctx = Ctx {
         ws,
         cat,
@@ -381,7 +389,7 @@ pub fn run_observed(
         print_lock: Mutex::new(()),
         observer,
         budget: x.budget.clone(),
-        warned: Mutex::new(Vec::new()),
+        warned: Mutex::new(x.warned.clone()),
         notes,
         reply_gate: x.reply_gate.clone(),
         parallel: jobs > 1,
@@ -410,6 +418,20 @@ pub fn run_observed(
         .filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
         .collect();
     Ok(Report::new(&flow.name, reports, started.elapsed()))
+}
+
+/// Whether a run of `units` units streams the agent's output to the
+/// terminal (and shows its plan, warnings included, in a header) rather
+/// than capturing it. A cost cap needs each step's cost, which agents
+/// report only in their JSON output, so it is captured; so is output for a
+/// report, several units, or a stdout that isn't a terminal (a script, a
+/// pipe, an agent calling auto), whose cost, refused tools and errors are
+/// read from the agent's structured output.
+pub fn streams(x: &ExecOptions, units: usize) -> bool {
+    !x.capture
+        && x.budget.is_none()
+        && units == 1
+        && std::io::IsTerminal::is_terminal(&std::io::stdout())
 }
 
 /// Split the work: one unit with the given paths, or one per target.
@@ -475,7 +497,7 @@ pub fn batch_refusal(cat: &Catalog, flow: &Flow) -> Result<Option<String>> {
     let prompts = crate::catalog::resolve_prompts(cat, flow)?;
     Ok(compose::names_one_target(flow, &prompts).map(|place| {
         format!(
-            "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
+            "--batch gives each agent several files, but {place} of flow '{}' names one file ({{{{path}}}}) — \
              use {{{{files}}}} there, or run with --each alone",
             flow.name
         )

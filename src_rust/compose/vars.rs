@@ -180,9 +180,14 @@ pub fn flow_vars(flow: &Flow, given: &[(String, String)]) -> Result<Vec<(String,
         }
         .into());
     }
+    // The last value given wins, as for a declared variable.
     for (k, v) in given {
-        if !out.iter().any(|(n, _)| n == k) {
-            out.push((k.clone(), v.clone()));
+        if flow.vars.iter().any(|d| d.name == *k) {
+            continue;
+        }
+        match out.iter_mut().find(|(n, _)| n == k) {
+            Some(kept) => kept.1.clone_from(v),
+            None => out.push((k.clone(), v.clone())),
         }
     }
     Ok(out)
@@ -251,6 +256,10 @@ pub(super) fn guessed_paths(
 ) -> Vec<String> {
     given
         .iter()
+        .enumerate()
+        // A variable given twice: only its last value is used.
+        .filter(|(i, (name, _))| !given[i + 1..].iter().any(|(later, _)| later == name))
+        .map(|(_, given)| given)
         .filter(|(name, _)| {
             flow.vars
                 .iter()

@@ -47,7 +47,7 @@ pub fn one_target_warning(cat: &Catalog, flow: &Flow, plan: &Plan) -> Option<Str
     let prompts = crate::catalog::resolve_prompts(cat, flow).ok()?;
     let place = compose::names_one_target(flow, &prompts)?;
     Some(format!(
-        "{place} of {} names one file ({{{{path}}}}), but this run has {} targets: {{{{path}}}} is only the first ({}) — \
+        "{place} of flow '{}' names one file ({{{{path}}}}), but this run has {} targets: {{{{path}}}} is only the first ({}) — \
          add --each to give each file its own agent",
         flow.name,
         plan.targets.len(),

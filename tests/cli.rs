@@ -349,6 +349,22 @@ fn mistakes_on_the_command_line_get_a_hint_and_record_no_run() {
         .contains("matched no files"));
     let out = f.auto(&["fix"]);
     assert!(stderr(&out).contains("needs a target"), "{}", stderr(&out));
+    // `--batch` for a prompt that names one file, and `--each` with no
+    // targets (a flow whose prompt needs none): refused before recording.
+    let out = f.auto(&["fix", "-p", "*.md", "--batch", "2", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(json(&out)["error"]
+        .as_str()
+        .unwrap()
+        .contains("--batch gives each agent several files, but the prompt 'fix' of flow 'fix'"));
+    fs::write(f.root.join("home/prompts/hi.md"), "Say hi").unwrap();
+    fs::write(f.root.join("home/flows/hi.json"), r#"{"prompts":["hi"]}"#).unwrap();
+    let out = f.auto(&["hi", "--each"]);
+    assert!(
+        stderr(&out).contains("--each needs targets"),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(
         f.records(),
         0,
@@ -372,8 +388,56 @@ fn mistakes_on_the_command_line_get_a_hint_and_record_no_run() {
         stderr(&out)
     );
     assert!(stderr(&out).contains("--raise-cost does nothing"));
+    // A time limit of 0 would stop every step at once.
+    let out = f.auto(&["fix", "-p", "a.md", "--timeout", "0"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     let out = f.auto(&["fix", "-p", "a.md", "--times", "3"]);
     assert!(stderr(&out).contains("--times only works with a timer"));
+}
+
+#[test]
+fn a_captured_run_says_its_plan_s_warnings_once_and_reports_them() {
+    let f = Fixture::new("plan-warnings");
+    fs::write(
+        f.root.join("home/prompts/typo.md"),
+        "Fix {{path}} in {{styel}}",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("home/flows/typo.json"),
+        r#"{"prompts":["typo"],"check":"true"}"#,
+    )
+    .unwrap();
+    let unfilled = "prompt 'typo' uses {{styel}} but no value was given";
+    // An agent reading stdout: the run is captured, not streamed.
+    let out = f.auto(&["typo", "-p", "a.md", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = json(&out);
+    let warnings = report["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains(unfilled)),
+        "{report}"
+    );
+    assert_eq!(
+        stderr(&out).matches(unfilled).count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+    // Several units: still said once for the run, as is a cost-cap gap.
+    let out = f.auto(&["typo", "-p", "*.md", "--each", "--max-cost", "1"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert_eq!(err.matches(unfilled).count(), 1, "{err}");
+    assert_eq!(
+        err.matches("--max-cost can't count fake's steps").count(),
+        1,
+        "{err}"
+    );
 }
 
 #[test]

@@ -72,7 +72,7 @@ When auto won't find the new flow from the current home, it says how it will:
 | `-j, --jobs <N>` | Parallel runs (with `--each` or `--batch`; without them auto warns that it does nothing). |
 | `--retries <N>` | Extra attempts per agent (back-off 1 s, 2 s, 4 s … max 30 s). An agent whose CLI can't be started at all (a broken install), or whose account reached a usage limit, isn't retried: the next `--fallback` agent takes over at once. |
 | `--fallback a,b` | Agents to try next when the main one fails or isn't installed. |
-| `--timeout <SECS>` | Stop an agent step after this long. Checks get the same limit, and have none without it. |
+| `--timeout <SECS>` | Stop an agent step after this long (at least 1 second). Checks get the same limit, and have none without it. |
 | `--check <CMD>` | Command that must pass afterwards (`AUTO_FLOW`, `AUTO_TARGETS` are set). `{{placeholders}}` are inserted safely quoted (`{{files}}` = every target), as whole arguments or inside quotes of your own (`"{{out}}/index.json"`), so a file name can never run as a command. It runs in addition to the flow's own `check`, never instead of it (since 0.3.0). In a chain it runs after the last link. |
 | `--tag <NAME>` | Label the run (repeatable, or comma-separated: `--tag weekly,client-x`). `AUTO_TAGS` adds more (handy in CI). Tags are 1–40 letters, digits or `- _ . / : @ +`; they appear in `--json` reports and on the dashboard, where you can filter by them. Chains pass them to every link; `auto resume` keeps them. |
 | `--then <FLOW>` | Then run this flow on what the previous one handed over (repeatable). This makes a [chain](../guides/chains.md). |
