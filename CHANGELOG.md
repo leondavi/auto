@@ -2,6 +2,23 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+- **`auto ui` fits any screen better.**
+  - On a narrow screen a question (export, teach, the dashboard, reset) lost its leftmost buttons, often the one `enter` presses. Buttons now wrap onto more rows, the question shows whole, and on a wide screen it wraps at a readable width.
+  - Text boxes count columns, so Chinese, Japanese, Korean and emoji stay inside the box with the cursor in the right place: the setting editor, the Run wizard's fields, the Create tab and the note box.
+  - The key reference (`?`) wraps on a narrow screen instead of cutting what each key does, and lists the Create tab's other keys and the folder manager's.
+  - Paths in the details (a flow's file, a run's folder, a failed check's saved output) show whole and wrap.
+- **`auto ui` loses less.**
+  - Coming back from editing `auto.config.json` (`e` on Settings) kept the file and dropped every setting changed in the UI and not saved yet. Both are kept now.
+  - `n` on a draft on the Create tab asks before throwing it away; the description stays.
+  - A note you back out of (esc, a click outside the box) is there again when you open the box for that run.
+  - Pasting works in the chain builder's boxes.
+  - `R` resets every setting only on the Settings tab, not from the Create, Prompts, Skills or Brands tabs.
+- **New in `auto ui`:** `h` on the Runs tab lists only the runs started in this folder, like `auto runs --here`.
+- **Smaller things.** A run under 10 cents isn't listed as $0.00. A missing default agent shows ✗ in the header, so it reads without colour. "Could not open your editor" says to set `$VISUAL` or `$EDITOR`.
+- **Terminal output.** `auto show`'s detail lines line up in colour. `auto … 2> log` no longer writes colour codes into the log: colour needs both stdout and stderr to be a terminal. An empty `NO_COLOR` is ignored, as the convention says.
+
 ## 0.5.3 (2026-12-24)
 
 Another review release. Eight reviewers went through auto (the run engine, chains and KAT, resume and run history, the agent CLIs, timers and notes, the command line, prompt overhead, and safety with the benchmark harnesses). About sixty findings came out of it. Each one was reproduced before it was fixed, every fix has a test, and the benchmarks were run again on this version.
