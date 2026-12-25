@@ -91,9 +91,11 @@ pub fn input_with(
     input: &Input,
     (enter, esc): (&str, &str),
 ) {
-    // Grow with the help text (wrapped at the dialog's inner width).
-    let help_lines = (help.chars().count().div_ceil(66) as u16).clamp(2, 5);
-    let inner = frame_dialog(frame, hits, title, 72, 7 + help_lines);
+    // Grow with the help text, wrapped at the width the dialog really
+    // gets (a narrow screen clips it).
+    let width = frame.area().width.min(72);
+    let help_lines = (super::wrap::count(help, width.saturating_sub(2)) as u16).clamp(2, 6);
+    let inner = frame_dialog(frame, hits, title, width, 7 + help_lines);
     let [help_area, field, _, keys] = Layout::vertical([
         Constraint::Length(help_lines),
         Constraint::Length(3),
@@ -112,14 +114,13 @@ pub fn input_with(
     let field_inner = field_block.inner(field);
     frame.render_widget(field_block, field);
     // Scroll horizontally so the cursor is always visible.
-    let width = field_inner.width.saturating_sub(1) as usize;
-    let skip = input.cursor.saturating_sub(width);
-    let visible: String = input.value.chars().skip(skip).take(width + 1).collect();
+    let (visible, col) =
+        super::wrap::input_window(&input.value, input.cursor, field_inner.width as usize);
     frame.render_widget(
         Paragraph::new(visible).style(theme::accent_light()),
         field_inner,
     );
-    frame.set_cursor_position((field_inner.x + (input.cursor - skip) as u16, field_inner.y));
+    frame.set_cursor_position((field_inner.x + col as u16, field_inner.y));
 
     frame.render_widget(
         Paragraph::new(super::status::key_hints(&[("ctrl+u", "clear")], keys.width)),
@@ -136,35 +137,78 @@ pub fn input_with(
     );
 }
 
-/// A question with buttons.
+/// Widest a question dialog gets: a long question wraps at a readable
+/// measure instead of running across a wide screen.
+const CONFIRM_MAX_WIDTH: u16 = 76;
+
+/// A question with buttons. The question is word-wrapped and shown
+/// whole; the buttons wrap onto more rows on a narrow screen, so every
+/// one of them (the focused one above all) stays visible. When the
+/// screen is short the blank rows go first, then the question's end,
+/// never the buttons.
 pub fn confirm(frame: &mut Frame, hits: &mut Hits, title: &str, question: &str, list: &[Button]) {
-    // As wide as needed (within the screen); long questions wrap.
-    let screen = frame.area().width.saturating_sub(4).max(20);
-    let width = (question.chars().count() as u16 + 6)
-        .max(buttons_width(list) + 6)
+    let screen = frame.area();
+    let room = screen.width.saturating_sub(4).max(20);
+    let width = (super::wrap::width(question) as u16 + 6)
         .max(62)
-        .min(screen);
-    let text_width = width.saturating_sub(4).max(1) as usize;
-    let lines = question.chars().count().div_ceil(text_width).max(1) as u16;
-    let inner = frame_dialog(frame, hits, title, width, 6 + lines);
-    let [_, q, _, row] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(lines),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
-    frame.render_widget(
-        Paragraph::new(question)
-            .style(theme::accent_light())
-            .alignment(Alignment::Center)
-            .wrap(Wrap { trim: true }),
-        q,
+        .min(CONFIRM_MAX_WIDTH.max(buttons_width(list) + 6))
+        .min(room);
+    let text_width = width.saturating_sub(4).max(1);
+    let lines = super::wrap::lines(question, text_width);
+    let rows = button_rows(list, text_width);
+    // Border, a blank row, the question, a blank row, the buttons, a blank row.
+    let full = 2 + 1 + lines.len() + 1 + rows.len() + 1;
+    let pad = usize::from(full <= usize::from(screen.height));
+    let height = 2 + pad + lines.len() + 1 + rows.len() + pad;
+    let inner = frame_dialog(frame, hits, title, width, height as u16);
+    let text = Rect::new(
+        inner.x + 1,
+        inner.y,
+        inner.width.saturating_sub(2),
+        inner.height,
     );
-    // Center the buttons: give them a slot exactly as wide as they are.
-    let width = buttons_width(list).min(row.width);
-    let slot = Rect::new(row.x + (row.width - width) / 2, row.y, width, 1);
-    buttons(frame, hits, slot, list);
+    // The buttons sit at the bottom; the question fills what is above.
+    let buttons_top = text
+        .bottom()
+        .saturating_sub((rows.len() + pad) as u16)
+        .max(text.y);
+    // One blank row between the question and the buttons.
+    let question_end = buttons_top.saturating_sub(1);
+    for (y, line) in (text.y + pad as u16..question_end).zip(&lines) {
+        frame.render_widget(
+            Paragraph::new(line.as_str())
+                .style(theme::accent_light())
+                .alignment(Alignment::Center),
+            Rect::new(text.x, y, text.width, 1),
+        );
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let y = buttons_top + i as u16;
+        if y >= text.bottom() {
+            break;
+        }
+        // Centered: a slot exactly as wide as the row's buttons.
+        let w = buttons_width(row).min(text.width);
+        let slot = Rect::new(text.x + (text.width - w) / 2, y, w, 1);
+        buttons(frame, hits, slot, row);
+    }
+}
+
+/// The buttons, in as many rows as `width` needs (in order, greedily).
+pub(super) fn button_rows<'a>(list: &[Button<'a>], width: u16) -> Vec<Vec<Button<'a>>> {
+    let mut rows: Vec<Vec<Button>> = Vec::new();
+    for b in list {
+        let fits = rows.last().is_some_and(|row| {
+            let mut wider = row.clone();
+            wider.push(*b);
+            buttons_width(&wider) <= width
+        });
+        match rows.last_mut() {
+            Some(row) if fits => row.push(*b),
+            _ => rows.push(vec![*b]),
+        }
+    }
+    rows
 }
 
 /// The key reference, in groups: (heading, [(keys, what they do)]).
@@ -190,6 +234,7 @@ const FLOWS: Group = (
         ("R", "continue its last run"),
         ("c", "start a chain with it, or edit a chain"),
         ("p · x", "the exact prompt · export to your agents"),
+        ("e", "edit it, or fix a flow file listed in red"),
         ("n", "describe a new flow (on the Create tab)"),
         ("i", "add three starter flows (when there are none)"),
     ],
@@ -201,6 +246,7 @@ const RUNS: Group = (
         ("enter · R", "continue a run that failed or stopped"),
         ("n", "a note for a run in progress (tab: soft, now, hard)"),
         ("e", "open a failed check's saved output"),
+        ("h", "only runs started in this folder, or all"),
         ("r", "read the history again"),
         ("t", "switch between runs and timers"),
     ],
@@ -221,8 +267,11 @@ const CREATE: Group = (
     "Create",
     &[
         ("enter", "start describing; enter again drafts it"),
+        ("esc · d", "stop typing · draft what you wrote"),
         ("a · ctrl+b", "the agent that drafts"),
         ("a · r · n", "approve · revise · discard the draft"),
+        ("← → · b", "where to save it · browse for a folder"),
+        ("o", "open the saved flow on the Flows tab"),
     ],
 );
 
@@ -270,6 +319,14 @@ const DIALOGS: &[Group] = &[
         &[("r n k c", "resume · with a note · recheck · conversations")],
     ),
     (
+        "Folders (Settings, Directories)",
+        &[
+            ("a · d", "add a folder · remove the selected one"),
+            ("K J · shift+↑↓", "move it up or down (the first wins)"),
+            ("enter · esc", "save the list · cancel"),
+        ],
+    ),
+    (
         "Note box",
         &[
             ("enter · esc", "done · back"),
@@ -307,6 +364,18 @@ fn help_groups(tab: Tab, timers: bool) -> Vec<Group> {
 pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16, tab: Tab, timers: bool) {
     let key_w = 20;
     let groups = help_groups(tab, timers);
+    let widest = groups
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .map(|(_, v)| super::wrap::width(v))
+        .max()
+        .unwrap_or(0);
+    let screen = frame.area();
+    let width = ((widest + key_w + 7) as u16).min(screen.width.saturating_sub(2));
+    let text_w = width.saturating_sub(2);
+    // Keys in a column beside what they do, where that leaves room for
+    // the text; on a narrow screen each key above what it does.
+    let stacked = usize::from(text_w) < key_w + 3 + 30;
     let mut lines: Vec<Line> = Vec::new();
     for (i, (heading, rows)) in groups.iter().enumerate() {
         if i > 0 {
@@ -322,20 +391,25 @@ pub fn help(frame: &mut Frame, hits: &mut Hits, scroll: &mut u16, tab: Tab, time
         };
         lines.push(heading);
         for (k, v) in *rows {
-            lines.push(Line::from(vec![
-                Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
-                Span::styled(*v, theme::text()),
-            ]));
+            if stacked {
+                lines.push(Line::styled(format!("   {k}"), theme::accent_light()));
+                lines.push(Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(*v, theme::text()),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("   {k:<key_w$}"), theme::accent_light()),
+                    Span::styled(*v, theme::text()),
+                ]));
+            }
         }
     }
-    let widest = groups
+    // What a key does wraps under its own text, never cut.
+    let lines: Vec<Line> = lines
         .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .map(|(_, v)| v.chars().count())
-        .max()
-        .unwrap_or(0);
-    let screen = frame.area();
-    let width = ((widest + key_w + 7) as u16).min(screen.width.saturating_sub(2));
+        .flat_map(|l| super::wrap::hanging(l, text_w))
+        .collect();
     let height = (lines.len() as u16 + 4).min(screen.height.saturating_sub(2));
     let inner = frame_dialog(frame, hits, "Keys", width, height);
     let [body, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);

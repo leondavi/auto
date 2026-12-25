@@ -84,9 +84,20 @@ pub enum Outcome {
     OpenFlow(String),
     /// Open the folder picker to choose where to save.
     Browse,
+    /// `n` on a draft: ask before throwing it away.
+    ConfirmDiscard,
 }
 
 impl CreateState {
+    /// Throw the draft away (after the person said yes); the description
+    /// stays, to edit and draft again.
+    pub fn discard(&mut self) {
+        if matches!(self.phase, Phase::Review { .. } | Phase::Revise { .. }) {
+            self.phase = Phase::Describe;
+            self.editing = false;
+        }
+    }
+
     /// `cwd`: the folder the UI started in (offered as "this project").
     pub fn new(brand: String, cwd: PathBuf) -> CreateState {
         CreateState {
@@ -341,9 +352,13 @@ impl CreateState {
                         Outcome::Handled,
                     )
                 }
-                // Only `n` discards: esc must never throw away a draft the
-                // agent spent minutes on (it falls through to "quit?").
-                KeyCode::Char('n') => (Phase::Describe, Outcome::Handled),
+                // Only `n` discards, and only after a yes: esc must never
+                // throw away a draft the agent spent minutes on (it falls
+                // through to "quit?").
+                KeyCode::Char('n') => (
+                    Phase::Review { proposal, problems },
+                    Outcome::ConfirmDiscard,
+                ),
                 _ => (Phase::Review { proposal, problems }, Outcome::Ignored),
             },
             // Revise box without focus (e.g. after tab away and back): enter
@@ -481,19 +496,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     draw_right(frame, app, right);
 }
 
-/// Wrap `text` into lines of `width` chars (character wrap, so the cursor
-/// position is easy to compute).
-fn wrap_chars(text: &str, width: usize) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return vec![String::new()];
-    }
-    chars
-        .chunks(width.max(1))
-        .map(|c| c.iter().collect())
-        .collect()
-}
-
 /// A bordered text box with a visible cursor.
 fn text_box(
     frame: &mut Frame,
@@ -515,15 +517,16 @@ fn text_box(
             inner,
         );
     }
-    // Scroll a long text so the cursor's line stays in the box.
-    let (row, col) = (input.cursor / width, input.cursor % width);
+    // Scroll a long text so the cursor's line stays in the box. Rows
+    // are counted in columns, so wide characters stay inside the box.
+    let (rows, (row, col)) = super::wrap::char_rows(&input.value, input.cursor, width);
     let scroll = if focused {
         (row as u16).saturating_sub(inner.height.saturating_sub(1))
     } else {
         0
     };
     if !input.value.is_empty() {
-        let lines: Vec<Line> = wrap_chars(&input.value, width)
+        let lines: Vec<Line> = rows
             .into_iter()
             .map(|l| Line::styled(l, theme::accent_light()))
             .collect();

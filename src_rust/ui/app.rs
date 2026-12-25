@@ -106,8 +106,14 @@ pub struct App {
     focus: (Option<std::mem::Discriminant<Mode>>, usize),
     /// Recorded runs, read in the background (see `app/resume.rs`).
     pub history: RunHistory,
+    /// The Runs tab lists only runs started in `start_dir` (`h`).
+    pub runs_here: bool,
     /// The Runs tab's timers list (`t`).
     pub timers: timers::TimerPane,
+    /// A note written for a run and backed out of (esc, a click outside
+    /// the box): (run id, text), offered again when a note box opens for
+    /// that run, so a stray key doesn't lose it.
+    pub(super) note_draft: Option<(String, String)>,
     /// The run just launched (carried across it)…
     launched: Option<resume::Launched>,
     /// …and, back in the UI, the one to look for once history is read.
@@ -149,7 +155,9 @@ impl App {
             dashboard_checked: Instant::now(),
             focus: (None, 0),
             history: RunHistory::default(),
+            runs_here: false,
             timers: timers::TimerPane::default(),
+            note_draft: None,
             launched: None,
             after_run: None,
         };
@@ -195,7 +203,7 @@ impl App {
         match tab {
             Tab::Flows => self.catalog.flows.len() + self.broken_flows().len(),
             Tab::Runs if self.timers.shown => self.timers.list.len(),
-            Tab::Runs => self.history.runs.len().min(MAX_RUNS),
+            Tab::Runs => self.listed_runs().count(),
             Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
             Tab::Skills => self.catalog.skills.len(),
@@ -276,15 +284,30 @@ impl App {
         self.toast = Some((msg.into(), kind, Instant::now()));
     }
 
-    /// Re-read `auto.config.json` after it was edited by hand. Unsaved UI
-    /// changes are dropped in favour of the file, which the user just saved.
+    /// Re-read `auto.config.json` after it was edited by hand. Settings
+    /// changed here and not saved yet are kept on top of the file (they
+    /// stay unsaved); where the file changed the same setting, the file
+    /// wins, since it was edited last.
     pub fn reload_config(&mut self) {
         match Workspace::load(Some(&self.ws.home)) {
-            Ok(ws) => {
+            Ok(mut ws) => {
+                let unsaved = self.dirty();
+                let disk = ws.config.clone();
+                if unsaved {
+                    // What the file changed, over what was changed here.
+                    let mine = crate::config::merge_changes(&self.ws.config, &self.saved, &disk);
+                    ws.config = mine;
+                }
                 self.ws = ws;
-                self.saved = self.ws.config.clone();
+                self.saved = disk;
                 self.reload();
                 self.start_scan();
+                if self.dirty() {
+                    self.toast(
+                        "config reloaded · your unsaved changes here are kept: press s to save them",
+                        ToastKind::Info,
+                    );
+                }
             }
             Err(e) => self.toast(format!("config not reloaded: {e:#}"), ToastKind::Error),
         }
@@ -329,6 +352,7 @@ impl App {
             Mode::EditSetting(input) | Mode::ChooseHome(input) => input.insert(text),
             Mode::RunWizard(wizard) => wizard.paste(text),
             Mode::SaveFolder(picker) => picker.paste(text),
+            Mode::ChainBuilder(builder) => builder.paste(text),
             Mode::EditDirs(editor) => {
                 if let Some(picker) = editor.picker.as_mut() {
                     picker.paste(text);
@@ -445,6 +469,16 @@ impl App {
                 }
                 Mode::Normal
             }
+            Mode::ConfirmDiscardDraft => {
+                if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
+                    self.create.discard();
+                    self.toast(
+                        "draft discarded · your description is kept: d drafts it again",
+                        ToastKind::Info,
+                    );
+                }
+                Mode::Normal
+            }
             Mode::ConfirmQuit => match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     self.quit = true;
@@ -513,7 +547,8 @@ impl App {
             KeyCode::Char('s') => self.save(),
             // On the Flows tab, R continues the selected flow's last run.
             KeyCode::Char('R') if self.tab == Tab::Flows => self.offer_selected_run(),
-            KeyCode::Char('R') => self.mode = Mode::ConfirmReset,
+            // Resetting every setting is offered only where they are.
+            KeyCode::Char('R') if self.tab == Tab::Settings => self.mode = Mode::ConfirmReset,
             KeyCode::Char('e') => self.edit_selected_file(),
             _ => self.on_tab_key(key),
         }
@@ -621,6 +656,10 @@ impl App {
             }
             create::Outcome::Browse => {
                 self.open_save_folder();
+                true
+            }
+            create::Outcome::ConfirmDiscard => {
+                self.mode = Mode::ConfirmDiscardDraft;
                 true
             }
             create::Outcome::OpenFlow(name) => {

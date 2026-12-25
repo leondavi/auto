@@ -242,6 +242,21 @@ impl ChainBuilder {
         Outcome::Stay
     }
 
+    /// Pasted text (bracketed paste) goes into the box being typed in: a
+    /// link's model, check or variables, the chain's name or description,
+    /// or the flow picker's filter (its first line).
+    pub fn paste(&mut self, text: &str) {
+        match &mut self.step {
+            Step::Field(_, input) | Step::Name(input) | Step::Describe(input) => input.insert(text),
+            Step::Pick(p) => {
+                let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                p.filter.push_str(line.trim());
+                p.state.select(Some(0));
+            }
+            Step::Links | Step::Review(_) | Step::Discard => {}
+        }
+    }
+
     pub fn on_key(&mut self, ctx: &Ctx, key: KeyEvent) -> Outcome {
         let step = std::mem::replace(&mut self.step, Step::Links);
         match step {

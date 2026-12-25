@@ -94,7 +94,7 @@ fn hints(app: &App, can: Can) -> Vec<Hint> {
                 out.push(("p", "pause", k('p')));
                 out.push(("x", "stop", k('x')));
             }
-            if can.item {
+            if app.timers.list.iter().any(crate::timer::Timer::active) {
                 out.push(("F", "flush", k('F')));
             }
             out.push(("t", "runs", k('t')));
@@ -112,6 +112,14 @@ fn hints(app: &App, can: Can) -> Vec<Hint> {
             }
             if can.log {
                 out.push(("e", "check output", k('e')));
+            }
+            if app.runs_here || !app.history.runs.is_empty() {
+                let what = if app.runs_here {
+                    "all folders"
+                } else {
+                    "this folder"
+                };
+                out.push(("h", what, k('h')));
             }
             out.push(("t", "timers", k('t')));
             out.push(("r", "refresh", k('r')));

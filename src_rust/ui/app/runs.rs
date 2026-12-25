@@ -260,14 +260,44 @@ impl LiveNote {
 }
 
 impl App {
+    /// The runs the Runs tab lists, newest first: all of them, or with
+    /// `h` only those started in the folder the UI was opened in (or one
+    /// inside it), as `auto runs --here` lists them.
+    pub fn listed_runs(&self) -> impl Iterator<Item = &super::resume::RunSummary> {
+        let here = self
+            .runs_here
+            .then(|| crate::history::pick::Here::at(self.start_dir.clone()));
+        self.history
+            .runs
+            .iter()
+            .filter(move |r| here.as_ref().is_none_or(|h| h.holds(&r.cwd)))
+            .take(MAX_RUNS)
+    }
+
     /// The run selected on the Runs tab.
     pub fn selected_run(&self) -> Option<&super::resume::RunSummary> {
         if self.timers.shown {
             return None;
         }
-        self.history
-            .runs
-            .get(self.lists[Tab::Runs.index()].selected()?)
+        let i = self.lists[Tab::Runs.index()].selected()?;
+        self.listed_runs().nth(i)
+    }
+
+    /// `h`: only the runs started here ⇄ every folder's.
+    fn toggle_runs_here(&mut self) {
+        let selected = self.selected_run().map(|r| r.id.clone());
+        self.runs_here = !self.runs_here;
+        self.reselect_run(selected);
+        self.preview_scroll = 0;
+        let msg = if self.runs_here {
+            format!(
+                "only runs started in {} · h shows every folder's",
+                crate::ui::browser::pretty_path(&self.start_dir)
+            )
+        } else {
+            "runs from every folder · h shows only this folder's".to_string()
+        };
+        self.toast(msg, ToastKind::Info);
     }
 
     /// Read history again when the Runs tab shows old news: shown after a
@@ -302,6 +332,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('R') => self.continue_selected_run(),
             KeyCode::Char('n') => self.open_live_note(),
             KeyCode::Char('e') => self.open_check_log(),
+            KeyCode::Char('h') => self.toggle_runs_here(),
             KeyCode::Char('r') => {
                 if !self.history.loading() {
                     self.start_history_load();
@@ -346,10 +377,11 @@ impl App {
             );
             return;
         }
+        let editor = self.take_note_draft(&run.id);
         self.mode = Mode::LiveNote(Box::new(LiveNote {
             run,
             level: Level::Soft,
-            editor: NoteEditor::default(),
+            editor,
         }));
     }
 
@@ -377,7 +409,10 @@ impl App {
         }
         match note.editor.on_key(key) {
             NoteOutcome::Stay => Mode::LiveNote(note),
-            NoteOutcome::Back => Mode::Normal,
+            NoteOutcome::Back => {
+                self.keep_note_draft(&note.run.id, &note.editor);
+                Mode::Normal
+            }
             NoteOutcome::Confirm if note.editor.text().trim().is_empty() => {
                 self.toast("write the note first, or esc to go back", ToastKind::Error);
                 Mode::LiveNote(note)
@@ -435,13 +470,31 @@ impl App {
         }
     }
 
+    /// The note box's text for `run`: what was written there before and
+    /// backed out of, else empty.
+    pub(super) fn take_note_draft(&mut self, run: &str) -> NoteEditor {
+        match self.note_draft.take() {
+            Some((id, text)) if id == run => NoteEditor::new(&text),
+            other => {
+                self.note_draft = other;
+                NoteEditor::default()
+            }
+        }
+    }
+
+    /// Keep what was written in a note box that was backed out of.
+    pub(super) fn keep_note_draft(&mut self, run: &str, editor: &NoteEditor) {
+        let text = editor.text();
+        self.note_draft = (!text.trim().is_empty()).then(|| (run.to_string(), text));
+    }
+
     /// Keep the same run selected on the Runs tab after history is read
     /// again (`id`: the one selected before).
     pub(super) fn reselect_run(&mut self, id: Option<String>) {
         let i = id
-            .and_then(|id| self.history.runs.iter().position(|r| r.id == id))
+            .and_then(|id| self.listed_runs().position(|r| r.id == id))
             .unwrap_or(0);
-        let last = self.history.runs.len().min(MAX_RUNS).saturating_sub(1);
+        let last = self.listed_runs().count().saturating_sub(1);
         self.lists[Tab::Runs.index()].select(Some(i.min(last)));
     }
 

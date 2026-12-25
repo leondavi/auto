@@ -160,7 +160,7 @@ fn a_run_says_what_it_did_and_cost() {
         "2 tool calls (in 1 of 2 files)",
         "first failure  line 12: FAIL expected 3",
         "a_draft-2.log",
-        "84 KB in 2,100 lines",
+        "84 KB in 2,100",
         "e opens it",
         "weekly",
         "from auto ui",
@@ -248,6 +248,13 @@ fn a_live_note_goes_to_a_run_in_progress() {
     assert!(matches!(app.mode, Mode::LiveNote(_)));
     press(&mut app, KeyCode::Esc);
     assert_eq!(store.read().unwrap().notes.len(), 1, "nothing more added");
+
+    // Backing out keeps what was written: the box opens with it again.
+    press(&mut app, KeyCode::Char('n'));
+    let Mode::LiveNote(note) = &app.mode else {
+        panic!("the note box")
+    };
+    assert_eq!(note.editor.text(), "stop the full test run");
 }
 
 /// The tab at any size, with nothing recorded and with runs.
@@ -278,4 +285,71 @@ fn runs_tab_renders_at_any_size() {
             assert!(text.contains("c_edit"), "{text}");
         }
     }
+}
+
+/// A cheap run shows what it cost in the list ("$0.0046"), not "$0.00".
+#[test]
+fn a_cheap_run_is_not_listed_as_free() {
+    let (root, ws) = fixture("runs-cheap");
+    write(
+        &root,
+        &run(
+            "20261213-090000-0000001-aa05",
+            "c_edit",
+            Status::Done,
+            &[unit("c.md", true, "claude", Some(0.0046))],
+        ),
+    );
+    let mut app = runs_tab(ws);
+    let text = screen(&mut app, 100, 30);
+    dump(&text);
+    assert!(text.contains("$0.0046"), "{text}");
+    assert!(!text.contains("$0.00 "), "{text}");
+}
+
+/// `h` lists only the runs started in the folder the UI was opened in
+/// (as `auto runs --here`), and back; the selection follows the run.
+#[test]
+fn h_lists_only_this_folders_runs() {
+    let (root, ws) = fixture("runs-here");
+    let mut here = run(
+        "20261213-090000-0000001-aa06",
+        "c_edit",
+        Status::Done,
+        &[unit("c.md", true, "claude", Some(0.2))],
+    );
+    let mut elsewhere = run(
+        "20261213-090100-0000001-aa07",
+        "a_draft",
+        Status::Done,
+        &[unit("a.md", true, "claude", Some(0.3))],
+    );
+    let start = root.join("work");
+    here.cwd = start.join("sub").display().to_string();
+    elsewhere.cwd = root.join("other").display().to_string();
+    write(&root, &here);
+    write(&root, &elsewhere);
+    let mut app = runs_tab(ws);
+    app.start_dir = start;
+    assert_eq!(app.listed_runs().count(), 2);
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains(" h  this folder"), "{text}");
+
+    press(&mut app, KeyCode::Char('h'));
+    let ids: Vec<&str> = app.listed_runs().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["20261213-090000-0000001-aa06"]);
+    assert_eq!(app.selected_run().map(|r| r.flow.as_str()), Some("c_edit"));
+    let text = screen(&mut app, 120, 30);
+    dump(&text);
+    assert!(text.contains("Runs here · 1 of 2"), "{text}");
+    assert!(!text.contains("a_draft"), "{text}");
+    assert!(text.contains(" h  all folders"), "{text}");
+
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.listed_runs().count(), 2);
+    assert_eq!(
+        app.selected_run().map(|r| r.flow.as_str()),
+        Some("c_edit"),
+        "still the same run"
+    );
 }

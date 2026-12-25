@@ -199,6 +199,9 @@ fn keys_launch_the_chosen_resume() {
     assert!(matches!(app.mode, Mode::ResumeRun(_)), "back to the dialog");
     press(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "the tests live in tests/");
+    // Esc and back: what was written is kept.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('n'));
     let text = screen(&mut app, 100, 30);
     assert!(text.contains("Note · a_draft"), "{text}");
     press(&mut app, KeyCode::Enter);

@@ -113,6 +113,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         Mode::LiveNote(live) => runs::live_note(frame, &mut app.hits, live),
         Mode::ConfirmReset
+        | Mode::ConfirmDiscardDraft
         | Mode::ConfirmQuit
         | Mode::DashboardStart
         | Mode::DashboardRunning(_)
@@ -247,8 +248,9 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-/// "● claude · may edit  ": the default agent (green when installed, red when
-/// not, hollow while the scan runs) and the default autonomy.
+/// "● claude · may edit  ": the default agent (a green dot when installed,
+/// a red ✗ when not, so it reads without colour too; hollow while the
+/// scan runs) and the default autonomy.
 fn agent_chip(app: &App) -> Vec<Span<'static>> {
     let brand = app.ws.config.default_brand.clone();
     let installed = app
@@ -258,7 +260,7 @@ fn agent_chip(app: &App) -> Vec<Span<'static>> {
         .map(|d| d.found());
     let (dot, dot_style) = match installed {
         Some(true) => ("●", theme::ok()),
-        Some(false) => ("●", theme::bad()),
+        Some(false) => ("✗", theme::bad()),
         None => ("○", theme::muted()),
     };
     vec![

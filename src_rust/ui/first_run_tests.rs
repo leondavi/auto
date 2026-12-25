@@ -212,3 +212,79 @@ fn a_click_clears_a_toast() {
     );
     assert!(app.toast.is_none());
 }
+
+/// `R` continues a flow's last run on the Flows and Runs tabs; elsewhere
+/// it must not open "reset every setting" by surprise. It does that only
+/// on the Settings tab, where the bar offers it.
+#[test]
+fn reset_all_is_only_on_the_settings_tab() {
+    let mut app = empty_home("first-reset");
+    for tab in [Tab::Create, Tab::Prompts, Tab::Skills, Tab::Brands] {
+        app.set_tab(tab);
+        press(&mut app, KeyCode::Char('R'));
+        assert!(
+            matches!(app.mode, Mode::Normal),
+            "R on {} opened {:?}",
+            tab.title(),
+            app.mode
+        );
+    }
+    app.set_tab(Tab::Settings);
+    press(&mut app, KeyCode::Char('R'));
+    assert!(matches!(app.mode, Mode::ConfirmReset));
+    press(&mut app, KeyCode::Esc);
+}
+
+/// Every key on every tab of an empty home (no flows, prompts, skills,
+/// runs or timers), drawn at the smallest and a usual size: nothing
+/// panics, and esc always gets back to the tab. (`i` is left out: it
+/// fills the home with the starter flows.)
+#[test]
+fn every_key_on_empty_tabs_is_safe() {
+    let mut app = empty_home("first-keys");
+    app.scan = Some(Vec::new());
+    let keys: Vec<KeyCode> = "abcdefghjklmnoprstuvwxyzRFKJ ."
+        .chars()
+        .map(KeyCode::Char)
+        .chain([
+            KeyCode::Enter,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::PageDown,
+            KeyCode::PageUp,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Home,
+            KeyCode::End,
+        ])
+        .collect();
+    for tab in Tab::ALL {
+        for timers in [false, true] {
+            if timers && tab != Tab::Runs {
+                continue;
+            }
+            for k in &keys {
+                app.set_tab(tab);
+                if app.timers.shown != timers {
+                    press(&mut app, KeyCode::Char('t'));
+                }
+                press(&mut app, *k);
+                screen(&mut app, 44, 12);
+                screen(&mut app, 80, 24);
+                // Back out of whatever opened.
+                for _ in 0..4 {
+                    press(&mut app, KeyCode::Esc);
+                }
+                app.quit = false;
+                app.launch = None;
+                app.pending_edit = None;
+                assert!(
+                    matches!(app.mode, Mode::Normal),
+                    "{k:?} on {} left {:?}",
+                    tab.title(),
+                    app.mode
+                );
+            }
+        }
+    }
+}

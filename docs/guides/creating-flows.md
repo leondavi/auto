@@ -9,7 +9,7 @@ A flow is a saved job for an agent: *which instructions to send, which conventio
 3. Your agent drafts the flow **read-only** — nothing is written yet.
 4. Review every file it proposes, shown in full on the right.
 5. Choose where to keep it under **Save to** (see below).
-6. Press `a` to approve and save, `r` to ask for changes ("also check for missing tests"), or `n` to discard.
+6. Press `a` to approve and save, `r` to ask for changes ("also check for missing tests"), or `n` to discard it (auto asks first; your description stays, to draft again).
 
 `ctrl+b` switches which agent drafts the flow.
 

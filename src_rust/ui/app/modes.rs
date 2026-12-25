@@ -60,6 +60,8 @@ pub enum Mode {
     /// Managing the folder list of a Directories setting.
     EditDirs(Box<DirEditor>),
     ConfirmReset,
+    /// Create tab, `n` on a draft: throw it away?
+    ConfirmDiscardDraft,
     ConfirmQuit,
     /// First launch on macOS/Linux: may auto create `~/.auto`?
     ConfirmCreateHome,

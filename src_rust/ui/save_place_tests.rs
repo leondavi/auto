@@ -180,6 +180,7 @@ fn browse_picks_any_folder_and_is_remembered() {
 
     // The choice outlives the draft: the next proposal starts there.
     press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('y'));
     let proposal = authoring::parse_proposal(PROPOSAL).unwrap();
     app.create.phase = Phase::Review {
         problems: Vec::new(),
@@ -256,4 +257,26 @@ fn renders_the_save_choices_at_any_size() {
 /// The screen, wide enough that temporary paths do not wrap.
 fn wide(app: &mut App) -> String {
     screen(app, 260, 50)
+}
+
+/// `n` on a draft asks before throwing it away: the agent may have spent
+/// minutes (and money) on it. Esc (or a click outside) keeps it; yes
+/// discards it and keeps the description to draft again.
+#[test]
+fn discarding_a_draft_asks_first() {
+    let (mut app, _root, _proj) = reviewing("sp-discard");
+    app.create.input.value = "notes to tasks".into();
+    press(&mut app, KeyCode::Char('n'));
+    assert!(matches!(app.mode, Mode::ConfirmDiscardDraft));
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Discard the draft"), "{text}");
+    assert!(text.contains("Keep it"), "{text}");
+    // Enter presses the safe default.
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(matches!(app.create.phase, Phase::Review { .. }), "kept");
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Char('y'));
+    assert!(matches!(app.create.phase, Phase::Describe), "discarded");
+    assert_eq!(app.create.input.value, "notes to tasks", "description kept");
 }
