@@ -349,6 +349,7 @@ impl App {
             Mode::EditSetting(input) | Mode::ChooseHome(input) => input.insert(text),
             Mode::RunWizard(wizard) => wizard.paste(text),
             Mode::SaveFolder(picker) => picker.paste(text),
+            Mode::ChainBuilder(builder) => builder.paste(text),
             Mode::EditDirs(editor) => {
                 if let Some(picker) = editor.picker.as_mut() {
                     picker.paste(text);

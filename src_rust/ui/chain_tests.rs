@@ -634,3 +634,25 @@ fn chaining_is_easy_to_find() {
     let text = screen(&mut app, 140, 40);
     assert!(text.contains("Chain them instead"), "{text}");
 }
+
+/// Pasting works in the chain builder's text boxes (with bracketed paste
+/// a paste never arrives as keys, so it was lost): a link's check, the
+/// flow picker's filter, the chain's name.
+#[test]
+fn pasting_into_the_chain_builder() {
+    let (_root, ws) = fixture("chain-paste");
+    let mut app = App::new(ws);
+    select(&mut app, "c_edit");
+    press(&mut app, KeyCode::Char('c'));
+    assert!(matches!(builder(&app).step, Step::Pick(_)));
+    app.on_paste("draft\n");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(flows(&app), ["c_edit", "a_draft"], "the pasted filter");
+    press(&mut app, KeyCode::Char('c'));
+    app.on_paste("cargo test --all\n");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        builder(&app).links[1].check.as_deref(),
+        Some("cargo test --all")
+    );
+}

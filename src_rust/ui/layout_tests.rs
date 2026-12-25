@@ -361,3 +361,25 @@ fn details_show_whole_paths() {
         .collect();
     assert!(text.contains(&start), "{start:?}:\n{text}");
 }
+
+/// Whether the default agent is installed reads without colour too
+/// (`NO_COLOR`): a dot when it is, a ✗ when it isn't.
+#[test]
+fn the_header_says_a_missing_agent_without_colour() {
+    let (_root, ws) = fixture("layout-agent");
+    let mut app = App::new(ws);
+    let found = |id: &str, path: Option<&str>| crate::scan::Detection {
+        id: id.into(),
+        name: id.into(),
+        binary: id.into(),
+        path: path.map(std::path::PathBuf::from),
+        version: None,
+        custom: false,
+    };
+    app.scan = Some(vec![found("claude", None)]);
+    let text = screen(&mut app, 100, 24);
+    assert!(rows_of(&text, 0).contains("✗ claude"), "{text}");
+    app.scan = Some(vec![found("claude", Some("/bin/claude"))]);
+    let text = screen(&mut app, 100, 24);
+    assert!(rows_of(&text, 0).contains("● claude"), "{text}");
+}

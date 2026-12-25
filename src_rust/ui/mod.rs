@@ -250,7 +250,10 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<()> 
             mouse_on = false;
             if let Err(e) = open_in_editor(terminal, &path) {
                 app.toast(
-                    format!("could not open editor: {e:#}"),
+                    format!(
+                        "could not open your editor: {e:#} · set $VISUAL or $EDITOR to the one you use (the file is {})",
+                        browser::pretty_path(&path)
+                    ),
                     app::ToastKind::Error,
                 );
             }
