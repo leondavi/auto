@@ -9,7 +9,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{buttons, buttons_width, frame_dialog, Button};
+use super::{button_rows, buttons, buttons_width, frame_dialog, Button};
 use crate::ui::app::{ago, ResumeOffer};
 use crate::ui::browser::pretty_path;
 use crate::ui::mouse::Hits;
@@ -93,21 +93,4 @@ fn text_row(frame: &mut Frame, area: Rect, y: u16, text: &str, style: Style) -> 
         );
     }
     y.saturating_add(1)
-}
-
-/// The buttons, in as many rows as `width` needs (in order, greedily).
-fn button_rows<'a>(list: &[Button<'a>], width: u16) -> Vec<Vec<Button<'a>>> {
-    let mut rows: Vec<Vec<Button>> = Vec::new();
-    for b in list {
-        let fits = rows.last().is_some_and(|row| {
-            let mut wider = row.clone();
-            wider.push(*b);
-            buttons_width(&wider) <= width
-        });
-        match rows.last_mut() {
-            Some(row) if fits => row.push(*b),
-            _ => rows.push(vec![*b]),
-        }
-    }
-    rows
 }

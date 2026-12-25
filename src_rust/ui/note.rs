@@ -221,10 +221,25 @@ impl NoteEditor {
 }
 
 /// Break chars `start..end` (one line of the text, no newline in it) into
-/// rows at most `width` long, at a space where there is one.
+/// rows at most `width` columns wide (a CJK character or an emoji takes
+/// two), at a space where there is one.
 fn wrap_line(chars: &[char], mut start: usize, end: usize, width: usize, rows: &mut Vec<Row>) {
-    while end - start > width {
-        let limit = start + width;
+    let cols = |c: char| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+    loop {
+        // The first char past the row's room, if the line goes that far.
+        let mut used = 0;
+        let mut limit = None;
+        for (j, &c) in chars.iter().enumerate().take(end).skip(start) {
+            used += cols(c);
+            if used > width {
+                limit = Some(j.max(start + 1));
+                break;
+            }
+        }
+        // (A char wider than the row takes one of its own.)
+        let Some(limit) = limit.filter(|&l| l < end) else {
+            break;
+        };
         let cut = (start + 1..=limit)
             .rev()
             .find(|&j| chars[j - 1] == ' ')
@@ -291,7 +306,12 @@ pub fn draw(
     let (row, col) = editor.position(area.width);
     if area.width > 0 && area.height > 0 && row >= top {
         let y = area.y + ((row - top) as u16).min(area.height - 1);
-        let x = area.x + (col as u16).min(area.width - 1);
+        // The cursor's column on screen: wide characters take two.
+        let start = all.get(row).map_or(0, |r| r.start);
+        let cols: String = chars[start..(start + col).min(chars.len())]
+            .iter()
+            .collect();
+        let x = area.x + (super::wrap::width(&cols) as u16).min(area.width - 1);
         frame.set_cursor_position((x, y));
     }
     if all.len() > area.height as usize {
@@ -348,6 +368,46 @@ mod tests {
         let e = NoteEditor::new(&"x".repeat(25));
         assert_eq!(e.rows(11).len(), 3);
         assert_eq!(NoteEditor::default().rows(0).len(), 1);
+    }
+
+    /// Wide characters (CJK, emoji) take two columns: a row of them
+    /// never runs past the box, and the cursor is drawn after them.
+    #[test]
+    fn wide_characters_wrap_by_columns() {
+        let e = NoteEditor::new(&"翻訳".repeat(10));
+        let rows = e.rows(12);
+        for r in &rows {
+            let text: String = e.chars[r.start..r.end].iter().collect();
+            assert!(super::super::wrap::width(&text) <= 11, "{text:?}");
+        }
+        let all: String = rows
+            .iter()
+            .map(|r| e.chars[r.start..r.end].iter().collect::<String>())
+            .collect();
+        assert_eq!(all, e.text(), "every char kept");
+        // A row narrower than one wide char still moves on.
+        assert_eq!(NoteEditor::new("翻訳").rows(2).len(), 2);
+
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        let mut e = NoteEditor::new("翻訳する");
+        term.draw(|f| {
+            draw(
+                f,
+                &mut Hits::default(),
+                "Note",
+                "help",
+                &mut e,
+                ("OK", "Back"),
+            );
+        })
+        .unwrap();
+        let buf = term.backend().buffer().clone();
+        let row = (0..20)
+            .find(|&y| (0..60).any(|x| buf[(x, y)].symbol() == "翻"))
+            .expect("the note is drawn");
+        let first = (0..60).find(|&x| buf[(x, row)].symbol() == "翻").unwrap();
+        term.backend_mut().assert_cursor_position((first + 8, row));
     }
 
     #[test]

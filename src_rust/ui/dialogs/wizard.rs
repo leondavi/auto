@@ -392,7 +392,7 @@ fn settings_body(frame: &mut Frame, hits: &mut Hits, area: Rect, view: &WizardVi
     }
     let focused = draw_items(frame, hits, area, &items, w.cursor());
     if let (Some(rect), Some((_, input))) = (focused, &w.editing) {
-        let col = input.cursor.min(value_w.saturating_sub(1));
+        let (_, col) = crate::ui::wrap::input_window(&input.value, input.cursor, value_w);
         let x = rect.x + (label_w + 4 + col) as u16;
         if x < rect.right() {
             frame.set_cursor_position((x, rect.y));
@@ -452,7 +452,7 @@ fn field_line(
     let editing = w.editing.as_ref().filter(|(f, _)| f == field);
     let (value, style, about) = match editing {
         Some((_, input)) => (
-            visible_input(&input.value, input.cursor, value_w),
+            crate::ui::wrap::input_window(&input.value, input.cursor, value_w).0,
             theme::accent_light().add_modifier(Modifier::UNDERLINED),
             "enter keeps it · esc cancels".to_string(),
         ),
@@ -462,7 +462,7 @@ fn field_line(
         }
     };
     let value = fit_head(&value, value_w);
-    let pad = value_w.saturating_sub(value.chars().count());
+    let pad = value_w.saturating_sub(crate::ui::wrap::width(&value));
     let room = (area_width as usize).saturating_sub(label_w + 4 + value_w + 2);
     let about = fit_head(&about, room);
     let label_style = if editing.is_some() {
@@ -476,12 +476,6 @@ fn field_line(
         Span::raw(" ".repeat(pad + 2)),
         Span::styled(about, theme::faint()),
     ])
-}
-
-/// The part of an input that shows in `width` columns, the cursor in view.
-fn visible_input(value: &str, cursor: usize, width: usize) -> String {
-    let skip = cursor.saturating_sub(width.saturating_sub(1));
-    value.chars().skip(skip).take(width).collect()
 }
 
 fn tone_style(tone: Tone) -> Style {

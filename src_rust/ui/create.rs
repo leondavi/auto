@@ -481,19 +481,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     draw_right(frame, app, right);
 }
 
-/// Wrap `text` into lines of `width` chars (character wrap, so the cursor
-/// position is easy to compute).
-fn wrap_chars(text: &str, width: usize) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return vec![String::new()];
-    }
-    chars
-        .chunks(width.max(1))
-        .map(|c| c.iter().collect())
-        .collect()
-}
-
 /// A bordered text box with a visible cursor.
 fn text_box(
     frame: &mut Frame,
@@ -515,15 +502,16 @@ fn text_box(
             inner,
         );
     }
-    // Scroll a long text so the cursor's line stays in the box.
-    let (row, col) = (input.cursor / width, input.cursor % width);
+    // Scroll a long text so the cursor's line stays in the box. Rows
+    // are counted in columns, so wide characters stay inside the box.
+    let (rows, (row, col)) = super::wrap::char_rows(&input.value, input.cursor, width);
     let scroll = if focused {
         (row as u16).saturating_sub(inner.height.saturating_sub(1))
     } else {
         0
     };
     if !input.value.is_empty() {
-        let lines: Vec<Line> = wrap_chars(&input.value, width)
+        let lines: Vec<Line> = rows
             .into_iter()
             .map(|l| Line::styled(l, theme::accent_light()))
             .collect();
