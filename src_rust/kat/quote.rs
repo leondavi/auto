@@ -7,6 +7,9 @@
 //!   Every line stays one line, so a match's line number is exact.
 //! - **Across lines:** a space in the quote matches a line break, so a
 //!   quote copied across two lines is found.
+//! - **Copying slips:** a wrapped comment quoted without its `#` or `//`,
+//!   `\t` or `\n` that JSON decoded, and an escaped string (`\"`) quoted
+//!   with plain quotes are found too ([`Text::find`]).
 //! - **Context:** `prefix`/`suffix` tell repeated lines apart; when they
 //!   don't match next to the quote, the quote alone still counts.
 //! - **Reading:** only regular files inside the allowed folders (after
@@ -95,6 +98,10 @@ pub struct Text {
     /// The same text with comment markers taken off the start of each line,
     /// built on the first quote that misses `plain`.
     uncommented: std::cell::OnceCell<Flat>,
+    /// The same text with the backslash taken out of `\"`, `\'` and `\\`
+    /// (escaped strings in code), built on the first quote that misses the
+    /// others.
+    unescaped: std::cell::OnceCell<Flat>,
 }
 
 /// A text as one line, with where each of its bytes is in the normalised
@@ -112,6 +119,7 @@ impl Text {
             norm,
             plain: Flat { flat, at },
             uncommented: std::cell::OnceCell::new(),
+            unescaped: std::cell::OnceCell::new(),
         }
     }
 
@@ -125,13 +133,16 @@ impl Text {
             return None;
         }
         // JSON turned the `\t` an agent typed into a tab; the code has the
-        // two characters.
-        let escaped = (exact.contains(['\t', '\n', '\r'])).then(|| {
+        // two characters (likewise `\n`, `\r`, and `\b` and `\f`, as in
+        // `C:\build`).
+        let escaped = (exact.contains(['\t', '\n', '\r', '\u{8}', '\u{c}'])).then(|| {
             normalise_quote(
                 &exact
                     .replace('\t', "\\t")
                     .replace('\n', "\\n")
-                    .replace('\r', "\\r"),
+                    .replace('\r', "\\r")
+                    .replace('\u{8}', "\\b")
+                    .replace('\u{c}', "\\f"),
             )
         });
         let tries = std::iter::once(&needle).chain(escaped.as_ref());
@@ -151,9 +162,17 @@ impl Text {
                 .collect::<Vec<_>>()
                 .join(" "),
         );
-        std::iter::once(&bare)
-            .chain(tries)
+        if let Some(f) = std::iter::once(&bare)
+            .chain(tries.clone())
             .find_map(|n| find_flat(&self.norm, uncommented, n, pre, suf))
+        {
+            return Some(f);
+        }
+        // An escaped string in code (`echo "{\"ok\": 1}"`), quoted with
+        // plain quotes: the agent's JSON decoded the backslashes away, or it
+        // never wrote them.
+        let unescaped = self.unescaped.get_or_init(|| unescape(&self.norm));
+        { tries }.find_map(|n| find_flat(&self.norm, unescaped, n, pre, suf))
     }
 }
 
@@ -161,8 +180,10 @@ impl Text {
 /// starts or ends with a letter or digit must start or end a word in the
 /// text (`WINDOW=6` is not in `WINDOW=60`). When it misses, auto tries
 /// again with tabs and line breaks written back as `\t`/`\n` (JSON decoded
-/// them) and with comment markers (`#`, `//`, `*`, `--`, `;`) taken off the
-/// start of each line (a wrapped comment quoted without them).
+/// them), with comment markers (`#`, `//`, `*`, `--`, `;`) taken off the
+/// start of each line (a wrapped comment quoted without them), and with the
+/// backslash taken out of the text's `\"`, `\'` and `\\` (an escaped string
+/// quoted with plain quotes).
 pub fn find(norm: &str, exact: &str, prefix: Option<&str>, suffix: Option<&str>) -> Option<Found> {
     Text::new(norm.to_string()).find(exact, prefix, suffix)
 }
@@ -189,11 +210,19 @@ fn find_flat(
         (!first_wordy || !flat[..i].chars().next_back().is_some_and(wordy))
             && (!last_wordy || !flat[i + needle.len()..].chars().next().is_some_and(wordy))
     };
-    let starts: Vec<usize> = flat
-        .match_indices(needle)
-        .map(|(i, _)| i)
-        .filter(whole)
-        .collect();
+    // Where it starts as whole words. After a match that isn't, look again
+    // one character on: the whole-word match can overlap it (`0 0 0` in
+    // `10 0 0 0`).
+    let mut starts: Vec<usize> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = flat[from..].find(needle).map(|i| i + from) {
+        from = if whole(&i) {
+            starts.push(i);
+            i + needle.len()
+        } else {
+            i + flat[i..].chars().next().map_or(1, char::len_utf8)
+        };
+    }
     if starts.is_empty() {
         return None;
     }
@@ -259,6 +288,29 @@ fn uncomment(norm: &str) -> Flat {
     }
     bare.pop();
     map.pop();
+    let (flat, at) = flatten(&bare);
+    let at = at.into_iter().map(|i| map[i as usize]).collect();
+    Flat { flat, at }
+}
+
+/// A normalised text with the backslash taken out of `\"`, `\'` and `\\`,
+/// flattened, with where each byte is in the original normalised text.
+fn unescape(norm: &str) -> Flat {
+    let off = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
+    let mut bare = String::with_capacity(norm.len());
+    let mut map: Vec<u32> = Vec::with_capacity(norm.len());
+    let mut chars = norm.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let (i, c) = match (c, chars.peek()) {
+            ('\\', Some(&(j, n @ ('"' | '\'' | '\\')))) => {
+                chars.next();
+                (j, n)
+            }
+            _ => (i, c),
+        };
+        bare.push(c);
+        map.extend((i..i + c.len_utf8()).map(off));
+    }
     let (flat, at) = flatten(&bare);
     let at = at.into_iter().map(|i| map[i as usize]).collect();
     Flat { flat, at }
@@ -562,6 +614,39 @@ bucket_of() {\n";
         // A real line break between lines still matches as before.
         let f = find(&norm, "x = 1 }\n{ gsub", None, None).unwrap();
         assert_eq!(f.lines, (1, 2));
+    }
+
+    #[test]
+    fn a_whole_word_match_that_overlaps_a_partial_one_is_found() {
+        // The first place `0 0 0` appears starts inside `10`; the whole-word
+        // one starts a character later, overlapping it.
+        let norm = normalise("grid:\n10 0 0 0\n");
+        let f = find(&norm, "0 0 0", None, None).unwrap();
+        assert_eq!((f.lines, f.count), ((2, 2), 1));
+        assert_eq!(&norm[f.span.0..f.span.1], "0 0 0");
+        let norm = normalise("retry retry retry_count=3");
+        assert!(find(&norm, "retry retry", None, None).is_some());
+    }
+
+    #[test]
+    fn quotes_of_escaped_strings_in_code_are_found() {
+        // The code escapes its inner quotes; the agent's JSON decoded them
+        // (or it never wrote the backslashes): `"` where the file has `\"`.
+        let norm = normalise(
+            "log() {\n  echo \"{\\\"level\\\": \\\"$1\\\", \\\"msg\\\": \\\"$2\\\"}\"\n}\nWIN = \"C:\\\\build\\\\out\"\n",
+        );
+        let f = find(&norm, r#"echo "{"level": "$1", "msg": "$2"}""#, None, None).unwrap();
+        assert_eq!(f.lines, (2, 2));
+        assert!(norm[f.span.0..f.span.1].starts_with("echo \"{\\\"level"));
+        assert!(norm[f.span.0..f.span.1].ends_with("\\\"}\""));
+        // `\\` in code, quoted with one backslash.
+        let f = find(&norm, r#"WIN = "C:\build\out""#, None, None).unwrap();
+        assert_eq!(f.lines, (4, 4));
+        // JSON's `\b` and `\f` are characters too: written back as typed.
+        let f = find(&norm, "WIN = \"C:\u{8}uild\\out\"", None, None).unwrap();
+        assert_eq!(f.lines, (4, 4));
+        // Still not a partial word, and not a different string.
+        assert!(find(&norm, r#"echo "{"level": "$1", "msg": "$3"}""#, None, None).is_none());
     }
 
     #[test]

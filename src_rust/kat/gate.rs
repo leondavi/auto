@@ -154,7 +154,22 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         reason,
         notes: vec![],
     };
-    let mut packet: Packet = serde_json::from_str(raw.trim()).map_err(|e| {
+    // Strict JSON first; else the same block with the slips agents make by
+    // hand repaired (said in the notes), so a regex's `\d` doesn't cost a
+    // whole retry. What can't be repaired is refused with the first error.
+    let strict = serde_json::from_str::<Packet>(raw.trim());
+    let repaired = strict
+        .is_err()
+        .then(|| super::packet::repair(raw.trim()))
+        .flatten();
+    let (parsed, repairs) = match (strict, repaired) {
+        (Err(e), Some((text, what))) => match serde_json::from_str::<Packet>(&text) {
+            Ok(p) => (Ok(p), what),
+            Err(_) => (Err(e), vec![]),
+        },
+        (r, _) => (r, vec![]),
+    };
+    let mut packet: Packet = parsed.map_err(|e| {
         // serde can't name the field for a list item of the wrong shape.
         let hint = if e.to_string().contains("untagged enum") {
             " (hypotheses are \"text\" or {\"claim\", \"test\"}; next_focus items are \"path\" or \
@@ -175,6 +190,15 @@ fn admit_whole_inner(raw: &str, ctx: &GateCtx) -> Result<Gated, Refused> {
         return Err(refuse("the packet has no summary".into()));
     }
     let mut notes = packet.cap();
+    if !repairs.is_empty() {
+        notes.insert(
+            0,
+            format!(
+                "the block was not strict JSON; auto read it anyway ({})",
+                repairs.join("; ")
+            ),
+        );
+    }
 
     let mut claims = Vec::new();
     // Demoted claims go first, in their order: they were the producer's

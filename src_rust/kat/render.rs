@@ -38,7 +38,8 @@ Rules (auto checks the quotes; a claim whose quotes it can't find becomes a hypo
 \"the swap stalled\" is a conclusion, and goes in `hypotheses` with a `test` that would settle it (the run may simply have stopped early).\n\
 - Each claim quotes at least one file exactly (`exact`, 8 characters or more, copied, not paraphrased). \
 Paths are relative to the work folder. Use `prefix`/`suffix` when the same text appears more than once. \
-To show that something is missing, use `\"absent\": \"text\"` instead of `exact`.\n\
+To show that something is missing, use `\"absent\": \"text\"` instead of `exact`. \
+The block must parse as JSON: a `\"` inside a quote is written `\\\"`.\n\
 - Quoting a review, notes, a report or earlier findings shows what that document says, not that it is true: \
 write such a claim as \"<file> says …\", or check it at the source (the code, the log) and quote that instead.\n\
 - Don't cite files you wrote or changed in this step: they can't support your own claims.\n\

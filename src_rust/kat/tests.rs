@@ -635,3 +635,51 @@ fn the_producer_is_told_the_room_its_own_words_have() {
     assert!(text.contains(&gate::size(room)), "{text}");
     assert!(gate::framing_bytes() > 0 && gate::framing_bytes() < 2048);
 }
+
+#[test]
+fn a_block_that_is_almost_json_is_read_not_refused() {
+    // Code with a regex, a multi-line quote typed with real line breaks,
+    // and a trailing comma: three slips agents make in the JSON they write.
+    let code = "import re\nDIGITS = re.compile(r'\\d+\\.\\d+')\ndef parse(s):\n    return DIGITS.findall(s)\n";
+    let (dir, ctx) = folder("lenient", LOG);
+    fs::write(dir.join("parse.py"), code).unwrap();
+    let raw = "{\"summary\": \"s\", \"claims\": [\n  {\"claim\": \"the regex wants a dot\", \"evidence\": [\n    {\"path\": \"parse.py\", \"exact\": \"re.compile(r'\\d+\\.\\d+')\"},\n    {\"path\": \"parse.py\", \"exact\": \"def parse(s):\n    return DIGITS.findall(s)\"},\n  ]}\n]}";
+    assert!(serde_json::from_str::<serde_json::Value>(raw).is_err());
+    let a = admit(raw, &ctx).unwrap_or_else(|r| panic!("refused: {}", r.reason));
+    assert_eq!(a.claims.len(), 1, "{:?}", a.notes);
+    let ev = &a.claims[0].evidence;
+    assert_eq!(ev.len(), 2, "{:?}", a.notes);
+    assert_eq!(ev[0].exact.as_deref(), Some("re.compile(r'\\d+\\.\\d+')"));
+    assert_eq!(ev[0].lines, Some((2, 2)));
+    assert_eq!(ev[1].lines, Some((3, 4)));
+    assert!(
+        a.notes.iter().any(|n| n.contains("not strict JSON")),
+        "{:?}",
+        a.notes
+    );
+    // What can't be repaired is still refused, with the parser's reason.
+    let r = admit("{\"summary\": \"say \"hi\" now\"}", &ctx).unwrap_err();
+    assert!(r.reason.starts_with("not a kat/1 packet"), "{}", r.reason);
+}
+
+#[test]
+fn a_prefix_that_was_not_next_to_the_quote_says_nothing_about_its_line() {
+    // The prefix is in the file, but not before the quote: it was ignored
+    // when the packet was checked, so the line after it was never the
+    // quote's line.
+    let log = "config: retries=3\nworker started\nalign_offset=37px\n";
+    let (dir, ctx) = folder("loose-prefix", log);
+    let a = admit(
+        &packet(r#"[{"claim": "c", "evidence": [{"path": "log.txt", "exact": "align_offset=37px", "prefix": "config:"}]}]"#),
+        &ctx,
+    )
+    .unwrap();
+    let e = &a.claims[0].evidence[0];
+    assert!(!e.context_held && e.lines == Some((3, 3)));
+    fs::write(dir.join("log.txt"), "config: retries=3\nworker started\n").unwrap();
+    assert!(
+        matches!(look(e, &a.roots()), Verdict::Stale { .. }),
+        "{:?}",
+        look(e, &a.roots())
+    );
+}
