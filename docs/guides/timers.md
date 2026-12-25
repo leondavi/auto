@@ -157,6 +157,6 @@ Longer intervals (every 5 and 10 minutes, over 30 and 60 minutes): every arm tri
 
 ## In the dashboard and the UI
 
-The dashboard's **Timers** tab (`6`) lists every timer with its state, runs, spend and next run, plus recent flushes. Click one to see its runs. The dashboard only reads.
+The dashboard's **Timers** tab (`6`) lists every timer with its state, runs, spend and next run, plus recent flushes. Click one for its page: what ends it (count, lifetime, cap, failures in a row, `--until` and `--if` with the last check), each run with why it failed, its pauses, and the commands that pause, resume or stop it. The dashboard only reads.
 
 In `auto ui`, `t` on the Runs tab switches the list to timers. There, `p` pauses or resumes the selected one, `x` stops it (after its run, or now), and `F` flushes active timers (this folder's, or all). Stop and flush ask first.

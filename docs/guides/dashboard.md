@@ -10,7 +10,7 @@ auto starts a small web server on your own computer, prints its address (`http:/
 
 **In the background or in this terminal?** `auto dashboard` asks first:
 
-- **Background:** it keeps serving for up to **4 hours**, even after you close the terminal or quit `auto ui`, then stops by itself. Stop it sooner with `auto dashboard --stop`, or from `auto ui`. `auto dashboard --status` shows where it is and how long it has left.
+- **Background:** it keeps serving for up to **4 hours**, even after you close the terminal or quit `auto ui`, then stops by itself. Stop it sooner with `auto dashboard --stop`, or from `auto ui`. `auto dashboard --status` shows where it is and how long it has left, and so does the page's footer (*stops by itself in 3h 12m*).
 - **This terminal:** it serves until you press Ctrl+C.
 
 Skip the question with `--background` or `--foreground`. Without a terminal (a script, a pipe, an agent's shell) there is no one to ask, so `auto dashboard` needs one of the two flags and otherwise exits with status 1, naming them.
@@ -23,12 +23,12 @@ Skip the question with `--background` or `--foreground`. Without a terminal (a s
 |---|---|
 | **Overview** | Headline numbers for the last 7 days (runs, success rate, spend, tokens and the share served from the prompt cache, median duration), with a 14-day sparkline under runs and spend. Cards for every run happening **right now** with live progress and the units in flight. A chart of runs, spend, tokens (cached and fresh input) or success rate over 14 or 30 days: click a day to list its runs. **Why attempts failed** (check failed, timed out, cost cap, changed nothing, a read-only folder changed, agent error) and **Spend by flow**, both for the last 7 days and both clickable. Then your chains (complete, broken, and the broken ones still waiting for `auto resume`, with the command), your tags, runs that need attention, and the most recent runs. |
 | **Runs** | Every run, newest first, with the total spend of what's listed. Filter by status (running, done, error, interrupted), source (CLI, UI, CI), flow, agent, tag, time range or day, by **issue** (retried, fallback agent, refused calls, cost cap, check failed, timed out, changed nothing, read-only folder changed, agent error) and by **cost** (at least $0.10, $1, $5 or $10). Search by flow, file, folder, tag or error text. Sort by status, flow, start, duration, tokens or cost. The tokens column also shows how much came from the prompt cache. Click a run for the details. |
-| **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. A saved chain shows its links, how many of its runs completed or broke, its last run and any broken run still waiting for a resume. |
+| **Flows** | Each flow in your folders: how often it ran, success rate, median time, cost, and its last 20 results at a glance. A saved chain shows its links, how many of its runs completed or broke, its last run and any broken run still waiting for a resume. Files that can't be loaded (a broken flow, or an `auto.config.json` that doesn't parse) are named above the cards, with the error. |
 | **Handovers** | Every [agent handover](agent-handover.md): work moved from one agent conversation to another. Each shows its stage (draft → released → accepted, or cancelled), who hands to whom, how the source's and the target's checks went, its processes and what needs attention. |
-| **Timers** | Every [timer](timers.md), active and ended: its state, runs (and skipped ticks), schedule, what it spent against its cap, when it runs next or why it ended, and recent flushes. Click one to see its runs. Read-only: stop or flush timers with `auto timer` or in `auto ui`. |
+| **Timers** | Every [timer](timers.md), active and ended: its state (a stop or flush asked for shows as *Stopping after its run*), runs (and skipped ticks), schedule, what it spent against its cap, when it runs next, since when it is paused, or why it ended, and recent flushes. Click one for its page (see [Timers](#timers) below). Read-only: stop or flush timers with `auto timer` or in `auto ui`. |
 | **Agents** | Each agent: installed or not, units it finished, the share of its attempts that succeeded, time per attempt, and what it cost. With retries and fallback, each agent is credited with exactly its own attempts, time and spend. When claude fails and codex takes over, claude's failed attempts and their cost stay with claude. |
 
-A run's page shows its status, timing, agent and model, folder and options, plus the exact command to **run it again** (with its folders, note and arguments for the agent). The totals say how many retries and fallbacks it took and **why** (for example *after 1 check failed*), how many tool calls were refused, and how much of the input the prompt cache served. When more than one agent spent money, **Cost by agent** splits it.
+A run's page shows its status, timing, agent and model, folder and options, plus the exact command to **run it again** (with its folders, note, tags and arguments for the agent; not the `timer:` or `handover:` tags auto adds itself). The totals say how many retries and fallbacks it took and **why** (for example *after 1 check failed*), how many tool calls were refused, and how much of the input the prompt cache served. When more than one agent spent money, **Cost by agent** splits it.
 
 Below that is every unit (one per file with `--each`; with `--batch N`, one per batch, named *Batch 2 · 5 files* with its files listed) and every attempt inside it. Failed units, and retried ones in a short run, are open. Each attempt shows:
 
@@ -80,13 +80,23 @@ Click a packet (on the track or on a pipeline arrow) to open it: its summary, ea
 
 A flow run that failed or was interrupted shows a **Continue this run** panel with `auto resume <id>`, ready to copy, and how many units it would keep and how many it would run again. Below it are the variants:
 
-- `--note "what to do differently"` adds an instruction for every unit that runs again.
+- `--note "what to do differently"` adds a note for every unit that runs again.
 - `--recheck` is for when you fixed the files by hand: auto checks them again without running an agent.
 - `--continue` reopens each failed unit's own agent conversation. It's offered only when a conversation was recorded with an agent that can reopen one (Claude Code, Gemini CLI, Copilot, Codex).
 
 A chain's link is continued through its chain, and a run made by `auto handover` through the handover, so neither shows the panel. A run that was already resumed says so instead, with a link to the resume.
 
 A resume's page says which run it continued (and the first run, after several resumes), whether it rechecked or continued conversations, the note, and how many units it kept and ran again. Kept units are greyed out and marked *kept from* and the run's id; their time and cost count on the run they came from, never again on the resume, in the totals, the Agents tab or the Overview. A unit checked with `--recheck` is marked *rechecked, no agent*. In **Runs**, a resume has a *resume* badge and a run that was resumed reads *· resumed*. A run that history no longer has (it keeps the newest 500) shows as a plain id.
+
+## Timers
+
+A timer's page (`#/timers/<id>`) shows:
+
+- its state, runs (ok and failed) and skipped ticks, schedule, spend against its cap, when it runs next (or when it ended, and why), when it started and its folder;
+- a stop or flush someone asked for (who, and whether it waits for the run in progress), or that its process has gone quiet (the computer may have slept);
+- **What ends it:** its count, its lifetime and when that runs out, its cost cap (and the most one run may spend), how many failed runs in a row end it, and its `--until` and `--if` commands, with the last check and its output when it didn't pass;
+- each run, numbered as `auto timer show` numbers them, with a link to the run, its cost, and why a failed one failed;
+- its pauses, and the commands to copy: `auto timer status`, `pause` (or `resume`), `stop` and `wait --next`. Its runs in the Runs list are one click away (**Its runs**: the `timer:<id>` tag).
 
 ## Tags
 
@@ -168,6 +178,7 @@ A run or chain started with `--max-cost` (or a flow's `max_cost`) shows **Spend 
 
   Set `AUTO_HISTORY_DIR` to use another folder, or `AUTO_NO_HISTORY=1` to stop recording. Runs recorded by earlier versions in `<auto home>/runs/` still show up. [Timers](timers.md) are kept in its `timers/` folder.
 - **One dashboard for everything.** Starting the dashboard again, from any folder or from `auto ui`, reuses the one already running.
+- **When it stops answering.** If the server stops (it was stopped, a background one reached its 4 hours, or the computer slept), the header reads *Offline* or *Not updating* within about 25 seconds, and the page keeps retrying. It never shows old numbers as live.
 - **Tokens and cost** appear for runs whose output auto captured as JSON (`--each`, `--jobs`, `--json`, `--report`, `--max-cost`, or any run whose output isn't a terminal: a pipe, a script, CI) with agents that report them (Claude Code, Gemini CLI, Codex). A single run in your terminal streams its output live; the dashboard shows that output too, but tokens and cost appear as "—" (and refused tool calls aren't counted).
 - **Options.**
   - `auto dashboard --port 8080` picks a port.

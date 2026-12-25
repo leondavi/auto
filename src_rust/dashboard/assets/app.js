@@ -10,12 +10,17 @@ import { resumeCommand, flowResumeCommand } from "./views-chain.js";
 import { hasFindings } from "./views-kat.js";
 import { compareView, defaultPartner } from "./views-compare.js";
 import { handoversView, handoverView, needingAttention } from "./views-handover.js";
-import { timersView } from "./views-timers.js";
+import { timersView, timerView } from "./views-timers.js";
 
 const FAST = 2000;   // while anything runs
 const SLOW = 8000;   // otherwise
 const MAX_BACKOFF = 30000;
 const META_EVERY = 30000; // flows and agents lists
+// A request that hasn't answered in this long is given up (a server that
+// was suspended, or a computer that slept, keeps the connection open).
+const FETCH_TIMEOUT = 15000;
+// No good answer for this long: the page says so instead of "Live".
+const STALE_AFTER = 25000;
 
 const ctx = {
   data: { runs: [], counts: { running: 0, done: 0, error: 0, interrupted: 0, total: 0 }, now: Date.now(), home: "", version: "" },
@@ -26,6 +31,7 @@ const ctx = {
   cmp: { a: null, b: null }, // full records of the two runs compared
   handovers: null,    // /api/handovers
   timers: null,       // /api/timers
+  timer: null,        // the timer shown in its own page
   handover: null,     // the handover shown in its own page
   route: { view: "overview", params: {}, id: null },
   // selId: the run selected with j/k (by id, so it survives re-renders and
@@ -36,7 +42,7 @@ const ctx = {
   navigate(hash) { if (location.hash !== hash) location.hash = hash; else render(); },
   setParams(params) {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
-    const base = ctx.route.id ? `#/${ctx.route.view === "handover" ? "handovers" : "runs"}/${ctx.route.id}` : `#/${ctx.route.view}`;
+    const base = ctx.route.id ? `#/${LIST_OF[ctx.route.view]}/${ctx.route.id}` : `#/${ctx.route.view}`;
     const before = ctx.route.view === "compare" ? `${ctx.route.params.a}|${ctx.route.params.b}` : "";
     const next = qs.toString() ? `${base}?${qs}` : base;
     history.replaceState(null, "", next);
@@ -54,12 +60,13 @@ let inFlight = false;     // one poll at a time
 let again = false;        // a refresh was asked for while one was running
 let backTo = "#/runs";    // where Esc returns from a run (keeps filters)
 let backToHo = "#/handovers";
+let backToTm = "#/timers";
 let lastRunsText = "";
 let lastRunText = "";
 let lastKatText = "";
 let lastCmpText = "";
 let lastHosText = "", lastHoText = "", hosAt = 0;
-let lastTimersText = "", timersAt = 0;
+let lastTimersText = "", timersAt = 0, lastTimerText = "";
 let failures = 0;
 let timer = 0;
 let lastOk = 0;
@@ -67,6 +74,9 @@ let previousStatus = new Map();
 let flowsAt = 0, agentsAt = 0, lastFlowsText = "", lastAgentsText = "";
 
 // ---------- routing ----------
+
+/** The list each detail view belongs to (its tab, and its URL). */
+const LIST_OF = { run: "runs", handover: "handovers", timer: "timers" };
 
 function parseRoute() {
   const raw = location.hash.replace(/^#\/?/, "");
@@ -77,6 +87,8 @@ function parseRoute() {
     ctx.route = { view: "run", params, id: decodeURIComponent(parts[1]) };
   } else if (parts[0] === "handovers" && parts[1]) {
     ctx.route = { view: "handover", params, id: decodeURIComponent(parts[1]) };
+  } else if (parts[0] === "timers" && parts[1]) {
+    ctx.route = { view: "timer", params, id: decodeURIComponent(parts[1]) };
   } else {
     const view = ["overview", "runs", "flows", "agents", "handovers", "timers", "compare"].includes(parts[0]) ? parts[0] : "overview";
     ctx.route = { view, params, id: null };
@@ -89,9 +101,10 @@ window.addEventListener("hashchange", (e) => {
   parseRoute();
   if (ctx.route.view === "run" && from && !from.startsWith("#/runs/")) backTo = from;
   if (ctx.route.view === "handover" && from && !from.startsWith("#/handovers/")) backToHo = from.startsWith("#/runs/") ? "#/handovers" : from;
+  if (ctx.route.view === "timer" && from && !from.startsWith("#/timers/")) backToTm = from.startsWith("#/runs/") ? "#/timers" : from;
   ctx.state.selId = null;
   if (ctx.route.id && `${ctx.route.view}:${ctx.route.id}` !== before) {
-    ctx.run = null; lastRunText = ""; ctx.handover = null; lastHoText = ""; ctx.kat = null; lastKatText = ""; refresh();
+    ctx.run = null; lastRunText = ""; ctx.handover = null; lastHoText = ""; ctx.kat = null; lastKatText = ""; ctx.timer = null; lastTimerText = ""; refresh();
   } else if (ctx.route.view === "compare") refreshSoon();
   render();
   document.getElementById("view").focus({ preventScroll: true });
@@ -101,16 +114,23 @@ window.addEventListener("hashchange", (e) => {
 // ---------- data ----------
 
 async function getJson(url) {
-  const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
-  if ((res.status === 404 || res.status === 400) && (url.startsWith("/api/runs/") || url.startsWith("/api/handovers/"))) {
-    // A run or handover that isn't there, or an id that can't be one (a
-    // typed or pasted link): "not found", not "the server is down".
-    if (res.status === 404) return { missing: true };
-    const body = await res.json().catch(() => null);
-    if (body && body.error && body.error.code === "bad_id") return { missing: true };
+  // Never wait forever: a hung request would stop every later poll.
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT);
+  try {
+    const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" }, signal: abort.signal });
+    if ((res.status === 404 || res.status === 400) && ["/api/runs/", "/api/handovers/", "/api/timers/"].some((p) => url.startsWith(p))) {
+      // A run, handover or timer that isn't there, or an id that can't be
+      // one (a typed or pasted link): "not found", not "the server is down".
+      if (res.status === 404) return { missing: true };
+      const body = await res.json().catch(() => null);
+      if (body && body.error && body.error.code === "bad_id") return { missing: true };
+    }
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timeout);
   }
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.text();
 }
 
 /** Ignore the clock field when deciding whether anything changed. */
@@ -200,10 +220,21 @@ async function refresh() {
       }
     }
     // Timers: every poll while shown, else now and then (the tab's count).
-    if (view === "timers" || !timersAt || Date.now() - timersAt > META_EVERY) {
+    if (view === "timers" || view === "timer" || !timersAt || Date.now() - timersAt > META_EVERY) {
       const text = await getJson("/api/timers");
       if (stable(text) !== stable(lastTimersText)) { lastTimersText = text; ctx.timers = JSON.parse(text); changed = true; }
       timersAt = Date.now();
+    }
+    if (view === "timer" && ctx.route.id) {
+      const wanted = ctx.route.id;
+      const res = await getJson(`/api/timers/${encodeURIComponent(wanted)}`);
+      if (ctx.route.id === wanted) {
+        if (typeof res === "object") { ctx.timer = res; changed = true; } else if (res !== lastTimerText) {
+          lastTimerText = res;
+          ctx.timer = JSON.parse(res);
+          changed = true;
+        }
+      }
     }
     // Flows and agents change rarely (a new flow, an agent installed):
     // re-read them every half minute while their tab is open.
@@ -227,7 +258,9 @@ async function refresh() {
   } catch (err) {
     failures += 1;
     setLive("offline");
-    banner(`The dashboard server is not responding — retrying. If you closed auto, run \`auto dashboard\` again.`, true);
+    banner(stoppedByItself()
+      ? "The background dashboard stopped by itself after its 4 hours. Run `auto dashboard` to start it again."
+      : "The dashboard server is not responding — retrying. If you closed auto, run `auto dashboard` again.", true);
   } finally {
     inFlight = false;
   }
@@ -243,12 +276,18 @@ function schedule() {
   timer = setTimeout(refresh, delay);
 }
 
-/** Toast when a run we saw running has finished. */
+/** A background dashboard whose time is up (it stops by itself). */
+function stoppedByItself() {
+  return !!ctx.data.stops_at && Date.now() >= ctx.data.stops_at - 5000;
+}
+
+/** Toast when a run we saw running has finished: chains and standalone
+ *  runs only (a chain's links finish while it goes on). */
 function notifyFinished(runs) {
   const next = new Map(runs.map((r) => [r.id, r.status]));
   if (previousStatus.size) {
     for (const r of runs) {
-      if (previousStatus.get(r.id) === "running" && r.status !== "running") {
+      if (!r.parent && previousStatus.get(r.id) === "running" && r.status !== "running") {
         const msg = `${r.flow} ${r.status === "done" ? "finished" : r.status} — ${r.units_ok} of ${r.units_total || r.units_done} ok`;
         toast(msg, r.status === "done" ? "ok" : "err", 6000);
       }
@@ -257,19 +296,21 @@ function notifyFinished(runs) {
   previousStatus = next;
 }
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); else setLive("paused"); });
+let visibleAt = Date.now();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { visibleAt = Date.now(); refresh(); } else setLive("paused"); });
 
 // ---------- chrome ----------
 
 function setLive(mode) {
   const el = document.getElementById("live");
   el.classList.toggle("is-live", mode === "live");
-  el.classList.toggle("is-offline", mode === "offline");
+  el.classList.toggle("is-offline", mode === "offline" || mode === "stale");
   el.classList.toggle("is-paused", mode === "paused");
   el.title = lastOk ? `Last update ${new Date(lastOk).toLocaleTimeString()}` : "";
   const text = el.querySelector(".live-text");
   if (mode === "paused") text.textContent = "Paused";
   else if (mode === "offline") text.textContent = "Offline · retrying";
+  else if (mode === "stale") text.textContent = "Not updating · retrying";
   else text.textContent = ctx.data.counts.running ? `Live · ${ctx.data.counts.running} running` : "Live";
 }
 
@@ -284,9 +325,14 @@ function banner(message, retry = false) {
 
 function chrome() {
   for (const a of document.querySelectorAll(".tabs a")) {
-    const active = a.dataset.tab === (ctx.route.view === "run" || ctx.route.view === "compare" ? "runs" : ctx.route.view === "handover" ? "handovers" : ctx.route.view);
+    const active = a.dataset.tab === (ctx.route.view === "compare" ? "runs" : LIST_OF[ctx.route.view] || ctx.route.view);
     a.setAttribute("aria-selected", String(active));
     a.tabIndex = active ? 0 : -1;
+    // On a narrow screen the tab bar scrolls: keep the current tab in view.
+    if (active) {
+      const bar = a.parentElement.getBoundingClientRect(), tab = a.getBoundingClientRect();
+      if (tab.left < bar.left || tab.right > bar.right) a.parentElement.scrollLeft += tab.left - bar.left - 16;
+    }
   }
   const c = ctx.data.counts;
   const count = document.getElementById("count-runs");
@@ -309,6 +355,22 @@ function chrome() {
   where.textContent = ctx.data.history ? `runs: ${ctx.data.history}` : "";
   where.title = ctx.data.home ? `Every auto run on this computer is recorded here. Flows: ${ctx.data.home}` : "";
   document.getElementById("version").textContent = ctx.data.version ? `v${ctx.data.version}` : "";
+  paintStops();
+}
+
+/** A background dashboard stops by itself: say when, in the footer. */
+function paintStops() {
+  const stops = document.getElementById("stops");
+  const left = ctx.data.stops_at ? ctx.data.stops_at - Date.now() : null;
+  stops.textContent = left == null ? "" : left > 0 ? ` · stops by itself in ${fmtLeft(left)}` : " · stopped by itself";
+  stops.title = ctx.data.stops_at ? `A background dashboard serves for 4 hours. Stop it sooner with auto dashboard --stop. Stops at ${new Date(ctx.data.stops_at).toLocaleTimeString()}.` : "";
+}
+
+/** "3h 12m", "8m": time left, rounded up to the minute. */
+function fmtLeft(ms) {
+  const mins = Math.ceil(ms / 60000);
+  const hh = Math.floor(mins / 60), m = mins % 60;
+  return hh ? (m ? `${hh}h ${m}m` : `${hh}h`) : `${m}m`;
 }
 
 // ---------- rendering ----------
@@ -369,6 +431,7 @@ function paint() {
   else if (ctx.route.view === "handovers") { node = handoversView(ctx); if (!ctx.handovers) refreshSoon(); }
   else if (ctx.route.view === "handover") node = handoverView(ctx, ctx.handover);
   else if (ctx.route.view === "timers") { node = timersView(ctx); if (!ctx.timers) refreshSoon(); }
+  else if (ctx.route.view === "timer") node = timerView(ctx, ctx.timer);
   else if (ctx.route.view === "compare") node = compareView(ctx);
   else node = overview(ctx);
 
@@ -438,6 +501,7 @@ document.addEventListener("keydown", (e) => {
     if (isTyping(e)) { e.target.blur(); return; }
     if (ctx.route.view === "run") { ctx.navigate(backTo); return; }
     if (ctx.route.view === "handover") { ctx.navigate(backToHo); return; }
+    if (ctx.route.view === "timer") { ctx.navigate(backToTm); return; }
   }
   // The help dialog is modal: no shortcuts behind it (and a second "?"
   // would make showModal() throw).
@@ -517,7 +581,14 @@ document.getElementById("help").addEventListener("click", () => { const d = docu
 document.getElementById("shortcuts-close").addEventListener("click", () => document.getElementById("shortcuts").close());
 document.getElementById("theme").addEventListener("click", cycleTheme);
 try { applyTheme(localStorage.getItem("auto-theme") || "system"); } catch { applyTheme("system"); }
-setInterval(() => { if (dirty && !selecting()) render(); tickTimes(); if (lastOk && !document.hidden && Date.now() - lastOk > 4000 && !failures) setLive("live"); }, 1000);
+// Every second: catch up a render held back by a selection, tick the
+// relative times, and own up when the answers have stopped coming.
+setInterval(() => {
+  if (dirty && !selecting()) render();
+  tickTimes();
+  paintStops();
+  if (lastOk && !document.hidden && !failures) setLive(Date.now() - Math.max(lastOk, visibleAt) > STALE_AFTER ? "stale" : "live");
+}, 1000);
 parseRoute();
 render();
 refresh();

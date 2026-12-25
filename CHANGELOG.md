@@ -23,6 +23,15 @@ What changed in each release of auto. Downloads for every version are on the [re
   - The preview warns when the lifetime is too short for all the runs at that interval (`--every 1h --times 30` fits 24 runs in the 24-hour maximum). `--dry-run --json` has `slots`.
   - The agent guide checks free slots with `auto timer status --json`, not `auto timer list --json`, which prints every timer's whole record (about 30 times longer with a few ended timers).
   - When the limit is reached, or a stop needs approval, the message no longer suggests that an agent go to another project's folder to stop that project's timer.
+- **Dashboard:**
+  - Each timer has its own page: what ends it (count, lifetime, cap, failed runs in a row, `--until` and `--if` with the last check and its output), each run with a link and why it failed, its pauses, and the commands that pause, resume or stop it. The list shows a stop or flush that was asked for (*Stopping after its run*) and since when a timer is paused, and says who flushed: a request from the timer's own folder, which needs no person, was called "a person at a terminal".
+  - The page no longer shows old numbers as live when the server stops answering without closing the connection (it was suspended, or the computer slept): a request gives up after 15 seconds, and the header says *Not updating* after 25.
+  - A background dashboard's footer says when it stops by itself, and once it has, the page says so instead of "not responding".
+  - The command that runs a run again keeps its tags (not the `timer:` and `handover:` tags auto adds).
+  - An `auto.config.json` that doesn't parse no longer empties the Flows tab: the flows are listed, and the config's error is shown with them.
+  - Finished-run notices come once per chain, not once for every link as well.
+  - Timers fit a phone screen; on narrow screens the tab bar keeps the current tab in view.
+  - Faint text is easier to read (contrast 4.5:1 or more in both themes). A check's command in an error reads as code. A comparison's last column is "Why", not "Notes" (notes are what you send an agent), and the resume variant `--note` "adds a note".
 
 ## 0.5.3 (2026-12-24)
 
