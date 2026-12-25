@@ -2,6 +2,13 @@
 
 What changed in each release of auto. Downloads for every version are on the [releases page](https://github.com/leondavi/auto/releases).
 
+## Unreleased
+
+- **Flows:**
+  - `--each` with no targets, and `--batch` on a flow whose prompt names one file, are refused before the run is recorded, like other mistakes on the command line. They used to leave a failed run in the history.
+  - A `--var` given twice keeps its last value whether or not the flow declares it. An undeclared one kept its first value, with a wrong "taken as a path" warning.
+  - `auto resume --recheck` treats a long check output as a run does: the earlier attempt's saved output is removed before the check runs, and a failing recheck's whole output is saved and named under `log`. A passing recheck left the old `.auto-logs` file behind.
+
 ## 0.5.3 (2026-12-24)
 
 Another review release. Eight reviewers went through auto (the run engine, chains and KAT, resume and run history, the agent CLIs, timers and notes, the command line, prompt overhead, and safety with the benchmark harnesses). About sixty findings came out of it. Each one was reproduced before it was fixed, every fix has a test, and the benchmarks were run again on this version.

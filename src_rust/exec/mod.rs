@@ -82,7 +82,9 @@ pub struct ExecOptions {
     /// Spending cap (`--max-cost`), shared across units and chain links.
     pub budget: Option<std::sync::Arc<budget::Budget>>,
     /// Run exactly these units instead of working them out from the
-    /// targets (`auto resume`: the units an earlier run didn't finish).
+    /// targets (`auto resume`: the units an earlier run didn't finish; a
+    /// new run whose units were worked out before it was recorded, which
+    /// then tells its observer itself).
     pub units: Option<Planned>,
     /// A check of the agent's final reply, inside every attempt (so a
     /// failure is retried, with the reason, like a failing `check`). A
@@ -112,6 +114,24 @@ impl std::fmt::Debug for ReplyGate {
 pub struct Planned {
     pub units: Vec<UnitSpec>,
     pub total: usize,
+}
+
+impl Planned {
+    /// A new run's units, from [`split_units`]: each one's targets, in order.
+    pub fn of(list: Vec<Vec<String>>) -> Planned {
+        Planned {
+            total: list.len(),
+            units: list
+                .into_iter()
+                .enumerate()
+                .map(|(index, paths)| UnitSpec {
+                    index,
+                    paths,
+                    ..UnitSpec::default()
+                })
+                .collect(),
+        }
+    }
 }
 
 /// One unit of work and what an earlier run learned about it.
@@ -324,20 +344,14 @@ pub fn run_observed(
             let list = units(cat, flow, base, x.each, x.batch, x.check.as_deref())?;
             observer.planned(&list);
             let conversation = x.conversation.clone().filter(|_| list.len() == 1);
-            Planned {
-                total: list.len(),
-                units: list
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, paths)| UnitSpec {
-                        index,
-                        paths,
-                        conversation: conversation.as_ref().map(|(c, _)| c.clone()),
-                        conversation_cost: conversation.as_ref().and_then(|(_, cost)| *cost),
-                        ..UnitSpec::default()
-                    })
-                    .collect(),
+            let mut planned = Planned::of(list);
+            if let Some((c, cost)) = conversation {
+                for u in &mut planned.units {
+                    u.conversation = Some(c.clone());
+                    u.conversation_cost = cost;
+                }
             }
+            planned
         }
     };
     let jobs = x.jobs.max(1).min(units.len().max(1));
@@ -475,7 +489,7 @@ pub fn batch_refusal(cat: &Catalog, flow: &Flow) -> Result<Option<String>> {
     let prompts = crate::catalog::resolve_prompts(cat, flow)?;
     Ok(compose::names_one_target(flow, &prompts).map(|place| {
         format!(
-            "--batch gives each agent several files, but {place} of {} names one file ({{{{path}}}}) — \
+            "--batch gives each agent several files, but {place} of flow '{}' names one file ({{{{path}}}}) — \
              use {{{{files}}}} there, or run with --each alone",
             flow.name
         )

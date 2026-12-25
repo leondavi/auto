@@ -109,6 +109,20 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
     ) {
         term::warn(&w);
     }
+    // So are `--each` and `--batch` mistakes (no targets, a prompt that
+    // names one file): the units are worked out now, and these are the
+    // ones that run.
+    let (units, unit_warnings) = exec::split_units(
+        &cat,
+        flow,
+        &base,
+        args.per_unit(),
+        args.batch.map_or(1, |n| n as usize),
+        args.check.as_deref(),
+    )?;
+    for w in &unit_warnings {
+        term::warn(w);
+    }
     let wants_report = args.json || args.report.is_some() || args.markdown.is_some();
     // What the end of the run needs, before `args` is taken apart.
     let ending = FlowArgs {
@@ -135,6 +149,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
             args.raise_cost,
             args.json,
         )?,
+        units: Some(exec::Planned::of(units.clone())),
         ..ExecOptions::default()
     };
     let tags = history::run_tags(&args.tags);
@@ -165,6 +180,7 @@ pub fn run_flow(ws: &Workspace, name: &str, args: FlowArgs, origin: Origin) -> R
         Some(r) => r,
         None => &exec::NoObserver,
     };
+    observer.planned(&units);
     let report = match exec::run_observed(ws, &cat, flow, &base, &x, observer) {
         Ok(mut report) => {
             report.tags = tags.clone();

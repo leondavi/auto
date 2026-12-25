@@ -349,6 +349,22 @@ fn mistakes_on_the_command_line_get_a_hint_and_record_no_run() {
         .contains("matched no files"));
     let out = f.auto(&["fix"]);
     assert!(stderr(&out).contains("needs a target"), "{}", stderr(&out));
+    // `--batch` for a prompt that names one file, and `--each` with no
+    // targets (a flow whose prompt needs none): refused before recording.
+    let out = f.auto(&["fix", "-p", "*.md", "--batch", "2", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(json(&out)["error"]
+        .as_str()
+        .unwrap()
+        .contains("--batch gives each agent several files, but the prompt 'fix' of flow 'fix'"));
+    fs::write(f.root.join("home/prompts/hi.md"), "Say hi").unwrap();
+    fs::write(f.root.join("home/flows/hi.json"), r#"{"prompts":["hi"]}"#).unwrap();
+    let out = f.auto(&["hi", "--each"]);
+    assert!(
+        stderr(&out).contains("--each needs targets"),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(
         f.records(),
         0,
