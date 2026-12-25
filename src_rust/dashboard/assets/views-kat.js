@@ -163,7 +163,7 @@ function cargo(ctx, run, l, links) {
         h("span", { class: "num" }, f.bytes ? kb(f.bytes) : "—"), h("span", { class: "faint" }, f.max_bytes ? ` of ${kb(f.max_bytes)}` : ""),
         h("span", { class: `cargo-meter${pct > 95 ? " is-full" : ""}`, role: "img", "aria-label": `${Math.round(pct)}% of its budget` }, h("span", { css: { width: `${pct}%` } }))),
       fig(f.claims === 1 ? "claim" : "claims", f.claims), f.claims_dropped ? fig("dropped", f.claims_dropped, "warn") : null, fig(f.hypotheses === 1 ? "hypothesis" : "hypotheses", f.hypotheses),
-      l.quotes ? fig("quotes ✓", l.quotes.verified, "ok") : null, l.quotes && l.quotes.failed ? fig("not found ✗", l.quotes.failed, "warn") : null)
+      l.quotes ? fig(l.quotes.verified === 1 ? "quote ✓" : "quotes ✓", l.quotes.verified, "ok") : null, l.quotes && l.quotes.failed ? fig("not found ✗", l.quotes.failed, "warn") : null)
       : h("p", { class: "cargo-why" }, (f.notes || [])[0] || "refused"),
     delivered);
 }

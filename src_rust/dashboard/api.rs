@@ -299,11 +299,11 @@ fn cap_outputs(v: &mut Value) {
     }
 }
 
-/// `GET /api/flows`: the catalog of the served home.
+/// `GET /api/flows`: the catalog of the served home. A config that doesn't
+/// load is one more issue, with its error: the flows are still listed (with
+/// the default settings), as `auto ui` lists them.
 pub fn flows(home: &Path) -> Value {
-    let Ok(ws) = Workspace::load(Some(home)) else {
-        return json!({ "flows": [], "issues": [{ "path": home.join("auto.config.json"), "message": "config does not parse" }] });
-    };
+    let (ws, config_error) = Workspace::load_or_defaults(Some(home));
     let cat = Catalog::load(&ws);
     let flows: Vec<Value> = cat
         .flows
@@ -326,10 +326,14 @@ pub fn flows(home: &Path) -> Value {
             })
         })
         .collect();
-    let issues: Vec<Value> = cat
-        .issues
-        .iter()
-        .map(|i| json!({ "path": i.path.display().to_string(), "message": i.message }))
+    let issues: Vec<Value> = config_error
+        .map(|e| json!({ "path": ws.config_path().display().to_string(), "message": format!("{e:#}") }))
+        .into_iter()
+        .chain(
+            cat.issues
+                .iter()
+                .map(|i| json!({ "path": i.path.display().to_string(), "message": i.message })),
+        )
         .collect();
     json!({ "flows": flows, "issues": issues, "default_brand": ws.config.default_brand })
 }
@@ -818,6 +822,40 @@ mod tests {
         assert!(runs(&state)["stops_at"].is_null());
         state.stops_at = Some(1_798_000_000_000);
         assert_eq!(runs(&state)["stops_at"], 1_798_000_000_000u64);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A config that doesn't parse doesn't hide every flow: they are
+    /// listed, and the issue says what is wrong with the config.
+    #[test]
+    fn flows_are_listed_when_the_config_does_not_parse() {
+        let home = std::env::temp_dir().join(format!("auto-flows-api-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("flows")).unwrap();
+        std::fs::create_dir_all(home.join("prompts")).unwrap();
+        std::fs::write(home.join("prompts/hi.md"), "Say hi").unwrap();
+        std::fs::write(home.join("flows/hi.json"), r#"{"prompts":["hi"]}"#).unwrap();
+        std::fs::write(home.join("auto.config.json"), "{ not json").unwrap();
+        let v = flows(&home);
+        let names: Vec<&str> = v["flows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        assert!(names.contains(&"hi"), "{v}");
+        let issue = &v["issues"][0];
+        assert!(
+            issue["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("auto.config.json"),
+            "{v}"
+        );
+        assert!(
+            issue["message"].as_str().unwrap().contains("parsing"),
+            "{v}"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 
