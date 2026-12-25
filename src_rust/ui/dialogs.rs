@@ -251,6 +251,7 @@ const RUNS: Group = (
         ("enter · R", "continue a run that failed or stopped"),
         ("n", "a note for a run in progress (tab: soft, now, hard)"),
         ("e", "open a failed check's saved output"),
+        ("h", "only runs started in this folder, or all"),
         ("r", "read the history again"),
         ("t", "switch between runs and timers"),
     ],

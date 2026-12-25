@@ -113,6 +113,14 @@ fn hints(app: &App, can: Can) -> Vec<Hint> {
             if can.log {
                 out.push(("e", "check output", k('e')));
             }
+            if app.runs_here || !app.history.runs.is_empty() {
+                let what = if app.runs_here {
+                    "all folders"
+                } else {
+                    "this folder"
+                };
+                out.push(("h", what, k('h')));
+            }
             out.push(("t", "timers", k('t')));
             out.push(("r", "refresh", k('r')));
             out.push(("w", "dashboard", k('w')));

@@ -24,18 +24,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = split(area, 40);
     let now = now_ms();
     let width = left.width;
-    let items: Vec<ListItem<'static>> = app
-        .history
-        .runs
-        .iter()
-        .take(MAX_RUNS)
-        .map(|r| run_item(r, now, width))
-        .collect();
-    let title = match (app.history.loading(), app.history.runs.len()) {
-        (true, 0) => "Runs · reading…".to_string(),
-        (_, 0) => "Runs".to_string(),
-        (_, n) if n > MAX_RUNS => format!("Runs · newest {MAX_RUNS} of {n}"),
-        (_, n) => format!("Runs · {n}"),
+    let items: Vec<ListItem<'static>> =
+        app.listed_runs().map(|r| run_item(r, now, width)).collect();
+    let all = app.history.runs.len();
+    let title = if app.runs_here {
+        let n = items.len();
+        match n {
+            MAX_RUNS => format!("Runs here · newest {n}"),
+            _ => format!("Runs here · {n} of {all}"),
+        }
+    } else {
+        match (app.history.loading(), all) {
+            (true, 0) => "Runs · reading…".to_string(),
+            (_, 0) => "Runs".to_string(),
+            (_, n) if n > MAX_RUNS => format!("Runs · newest {MAX_RUNS} of {n}"),
+            (_, n) => format!("Runs · {n}"),
+        }
     };
     let empty = if app.history.loading() || app.history_age().is_none() {
         vec![
@@ -45,6 +49,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 theme::accent_light(),
             ),
         ]
+    } else if app.runs_here && all > 0 {
+        super::panes::empty_state(
+            "No runs started here",
+            &["None of the recorded runs was started in this folder. Press h to see every folder's."],
+        )
     } else {
         super::panes::empty_state(
             "No runs yet",
@@ -54,12 +63,17 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     render_list(frame, app, left, &title, items, empty);
 
     let Some(run) = app.selected_run().cloned() else {
-        let empty = app.history.runs.is_empty() && !app.history.loading();
+        let empty = items_empty(app) && !app.history.loading();
         render_detail(frame, app, right, "Details", runs_help(empty));
         return;
     };
     let lines = details(&run, now);
     render_detail(frame, app, right, &run.flow, lines);
+}
+
+/// Nothing listed (with the filter as it is).
+fn items_empty(app: &App) -> bool {
+    app.listed_runs().next().is_none()
 }
 
 /// A turning mark for what is in progress.

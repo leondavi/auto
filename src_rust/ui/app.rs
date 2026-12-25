@@ -106,6 +106,8 @@ pub struct App {
     focus: (Option<std::mem::Discriminant<Mode>>, usize),
     /// Recorded runs, read in the background (see `app/resume.rs`).
     pub history: RunHistory,
+    /// The Runs tab lists only runs started in `start_dir` (`h`).
+    pub runs_here: bool,
     /// The Runs tab's timers list (`t`).
     pub timers: timers::TimerPane,
     /// A note written for a run and backed out of (esc, a click outside
@@ -153,6 +155,7 @@ impl App {
             dashboard_checked: Instant::now(),
             focus: (None, 0),
             history: RunHistory::default(),
+            runs_here: false,
             timers: timers::TimerPane::default(),
             note_draft: None,
             launched: None,
@@ -200,7 +203,7 @@ impl App {
         match tab {
             Tab::Flows => self.catalog.flows.len() + self.broken_flows().len(),
             Tab::Runs if self.timers.shown => self.timers.list.len(),
-            Tab::Runs => self.history.runs.len().min(MAX_RUNS),
+            Tab::Runs => self.listed_runs().count(),
             Tab::Create => 0,
             Tab::Prompts => self.catalog.prompts.len(),
             Tab::Skills => self.catalog.skills.len(),
